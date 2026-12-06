@@ -1,0 +1,218 @@
+# PLT-03 · Common columns, IDs and error format
+id: PLT-03
+title: "Common columns, IDs and error format"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-01
+used_by:
+  - PLT-04
+  - PLT-05
+  - PLT-07
+  - CON-01
+  - CON-02
+  - CON-03
+  - ACC-01
+  - NTF-01
+  - CON-04
+  - PLT-13
+  - PLT-18
+goal: "UUIDv7 ids, the common columns (id, created_at, updated_at, version), optimistic updates and one error response format."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-DI-02
+  change_requests: []
+architecture:
+  - §8.2
+  - §8.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of any SPARTA service
+  i_want: one shared way to make ids, the common columns, safe concurrent updates and error replies
+  so_that: every table, event and error looks the same in every service and two saves at once never lose data silently
+priority: Must
+actors: [Developer, every service that stores data or replies to requests]
+preconditions:
+  - "PLT-01 is done (platform-starter, global error handler for framework errors)."
+postconditions:
+  - "libs/platform-core exists and platform-starter depends on it. It holds: Ids, BaseEntity, the optimistic-update helpers, SpartaException, the generated ErrorCode enum, the REST and gRPC error mappers, and the shared SQL in db/common."
+  - "Every service's Flyway reads classpath:db/common first, then classpath:db/migration."
+business_rules:
+  - "§8.2: every id is a UUIDv7, stored as PostgreSQL uuid, created in the service before the insert (so the row and its outbox event share it in one transaction). Event ids are UUIDv7 too. Public id = internal id."
+  - "§8.2: ids of other services' rows are plain uuid columns with no foreign key. Names (username, email, channel name) are never ids."
+  - "§8.2: where a row is one per pair, the pair is the primary key (for example likes (user_id, video_id)); such rows have no id and no version."
+  - "§8.2 / NFR-DI-02: a browser-made retry id (clientMsgId, the upload's client id) is stored with a unique key on (owner id, client id), so a retry finds the first row instead of making a second."
+  - "§8.3: every changing table has id, created_at, updated_at (timestamptz, UTC) and version (+1 on every change). Not on outbox, processed_events or pair rows."
+  - "version starts at 0 on insert (Hibernate's own start value) and goes out in events as aggregateVersion."
+  - "Optimistic locking: a normal save checks the version (UPDATE … WHERE id = ? AND version = ?); 0 rows means someone saved first → EDIT_CONFLICT, nothing is changed."
+  - "FR-PF-09 \"last save wins\" places raise version without checking it."
+  - "A-29: updated_at is set only by the database trigger, created_at only by the column default; the application never writes either."
+  - "All times are UTC: JVM -Duser.timezone=UTC, JDBC and Hibernate time zone UTC, Java type Instant. JSON times are ISO-8601 with milliseconds and Z, e.g. 2026-11-22T10:15:30.123Z."
+  - "Every business error is thrown as SpartaException with an ErrorCode from contracts/errors/error-catalogue.yaml; no other exception type reaches a client. The enum is generated from the catalogue at build time, so a code that is not in the catalogue cannot be used."
+  - "The same code goes out on every channel (catalogue rule): REST error.code, gRPC google.rpc.ErrorInfo.reason. GraphQL (BFF-01) and WebSocket (CHT-08) reuse this library's mapping."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [§8.2 ID rules, §8.3 common columns, A-29 (Flyway owns the schema, trigger sets updated_at), CON-03 (error catalogue)]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. New row: the service calls Ids.newId() (UUIDv7, uuid-creator library, monotonic inside one millisecond) and sets it on the entity before saving."
+    - "2. BaseEntity implements Persistable: a @Transient boolean isNew starts true and is set false in @PostPersist and @PostLoad, so Spring Data runs one INSERT and never a SELECT first (assigned ids), and loaded rows are updated, not inserted."
+    - "3. INSERT: the database fills created_at and updated_at (default now()); Hibernate reads them back in the same statement with RETURNING (Hibernate 7 on PostgreSQL), so there is no extra SELECT; version is 0."
+    - "4. UPDATE through JPA: @Version adds AND version = ? and sets version + 1; the trigger sparta_set_updated_at() sets updated_at = now()."
+    - "5. UPDATE through native SQL (ON CONFLICT, counters): the statement must include version = version + 1 and, when it checks, AND version = :expected; OptimisticUpdate.requireOneRow(count) throws EDIT_CONFLICT on 0 rows."
+    - "6. A feature fails a rule: it throws new SpartaException(ErrorCode.USERNAME_TAKEN, field \"username\", details {}); the transaction rolls back."
+    - "7. REST: the handler from PLT-01 calls RestErrorMapper: HTTP status from the catalogue, body {error: {code, message, field, requestId, details}}; message = catalogue text with {name} placeholders filled from details."
+    - "8. gRPC server: GrpcErrorMapper returns Status(catalogue grpc code) with google.rpc.Status details holding ErrorInfo(reason = code, domain = sparta, metadata: field = the field name, details = the details map as one JSON string), so numbers like retryAfterSec keep their type on the way back."
+    - "9. gRPC client: GrpcErrorMapper.toException reads ErrorInfo.reason back into the same SpartaException, so the BFF and callers pass the original code on; a status without ErrorInfo becomes SERVICE_UNAVAILABLE (UNAVAILABLE, DEADLINE_EXCEEDED) or INTERNAL_ERROR (anything else)."
+  alternative_flows:
+    - name: JPA save loses the race
+      steps:
+        - Hibernate throws OptimisticLockException; the starter's handler turns it into EDIT_CONFLICT (409).
+        - The client reloads and tries again (retry NO in the catalogue = change something first).
+    - name: Unique key broken
+      steps:
+        - "The feature catches DataIntegrityViolationException and asks Constraints.violated(e, \"users_email_uk\"); if it is its constraint, it throws its own code (e.g. EMAIL_ALREADY_REGISTERED)."
+        - Any constraint violation not handled by the feature → INTERNAL_ERROR, logged with the constraint name.
+    - name: Same browser retry id again
+      steps:
+        - "INSERT … ON CONFLICT (owner_id, client_id) DO NOTHING RETURNING id; no row returned → SELECT the existing row and return it as if just created."
+  edge_cases:
+    - "Two ids made in the same millisecond on one pod — uuid-creator's monotonic mode keeps them in order."
+    - "Clock goes back on a pod — ids stay unique (random part); order may be slightly off, which is acceptable (ids are not used for business order except chat paging inside one room, A-13)."
+    - "An entity is saved with no field changed — Hibernate sends no UPDATE; version does not change."
+    - "A catalogue message has a placeholder but details lacks the value — the placeholder is replaced by an empty string, a WARN is logged, and the reply still has its code (clients act on the code, never the text)."
+    - "The same client id arrives with different content — the first row is still returned unchanged; the client made a bug, and the reply shows it the stored row."
+    - "An exception carries a code meant for another channel (e.g. a WebSocket-only code over REST) — allowed; the code is the same everywhere."
+user_messages:
+  - {code: EDIT_CONFLICT, text: "Someone else changed this just now. Reload and try again."}
+  - {code: INTERNAL_ERROR, text: "Something went wrong. Try again; if it keeps happening, quote this code."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/, never copies) ──────────────────────────
+api:
+  external:
+    - {contract: openapi/common.yaml, operation: "components.schemas.Error", notes: "the only error body shape"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  grpc_error_details: "google.rpc.Status with google.rpc.ErrorInfo (reason = catalogue code, domain = \"sparta\", metadata keys: field, details (JSON object as a string))"
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations:
+    - "libs/platform-core: db/common/V0_1__sparta_set_updated_at.sql — CREATE OR REPLACE FUNCTION sparta_set_updated_at() RETURNS trigger: if NEW.version <= OLD.version, RAISE EXCEPTION 'version not raised on %', TG_TABLE_NAME (SQLSTATE P0001); then NEW.updated_at := now(); RETURN NEW. So a native UPDATE that forgets version = version + 1 fails at once instead of silently breaking copies (§8.3)."
+  sql_conventions:
+    - "Names: snake_case; table names as in §8 (new tables plural); every id column is uuid."
+    - "Common columns, in this order after the table's own key: created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), version bigint NOT NULL DEFAULT 0 CHECK (version >= 0)."
+    - "Each changing table gets: CREATE TRIGGER <table>_set_updated_at BEFORE UPDATE ON <table> FOR EACH ROW EXECUTE FUNCTION sparta_set_updated_at()."
+    - "Constraint names: <table>_pk, <table>_<cols>_uk, <table>_<cols>_ck, <table>_<cols>_idx (no foreign keys across services; inside one service <table>_<col>_fk)."
+    - "Case-insensitive unique values use a unique index on lower(col), named <table>_<col>_uk."
+    - "Browser retry ids: column client_id uuid plus unique (<owner>_id, client_id)."
+    - "Migration numbers: a spec names its migration by purpose (V3__users_password_changed_at.sql); the number in the spec is a suggestion. When building, the developer takes the next free number in that service (Flyway outOfOrder stays off, so a file may never get a number lower than one already applied). Library migrations (V0_1 … V0_6) always come first."
+  example_table: |
+    CREATE TABLE example (
+      id          uuid PRIMARY KEY,               -- constraint example_pk
+      name        varchar(50) NOT NULL,
+      created_at  timestamptz NOT NULL DEFAULT now(),
+      updated_at  timestamptz NOT NULL DEFAULT now(),
+      version     bigint      NOT NULL DEFAULT 0 CHECK (version >= 0)
+    );
+    CREATE TRIGGER example_set_updated_at BEFORE UPDATE ON example
+      FOR EACH ROW EXECUTE FUNCTION sparta_set_updated_at();
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:                 # names the developer must use, so later specs can refer to them
+  - "Ids.newId(): UUID (v7)"
+  - "BaseEntity (@MappedSuperclass): UUID id; Instant createdAt (@Generated INSERT, not insertable/updatable); Instant updatedAt (@Generated INSERT and UPDATE); long version (@Version); implements Persistable<UUID>"
+  - "OptimisticUpdate.requireOneRow(int count) — throws SpartaException(EDIT_CONFLICT) if count == 0"
+  - "Constraints.violated(DataIntegrityViolationException e, String constraintName): boolean"
+  - "SpartaException(ErrorCode code, String field, Map<String,Object> details) — field and details may be null"
+  - "ErrorCode (generated enum): httpStatus(), grpcCode(), message(), retry()"
+  - "RestErrorMapper.toReply(SpartaException, requestId) · GrpcErrorMapper.toStatus(SpartaException) · GrpcErrorMapper.toException(StatusRuntimeException)"
+  - "Gradle task generateErrorCodes in platform-core reads contracts/errors/error-catalogue.yaml; it fails the build if the YAML has a code with no http or grpc value."
+security:
+  authentication: not applicable
+  authorization: []
+  input_validation: []
+  data_classes: []
+  never_log: ["details values marked secret by the feature (none by default)"]
+  threats:
+    - {threat: "Guessing other users' ids", mitigation: "UUIDv7 has 74 random bits; permissions are still checked on every request (NFR-SE-04)"}
+    - {threat: "Internal details in error replies", mitigation: "only catalogue messages and details the feature chose; constraint names and SQL never reach the client"}
+rate_limits: []
+resilience: []
+consistency:
+  transactions: ["The id is made before the transaction starts, so the row and its outbox row (PLT-04) use the same id."]
+  races:
+    - {case: "two people save the same row at once", solution: "version check: the second gets EDIT_CONFLICT"}
+    - {case: "a browser retries a create", solution: "unique (owner id, client id) and ON CONFLICT DO NOTHING; the first row is returned"}
+  idempotency: "pattern above for creates; Idempotency-Key handling for REST is CON-04"
+caching: []
+performance:
+  targets:
+    - {metric: Ids.newId(), target: "≥ 1 million per second per pod", source: "not a bottleneck"}
+  expected_load: "used on every write"
+observability:
+  metrics: ["sparta_errors_total{code, channel=rest|grpc} — counted in the mappers"]
+  logs:
+    - {event: request.rejected, level: INFO, fields: "requestId, errorCode, field (4xx business errors; never the details values)"}
+    - {event: edit.conflict, level: INFO, fields: "requestId, table, id"}
+    - {event: constraint.unhandled, level: ERROR, fields: "requestId, constraint"}
+  alerts: []
+configuration: []
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A UUIDv7 shows when a record was created (§8.2: harmless here)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "10,000 ids made in a loop", when: "they are compared", then: "all are different, all are version 7, and they sort in the order made", covers: ["§8.2"]}
+  - {id: AC-2, given: "a new entity with an assigned id", when: "it is saved", then: "exactly one INSERT and no SELECT is sent; created_at and updated_at are filled; version is 0", covers: ["§8.3"]}
+  - {id: AC-3, given: "a saved entity", when: "one field changes and it is saved", then: "version is 1 and updated_at is later than created_at", covers: ["§8.3", A-29]}
+  - {id: AC-4, given: "two copies of the same row at version 3", when: "both are saved", then: "the first succeeds (version 4), the second gets 409 EDIT_CONFLICT and the row keeps the first change", covers: [NFR-DI-02]}
+  - {id: AC-5, given: "a native UPDATE with AND version = 3 on a row at version 4", when: "it runs", then: "0 rows, and requireOneRow throws EDIT_CONFLICT", covers: []}
+  - {id: AC-6, given: "a create with client_id X", when: "it is sent twice", then: "one row exists and both calls return the same id", covers: [NFR-DI-02]}
+  - {id: AC-7, given: "SpartaException(RESEND_TOO_SOON, details {retryAfterSec: 42})", when: "it reaches REST", then: "429 with code RESEND_TOO_SOON, message \"You can request a new code in 42 seconds.\" and details.retryAfterSec 42", covers: [CON-03]}
+  - {id: AC-8, given: "a gRPC server throwing SpartaException(NOT_FOUND)", when: "a gRPC client calls it", then: "the client gets SpartaException(NOT_FOUND) back, not a generic error; a RESEND_TOO_SOON with retryAfterSec 42 comes back with the number 42, not the text \"42\"", covers: [CON-03]}
+  - {id: AC-9, given: "a gRPC call that times out", when: "the client maps it", then: "SERVICE_UNAVAILABLE", covers: []}
+  - {id: AC-10, given: "a code added to the catalogue YAML", when: "platform-core is built", then: "ErrorCode has it; a code removed from the YAML fails the build of any service that uses it", covers: [NFR-CO-08]}
+  - {id: AC-11, given: "an unhandled unique violation", when: "it reaches the handler", then: "500 INTERNAL_ERROR, and the log shows the constraint name; the reply does not", covers: []}
+  - {id: AC-13, given: "a native UPDATE that does not raise version", when: "it runs", then: "the trigger refuses it and nothing changes", covers: ["§8.3"]}
+  - {id: AC-12, given: "a stored time", when: "it is returned in JSON", then: "it is in UTC with milliseconds and Z, whatever the laptop's time zone", covers: []}
+tests:
+  unit: ["Ids order and version bits", "message placeholders", "REST and gRPC mappers for every catalogue code (generated test, one case per code)"]
+  integration: ["BaseEntity with Testcontainers PostgreSQL: AC-2 to AC-6, AC-11, AC-12 (with db/common applied by Flyway)"]
+  contract: ["every Error body validates against openapi/common.yaml Error", "the generated enum has exactly the catalogue's codes"]
+  api: []
+  security: ["no SQL text, stack trace or constraint name in any error body"]
+  performance: []
+test_data: ["table example from the SQL above, test-only migration"]
+local_run:
+  - "./gradlew :libs:platform-core:test"
+  - "./gradlew :services:hello:test (hello gets one example table and uses BaseEntity)"
+out_of_scope:
+  - "Outbox and relay (PLT-04); processed events (PLT-05); copy tables (PLT-06)"
+  - "Idempotency-Key and cursor encoding (CON-04)"
+  - "GraphQL errors[].extensions (BFF-01) and WebSocket error frames (CHT-08), which reuse this library"
+done_when:
+  - All acceptance criteria pass in CI.
+  - hello uses BaseEntity and Ids, and its table follows the SQL conventions.
+  - The SQL conventions above are copied into the README of libs/platform-core.

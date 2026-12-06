@@ -1,0 +1,131 @@
+# W15-01 · Content-rights statement
+id: W15-01
+title: "Content-rights statement"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W01-05
+used_by:
+  - W15-02
+goal: "A vendor accepts the statement before the first upload."
+pages: []
+requirements:
+  functional:
+    - FR-VM-11
+  non_functional: []
+  change_requests: []
+design:
+  - M15.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A new vendor
+  i_want: to accept the content-rights statement once before my first upload
+  so_that: the platform knows I own or may share what I upload (FR-VM-11, M15.4)
+priority: Must
+preconditions:
+  - "W01-05 (moving between pages) and W03-06 (data calls) are done."
+postconditions:
+  - "V-02 shows only the statement until the vendor accepts it; then the upload form appears in the same place."
+business_rules:
+  - "FR-VM-11: me.mustAcceptContentRights (account data of the App shell, W01-04) says if the vendor must still accept. While true, /vendor/upload shows only the statement: 'I own or have the rights to the videos I upload.' with a tick box and Accept."
+  - "M15.2: a vendor who hasn't accepted lands on /vendor/upload after login: the login answer's home CONTENT_RIGHTS opens it (W06-01, W06-06). The other vendor pages can still be opened."
+  - "Accept without the tick: 'Accept the statement to upload videos.' at the box; nothing is sent."
+  - "Accept with the tick: acceptContentRights through W03-06. The answer (MePayload) updates the App shell's account data; the form (W15-02) appears in the same place without a page change."
+  - "M15.4: the Video service hears about it some seconds later. If Upload then gets CONTENT_RIGHTS_NOT_ACCEPTED, W15-02 tries again every 2 s for up to web.upload.rights-retry-sec (10 s); the Upload button just stays working. After that: 'Accept the content-rights statement before uploading.'"
+  - "A lost answer: acceptContentRights is safe to repeat (same result), so W03-03 repeats it once."
+  - "The statement is accepted only once per vendor; it never shows again after that."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01]
+  decisions: []
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Statement text", "Tick box", "Accept button"]
+  wide: "A card in the middle of the upload page, as wide as the form."
+  narrow: "Full width."
+  states: {loading: "The form's grey shape until the account data is known.", empty: none, filled: "The statement with the tick box.", working: "Accept is working.", error: "The error above the button; the tick stays.", offline: "The no-network text above the button."}
+  texts:
+    - {where: "statement", text: "I own or have the rights to the videos I upload."}
+    - {where: "no tick", text: "Accept the statement to upload videos."}
+    - {where: "button", text: "Accept"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A new vendor logs in and lands on Upload; only the statement shows."
+    - "2. They tick the box and press Accept; the upload form appears in the same place."
+  alternative_flows:
+    - name: No tick
+      steps:
+        - "They press Accept without the tick — 'Accept the statement to upload videos.'; nothing is sent."
+  edge_cases:
+    - "Upload right after accepting gets CONTENT_RIGHTS_NOT_ACCEPTED — it is tried again for up to 10 s and works."
+    - "The vendor opens My videos before accepting — it opens; Upload still shows the statement."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ContentRightsCard, gets: "nothing", tells: "accept"}
+  controller:
+    - {name: useContentRights, does: "must-accept flag from the account data, the tick rule, the call, the account update"}
+  data:
+    - {name: acceptContentRights, does: "through W03-06"}
+offers:
+  - {name: "useContentRights().mustAccept", gets: "nothing", gives: "true until accepted (used by W15-02)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/common.graphqls", operation: "Mutation.acceptContentRights : MePayload", when: "Accept with the tick", after: "the form appears", repeat: "yes (same result)"}
+live: []
+announcements: {sends: ["profile changed"], reacts_to: []}
+errors:
+  - {code: CONTENT_RIGHTS_NOT_ACCEPTED, user_sees: "Accept the content-rights statement before uploading. (only after 10 s of trying again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "must accept", kept_in: "the App shell's account data (memory)", until: "accepted or the session ends"}
+  - {what: "the tick", kept_in: "the card", until: "leaving the page"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The statement, without a call of its own."
+  inp: none
+  cls: "The card has the form's width; the form replaces it in the same place."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: ["Tick box and button with Tab; Space ticks."]
+  focus: ["The form's first field after accepting."]
+  screen_reader: ["The tick box's label is the statement; the error is tied to it."]
+security:
+  network: []
+  shown_text: []
+  access: ["Vendors only; the backend takes the vendor from the token."]
+  device: []
+  never_log: []
+configuration:
+  - web.upload.rights-retry-sec (10)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor who hasn't accepted", when: "they open Upload, try Accept without the tick, then tick and accept, then upload", then: "only the statement shows at first, the untick try is refused, and after accepting the form appears and the upload starts", covers: [FR-VM-11]}
+tests:
+  unit: ["useContentRights: tick rule, account update"]
+  component: ["ContentRightsCard: filled, no tick, working, error"]
+  browser: ["AC-1 with the fake backend, also with a 5 s delay in the Video service"]
+  accessibility: ["axe on the card"]
+fake_data: ["A vendor who must accept; a Video service that hears it after 5 s"]
+storybook: ["ContentRightsCard"]
+out_of_scope: ["The form (W15-02)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,170 @@
+# CHT-06 · Rooms
+id: CHT-06
+title: "Rooms"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-02
+  - CON-02
+used_by:
+  - CHT-07
+  - CHT-09
+goal: "Create, rename and delete rooms."
+requirements:
+  functional:
+    - FR-GR-05
+    - FR-GR-07
+  non_functional: []
+  change_requests:
+    - CR-04
+architecture:
+  - §8.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Group member"
+  i_want: "to create a room in my group for one or more videos, and (as its creator or the owner) rename or delete it"
+  so_that: "we can talk about specific videos together (FR-GR-05, FR-GR-07, CR-04)"
+priority: Must
+actors: [Members, GraphQL (room, createRoom, renameRoom, deleteRoom), Chat, Video (VideoLookupService/GetVideoSummary)]
+preconditions:
+  - "CHT-02 (groups) and CON-02 (GetVideoSummary contract) are done."
+postconditions:
+  - "Tables rooms and room_videos; gRPC ChatService/CreateRoom, RenameRoom, DeleteRoom and GetRoom served; the video check used by CHT-07."
+business_rules:
+  - "Any member creates a room (non-members NOT_FOUND). Name trimmed, 1–chat.room.name-max-length (50) characters → else FIELD_INVALID (field name) (CR-04)."
+  - "A room always has at least one video (FR-GR-05): the first video is part of createRoom, and room + first video are saved in one transaction."
+  - "Video check (§5.10, shared with CHT-07): VideoLookupService/GetVideoSummary(videoId), deadline 1,000 ms, 2 attempts, breaker (FAIL_CLOSED). Status AVAILABLE → go on; any other status or NOT_FOUND → VIDEO_UNAVAILABLE; failure or open breaker → VIDEO_CHECK_UNAVAILABLE. The gRPC call runs before the transaction."
+  - "In the transaction: apply the summary to video_copy (CHT-01's upsert, version rule); SELECT the video_copy row FOR SHARE and refuse with VIDEO_UNAVAILABLE if it is DELETED (the marked-gone record wins the race with video.deleted, §5.10); INSERT rooms (video_count 1, status ACTIVE) and room_videos."
+  - "Idempotency: idempotencyKey → rooms.client_request_id, unique (creator_id, client_request_id); a repeat returns the same room."
+  - "Rename and delete (FR-GR-07): the room's creator or the group owner (else FORBIDDEN). A READ_ONLY room can't be renamed (READ_ONLY) but can be deleted."
+  - "Delete: DELETE the room (cascade room_videos, messages, room_reads); after commit room.access.removed {roomId, reason ROOM_DELETED} on room:{id}. No notice (FR-GR-10 lists only invites, removals and group deletion)."
+  - "Rename publishes room.updated {change RENAMED, name} on room:{id}."
+  - "GetRoom (members only, else NOT_FOUND): name, group card, creator, status, readOnlyUntil, videos (title and thumbnail URL from video_copy, available = copy status AVAILABLE), the newest messages (last default chat.messages.page-size 50, at most chat.messages.max-page-size 100; CHT-09 adds them), canManage (creator or owner)."
+  - "No limit on rooms per group in v1."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.10 Flow 11 (GetVideoSummary fail closed, new room in one transaction, marked-gone record)", "CR-04", "§8.10 rooms"]
+behaviour:
+  main_flow:
+    - "Create: member?; name; video check; transaction; return the Room."
+    - "Rename: lock the room; creator/owner?; ACTIVE?; update; publish."
+    - "Delete: lock; creator/owner?; delete; publish."
+  alternative_flows:
+    - name: Video down
+      steps: ["VIDEO_CHECK_UNAVAILABLE; opening existing rooms and chatting keep working."]
+  edge_cases: ["A room creator who left the group — only the owner can manage the room now."]
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+  - {code: VIDEO_CHECK_UNAVAILABLE, text: "We couldn't check the video. Try again in a moment."}
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Query.room}
+    - {contract: graphql/chat.graphqls, operation: Mutation.createRoom}
+    - {contract: graphql/chat.graphqls, operation: Mutation.renameRoom}
+    - {contract: graphql/chat.graphqls, operation: Mutation.deleteRoom}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: roomUpdated}
+    - {contract: asyncapi/chat-websocket.yaml, message: roomAccessRemoved}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/CreateRoom}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/RenameRoom}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/DeleteRoom}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/GetRoom}
+  grpc_calls:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoLookupService/GetVideoSummary, policy: "client-policies.yaml (1 s, 2 attempts, FAIL_CLOSED)"}
+database:
+  owns_tables:
+    - name: rooms
+      purpose: "Rooms of a group (§8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7"}
+        - {name: group_id, type: uuid, null: false}
+        - {name: name, type: varchar(50), null: false}
+        - {name: creator_id, type: uuid, null: false}
+        - {name: status, type: varchar(16), null: false, default: "'ACTIVE'", notes: "ACTIVE | READ_ONLY"}
+        - {name: read_only_until, type: timestamptz, null: true}
+        - {name: video_count, type: integer, null: false, default: "0"}
+        - {name: last_message_at, type: timestamptz, null: true}
+        - {name: client_request_id, type: uuid, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["rooms_request_uk (creator_id, client_request_id)"]
+      foreign_keys: ["rooms_group_fk: group_id → groups(id) ON DELETE CASCADE"]
+      checks: ["rooms_status_ck: status IN ('ACTIVE','READ_ONLY')", "rooms_video_count_ck: video_count >= 0", "rooms_read_only_ck: (status = 'READ_ONLY') = (read_only_until IS NOT NULL)"]
+      indexes:
+        - {name: rooms_group_idx, columns: "group_id", where: "", reason: "a group's rooms"}
+        - {name: rooms_read_only_idx, columns: "read_only_until", where: "status = 'READ_ONLY'", reason: "daily clean-up (CHT-17)"}
+      triggers: ["rooms_set_updated_at (sparta_set_updated_at, PLT-03)"]
+    - name: room_videos
+      purpose: "Videos of a room (§8.10); title and thumbnail live in video_copy."
+      columns:
+        - {name: room_id, type: uuid, null: false}
+        - {name: video_id, type: uuid, null: false}
+        - {name: added_by, type: uuid, null: false}
+        - {name: added_at, type: timestamptz, null: false, default: now()}
+      primary_key: [room_id, video_id]
+      unique: []
+      foreign_keys: ["room_videos_room_fk: room_id → rooms(id) ON DELETE CASCADE"]
+      checks: []
+      indexes:
+        - {name: room_videos_video_idx, columns: "video_id", where: "", reason: "rooms with this video (FR-WT-16) and clean-up on video.deleted"}
+      triggers: []
+  uses_tables:
+    - {name: groups, owner_spec: CHT-02, access: read}
+    - {name: group_members, owner_spec: CHT-02, access: read}
+    - {name: video_copy, owner_spec: CHT-01, access: "upsert (summary), read FOR SHARE"}
+  migrations:
+    - "V4__create_rooms.sql"
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER, group members; creator or owner to manage"]
+  input_validation: ["name 1–50", "UUIDs", "last 1–100"]
+  data_classes: ["private group content"]
+  never_log: ["room names"]
+  threats: [{threat: "Adding a private or preparing video", mitigation: "server-side GetVideoSummary, fail closed (NFR-SE-04)"}]
+rate_limits: []
+resilience: [{dependency: "Video GetVideoSummary", timeout: "1 s", retry: "2 attempts", breaker: yes, on_failure: "VIDEO_CHECK_UNAVAILABLE", cap: CONSISTENCY}]
+consistency:
+  transactions: ["room + first video + copy upsert"]
+  races: [{case: "video deleted while the room is created", solution: "marked-gone record read FOR SHARE"}, {case: "double click", solution: "unique (creator_id, client_request_id)"}]
+  idempotency: "idempotencyKey"
+caching: []
+performance: {targets: [{metric: "GetRoom", target: "≤ 300 ms p95", source: "NFR-PE-01"}, {metric: "CreateRoom", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "50 active rooms (NFR-CAP-06)"}
+observability: {metrics: ["chat_rooms_total{action}", "grpc client metrics for GetVideoSummary"], logs: [], alerts: []}
+configuration:
+  - chat.room.name-max-length
+  - chat.messages.page-size
+  - chat.messages.max-page-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a member and an Available video", when: "createRoom", then: "a room with 1 video; the creator can manage", covers: [FR-GR-05]}
+  - {id: AC-2, given: "a Preparing video, or Video stopped", when: "createRoom", then: "VIDEO_UNAVAILABLE, or VIDEO_CHECK_UNAVAILABLE; no room", covers: [CR-04, NFR-RE-05]}
+  - {id: AC-3, given: "an empty or 51-character name", when: "created", then: "FIELD_INVALID", covers: [CR-04]}
+  - {id: AC-4, given: "a normal member", when: "rename or delete someone else's room", then: "FORBIDDEN; the owner can", covers: [FR-GR-07]}
+  - {id: AC-5, given: "video.deleted handled just before the create commits", when: "the create runs", then: "VIDEO_UNAVAILABLE, no orphan room", covers: [NFR-DI-08]}
+  - {id: AC-6, given: "a non-member", when: "room(id)", then: "NOT_FOUND", covers: [FR-GR-12]}
+tests:
+  unit: ["video check mapping"]
+  integration: ["Testcontainers PostgreSQL + GrpcStub GetVideoSummary: AC-1 to AC-6"]
+  contract: ["GetVideoSummary GrpcStub matches the proto"]
+  api: ["@ApiTest room, createRoom, renameRoom, deleteRoom; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: mutation { createRoom(input: {idempotencyKey: \"…\", groupId: \"…\", name: \"Week 1\", videoId: \"…\"}) { room { id videos { title } } } }"]
+out_of_scope: ["More videos (CHT-07); messages (CHT-09)"]
+done_when: ["All acceptance criteria pass in CI."]

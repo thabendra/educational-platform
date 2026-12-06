@@ -1,0 +1,166 @@
+# W03-04 · Session and renewing
+id: W03-04
+title: "Session and renewing"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-02
+  - W03-01
+  - W03-11
+used_by:
+  - W03-05
+  - W03-07
+  - W03-08
+goal: "The browser gets short access tokens from the web server before they end, for all its calls, and never sees the renewal token."
+pages: []
+requirements:
+  functional:
+    - FR-LI-06
+    - FR-LI-11
+  non_functional:
+    - NFR-SE-03
+    - NFR-SE-15
+    - NFR-SE-16
+    - NFR-SE-17
+    - NFR-SE-18
+    - NFR-PR-06
+  change_requests:
+    - CR-17
+    - CR-27
+design:
+  - M03.6
+  - 6.3
+  - 6.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A logged-in user, in one tab or many
+  i_want: to stay logged in while I use SPARTA or watch a long video, and be logged out when I'm inactive or suspended
+  so_that: my session is safe and never ends by surprise while I'm active (M03.6, FR-LI-06, FR-LI-11)
+priority: Must
+preconditions:
+  - "W03-01, W03-02 and W03-11 (the web server's /session/… routes) are done."
+postconditions:
+  - "base/api offers useSession (logged in or not, user ID, role, session end time) and gives W03-02 a fresh access token for every call. No module ever sees a token."
+business_rules:
+  - "CR-27 / FD-59: the browser never sees the renewal token or the session ID. It gets only access tokens (about 1 minute) from the web server: POST /session/token with JSON {activity: true|false}, same origin, the cookie goes by itself. The answer is {accessToken, expiresAt, sessionEndsAt, userId, role} or an error code."
+  - "The access token is kept only in the memory of this tab, inside base/api, in a closure no other module can import (build check, M03.13). Never in storage, never in the address (NFR-SE-18)."
+  - "When SPARTA opens (M03.6): the first /session/token starts before the page's code has loaded (a small inline step in the App shell starts it, M03.12). On an SSR page the web server already used the session; the browser still asks for its own token."
+  - "Login, sign-up code, reset complete, invitation accept and change password are sent by M06 through base/api to the matching /session/… route (6.12). The answer is the same as /session/token, so the session starts at once. M06 only learns done or the error code."
+  - "When it renews: a visible tab renews web.api.renew-before-sec (15 s) before the token ends, also when nobody does anything, so a suspended user, or a user whose password was changed on another device, is out within a minute (FR-LI-11, NFR-SE-16, NFR-SE-20). A call started with less than web.api.renew-now-below-sec (10 s) left renews first (M03.4). A hidden tab renews only while it has a live connection, a playing video or an upload; otherwise it renews when the user comes back (visibilitychange)."
+  - "One renewal at a time in the tab: many calls that need a token wait for the same request (one promise). Between tabs and pods no browser lock is needed: the web server's Redis lock makes them share one renewal (W03-11, NFR-SE-17)."
+  - "UNAUTHENTICATED on a call: renew once and send again (W03-02). If the web server says the session is over, it is over (W03-05)."
+  - "Lost answer of /session/token, or 503 SERVICE_UNAVAILABLE from the web server (CR-17, W03-11): the browser simply asks again (up to 3 times, 1 s, 2 s, 4 s), and gets the token that was just made. No network: keep trying every few seconds and keep the page; only an answer from the web server can end the session (M03.2)."
+  - "Activity (M03.2, FR-LI-06): mouse, keyboard, touch, scrolling, the announcements video playing and upload started (until the matching stop or end). Listeners are passive and only set a flag; the time of the last activity is written to localStorage (key sparta.lastActivity) at most every web.activity.write-every-sec (10 s), so all tabs share it. Each renewal sends activity: true if any tab had activity since this tab's last renewal (the backend counts the 30 minutes from the last renewal with activity)."
+  - "FR-UP-20: while an upload runs (announcement), each renewal sends activity: true, so the session never ends by idle time during an upload, even in a hidden tab."
+  - "sessionEndsAt from the answer is kept in memory; W03-05 uses it to tell why a session ended (FD-18)."
+  - "The session state is: unknown (checking), logged in (user ID, role), or logged out (with a reason from W03-05). The App shell shows the logo until it is known (M01.4)."
+  - "NFR-PR-06: the only cookie is the HttpOnly session cookie of the web server (and the media cookie of the player); SPARTA's code never reads or writes document.cookie (lint W00-02)."
+  - "NFR-SE-15: access tokens live about 1 minute; the browser never asks for a longer one."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-17, FD-18, FD-59]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: "Session unknown: the App shell shows the logo (M01.4).", empty: none, filled: none, working: none, error: none, offline: "Renewing keeps trying; the page stays (W03-09 shows the bar)."}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. SPARTA opens; /session/token is asked at once."
+    - "2. The answer gives the token and the user; the session is logged in."
+    - "3. 15 s before the token ends, the tab renews with activity true or false."
+    - "4. Calls always get a token with enough time left."
+  alternative_flows:
+    - name: 20 calls with an ended token
+      steps:
+        - "All 20 wait for one /session/token request, then all are sent with the new token."
+    - name: Hidden tab without live work
+      steps:
+        - "No renewal while hidden; when the user returns, it renews first; if the session ended meanwhile, W03-05 shows login with the reason."
+  edge_cases:
+    - "The phone sleeps for 10 minutes — on waking, the timer is late; the tab renews at once (the time is checked against the clock, not the timer)."
+    - "localStorage is not allowed — activity is shared only inside the tab."
+    - "Two tabs renew at the same moment — the web server gives both the same new token (W03-11)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: session, does: "the state, the renew timer, hidden/visible rules, activity flag and shared last activity"}
+  data:
+    - {name: token store, does: "the access token in a closure; one renewal promise; /session/… calls"}
+offers:
+  - {name: useSession, gets: "nothing", gives: "unknown / logged in (user ID, role) / logged out (reason)"}
+  - {name: "sessionCalls.login, signupVerify, resetComplete, inviteAccept, changePassword", gets: "the form values (M06)", gives: "done or an ApiError"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "web server (W03-11)", operation: "POST /session/token {activity}", when: "SPARTA opens, 15 s before the token ends, or after UNAUTHENTICATED", after: "the new token is kept in memory", repeat: "yes, the web server gives the token just made (CR-17)"}
+  - {contract: "web server (W03-11)", operation: "POST /session/login, /session/signup-verify, /session/reset-complete, /session/invite-accept, /session/change-password", when: "M06 sends a form", after: "the session starts or continues with the answer", repeat: "no (M06 decides)"}
+live: []
+announcements: {sends: [], reacts_to: ["video playing", "video stopped", "upload started", "upload ended"]}
+errors:
+  - {code: "SESSION_EXPIRED, REFRESH_TOKEN_REUSED, ACCOUNT_SUSPENDED", user_sees: "login with the reason (W03-05)"}
+  - {code: "SERVICE_UNAVAILABLE or no answer from /session/token", user_sees: "nothing; it asks again and the page stays"}
+state:
+  - {what: "access token and its end time", kept_in: "memory of this tab (closure)", until: "about 1 minute, or the session ends"}
+  - {what: "when the session runs out", kept_in: "memory, from the web server's answer", until: "the session ends"}
+  - {what: "time of the last activity", kept_in: "localStorage sparta.lastActivity, written at most every 10 s", until: "the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: "The first /session/token starts before the page's code has loaded."
+  inp: "Activity listeners only set a flag."
+  cls: none
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Keyboard use counts as activity."]
+  focus: []
+  screen_reader: []
+security:
+  network: ["/session/… only on our own origin, POST with JSON (6.12)."]
+  shown_text: []
+  access: ["Only base/api can import the token store (build check)."]
+  device: ["No token in any storage; only the last activity time is stored."]
+  never_log: ["Access tokens and the answers of /session/…"]
+configuration:
+  - web.api.renew-before-sec (15)
+  - web.api.renew-now-below-sec (10)
+  - web.activity.write-every-sec (10)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "two tabs open for 10 minutes", when: "both renew on their own", then: "both stay logged in, and the fake Account sees no renewal token used twice", covers: [NFR-SE-17, CR-27]}
+  - {id: AC-2, given: "20 calls started with an ended token", when: "they run", then: "one /session/token request is made and all 20 succeed", covers: [NFR-SE-17]}
+  - {id: AC-3, given: "the answer of /session/token is lost once", when: "the tab renews", then: "it asks again and stays logged in", covers: [CR-17]}
+  - {id: AC-4, given: "a user active in tab A for 40 minutes while tab B is untouched", when: "time passes", then: "both stay logged in", covers: [FR-LI-06]}
+  - {id: AC-5, given: "a 40-minute video playing without touching the mouse", when: "time passes", then: "still logged in", covers: [FR-LI-06]}
+  - {id: AC-6, given: "a user suspended while reading a visible page", when: "the next renewal comes", then: "the user is at login within 1 minute without a click", covers: [FR-LI-11, NFR-SE-03]}
+  - {id: AC-7, given: "the browser's storage, memory dump of base/api's exports and every request address after login", when: "they are read", then: "no renewal token or session ID is anywhere, and the access token is only in Authorization headers", covers: [NFR-SE-18, NFR-PR-06, CR-27]}
+  - {id: AC-8, given: "an access token", when: "its life is read", then: "it is about 1 minute, and the browser never asks for a longer one", covers: [NFR-SE-15]}
+  - {id: AC-9, given: "a laptop tab open and visible", when: "the password is changed on the phone", then: "the laptop tab is at login within 1 minute", covers: [NFR-SE-16]}
+tests:
+  unit: ["renew timer against the clock", "one promise for many calls", "hidden/visible rules", "activity flag and shared time"]
+  component: []
+  browser: ["AC-1, AC-4 and AC-6 with fake clocks in Playwright and the fake backend", "AC-7"]
+  accessibility: []
+fake_data: ["Fake Account: short token lives, a lost renewal answer, a suspension at a chosen time"]
+storybook: []
+out_of_scope: ["The web server's routes, cookie and lock (W03-11)", "Ending the session and its reasons (W03-05)", "The login screens (W06)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,128 @@
+# W17-02 · About
+id: W17-02
+title: "About"
+module: "M17 Feedback and info"
+step: 3
+status: "ready"
+depends_on:
+  - W01-03
+  - W01-04
+  - W00-08
+used_by:
+  - W17-03
+goal: "The final About text, ready before any JavaScript."
+pages:
+  - P-08
+requirements:
+  functional:
+    - FR-AB-01
+    - FR-AB-02
+    - FR-AB-03
+  non_functional: []
+  change_requests: []
+design:
+  - M17.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A visitor or customer
+  i_want: an About page that says what SPARTA does today
+  so_that: I know what I get before and after I sign up (FR-AB-01, FR-AB-02, M17.6)
+priority: Must
+preconditions:
+  - "W01-03 (visitor layout), W01-04 (app layout) and W00-08 (rendering) are done."
+postconditions:
+  - "/about (P-08) is a static page with the final text, readable before any JavaScript."
+business_rules:
+  - "FR-AB-01: visitors reach it from the login and sign-up pages, customers from the menu. A vendor or the Super Admin who opens the address goes to their own home (W01-02)."
+  - "FR-AB-02: the prototype's text is final and describes only v1, in five parts: Watch (educational videos with adaptive quality), Follow channels (channels by vendors and subscriptions), Ask (public doubts answered by the community and the channel), Study in private groups (groups with rooms), Keep track (history, likes and friends). No learning paths, subjects or time ranges (v2)."
+  - "Visitors also see 'Log in or create an account' with links to /login and /signup."
+  - "FD-57: the text is in the code (base/content/about), not in a database; a change needs a release."
+  - "FR-AB-03: the release checklist (W00-08) and the scope-change checklist include 'Check the About text'."
+  - "SSG (W00-08): the ready file has the visitor layout; a logged-in customer who opens the address directly sees the app layout when the session is ready; with a click in the menu there is no such change."
+  - "No calls, so nothing can fail after the page is there. No outside pictures, fonts or scripts."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-23]
+  decisions: [FD-57]
+  prototype: [P-08]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading 'About SPARTA'", "Five parts with a short title and text each", "Log in or create an account (visitors)"]
+  wide: "Text column of 720 px; the five parts in a grid of 2."
+  narrow: "One column."
+  states: {loading: none, empty: none, filled: "The text.", working: none, error: none, offline: "The text (it is in the file)."}
+  texts:
+    - {where: "parts", text: "Watch · Follow channels · Ask · Study in private groups · Keep track"}
+    - {where: "visitors", text: "Log in or create an account"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A visitor clicks About on the login page; the text shows at once."
+    - "2. They click 'create an account'; sign-up opens."
+  alternative_flows:
+    - name: Customer
+      steps:
+        - "A customer clicks About in the menu; the text shows in the app layout."
+  edge_cases:
+    - "A vendor opens /about — their dashboard opens."
+    - "JavaScript off — the text is there."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: AboutPage, gets: "the fixed text", tells: "nothing"}
+  controller: []
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSG"
+  lcp: "The text itself, in the first file."
+  inp: none
+  cls: "None from the text; a direct open by a customer changes the layout once when the session is ready."
+  size: "under 1 KB of JavaScript of its own"
+accessibility:
+  keyboard: ["Links with Tab."]
+  focus: ["The h1 on open."]
+  screen_reader: ["Headings h1 and h2 in order."]
+security:
+  network: ["No calls; no outside pictures, fonts or scripts."]
+  shown_text: []
+  access: ["Visitors and customers; other roles go home."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a visitor on login and sign-up, and a customer", when: "each opens About", then: "both read it", covers: [FR-AB-01]}
+  - {id: AC-2, given: "the About text", when: "it is compared with the v1 scope", then: "every feature exists in v1 and nothing from v2 is named", covers: [FR-AB-02]}
+  - {id: AC-3, given: "the release and scope-change checklists", when: "they are read", then: "both include checking the About text", covers: [FR-AB-03]}
+tests:
+  unit: []
+  component: ["AboutPage: visitor, customer"]
+  browser: ["AC-1 with JavaScript on and off", "AC-2 and AC-3 in the release review"]
+  accessibility: ["axe on the page"]
+fake_data: []
+storybook: ["AboutPage"]
+out_of_scope: ["Privacy (W17-03)"]
+done_when:
+  - All acceptance criteria pass.

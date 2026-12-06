@@ -1,0 +1,91 @@
+# INT-03 · Remove a vendor
+id: INT-03
+title: "Remove a vendor"
+service: "Integration (cross-service flows)"
+layer: 3
+status: "ready"
+depends_on:
+  - INT-01
+  - ACC-17
+  - VID-18
+  - ENG-13
+used_by: []
+goal: "Remove a vendor with 200 videos; everything deleted within 24 hours."
+requirements:
+  functional:
+    - FR-VM-07
+  non_functional:
+    - NFR-RE-09
+  change_requests: []
+architecture:
+  - §5.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Client (product owner)"
+  i_want: "proof that removing a vendor with many videos hides everything at once and deletes it all well within a day"
+  so_that: "a removed channel leaves nothing visible or stored (FR-VM-07, NFR-RE-09)"
+priority: Must
+actors: [System test, Super Admin, Account, Video, Engagement, Chat, Notification]
+preconditions:
+  - "INT-01's harness exists; ACC-17, VID-18 and ENG-13 are done; PLT-13 has the system seed set."
+postconditions:
+  - "The remove-vendor system test."
+business_rules:
+  - "Setup: seed.sh system adds vendor-200 (PLT-13 system set): 200 AVAILABLE videos written directly with copied media, 50 subscribers, likes on 20 videos, 5 doubts, 1 room. The test also makes its own customer who subscribes and likes one of the videos."
+  - "Act: the Super Admin removes vendor-200 (with the name confirmation, ACC-17)."
+  - "Within 1 minute: the channel and all 200 videos are gone from search, home and the channel page; every video(id) is null; the vendor can't log in; the customer's My subscriptions no longer lists the channel and their subscription count fell by 1 (FR-SB-05); the vendor's own notices are deleted (NTF-09)."
+  - "Within NFR-RE-09's 24 h, measured: the test waits until Video reports every delete job done (vendor's videos all DELETED, no delete_jobs rows) with a 30-minute limit on kind; the actual time is recorded. Then S3 has no raw/, streams/ or thumbnails/ keys for the 200 ids."
+  - "Orphan check (NFR-DI-08) as INT-02, for all 200 ids and the channel: no subscriptions, likes or counters in Engagement; Chat's discussions read-only (then deleted after the week, as INT-02); no available notice targeting them."
+  - "The Account row stays as a tombstone: the vendor name and email stay reserved (CR-10, CR-12): creating a vendor with the removed vendor's name gives VENDOR_NAME_TAKEN, and with its email EMAIL_ALREADY_REGISTERED (ACC-15)."
+traceability:
+  use_cases: [UC-41]
+  stories: [ST-14]
+  journeys: []
+  decisions: ["§5.7 vendor removed", "CR-10", "CR-12"]
+behaviour:
+  main_flow:
+    - "1. seed.sh system; own customer subscribes and likes."
+    - "2. Remove; first-minute checks."
+    - "3. Wait for the delete jobs; S3 check; orphan check; tombstone check."
+  alternative_flows: []
+  edge_cases: []
+user_messages: []
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: Mutation.removeVendor}
+    - {contract: graphql/engagement.graphqls, operation: Query.mySubscriptions}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: [{bucket: "sparta-raw, sparta-media", key: "the 200 ids' prefixes", access: "list (must be empty)"}]
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "real logins; demo Super Admin", authorization: [], input_validation: [], data_classes: ["test data only"], never_log: [], threats: []}
+rate_limits: []
+resilience: []
+consistency: {transactions: [], races: [], idempotency: "-"}
+caching: []
+performance: {targets: [{metric: "200 videos fully deleted", target: "≤ 24 h (NFR-RE-09); on kind expected in minutes", source: NFR-RE-09}], expected_load: "-"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "vendor-200 and a subscribed customer", when: "the vendor is removed", then: "within 1 minute nothing of the channel is visible and the subscription is gone", covers: [FR-VM-07, FR-SB-05]}
+  - {id: AC-2, given: "the removal", when: "the delete jobs finish", then: "no files in S3 for the 200 ids; time recorded and under 24 h", covers: [NFR-RE-09]}
+  - {id: AC-3, given: "the end", when: "the orphan check runs", then: "zero orphan rows", covers: [NFR-DI-08]}
+  - {id: AC-4, given: "the tombstone", when: "a vendor with the same name, then the same email, is created", then: "VENDOR_NAME_TAKEN for the name, EMAIL_ALREADY_REGISTERED for the email", covers: [CR-10, CR-12]}
+tests:
+  unit: []
+  integration: []
+  contract: []
+  api: []
+  security: []
+  performance: []
+  e2e: ["this spec's test on kind (system.yml)"]
+test_data: ["PLT-13 system seed set (vendor-200)"]
+local_run: ["scripts/local/seed.sh system && ./gradlew :tests:system:test --tests *RemoveVendor*"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in system.yml on kind."]

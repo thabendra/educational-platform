@@ -1,0 +1,149 @@
+# W02-10 · Messages
+id: W02-10
+title: "Messages"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-02
+used_by:
+  - W02-12
+  - W01-04
+  - W01-07
+goal: "Bottom message with Undo, message in the page, empty message and error box."
+pages: []
+requirements:
+  functional:
+    - FR-VL-09
+    - FR-HF-08
+  non_functional:
+    - NFR-US-02
+    - NFR-US-03
+  change_requests: []
+design:
+  - "M02.4 Feedback"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user
+  i_want: a short message after every action, a clear message when a list is empty, and an error box with Try again when part of a page fails
+  so_that: I always know what happened and what to do next (NFR-US-02, NFR-US-03)
+priority: Must
+preconditions:
+  - "W02-02 is done."
+postconditions:
+  - "@base/ui offers BottomMessages (with the useMessages queue), PageMessage, EmptyMessage and ErrorBox."
+business_rules:
+  - "Bottom message (M02.4, NFR-US-02): text, kind success or error, optional Undo. It lies over the page at the bottom (bottom left on wide screens, full width above the bottom edge on narrow), and moves nothing (M02.9)."
+  - "M02.2: a success message stays web.ui.toast-success-ms (5 s); an error stays until it is closed. The 5 seconds stop while the user points at the message or has focus in it, and start again when they leave."
+  - "At most web.ui.toast-max-visible (3) at a time; a fourth waits in the queue. The same text twice in a row shows once."
+  - "The queue lives in memory and is drawn by the App shell (W01), so a message stays when the page changes (M02.6)."
+  - "Screen readers: success messages are read politely (role status), error messages at once (role alert). Undo and Close can be reached with the keyboard; a shortcut is not needed, because the message also stays while focus is in it."
+  - "Undo: the module gives what Undo does. Pressing it runs that, closes the message and shows the result as a new message. Undo is used only where the module can really undo."
+  - "PageMessage: a message inside the page or form for something that concerns all of it (the form's top error, W02-06; a warning at the top of a page). Kinds: info, success, warning, danger, each with an icon and text. role alert for danger, status otherwise. It doesn't go away by itself."
+  - "EmptyMessage (FR-HF-08, FR-VL-09): a small picture (decorative, empty alt), one sentence, and an optional next-step button (for example 'Upload video' that opens the upload page). The module gives the sentence; the texts of FR-HF-08 ('No videos yet', 'No videos or channels match ‘x’', 'This channel has no videos yet') are module texts, shown with this piece."
+  - "ErrorBox (NFR-US-03): fills only the place of the part that failed, the rest of the page still works. It shows the module's text (from the catalogue through M03, never a technical code) and a Try again button that runs the module's retry. While retrying, the button is working."
+  - "All texts are plain text (NFR-SE-07)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-12]
+  prototype: [C-01, C-03, V-01, A-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Bottom messages: icon, text, Undo, Close", "Page message: icon, text", "Empty message: picture, sentence, button", "Error box: text, Try again"]
+  wide: "Bottom messages at the bottom left, at most 420px wide, stacked upwards."
+  narrow: "Bottom messages full width with a margin, above the bottom edge and above the phone's home bar."
+  states: {loading: none, empty: "EmptyMessage.", filled: none, working: "Try again working.", error: "Error bottom message or ErrorBox.", offline: "The module shows the M03 'no network' text with these pieces."}
+  texts:
+    - {where: "undo", text: "Undo"}
+    - {where: "close a message", text: "Close"}
+    - {where: "error box button", text: "Try again"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A module calls showMessage({text, kind, undo}) from useMessages."
+    - "2. The message appears; a success message goes away after 5 s unless the user points at it or focuses it."
+  alternative_flows:
+    - name: Undo
+      steps:
+        - "The user presses Undo; the module's undo runs; the message closes; the module shows the result."
+    - name: A part fails
+      steps:
+        - "The module puts an ErrorBox in that part's place; Try again reloads only that part."
+  edge_cases:
+    - "Five messages at once — three show, two wait."
+    - "The user moves to another page — the messages stay."
+    - "A message with 300 characters — it wraps, at most 4 lines, then the rest is cut with '…' and the full text is read by screen readers."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: BottomMessages, gets: "the queue", tells: "undo, close"}
+    - {component: PageMessage, gets: "text, kind", tells: "nothing"}
+    - {component: EmptyMessage, gets: "sentence, picture, button", tells: "button pressed"}
+    - {component: ErrorBox, gets: "text, retry", tells: "try again"}
+  controller:
+    - {name: useMessages, does: "the queue: add, remove, timers that stop while pointed at or focused, at most 3, no repeats"}
+  data: []
+offers:
+  - {name: "useMessages().showMessage", gets: "text, kind, undo", gives: "a bottom message"}
+  - {name: "PageMessage, EmptyMessage, ErrorBox", gets: "see layers", gives: "the pieces"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the queue of bottom messages", kept_in: "memory (drawn by the App shell)", until: "each message closes, or the tab closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "PageMessage, EmptyMessage and ErrorBox are part of SSR and CSR pages; BottomMessages are CSR"
+  lcp: none
+  inp: "Showing a message redraws only the message area."
+  cls: "Bottom messages lie over the page; an ErrorBox has the size of the part it replaces (min-height from the module)."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Undo and Close reachable with Tab."]
+  focus: ["Showing a message never moves focus."]
+  screen_reader: ["Success read politely, errors at once; page messages by kind."]
+security:
+  network: []
+  shown_text: ["All texts are plain text (NFR-SE-07)."]
+  access: []
+  device: []
+  never_log: []
+configuration:
+  - web.ui.toast-success-ms (5000)
+  - web.ui.toast-max-visible (3)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a success message", when: "5 s pass, and in a second case the user points at it for 8 s", then: "the first goes away after 5 s; the second stays while pointed at and goes 5 s after the pointer leaves", covers: [NFR-US-02]}
+  - {id: AC-2, given: "an error message", when: "time passes", then: "it stays until Close is pressed, and it was read at once", covers: [NFR-US-02, NFR-US-03]}
+  - {id: AC-3, given: "a message with Undo", when: "Undo is pressed with the keyboard", then: "the module's undo runs and the message closes", covers: [NFR-US-02]}
+  - {id: AC-4, given: "a vendor with no videos", when: "the list shows an EmptyMessage with 'Upload video'", then: "the button opens the upload page", covers: [FR-VL-09]}
+  - {id: AC-5, given: "a search for 'xyz' with no results", when: "the page shows the module's EmptyMessage", then: "it reads 'No videos or channels match ‘xyz’'", covers: [FR-HF-08]}
+  - {id: AC-6, given: "a part of a page whose load failed", when: "the ErrorBox shows", then: "the rest of the page works, the text has no technical code, and Try again reloads only that part", covers: [NFR-US-03]}
+  - {id: AC-7, given: "five messages shown at once", when: "they appear", then: "three are visible and the others follow as those close", covers: []}
+tests:
+  unit: ["useMessages queue with fake timers: pause, max 3, no repeats"]
+  component: ["AC-1 to AC-3, AC-6, AC-7"]
+  browser: ["a message stays when the page changes"]
+  accessibility: ["axe on every story", "live region roles"]
+fake_data: []
+storybook: ["Bottom messages: success, error, with Undo, three stacked, narrow", "PageMessage: four kinds", "EmptyMessage: with and without button", "ErrorBox: normal, retrying"]
+out_of_scope: ["The texts of each message (module specs and the M03 catalogue)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,159 @@
+# ACC-16 · Rename, suspend and reactivate a vendor
+id: ACC-16
+title: "Rename, suspend and reactivate a vendor"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-15
+  - ACC-14
+used_by:
+  - ACC-17
+goal: "Rename a vendor (channel name everywhere), suspend and reactivate them."
+requirements:
+  functional:
+    - FR-VM-02
+    - FR-VM-04
+    - FR-VM-05
+    - FR-VM-06
+    - FR-VM-10
+  non_functional: []
+  change_requests:
+    - CR-25
+architecture:
+  - §5.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin
+  i_want: to rename a vendor and to suspend or reactivate them
+  so_that: the channel name changes everywhere, and a suspended vendor is out within a minute while customers can still watch their videos (E-4)
+priority: Must
+actors: [Super Admin, Account, Video (renames cards, stops uploads on suspension), Chat / Engagement / Notification]
+preconditions:
+  - "ACC-15 (vendors exist), ACC-14 (suspend logic, action_log) are done."
+postconditions:
+  - "gRPC AccountService/RenameVendor served; SuspendAccount and ReactivateAccount handle expected_role VENDOR."
+business_rules:
+  - "The Vendor in the reply of suspend has suspensionReason and suspendedAt; after reactivate both are null (CR-25)."
+  - "FR-VM-04: new name 2–50, unique ignoring capital letters including removed vendors (VENDOR_NAME_TAKEN); one transaction updates vendor_name, version + 1, action log RENAME_VENDOR {oldName, newName}, outbox account.renamed {userId, vendorName, role: VENDOR, …}. Copies change the channel name with version checks (PLT-06); Video also clears the home feed key (§5.16)."
+  - "Renaming to the same name (ignoring only surrounding spaces) → no change, changed false, no log or event."
+  - "FR-VM-05: suspend a vendor exactly as a customer (ACC-14) with expected_role VENDOR and a required reason; sessions end at once; the vendor can't log in, upload or answer doubts; their videos stay available (E-4)."
+  - "FR-VM-08: Video aborts the vendor's open uploads when it receives account.suspended (VID-18 / VID-02 specs); a video already processing finishes and is published (only removal stops processing)."
+  - "FR-VM-06: reactivate with an email (email:account_reactivated), as ACC-14."
+  - "FR-VM-10: every action logged once; repeats change nothing."
+  - "An INVITED vendor can be suspended (the invite stays usable only after reactivation: ACC-15's accept requires INVITED; a suspended invited vendor gets INVITE_EXPIRED on accept, and reactivation returns them to INVITED, not ACTIVE). Reactivate restores the status the vendor had before suspension: users.status_before_suspension."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-41]
+  stories: [ST-14]
+  journeys: []
+  decisions: ["§5.6 Flow 6 vendor path", "§5.16 Flow 17 vendor rename", "E-4 videos stay for customers", "E-5 uploads stopped on suspension"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "RenameVendor {account_id, new_name}: role check; field rules; load the vendor (VENDOR, not REMOVED, else NOT_FOUND); same name → changed false."
+    - "Transaction: UPDATE users SET vendor_name, version + 1; action_log RENAME_VENDOR; outbox account.renamed. Unique violation → VENDOR_NAME_TAKEN."
+    - "Suspend vendor: ACC-14's flow with expected_role VENDOR; the conditional update also allows INVITED and stores status_before_suspension."
+    - "Reactivate vendor: back to status_before_suspension (ACTIVE or INVITED)."
+  alternative_flows:
+    - name: Vendor suspended while uploading
+      steps:
+        - "Account does only its part (status, sessions, log, email, event); Video handles the upload on account.suspended."
+  edge_cases:
+    - "Rename while customers watch — cards show the new name after the event and caches (seconds)."
+    - "Rename to a removed vendor's name — VENDOR_NAME_TAKEN (CR-12)."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: VENDOR_NAME_TAKEN, text: "A channel with this name already exists."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Mutation.renameVendor, Mutation.suspendVendor, Mutation.reactivateVendor"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/RenameVendor}
+    - {contract: proto/sparta/account/v1/account.proto, method: "AccountService/SuspendAccount (expected_role VENDOR)"}
+    - {contract: proto/sparta/account/v1/account.proto, method: "AccountService/ReactivateAccount (expected_role VENDOR)"}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "update vendor_name, status, status_before_suspension"}
+    - {name: action_log, owner_spec: ACC-14, access: insert}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V8__users_status_before_suspension.sql: ADD status_before_suspension varchar(16) NULL CHECK (status_before_suspension IN ('ACTIVE','INVITED'))"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: account.renamed, when: "vendor renamed", contract: asyncapi/events.yaml}
+    - {event: "account.suspended / account.reactivated", when: "as ACC-14 with role VENDOR", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["SUPER_ADMIN only; target must be a VENDOR"]
+  input_validation: ["name 2–50", "reason 1–500"]
+  data_classes: ["vendor name: public"]
+  never_log: [reason]
+  threats: []
+rate_limits:
+  - {scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["rename: name + log + event"]
+  races:
+    - {case: "two renames to the same new name for two vendors", solution: "unique index"}
+  idempotency: "same name / same state = changed false"
+caching: []
+performance:
+  targets:
+    - {metric: "rename reply", target: "≤ 1 s p95", source: NFR-PE-07}
+    - {metric: "new channel name visible everywhere", target: "≤ 1 min", source: "FR-VM-04, NFR-DI-09"}
+  expected_load: "rare"
+observability:
+  metrics: ["account_admin_actions_total{action}"]
+  logs: [{event: vendor.renamed, level: INFO, fields: "actorId, vendorId, requestId"}]
+  alerts: []
+configuration:
+  - account.vendor-name.min-length
+  - account.vendor-name.max-length
+  - account.suspension.reason-max-length
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor", when: "renamed to a free name", then: "new name saved, account.renamed with the new version, one log row with old and new names", covers: [FR-VM-04, FR-VM-10]}
+  - {id: AC-2, given: "a name used by a removed vendor", when: "renaming to it", then: "VENDOR_NAME_TAKEN", covers: [CR-12]}
+  - {id: AC-3, given: "an active vendor", when: "suspended with a reason", then: "as ACC-14 AC-1 with role VENDOR; their videos are still listed for customers", covers: [FR-VM-05]}
+  - {id: AC-4, given: "an INVITED vendor suspended, then reactivated", when: "reactivated", then: "status INVITED again and a new invite link works", covers: []}
+  - {id: AC-5, given: "rename to the same name", when: "called", then: "changed false, no log, no event", covers: [FR-VM-10]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-5"]
+  contract: ["proto messages"]
+  api: ["@ApiTest renameVendor, suspendVendor, reactivateVendor; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: ["demo vendors"]
+local_run:
+  - "GraphQL as the Super Admin: mutation { renameVendor(input: {accountId: \"…\", newName: \"Physics Lab\"}) { changed vendor { vendorName } } }"
+out_of_scope:
+  - "Video's upload handling on suspension (VID specs); remove vendor (ACC-17)"
+done_when:
+  - All acceptance criteria pass in CI.

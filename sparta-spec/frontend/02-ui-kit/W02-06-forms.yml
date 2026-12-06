@@ -1,0 +1,147 @@
+# W02-06 · How a form works
+id: W02-06
+title: "How a form works"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-03
+  - W02-04
+used_by:
+  - W02-09
+  - W06-01
+  - W06-07
+  - W09-03
+  - W15-02
+  - W17-01
+goal: "One way to check, send and show errors in every form."
+pages: []
+requirements:
+  functional:
+    - FR-SU-05
+  non_functional:
+    - NFR-US-02
+    - NFR-US-03
+  change_requests: []
+design:
+  - M02.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user who fills a form
+  i_want: every form to check my input the same way, send nothing that is wrong, and keep what I typed after an error
+  so_that: forms are predictable and I never lose my work (M02.7, FR-SU-05)
+priority: Must
+preconditions:
+  - "W02-03 and W02-04 are done."
+postconditions:
+  - "@base/ui offers useSpartaForm, Form and SubmitButton, used by every form of every module."
+business_rules:
+  - "FD-13: React Hook Form, wrapped inside M02. Modules use only our wrapper, so the library can be replaced. Typing redraws only that field."
+  - "M02.7 step 1: the module gives the fields, their start values and their rules (required, length, pattern, a check function). The UI kit knows no business rule."
+  - "M02.2 / M02.7 step 2: an error appears when the user leaves a field they changed, and on submit. While a shown error exists, it is checked again on every change and disappears as soon as the text is right (React Hook Form mode onTouched, reValidateMode onChange)."
+  - "M02.7 step 3 (FR-SU-05): on submit all fields are checked. If one is wrong, nothing is sent, and focus goes to the first wrong field in page order, whose error is read out."
+  - "M02.7 step 4: while sending, the fields are read-only and the SubmitButton is working (W02-02), so a double submit sends once."
+  - "M02.7 step 5: after a refusal, the module gives errors as {field, text} or {text}. A field error appears at that field and focus goes there; an error without a field appears as a message at the top of the form (W02-10, NFR-US-03). The error texts come from the module (catalogue texts through M03), never raw server text."
+  - "M02.7 step 6: after an error, everything typed stays, except password and code boxes, which are emptied when the module says so (M02.10)."
+  - "Pressing Enter in a single-line box submits the form (a real <form> with a submit button). In a large text box Enter adds a line."
+  - "SSG forms (FD-24): the SubmitButton is off until the page's code has loaded, so the browser can never send the form itself and put a password in the address. The form also has method post and no action."
+  - "The form tells the module whether it has changes (isDirty), so the module or page can ask 'Leave without saving?' (W01-05)."
+  - "A form never sends by itself while typing; only submit sends."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-13, FD-24]
+  prototype: [P-01, P-02, C-15]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Message at the top of the form (only for errors without a field)", "The fields", "SubmitButton (and other buttons from the module)"]
+  wide: "Buttons in one row at the end of the form."
+  narrow: "Buttons full width, the main one first."
+  states: {loading: "SSG form: the button is off until the code is ready.", empty: "Start values.", filled: "Typed values.", working: "Fields read-only, SubmitButton working.", error: "Field errors at the fields; other errors at the top; typed values kept.", offline: "The send fails as no network; the top message says so and the values stay."}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The module calls useSpartaForm with fields, start values, rules and onSubmit."
+    - "2. The user types; leaving a changed field checks it."
+    - "3. Submit: all fields are checked; if all are right, onSubmit runs with the values while the form is working."
+    - "4. onSubmit returns done, or errors; the form shows them as in M02.7."
+  alternative_flows:
+    - name: The backend refuses one field
+      steps:
+        - "onSubmit returns {field: 'username', text: 'That username is taken.'}; the error appears at Username and focus goes there."
+    - name: No answer
+      steps:
+        - "The module returns the M03 text ('We couldn't confirm this. Check before trying again.'); it shows at the top, and the values stay."
+  edge_cases:
+    - "Double-click on submit — one send."
+    - "The page changes while sending — the result is ignored."
+    - "A field is changed while its server error shows — the server error disappears as soon as the field changes."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Form, gets: "the form object", tells: "submit"}
+    - {component: SubmitButton, gets: "text", tells: "nothing (it is the form's submit)"}
+  controller:
+    - {name: useSpartaForm, does: "wraps React Hook Form: modes, focus on the first error, read-only while sending, server errors to fields or top, clearing passwords"}
+  data: []
+offers:
+  - {name: "useSpartaForm", gets: "fields with rules, start values, onSubmit returning done or errors, which boxes to empty after an error", gives: "the form object, isDirty, isSending"}
+  - {name: "Form, SubmitButton", gets: "the form object", gives: "the pieces"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "values, touched fields, errors, is sending", kept_in: "memory of the form", until: "the form closes or the page changes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of the pages with forms"
+  lcp: none
+  inp: "Typing redraws only one field (FD-13)."
+  cls: "Errors push only what is below them."
+  size: "under 10 KB compressed with React Hook Form"
+accessibility:
+  keyboard: ["Enter submits from a single-line box."]
+  focus: ["After a failed check or a refused field, focus is on the first wrong field."]
+  screen_reader: ["The top message is read when it appears (role alert); a field error is read with its field."]
+security:
+  network: ["Values go only through onSubmit to M03, in the body (6.2); the form element itself never sends."]
+  shown_text: ["Errors are plain text."]
+  access: ["Rules in the browser only help the user; the backend checks again (NFR-SE-04)."]
+  device: ["Nothing typed is saved by the form."]
+  never_log: ["Form values."]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a sign-up-like form with a wrong email", when: "the user leaves the email box", then: "the error appears; after fixing one letter it disappears at once", covers: [FR-SU-05]}
+  - {id: AC-2, given: "two wrong fields", when: "submit is pressed", then: "nothing is sent and focus is on the first wrong field, whose error is read", covers: [FR-SU-05]}
+  - {id: AC-3, given: "a send that takes 2 s", when: "submit is double-clicked", then: "one send; fields are read-only and the button shows its spinner after 1 s", covers: [NFR-US-02]}
+  - {id: AC-4, given: "a refusal {field: username, text: 'That username is taken.'} and one without a field", when: "each comes back", then: "the first shows at Username with focus there; the second shows at the top; all typed values stay, passwords are empty", covers: [NFR-US-03]}
+  - {id: AC-5, given: "an SSG login form with JavaScript off", when: "the button is pressed", then: "nothing is sent, and no value ever appears in the address", covers: []}
+  - {id: AC-6, given: "a form", when: "a field is changed and changed back", then: "isDirty is true, then false", covers: []}
+tests:
+  unit: ["useSpartaForm: modes, focus order, server errors, clearing boxes"]
+  component: ["AC-1 to AC-4, AC-6 with a sample form"]
+  browser: ["AC-5 with JavaScript off"]
+  accessibility: ["axe on the sample form with errors"]
+fake_data: []
+storybook: ["Sample form: start, field error, top error, sending, narrow"]
+out_of_scope: ["The fields of each form and their rules (module specs)", "Leave without saving (W01-05)"]
+done_when:
+  - All acceptance criteria pass.

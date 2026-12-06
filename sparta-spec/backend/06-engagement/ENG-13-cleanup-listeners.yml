@@ -1,0 +1,118 @@
+# ENG-13 · Clean-up on delete and removal
+id: ENG-13
+title: "Clean-up on delete and removal"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-09
+  - ENG-07
+  - ENG-12
+used_by:
+  - INT-02
+  - INT-03
+goal: "Remove likes and shares on video.deleted, and subscriptions on account.removed."
+requirements:
+  functional:
+    - FR-LK-04
+    - FR-SB-05
+  non_functional:
+    - NFR-DI-08
+  change_requests: []
+architecture:
+  - §5.7
+  - §5.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: SPARTA (data owner)
+  i_want: Engagement to remove its own data when a video is deleted or a vendor is removed
+  so_that: no liked list, share or subscription points at something that is gone (FR-LK-04, FR-SB-05, NFR-DI-08)
+priority: Must
+actors: [Engagement, Video (video.deleted), Account (account.removed)]
+preconditions:
+  - "ENG-09 (likes), ENG-07 (subscriptions) and ENG-12 (shares) are done; ENG-01's listeners exist."
+postconditions:
+  - "ENG-01's video.deleted and account.removed handlers also clean up likes, shares, counters and subscriptions."
+business_rules:
+  - "§5.7 video.deleted, one transaction in the same handler as ENG-01: (1) mark video_copy DELETED (SELECT … FOR UPDATE first, which waits for any like or share holding FOR SHARE, ENG-09 / ENG-12); (2) DELETE likes WHERE video_id; (3) DELETE shares WHERE video_id; (4) DELETE video_counters and its count_dirty row. Likes have no limit counter, so user_counters is untouched."
+  - "Size: at most about 10,000 likes per video (one per customer), deleted in one statement in well under a second; the listener timeout of PLT-05 is enough."
+  - "§5.13 vendor removed (FR-SB-05): account.removed with role VENDOR → after ENG-01 marks the user_copy row DELETED, subscriptions are deleted in batches of shared.purge.batch-size (1,000), one transaction per batch: DELETE … WHERE channel_id = ? AND user_id IN (SELECT … LIMIT 1000) RETURNING user_id; then user_counters.subscriptions − 1 for exactly those users (WHERE subscriptions > 0); channel_counters − n. No long locks. When no rows are left, the channel_counters row and its count_dirty row are deleted."
+  - "The batches run inside the listener with PLT-05's Visibility.extend between batches; a crash resumes on redelivery (deleted rows are gone, counters moved only for rows really deleted), so it is safe to repeat (listener dedupe false)."
+  - "The removed vendor's videos arrive as their own video.deleted events from Video (VID-18) and are cleaned up as above."
+  - "No engagement.counts is sent for a deleted item; Video drops its own rows."
+  - "account.removed for any other role is only a copy update (only vendors are removed in v1)."
+  - "Suspension deletes nothing (FR-CM-08)."
+traceability:
+  use_cases: []
+  stories: [ST-17, ST-21]
+  journeys: []
+  decisions: ["§5.7 delete cascade", "§5.13 vendor removed in batches", "§8.12 deleted together"]
+behaviour:
+  main_flow:
+    - "video.deleted → the four steps above in one transaction (version check first: an older event is ignored)."
+    - "account.removed (VENDOR) → copy update; loop batches of subscriptions; final counter clean-up."
+  alternative_flows:
+    - name: Redelivered video.deleted
+      steps: ["The copy is already DELETED with that version; the deletes find nothing; done."]
+  edge_cases:
+    - "A like arrives after the delete — video_copy is DELETED → VIDEO_UNAVAILABLE (ENG-09)."
+    - "A vendor with 10,000 subscribers — 10 batches."
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: video_copy, owner_spec: ENG-01, access: update}
+    - {name: user_copy, owner_spec: ENG-01, access: update}
+    - {name: likes, owner_spec: ENG-09, access: "delete (likes_video_idx)"}
+    - {name: shares, owner_spec: ENG-12, access: "delete (shares_video_idx)"}
+    - {name: video_counters, owner_spec: ENG-09, access: delete}
+    - {name: subscriptions, owner_spec: ENG-07, access: "delete (subscriptions_channel_idx)"}
+    - {name: user_counters, owner_spec: ENG-03, access: update}
+    - {name: channel_counters, owner_spec: ENG-07, access: "update, delete"}
+    - {name: count_dirty, owner_spec: ENG-07, access: delete}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: video.deleted, queue: sparta-engagement--video-events, idempotency: "version check; deletes are naturally repeatable"}
+    - {event: account.removed, queue: sparta-engagement--account-events, idempotency: "version check; batches resume"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: [], data_classes: [], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "listener timeout (PLT-05)", retry: "SQS redelivery", breaker: no, on_failure: "event comes back; DLQ after 5 tries (alert)", cap: CONSISTENCY}]
+consistency:
+  transactions: ["video.deleted: one transaction", "vendor removal: one transaction per 1,000 subscriptions"]
+  races: [{case: "like or share during the delete", solution: "copy row lock (FOR UPDATE vs FOR SHARE)"}]
+  idempotency: "repeatable deletes"
+caching: []
+performance:
+  targets: [{metric: "vendor with 10,000 subscribers removed", target: "≤ 1 min in Engagement", source: "NFR-RE-09 (everything within 24 h)"}]
+  expected_load: "-"
+observability:
+  metrics: ["engagement_cleanup_rows_total{table}"]
+  logs: [{event: cleanup.done, level: INFO, fields: "kind=video|vendor, id, rows"}]
+  alerts: []
+configuration:
+  - shared.purge.batch-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a video with 50 likes and 3 shares", when: "video.deleted is handled", then: "no likes, shares or counter rows for it; it vanishes from every Liked list", covers: [FR-LK-04, NFR-DI-08]}
+  - {id: AC-2, given: "a vendor with 2,500 subscribers", when: "account.removed is handled", then: "no subscriptions left; each subscriber's count −1; the channel disappears from My subscriptions", covers: [FR-SB-05, NFR-DI-08]}
+  - {id: AC-3, given: "the pod killed after 2 of 3 batches", when: "the event comes back", then: "it finishes; counts are right (nobody −2)", covers: [NFR-DI-08]}
+  - {id: AC-4, given: "a suspended vendor", when: "account.suspended is handled", then: "subscriptions and likes stay", covers: [FR-SB-05]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-4"]
+  contract: ["video.deleted and account.removed via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Delete a liked video as its vendor; the Liked list no longer shows it"]
+out_of_scope: ["The cross-service check (INT-02, INT-03)"]
+done_when: ["All acceptance criteria pass in CI."]

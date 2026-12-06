@@ -1,0 +1,136 @@
+# W02-05 · Search box
+id: W02-05
+title: "Search box"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-03
+used_by:
+  - W07-04
+  - W10-01
+  - W14-03
+  - W16-01
+goal: "A text box with a 300 ms pause and suggestions that work with the arrow keys."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-06
+  change_requests: []
+design:
+  - "M02.4 Forms"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user who searches
+  i_want: a search box that waits until I pause typing and shows suggestions I can choose with the arrow keys
+  so_that: searching feels fast without sending a call for every letter (M02.4, NFR-US-06)
+priority: Must
+preconditions:
+  - "W02-03 is done."
+postconditions:
+  - "@base/ui offers SearchBox, with stories of all states."
+business_rules:
+  - "SearchBox (M02.4): a text box of type search with a search icon and a Clear button (shown when there is text). It has a label for screen readers even where the label isn't shown ('Search videos and channels' is given by the module)."
+  - "It tells the module the text only after a pause of web.ui.search-pause-ms (300ms) in typing. Enter tells it at once, without waiting. Leading and trailing spaces are removed before telling; text that is empty after that is not told (the module decides what an empty search does, FR-HF-08)."
+  - "Suggestions are optional. When the module gives them, the box works as a combobox (the WAI-ARIA combobox pattern with a listbox): Arrow down and Arrow up move through the list, Enter opens the chosen suggestion, Esc closes the list, a second Esc empties the box. The box keeps focus the whole time; the chosen suggestion is marked with aria-activedescendant."
+  - "Each suggestion has a kind given by the module (for example a clock icon for a recent search, a search icon for a title, M07) and an optional Remove button (for recent searches). Remove is reached with Tab while the list is open, so arrows stay for choosing. The Delete key on a chosen suggestion that has Remove tells 'removed suggestion' too (M07.5), and the choice moves to the next line."
+  - "The part of a suggestion that matches the typed text is shown in bold by splitting the text into plain parts, never by building HTML (NFR-SE-07)."
+  - "The list lies over the page (it moves nothing, M02.9), closes when the box loses focus or a suggestion is chosen, and is at most 8 items high, then scrolls inside."
+  - "Late answers: the module may give suggestions for an older text; the box shows suggestions only for the text it currently has (each told text has a number, and older numbers are ignored)."
+  - "A screen reader hears how many suggestions there are ('5 suggestions') after each change, through a polite live region, at most once per pause."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-11]
+  prototype: [C-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Search icon", "Text box", "Clear button", "Suggestion list (optional)"]
+  wide: "In the top bar, about 520px wide; the list is as wide as the box."
+  narrow: "The box fills the top bar when opened; the list is full width."
+  states: {loading: "While the module loads suggestions, the old list stays; nothing flashes.", empty: "No list when there are no suggestions.", filled: "The list with the matching part in bold.", working: none, error: "No list; the module decides whether to say anything.", offline: none}
+  texts:
+    - {where: "clear button", text: "Clear search"}
+    - {where: "screen reader after suggestions change", text: "5 suggestions"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user types 'reac'; after 300ms without typing the box tells the module 'reac'."
+    - "2. The module gives suggestions; the box shows them with 'reac' in bold."
+    - "3. Arrow down twice and Enter: the module gets the chosen suggestion."
+  alternative_flows:
+    - name: Enter without choosing
+      steps:
+        - "The box tells the text at once as a search (the module opens the results page)."
+  edge_cases:
+    - "Fast typing 'react hooks' — one told text after the pause, not 11."
+    - "Answers come back in the wrong order — only the newest text's suggestions are shown."
+    - "Pasting text — the same pause, then it is told."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: [{component: SearchBox, gets: "label, value, suggestions with kinds, numbers of told texts", tells: "text after the pause, search now (Enter), chosen suggestion, removed suggestion"}]
+  controller:
+    - {name: usePause, does: "waits web.ui.search-pause-ms after the last change; numbers each told text"}
+    - {name: useCombobox, does: "keeps which suggestion is chosen, opens and closes the list, handles the keys"}
+  data: []
+offers:
+  - {name: SearchBox, gets: "see layers", gives: "the piece"}
+  - {name: usePause, gets: "a value and a delay", gives: "the value after the pause (also used by other modules)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "typed text, is the list open, chosen suggestion", kept_in: "memory of the piece", until: "the box is cleared or the page changes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR part inside the top bar"
+  lcp: none
+  inp: "Typing redraws only the box and its list (M07.11)."
+  cls: "The list lies over the page."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Arrows, Enter, Esc (twice), Tab to Remove."]
+  focus: ["Focus stays in the box while choosing."]
+  screen_reader: ["The number of suggestions is read once per pause; the chosen one is read when it changes."]
+security:
+  network: []
+  shown_text: ["Suggestions are plain text; the bold part is made from text pieces (NFR-SE-07)."]
+  access: []
+  device: []
+  never_log: ["The typed text."]
+configuration:
+  - web.ui.search-pause-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a SearchBox", when: "'react hooks' is typed quickly and then nothing for 300ms", then: "the module is told 'react hooks' once", covers: []}
+  - {id: AC-2, given: "five suggestions", when: "only the keyboard is used: Arrow down, Arrow down, Enter", then: "the second suggestion is chosen, focus stayed in the box, and '5 suggestions' was read once", covers: [NFR-US-06]}
+  - {id: AC-3, given: "an open list", when: "Esc is pressed twice", then: "the first closes the list, the second empties the box", covers: [NFR-US-06]}
+  - {id: AC-4, given: "suggestions for 're' arrive after those for 'rea'", when: "they arrive", then: "the list still shows the suggestions for 'rea'", covers: []}
+  - {id: AC-5, given: "a suggestion '<b>React</b>'", when: "'rea' is typed", then: "it is shown as text with 'Rea' made bold by the box, and no HTML runs", covers: []}
+tests:
+  unit: ["usePause with fake timers", "useCombobox keys", "old numbers ignored"]
+  component: ["AC-1 to AC-5"]
+  browser: []
+  accessibility: ["axe on the open list", "AC-2"]
+fake_data: []
+storybook: ["SearchBox: empty, typed, with suggestions, with recent searches and Remove, narrow"]
+out_of_scope: ["What is searched and recent searches (W07)"]
+done_when:
+  - All acceptance criteria pass.

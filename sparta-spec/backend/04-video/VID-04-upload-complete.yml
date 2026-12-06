@@ -1,0 +1,176 @@
+# VID-04 · Complete upload
+id: VID-04
+title: "Complete upload"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-03
+  - PLT-04
+  - CON-01
+used_by:
+  - VID-07
+  - VID-24
+goal: "Check the parts add up, complete the multipart upload and queue the processing job."
+requirements:
+  functional:
+    - FR-UP-16
+    - FR-PR-02
+  non_functional:
+    - NFR-DI-10
+  change_requests:
+    - CR-24
+architecture:
+  - §5.1
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor
+  i_want: my upload confirmed once every part is in, and processing started
+  so_that: I see "Uploaded successfully" and my video is prepared without me waiting for anything else
+priority: Must
+actors: [Vendor's browser, Video, S3, Worker (gets the job), Notification (upload notice)]
+preconditions:
+  - "VID-03 (parts), PLT-04 (outbox with queue destination), CON-01 (process.video, video.upload_completed) are done."
+postconditions:
+  - "POST /v1/uploads/{uploadId}/complete served; the processing_jobs table exists."
+business_rules:
+  - "§5.1: every part except the last ≥ part-min-bytes (5 MB); parts listed by the browser match S3 ListParts by number and ETag; their sizes add up to videos.file_size → else 400 PARTS_MISMATCH (the browser re-sends the bad part)."
+  - "S3 CompleteMultipartUpload; then one transaction: videos UPLOADING → PREPARING (conditional), delete the uploads row, INSERT processing_jobs (attempt 1, QUEUED), outbox queue:sparta-jobs process.video {jobId, videoId, attempt 1, rawKey, thumbnailKey}, outbox video.upload_completed {videoId, vendorId, title} (FR-UP-16: Notification adds the \"Uploaded successfully\" entry with a popup)."
+  - "After commit mark the credential as ended COMPLETED (credential_end, VID-03): for 10 more minutes it can only repeat this call (CR-24). Reply 202 VideoStatus {videoId, status: PREPARING}; the web app shows the popup."
+  - "The vendor never waits for the broker: the outbox sends later (PLT-04)."
+  - "FR-PR-02: PREPARING videos are hidden from customers (every customer query reads only AVAILABLE)."
+  - "Credential and active-upload checks as VID-03."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-10, UC-11]
+  stories: [ST-01]
+  journeys: [J-2]
+  decisions: ["§5.1 complete (parts add up)", "§5.2 job through the outbox", "§8.8 processing_jobs"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/uploads/{uploadId}/complete {parts: [{partNumber, etag, sizeBytes}]} with X-Upload-Token (gateway timeout 30 s)."
+    - "2. Credential and upload checks (VID-03)."
+    - "3. ListParts; compare; size rules → PARTS_MISMATCH with details.part when one is wrong."
+    - "4. CompleteMultipartUpload (retry once on a timeout: it is idempotent for the same parts)."
+    - "5. Transaction as in business_rules (0 rows on the conditional update → the upload ended meanwhile → 410 UPLOAD_ENDED)."
+    - "6. credential_end(COMPLETED); 202."
+  alternative_flows:
+    - name: Complete repeated after success (lost reply)
+      steps:
+        - "The credential is ended COMPLETED: reply 202 {videoId, status PREPARING} from it, without S3 and without a second job (CR-24)."
+        - "The crash case: the transaction committed but the credential wasn't marked. It is still valid, the uploads row is gone and the video is PREPARING or later → the same 202, and mark it now."
+  edge_cases:
+    - "Thumbnail never uploaded — the Worker rejects with a reason (WRK-04), the video doesn't stay stuck."
+    - "Complete while the sweeper is ending the upload — the conditional update decides; the loser gets 410 or does nothing."
+user_messages:
+  - {code: PARTS_MISMATCH, text: "The uploaded parts don't match the file. Please upload again."}
+  - {code: UPLOAD_CREDENTIAL_INVALID, text: "This upload has expired. Start it again."}
+  - {code: UPLOAD_NOT_FOUND, text: "This upload no longer exists."}
+  - {code: UPLOAD_NOT_ACTIVE, text: "Resume the upload first."}
+  - {code: UPLOAD_ENDED, text: "This upload was stopped. Start it again."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: completeUpload, path: "POST /v1/uploads/{uploadId}/complete"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: processing_jobs
+      purpose: "Each processing attempt of a video (§8.8); kept 30 days (VID-24)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "jobId"}
+        - {name: video_id, type: uuid, null: false}
+        - {name: attempt, type: smallint, null: false}
+        - {name: status, type: varchar(16), null: false, notes: "QUEUED | RUNNING | DONE | FAILED"}
+        - {name: error, type: varchar(500), null: true}
+        - {name: started_at, type: timestamptz, null: true}
+        - {name: finished_at, type: timestamptz, null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["processing_jobs_attempt_uk: (video_id, attempt)"]
+      foreign_keys: ["processing_jobs_video_id_fk: video_id → videos(id)"]
+      checks: ["processing_jobs_attempt_ck: attempt BETWEEN 1 AND 3", "processing_jobs_status_ck: status IN ('QUEUED','RUNNING','DONE','FAILED')"]
+      indexes: [{name: processing_jobs_created_idx, columns: created_at, reason: "30-day purge"}]
+      triggers: ["processing_jobs_set_updated_at"]
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: "update status"}
+    - {name: uploads, owner_spec: VID-02, access: delete}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: ["V4__create_processing_jobs.sql"]
+redis:
+  - {key: "upcred:{hash}", value: "-", ttl: "-", written_by: "deleted here"}
+storage:
+  - {bucket: sparta-raw, key: "raw/{videoId}/source.mp4", access: "ListParts, CompleteMultipartUpload"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: video.upload_completed, when: "upload completed", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues:
+    - {queue: sparta-jobs, role: "send (process.video through the outbox)"}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "upload credential"
+  authorization: ["bound to the upload"]
+  input_validation: ["parts list (numbers, ETags)"]
+  data_classes: []
+  never_log: [X-Upload-Token]
+  threats: []
+rate_limits:
+  - {scope: per IP / per upload, limit: "general limits (GW-03)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: S3, timeout: "10 s (complete of many parts)", retry: 1, breaker: no, on_failure: "503; the browser retries complete", cap: CONSISTENCY}
+consistency:
+  transactions: ["status + uploads delete + job + 2 outbox rows"]
+  races:
+    - {case: "complete vs sweeper", solution: "conditional update"}
+  idempotency: "repeat after success returns 202 with the current status"
+caching: []
+performance:
+  targets:
+    - {metric: "complete", target: "≤ 5 s p95", source: "x-timeout-ms 30 s"}
+  expected_load: "a few per day"
+observability:
+  metrics: ["video_upload_completed_total{result}"]
+  logs: [{event: upload.completed, level: INFO, fields: "videoId, uploadId, parts, requestId"}]
+  alerts: []
+configuration:
+  - video.upload.part-min-bytes
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "all parts uploaded", when: "complete is sent", then: "202 PREPARING; uploads row gone; a job row; outbox rows process.video (queue) and video.upload_completed", covers: [FR-UP-16, FR-PR-02]}
+  - {id: AC-2, given: "a 3 MB part that is not the last", when: "complete is sent", then: "400 PARTS_MISMATCH with details.part", covers: []}
+  - {id: AC-3, given: "sizes that don't add up to file_size", when: "complete", then: "PARTS_MISMATCH", covers: [NFR-DI-10]}
+  - {id: AC-4, given: "complete succeeded but the reply was lost", when: "sent again within 10 minutes", then: "the same 202 PREPARING, no second job", covers: [NFR-DI-02]}
+  - {id: AC-5, given: "the vendor's session logged out during the upload", when: "complete with the credential", then: "it works", covers: [FR-FP-15]}
+tests:
+  unit: ["parts comparison"]
+  integration: ["LocalStack S3 + SQS + Testcontainers: AC-1 to AC-5"]
+  contract: ["process.video and video.upload_completed validated with EventContract"]
+  api: ["REST Assured every status"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "Upload parts with the URLs (VID-03), then POST …/complete"
+out_of_scope:
+  - "Handling results (VID-07)"
+done_when:
+  - All acceptance criteria pass in CI.

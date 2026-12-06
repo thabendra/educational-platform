@@ -1,0 +1,155 @@
+# W10-03 · Liked videos
+id: W10-03
+title: "Liked videos"
+module: "M10 Library"
+step: 3
+status: "ready"
+depends_on:
+  - W10-01
+  - W05-03
+used_by: []
+goal: "Liked videos with Unlike and Undo."
+pages:
+  - C-07
+requirements:
+  functional:
+    - FR-LK-01
+    - FR-LK-02
+    - FR-LK-04
+    - FR-LK-05
+    - FR-LK-06
+    - FR-LK-07
+  non_functional: []
+  change_requests:
+    - CR-22
+design:
+  - M10.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: a list of the videos I liked, where I can unlike one and undo it
+  so_that: I find good videos again and keep the list tidy without fear of a wrong click (FR-LK-01, FR-LK-02, M10.6)
+priority: Must
+preconditions:
+  - "W10-01 (library lists) and W05-03 (Like) are done."
+postconditions:
+  - "/liked (C-07) shows the liked videos as cards with Unlike and a 5-second Undo."
+business_rules:
+  - "FR-LK-01: likedVideos(search, first: 12) through useLibraryList (W10-01), most recently liked first, as VideoCards (W05-02) in the grid. A new like is at the top the next time the page is opened from the menu (marked old by 'like changed')."
+  - "Unlike (FR-LK-02, M10.6): an 'Unlike' button in each card's button place. One click, no question: the card disappears at once and a bottom message 'Removed from liked videos. Undo' shows for web.ui.toast-success-ms (5 s; it stops while pointed at or focused, W02-10). The like is sent through useLike(videoId).press() (W05-03 choiceSender): after 500 ms, only the last choice, so an Undo within 500 ms sends nothing."
+  - "Undo: the card comes back at the same place and the like is sent again. CR-22: the backend accepts it within engagement.likes.undo-sec (10 s), so the old place is kept also after the full 5 s on screen; after about 10 s the like still comes back, but at the top after the next load."
+  - "The count on the video goes down and back up (useLike's count, W05-03)."
+  - "Several Unlikes have their own messages, at most web.ui.toast-max-visible (3) at a time; a fourth closes the oldest, and its card stays removed."
+  - "The call fails: the card comes back at its place, with M05's message 'Couldn't save. Try again.'."
+  - "The last card is gone: the empty text appears only after the Undo message is gone."
+  - "FR-LK-04: deleted videos are removed by the backend; a suspended vendor's videos stay; likes never expire. A video deleted meanwhile is still there until the next load; the click shows 'This video is unavailable'."
+  - "FR-LK-05: a double-click on Unlike or Like counts once (choiceSender); the list is the same on every device because it always comes from the backend."
+  - "FR-LK-06: empty: 'You haven't liked any videos yet' with 'Go to Home'."
+  - "FR-LK-07: the page never shows who liked a video, only counts."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-21]
+  decisions: [FD-25]
+  prototype: [C-07]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title 'Liked videos' with search", "Grid of cards with Unlike", "Undo messages at the bottom"]
+  wide: "The grid of W05-02."
+  narrow: "One or two cards a row."
+  states: {loading: "Grey cards.", empty: "You haven't liked any videos yet", filled: "Cards.", working: none, error: "ErrorBox with Try again; a failed Unlike brings the card back with a message.", offline: "The loaded list stays; Unlike brings the card back with the no-network text."}
+  texts:
+    - {where: "title", text: "Liked videos"}
+    - {where: "card button", text: "Unlike"}
+    - {where: "message", text: "Removed from liked videos. Undo"}
+    - {where: "empty", text: "You haven't liked any videos yet"}
+    - {where: "empty link", text: "Go to Home"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer presses Unlike on the 3rd card; it disappears and 'Removed from liked videos. Undo' shows."
+    - "2. 500 ms later the unlike is sent; the video's count drops."
+    - "3. Within 5 s they press Undo; the card is back as the 3rd and the like is sent."
+  alternative_flows:
+    - name: Undo at once
+      steps:
+        - "Undo within 500 ms — the card is back and nothing is sent."
+  edge_cases:
+    - "Four Unlikes quickly — three messages; the oldest closes and its card stays removed."
+    - "The only card unliked — the empty text after the message is gone."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: LikedPage, gets: "the list", tells: "unlike, undo"}
+    - {component: UnlikeButton, gets: "video ID", tells: "unlike"}
+  controller:
+    - {name: useLiked, does: "useLibraryList with likedVideos, hidden cards with their places, Undo"}
+  data:
+    - {name: likedVideos, does: "through W03-06"}
+    - {name: loadLikedOnServer, does: "the first 12 on the web server for SSR"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Query.likedVideos(search, first: 12, after) : LikedConnection", when: "the page opens, search, scrolling", after: "cards show", repeat: "yes (a read)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.unlikeVideo / likeVideo through useLike (W05-03)", when: "500 ms after Unlike or Undo, if the choice differs", after: "the confirmed state; the count", repeat: "yes (one like per customer per video)"}
+live: []
+announcements: {sends: [], reacts_to: ["like changed (W10-01)"]}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Couldn't save. Try again. (the card comes back)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "cards hidden by Unlike, with their places", kept_in: "memory", until: "the message closes or Undo"}
+  - {what: "liked lists", kept_in: "store (W03-06, W10-01)", until: "5 minutes unused or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load, CSR after"
+  lcp: "The first card's picture."
+  inp: "Unlike hides the card in the same frame."
+  cls: "The grid closes the gap with the W02-01 motion (none with reduced motion)."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Unlike is a button; Undo in the message is reachable with Tab."]
+  focus: ["After Unlike, the next card's Unlike; after Undo, the card's Unlike."]
+  screen_reader: ["The message is read politely; the Unlike button is named 'Unlike ‘Title’'."]
+security:
+  network: ["First-load HTML private, no-store (W10-01)."]
+  shown_text: []
+  access: ["Customers only; own likes only; no likers' names anywhere."]
+  device: []
+  never_log: []
+configuration:
+  - web.ui.toast-success-ms (5000)
+  - web.ui.toast-max-visible (3)
+  - web.ui.choice-send-pause-ms (500)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer who likes a video", when: "they open Liked videos from the menu", then: "it is the first card, 12 cards load at a time", covers: [FR-LK-01]}
+  - {id: AC-2, given: "the 3rd liked card", when: "Unlike and Undo are pressed within 5 s", then: "the card disappeared and came back as the 3rd, and the count dropped and came back", covers: [FR-LK-02]}
+  - {id: AC-3, given: "Undo pressed at 4.9 s", when: "the list is loaded again", then: "the video is still in its old place", covers: [CR-22]}
+  - {id: AC-4, given: "a deleted video and a 1-year-old like", when: "the list loads", then: "the deleted one is gone and the old one stays", covers: [FR-LK-04]}
+  - {id: AC-5, given: "a double-click on Unlike, and the page open on two devices", when: "the calls and lists are checked", then: "at most one call was sent and both devices show the same list after loading", covers: [FR-LK-05]}
+  - {id: AC-6, given: "a new customer", when: "they open Liked videos", then: "'You haven't liked any videos yet' with a link to Home", covers: [FR-LK-06]}
+  - {id: AC-7, given: "any liked video", when: "the page and its answers are checked", then: "no name of a liker appears, only counts", covers: [FR-LK-07]}
+tests:
+  unit: ["useLiked: hidden cards, Undo, fourth message, last card"]
+  component: ["LikedPage: cards, empty, error", "UnlikeButton"]
+  browser: ["AC-1 to AC-7 with the fake backend and fake timers"]
+  accessibility: ["axe on the page with a message"]
+fake_data: ["30 liked videos, one deleted, one a year old"]
+storybook: ["LikedPage: filled, empty, with Undo message"]
+out_of_scope: ["The Like button itself (W05-03)"]
+done_when:
+  - All acceptance criteria pass.

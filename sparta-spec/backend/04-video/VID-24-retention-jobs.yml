@@ -1,0 +1,105 @@
+# VID-24 · Video retention jobs
+id: VID-24
+title: "Video retention jobs"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-11
+  - VID-12
+  - VID-04
+  - PLT-07
+used_by: []
+goal: "Delete old history, resume positions, view records and tombstones on the NFR-PR-02 schedule."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PR-02
+  change_requests: []
+architecture:
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: Video's old personal activity removed on schedule
+  so_that: history, resume points and view records are kept no longer than the rules allow (NFR-PR-02, FR-HI-06, FR-RS-04)
+priority: Must
+actors: [Video (daily jobs, PLT-07)]
+preconditions:
+  - "VID-11, VID-12, VID-04, PLT-07 are done."
+postconditions:
+  - "Daily jobs video.purge-history, video.clear-old-positions, video.purge-views, video.purge-processing-jobs."
+business_rules:
+  - "FR-HI-06: watch_history rows with last_watched_at older than video.history.retention-days (90) are deleted."
+  - "FR-RS-04: positions older than video.watch.resume-retention-days (7): UPDATE watch_history SET position_s = NULL, played_s = 0 (CR-20), version + 1 WHERE (position_s IS NOT NULL OR played_s > 0) AND last_watched_at < now() - 7 days, in batches of 1,000 (the History entry stays)."
+  - "§8.12: views rows older than 24 h are deleted (they only serve \"once per 24 h\")."
+  - "§8.12: processing_jobs older than video.retention.processing-jobs-days (30) are deleted."
+  - "Kept: videos rows (tombstones, FR-DL-14), vendor_copy rows."
+  - "Outbox and processed events are purged by the platform libraries (PLT-04, PLT-05)."
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.12 retention", "PLT-07"]
+behaviour:
+  main_flow:
+    - "PurgeJob.register(\"video.purge-history\", watch_history, last_watched_at, 90 days, \"\")"
+    - "@SpartaJob(\"video.clear-old-positions\"): the batched UPDATE above until 0 rows"
+    - "PurgeJob.register(\"video.purge-views\", views, last_counted_at, 24 hours, \"\")"
+    - "PurgeJob.register(\"video.purge-processing-jobs\", processing_jobs, created_at, 30 days, \"\")"
+  alternative_flows: []
+  edge_cases: ["A position cleared at 7 days while the customer is watching — the next save writes it again (last_watched_at is now)."]
+user_messages: []
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: watch_history, owner_spec: VID-11, access: "delete; update position_s and played_s"}
+    - {name: views, owner_spec: VID-12, access: delete}
+    - {name: processing_jobs, owner_spec: VID-04, access: delete}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: Video DB, timeout: "job statement 60 s", retry: "next day", breaker: no, on_failure: "job-overdue alert", cap: CONSISTENCY}]
+consistency: {transactions: ["one per batch"], races: [], idempotency: "safe twice"}
+caching: []
+performance: {targets: [{metric: "daily purges", target: "≤ 5 min", source: "§8.13"}], expected_load: "-"}
+observability: {metrics: ["job_rows_deleted_total{job}"], logs: [], alerts: ["job-overdue (PLT-17)"]}
+configuration:
+  - video.history.retention-days
+  - video.watch.resume-retention-days
+  - video.views.window-hours
+  - video.retention.processing-jobs-days
+  - shared.purge.daily-cron
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "history rows 91 and 89 days old", when: "the purge runs", then: "only the 91-day row is gone", covers: [FR-HI-06, NFR-PR-02]}
+  - {id: AC-2, given: "a position last watched 8 days ago", when: "the job runs", then: "position_s NULL, the entry stays", covers: [FR-RS-04]}
+  - {id: AC-3, given: "views rows 25 h old", when: "purged", then: "gone", covers: [NFR-PR-02]}
+  - {id: AC-4, given: "processing jobs 31 days old", when: "purged", then: "gone", covers: [NFR-PR-02]}
+tests:
+  unit: []
+  integration: ["Testcontainers with back-dated rows: AC-1 to AC-4"]
+  contract: []
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["curl -X POST localhost:8081/actuator/jobs/video.purge-history/run (port-forward)"]
+out_of_scope: ["Raw files (VID-22)"]
+done_when: ["All acceptance criteria pass in CI."]

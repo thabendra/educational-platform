@@ -1,0 +1,144 @@
+# W02-02 · Buttons, ⋮ menu and tabs
+id: W02-02
+title: "Buttons, ⋮ menu and tabs"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-01
+used_by:
+  - W02-07
+  - W02-09
+  - W02-10
+  - W02-12
+  - W04-03
+  - W05-03
+  - W08-03
+goal: "The pieces a user clicks, with all states and full keyboard use."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-02
+    - NFR-US-06
+  change_requests: []
+design:
+  - "M02.4 Actions"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user
+  i_want: buttons, menus and tabs that look the same everywhere, show when they are busy, and work with the keyboard alone
+  so_that: I always know what I can click and what is happening (NFR-US-02, NFR-US-06)
+priority: Must
+preconditions:
+  - "W02-01 is done."
+postconditions:
+  - "@base/ui offers Button, IconButton, ActionMenu (the ⋮ menu) and Tabs, each with stories of all states."
+business_rules:
+  - "Button (M02.4): kinds main (--brand on --on-brand), normal (--soft), danger (--danger-soft with --danger text) and link (looks like a link, for small actions inside text). Sizes: normal (--hit, 44px) and small (--hit-small, 36px, only inside list rows)."
+  - "States: normal, hover, pressed, focus, off, working. A button that leads to another page is a link (<a>) with the button look, so it opens in a new tab with a middle click and is read as a link."
+  - "Working (NFR-US-02, M02.2): when onClick returns a promise, the button is off at once until the promise ends, so a double-click runs the action once. The spinner appears only if it takes longer than web.ui.spinner-delay-ms (1000ms). The button keeps its width; the spinner takes the icon's place, or sits next to the text. Screen readers hear 'busy' (aria-busy) and the button keeps its name."
+  - "An off button explains itself where the design gives a reason (for example 'Not possible while a video is uploading.'): the reason is shown under or next to it as text, never only on hover."
+  - "IconButton: an icon with a name that is required (TypeScript makes name required). The name is read by screen readers and shown as a small tip when pointing at it or focusing it (Radix Tooltip)."
+  - "ActionMenu, the ⋮ menu (Radix DropdownMenu, FD-11): a vertical ⋮ IconButton named by the module (for example 'Room actions'). It opens with click, Enter, Space or Arrow down. Arrows move, Home and End jump, typing a letter jumps to an item, Esc closes, and focus goes back to ⋮. Danger items are in --danger, below a line, at the end. An item can be off with a reason shown in the item."
+  - "Choosing a menu item closes the menu first; if the item opens a dialog, focus goes into the dialog, and back to ⋮ when the dialog closes (W02-09)."
+  - "Tabs (Radix Tabs): names with an optional count ('Doubts 3'). Arrows move between tabs and choose them; Tab moves into the chosen panel. The module decides whether the chosen tab is kept in the address (M02.4); Tabs only gets the chosen value and says when it changes."
+  - "On narrow screens, a row of tabs that doesn't fit scrolls sideways inside itself, never the page (NFR-CO-03)."
+  - "All four are client components. They draw no style attributes on the server (W00-02); menu positions are set by Radix in the browser only after opening."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-11, FD-12]
+  prototype: [C-05, C-11, V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Button (four kinds, two sizes)", "IconButton with tip", "⋮ menu with normal, off and danger items", "Tabs with counts"]
+  wide: "The menu opens below ⋮, aligned to its right edge."
+  narrow: "The menu opens the same way and stays inside the screen; tabs that don't fit scroll sideways inside their row."
+  states: {loading: none, empty: none, filled: none, working: "The button is off at once; after 1 s a spinner shows, the width stays.", error: none, offline: none}
+  texts:
+    - {where: "screen reader, working button", text: "(the button's name), busy"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The module gives the button its text, kind and onClick."
+    - "2. A click calls onClick. If it returns a promise, the button is working until it ends."
+    - "3. The ⋮ menu gets a list of items (name, danger or not, off with reason, onSelect) and draws them."
+  alternative_flows:
+    - name: The action fails
+      steps:
+        - "The promise is rejected; the button is normal again. The module shows the error (W02-10). The button never shows an error itself."
+  edge_cases:
+    - "Double-click or Enter held down — the action runs once."
+    - "The button is removed while working (the page changes) — nothing happens when the promise ends."
+    - "A very long name in a menu item — it wraps to two lines; the menu never gets wider than the screen."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Button, gets: "text, icon, kind, size, off with reason, onClick or href", tells: "click"}
+    - {component: IconButton, gets: "icon, name, onClick", tells: "click"}
+    - {component: ActionMenu, gets: "name, items", tells: "the chosen item"}
+    - {component: Tabs, gets: "tabs (value, name, count), chosen value", tells: "the new value"}
+  controller:
+    - {name: useWorking, does: "tracks a promise from onClick, shows the spinner after the delay, ignores clicks while working"}
+  data: []
+offers:
+  - {name: "Button, IconButton, ActionMenu, Tabs", gets: "see layers", gives: "the pieces"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "is the button working; is the menu open", kept_in: "memory of the piece", until: "the action ends; the menu closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of every page"
+  lcp: none
+  inp: "A click changes only the button. The menu opens before any data is loaded."
+  cls: "The working button keeps its width."
+  size: "under 12 KB compressed with Radix DropdownMenu, Tabs and Tooltip"
+accessibility:
+  keyboard: ["Buttons: Enter and Space. Menu: Enter, Space, arrows, Home, End, letters, Esc. Tabs: arrows, Home, End."]
+  focus: ["After the menu closes, focus is back on ⋮. After an item that opens a dialog, focus is in the dialog."]
+  screen_reader: ["Buttons and icon buttons have names; a working button is read as busy; a count on a tab is read with its tab name."]
+security:
+  network: []
+  shown_text: ["Names come in as text, never HTML."]
+  access: ["A hidden or off button is only for comfort; the backend checks every action (NFR-SE-04)."]
+  device: []
+  never_log: []
+configuration:
+  - web.ui.spinner-delay-ms (1000)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a main button whose action takes 0.5 s, and one whose action takes 2 s", when: "each is clicked", then: "both are off at once; the first never shows a spinner; the second shows it after 1 s; neither changes width", covers: [NFR-US-02]}
+  - {id: AC-2, given: "a main button", when: "it is double-clicked", then: "its action runs once", covers: [NFR-US-02]}
+  - {id: AC-3, given: "a ⋮ menu with Rename and Delete", when: "only the keyboard is used: Tab, Enter, Arrow down to Delete, Esc", then: "the menu opens, Delete is red below a line, Esc closes it, and focus is back on ⋮", covers: [NFR-US-06]}
+  - {id: AC-4, given: "Tabs Public and Rooms with a count of 3", when: "the arrow keys are used", then: "the chosen tab changes, and a screen reader reads 'Public, 3'", covers: [NFR-US-06]}
+  - {id: AC-5, given: "an IconButton named 'Close'", when: "it gets focus", then: "the tip 'Close' shows, and a screen reader reads 'Close, button'", covers: []}
+  - {id: AC-6, given: "tabs that are wider than 375px", when: "they are shown at 375px", then: "the tab row scrolls by itself, and the page doesn't scroll sideways", covers: []}
+tests:
+  unit: ["useWorking: spinner delay, clicks ignored while working, nothing after unmount"]
+  component: ["Button all kinds and states", "ActionMenu with keyboard", "Tabs with keyboard"]
+  browser: ["AC-3 in the three browsers"]
+  accessibility: ["axe on every story", "AC-3 and AC-4"]
+fake_data: []
+storybook: ["Button: kinds × normal, hover, focus, off with reason, working", "IconButton with tip", "ActionMenu: closed, open, with an off item, with danger items", "Tabs: with counts, narrow"]
+out_of_scope: ["Dialogs opened by menu items (W02-09)", "Error messages after a failed action (W02-10)"]
+done_when:
+  - All acceptance criteria pass.

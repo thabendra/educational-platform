@@ -1,0 +1,161 @@
+# W14-04 · Deleting a video
+id: W14-04
+title: "Deleting a video"
+module: "M14 Vendor videos"
+step: 3
+status: "ready"
+depends_on:
+  - W14-02
+  - W02-09
+used_by:
+  - W18-05
+goal: "Delete and Delete again, with the optional reason, as a part for the video's page too."
+pages: []
+requirements:
+  functional:
+    - FR-DL-01
+    - FR-DL-02
+    - FR-DL-03
+    - FR-DL-04
+    - FR-DL-05
+    - FR-DL-14
+    - FR-UP-15
+  non_functional:
+    - NFR-US-03
+    - NFR-US-04
+  change_requests: []
+design:
+  - M14.8
+  - M14.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor
+  i_want: to delete one of my videos after seeing what it is, with an optional reason, and to try again if the delete failed
+  so_that: a video is removed for good only when I really mean it (FR-DL-01, FR-DL-02, FR-DL-03, M14.8)
+priority: Must
+preconditions:
+  - "W14-02 (My videos) and W02-09 (dialogs) are done."
+postconditions:
+  - "DeleteVideoDialog and DeleteAgainDialog work from My videos and from the video's page (V-04)."
+business_rules:
+  - "FR-DL-01: one video at a time, from the list (also a search result) or from its page."
+  - "FR-DL-02 / NFR-US-04: the dialog shows the picture, title and description (from the list, so it opens without a call, CR-24) and 'Customers lose access at once. A deleted video can't be restored.' Cancel changes nothing."
+  - "FR-DL-03: 'Reason (optional)', up to 500 characters, and a checkbox 'Send this reason to the Super Admin'. With the box ticked a reason is needed: 'Write a reason to send it.' Without it, only the vendor can see the reason."
+  - "Delete video: POST /v1/videos/{videoId}/delete {reason, reportToSuperAdmin} with an Idempotency-Key made when the dialog opens (W03-02). The button works and the dialog stays open (FD-48)."
+  - "FR-DL-04 / FR-DL-05 / FR-UP-15: the backend hides the video at once: the dialog closes, 'Video deleted.' appears and the row is gone. On V-04, My videos opens. If it was the last video on the page, the page before opens. The files are deleted later; if that fails 3 times the video comes back as 'Delete failed' at the next load (no notification)."
+  - "Delete again (FR-UP-15): for Delete failed videos, 'Delete again?' with picture, title and description, without a reason (the backend kept the first). POST /v1/videos/{videoId}/delete-again."
+  - "FR-DL-14: there is no restore anywhere."
+  - "No answer: the call is asked once more with the same key; INVALID_STATE now means the first call worked."
+  - "INVALID_STATE or NOT_FOUND: the list loads again; if the video is gone it counts as done; if it is still there the dialog shows 'This can't be done right now.'"
+  - "NFR-US-03: any other error stays in the dialog in plain words, with the typed reason kept; no technical codes."
+  - "A double-click on Delete video makes one delete (same key, button off)."
+  - "The vendor can delete one video while another uploads (M15)."
+  - "The reason goes only in the body of the call, never into addresses or error reports."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-04]
+  decisions: [FD-48]
+  prototype: [V-03, V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Delete dialog: picture, title, description, warning, reason, report checkbox, Cancel, Delete video", "Delete again dialog"]
+  wide: "Medium dialog."
+  narrow: "The dialog fills the screen."
+  states: {loading: none, empty: none, filled: "The video's picture, title and description.", working: "Delete video working; dialog open.", error: "Error in the dialog; reason kept.", offline: "The no-network text in the dialog."}
+  texts:
+    - {where: "warning", text: "Customers lose access at once. A deleted video can't be restored."}
+    - {where: "reason", text: "Reason (optional)"}
+    - {where: "checkbox", text: "Send this reason to the Super Admin"}
+    - {where: "reason needed", text: "Write a reason to send it."}
+    - {where: "done", text: "Video deleted."}
+    - {where: "again", text: "Delete again?"}
+    - {where: "busy", text: "This can't be done right now."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The vendor presses Delete on a row; the dialog shows the picture, title and description."
+    - "2. They press Delete video without a reason; 'Video deleted.' and the row is gone."
+  alternative_flows:
+    - name: Report the reason
+      steps:
+        - "They tick the box without a reason — 'Write a reason to send it.'; with a reason, the Super Admin gets it."
+    - name: Network cut
+      steps:
+        - "The network is cut after the click and comes back — the call is repeated; the video is gone without a false error."
+  edge_cases:
+    - "Delete failed video — Delete again without a reason."
+    - "Delete twice quickly — one delete."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: DeleteVideoDialog, gets: "picture, title, description", tells: "deleted"}
+    - {component: DeleteAgainDialog, gets: "picture, title, description", tells: "deleting again"}
+  controller:
+    - {name: useDeleteVideo, does: "reason rules, key per dialog, one repeat, INVALID_STATE and NOT_FOUND handling, last-on-page"}
+  data:
+    - {name: "deleteVideo, deleteVideoAgain (REST)", does: "through W03-02"}
+offers:
+  - {name: "DeleteVideoDialog, DeleteAgainDialog", gets: "a MyVideo", gives: "the dialogs (used by W14-02 and V-04, W18)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/videos/{videoId}/delete (deleteVideo) with Idempotency-Key", when: "Delete video", after: "'Video deleted.'; the row is gone", repeat: "yes with the same key"}
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/videos/{videoId}/delete-again (deleteVideoAgain)", when: "Delete again confirmed", after: "the row shows deleting until the next load", repeat: "yes (INVALID_STATE on repeat treated as done)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: INVALID_STATE, user_sees: "the list loads again; gone → done; else 'This can't be done right now.'"}
+  - {code: NOT_FOUND, user_sees: "the list loads again; gone → done"}
+  - {code: FIELD_INVALID, user_sees: "Write a reason to send it."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment. (in the dialog)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "reason, checkbox, key", kept_in: "the dialog", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The dialog opens without a call."
+  cls: "The dialog lies over the page."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["The dialog traps focus; Esc cancels."]
+  focus: ["Back to the next row's Delete after deleting."]
+  screen_reader: ["The warning is the dialog's description; 'Video deleted.' is read politely."]
+security:
+  network: ["The token is in the header, not a cookie, so another site can't start a delete (6.10)."]
+  shown_text: ["Title and description as plain text."]
+  access: ["Own videos only; the backend checks owner and status."]
+  device: []
+  never_log: ["The delete reason"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor's video found by search", when: "they delete it", then: "exactly that one video is deleted", covers: [FR-DL-01]}
+  - {id: AC-2, given: "the delete dialog", when: "Cancel and then Delete video are pressed", then: "Cancel changed nothing; it showed picture, title and description, and the delete happened only after Delete video", covers: [FR-DL-02, NFR-US-04]}
+  - {id: AC-3, given: "a delete with a reported reason and one with an unreported reason, and the box ticked without a reason", when: "each is sent", then: "the Super Admin sees only the first reason, and the third shows 'Write a reason to send it.'", covers: [FR-DL-03]}
+  - {id: AC-4, given: "a published video and 3 simulated file failures", when: "it is deleted", then: "customers lose it at once, the row disappears at once, and later it shows 'Delete failed' with Delete again", covers: [FR-DL-04, FR-DL-05, FR-UP-15]}
+  - {id: AC-5, given: "every page of the app", when: "searched for a restore option", then: "there is none", covers: [FR-DL-14]}
+  - {id: AC-6, given: "the network cut after the click, and a double-click", when: "the result is checked", then: "one delete and no technical or false error", covers: [NFR-US-03]}
+tests:
+  unit: ["useDeleteVideo: reason rule, repeat, INVALID_STATE, last on page"]
+  component: ["DeleteVideoDialog: empty, reason needed, working, error", "DeleteAgainDialog"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on both dialogs", "keyboard only"]
+fake_data: ["Videos in each status; a delete that fails 3 times; a cut network"]
+storybook: ["DeleteVideoDialog", "DeleteAgainDialog"]
+out_of_scope: ["The Super Admin's reasons page (W16)"]
+done_when:
+  - All acceptance criteria pass.

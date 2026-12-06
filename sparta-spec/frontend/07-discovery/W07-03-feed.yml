@@ -1,0 +1,130 @@
+# W07-03 · Subscriptions feed
+id: W07-03
+title: "Subscriptions feed"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W07-01
+used_by: []
+goal: "All newest videos of the followed channels."
+pages:
+  - C-02
+requirements:
+  functional:
+    - FR-HF-02
+  non_functional: []
+  change_requests:
+    - CR-05
+design:
+  - M07.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: a page with all the newest videos of the channels I follow
+  so_that: I can see more than the 12 on Home (FR-HF-02, CR-05)
+priority: Must
+preconditions:
+  - "W07-01 (long lists) is done."
+postconditions:
+  - "/feed (C-02) shows the subscriptions feed, newest first, 12 at a time."
+business_rules:
+  - "CR-05 / FR-HF-02: 'See all' on Home opens /feed. It shows subscriptionFeed(first: 12) with useVideoList (W07-01), newest first, 12 at a time, with the end message 'That's all the videos from your subscriptions.'"
+  - "Empty: 'No videos from your subscriptions yet.' with a link to Home."
+  - "Unlike Home, this page shows an error when the subscriptions can't be loaded: SERVICE_UNAVAILABLE shows the ErrorBox 'Your subscriptions feed couldn't load.' with Try again (M07.7)."
+  - "Kept for 5 minutes and not loaded again by itself (FD-27); a click on the page's menu item while on it loads it again."
+  - "CSR (the page isn't in the SSR list)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-19]
+  decisions: [FD-27]
+  prototype: [C-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["h1 'From your subscriptions'", "The list with Load more and the end message"]
+  wide: "The grid in the page area."
+  narrow: "One column."
+  states: {loading: "Grey cards.", empty: "No videos from your subscriptions yet.", filled: "Cards.", working: none, error: "Your subscriptions feed couldn't load. Try again", offline: "The ErrorBox with the no-network text on a first load."}
+  texts:
+    - {where: "heading", text: "From your subscriptions"}
+    - {where: "empty", text: "No videos from your subscriptions yet."}
+    - {where: "empty link", text: "Go to Home"}
+    - {where: "end", text: "That's all the videos from your subscriptions."}
+    - {where: "error", text: "Your subscriptions feed couldn't load."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer clicks See all on Home; /feed opens with 12 cards."
+    - "2. Scrolling loads 12 more until the end message."
+  alternative_flows:
+    - name: Nothing followed
+      steps:
+        - "'No videos from your subscriptions yet.' with Go to Home."
+  edge_cases:
+    - "Engagement stopped — the ErrorBox with Try again."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: FeedPage, gets: "the feed list", tells: "try again"}
+  controller:
+    - {name: useFeed, does: "useVideoList with subscriptionFeed"}
+  data:
+    - {name: subscriptionFeed, does: "the query through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.subscriptionFeed(first: 12, after) : VideoCardConnection", when: "the page opens without a kept list, and near the end", after: "12 more cards", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Your subscriptions feed couldn't load. (Try again)"}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (W07-01)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the feed pages", kept_in: "store, kept 5 minutes (FD-27)", until: "5 minutes unused or a menu reload"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first row's pictures."
+  inp: none
+  cls: "Grey cards in the final size."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: ["Focus to the h1 on open."]
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["Customers only."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "30 videos from followed channels", when: "See all is clicked and the user scrolls", then: "they show newest first, 12 at a time, with the end message", covers: [FR-HF-02, CR-05]}
+  - {id: AC-2, given: "a customer following nobody", when: "/feed opens", then: "'No videos from your subscriptions yet.' with Go to Home", covers: [FR-HF-02]}
+  - {id: AC-3, given: "Engagement stopped", when: "/feed opens", then: "the ErrorBox with Try again", covers: [CR-05]}
+tests:
+  unit: []
+  component: ["FeedPage: loading, filled, empty, error"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on /feed"]
+fake_data: ["30 subscription videos; no subscriptions; Engagement stopped"]
+storybook: ["FeedPage: filled, empty, error"]
+out_of_scope: ["Home (W07-02)"]
+done_when:
+  - All acceptance criteria pass.

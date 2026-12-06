@@ -1,0 +1,168 @@
+# W12-03 · Group and its members
+id: W12-03
+title: "Group and its members"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-01
+used_by:
+  - W12-04
+  - W12-05
+goal: "Members, inviting, leaving and removing, with a place for the friend picker."
+pages: []
+requirements:
+  functional:
+    - FR-GR-02
+    - FR-GR-03
+    - FR-GR-12
+    - FR-GR-13
+    - FR-PF-08
+  non_functional:
+    - NFR-PR-03
+  change_requests: []
+design:
+  - M12.5
+  - M12.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member or owner
+  i_want: a group page with its members and rooms, where the owner invites friends and members can leave
+  so_that: the group has the right people (FR-GR-02, FR-GR-03, M12.5, M12.6)
+priority: Must
+preconditions:
+  - "W12-01 (My groups) is done."
+postconditions:
+  - "/group/[id] (C-11) shows members, pending invitations for the owner, and rooms; the owner invites friends; members leave; the owner removes members. sendOneByOne is offered."
+business_rules:
+  - "group(id) through W03-06. null (not a member, or no such group) → refusePage NOT_FOUND → Page not found, the same for both, so nobody learns which groups exist (FR-GR-12)."
+  - "The page shows the group name (h1), 'Owner: Ravi Kumar', Members (ProfilePicture, name, @username, 'Owner' label) and Rooms (W12-05 puts the room list and Create room in its place)."
+  - "Who can do what (M12.5): every member sees rooms and members and may create a room; Leave for members; Invite friends, pending invitations, Make owner and Remove only for the owner (myRole OWNER). Buttons a user can't use aren't shown; the backend checks again."
+  - "All actions wait for the backend (limits and other members can change the result)."
+  - "FR-GR-02 Invite friends (owner): a dialog with the FriendPicker (W11-05): members and people already invited can't be chosen ('Already a member', 'Invitation sent'); at most 20 − placesUsed can be chosen, with '4 places left. An invitation is open for 7 days.' Invite sends inviteToGroup {groupId, friendId} for each chosen friend with sendOneByOne."
+  - "sendOneByOne (FD-42, M12.6): the backend takes one item per call, so the browser sends them one after another and shows 'Adding 2 of 5' with the button off. A failed item doesn't stop the next, except a 'full' answer (GROUP_FULL, ROOM_FULL), which stops the rest because they would fail too. ALREADY_MEMBER, ALREADY_INVITED and ALREADY_IN_ROOM count as done. All done: the dialog closes with a message ('5 invitations sent.'). Some failed: the dialog stays with only the failed items, each named with its reason, and Try again."
+  - "Pending invitations (owner): each invitee with 'Open until 9 December'."
+  - "FR-GR-03 Leave (member): asks first ('Leave Physics weekend? You'll lose access to its rooms.', action 'Leave'); leaveGroup; then /groups with 'You left ‘Physics weekend’.'. The owner: Leave is shown only after Make owner (W12-04); OWNER_MUST_TRANSFER → 'Hand the group to another member before you leave.'; alone in the group: 'You're the only member. Delete the group instead.'"
+  - "FR-GR-03 Remove (owner): in a member's ⋮ menu; asks first ('Remove Mia from Physics weekend? They are told.', action 'Remove'); removeMember; the member goes from the list."
+  - "FR-GR-13: removing a friend (W11-01) doesn't change the group; both stay members."
+  - "The page isn't live: it follows the normal rule of W03-06 (30 s). FORBIDDEN (the user isn't the owner any more) → the page loads again and the owner's buttons disappear."
+  - "FR-PF-08: names come from the backend each load; a member's new username shows at the next load."
+  - "NFR-PR-03: members and groups are private; only members can read them, and only names and usernames are shown."
+  - "Errors: GROUP_FULL 'This group is full (20 places, including invitations).'; NOT_FRIENDS 'You can only do this with friends.' named at the friend; FRIEND_CHECK_UNAVAILABLE with Try again; NOT_FOUND → Page not found."
+  - "CSR page in the app layout, customers only."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: [FD-42]
+  prototype: [C-11]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Group name (h1) and owner", "Members with ⋮ (owner)", "Pending invitations (owner)", "Invite friends (owner)", "Leave", "Rooms (place)"]
+  wide: "Rooms on the left, members on the right."
+  narrow: "Rooms first, then members."
+  states: {loading: "Grey title, rooms and members.", empty: none, filled: "Rooms and members.", working: "'Adding 2 of 5' in the dialog; other actions working.", error: "ErrorBox with Try again; dialog errors named per item.", offline: "The loaded page stays; actions show the no-network text."}
+  texts:
+    - {where: "places", text: "4 places left. An invitation is open for 7 days."}
+    - {where: "progress", text: "Adding 2 of 5"}
+    - {where: "leave confirm", text: "Leave Physics weekend? You'll lose access to its rooms."}
+    - {where: "remove confirm", text: "Remove Mia from Physics weekend? They are told."}
+    - {where: "alone", text: "You're the only member. Delete the group instead."}
+    - {where: "pending", text: "Open until 9 December"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The owner opens the group; members, pending invitations and rooms show."
+    - "2. They press Invite friends, choose three friends and press Invite; 'Adding 2 of 3'; then '3 invitations sent.'"
+    - "3. A member opens the group and leaves after the question."
+  alternative_flows:
+    - name: Some failed
+      steps:
+        - "One friend is no longer a friend — the dialog stays with that friend and 'You can only do this with friends.', and Try again."
+  edge_cases:
+    - "The group fills during the invitations — the rest stop with the full text."
+    - "A non-member's link and a made-up link — the same Page not found."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: GroupPage, gets: "the group", tells: "leave, invite"}
+    - {component: MembersList, gets: "members, is owner", tells: "remove"}
+    - {component: InviteDialog, gets: "free places, not choosable", tells: "done"}
+  controller:
+    - {name: useGroup, does: "group(id), refusals, who can do what, leave, remove"}
+    - {name: sendOneByOne, does: "sends items in order with progress, stop rules and failed list"}
+  data:
+    - {name: "group, inviteToGroup, leaveGroup, removeMember", does: "through W03-06"}
+offers:
+  - {name: sendOneByOne, gets: "items, send one, full codes, done codes", gives: "progress, done count, failed items with reasons (used by W12-05, W12-11)"}
+places:
+  - "Rooms part (W12-05)"
+  - "Owner's actions in the header (W12-04)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.group(id) : Group", when: "the page opens, 30 s fresh, FORBIDDEN", after: "the page shows; null → Page not found", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.inviteToGroup(input: InviteInput) : InvitePayload", when: "Invite, once per chosen friend in order", after: "the pending list grows", repeat: "yes (ALREADY_INVITED counts as done)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.leaveGroup(input: IdInput) : OkPayload", when: "Leave confirmed", after: "/groups with a message", repeat: "yes (NOT_FOUND on repeat is treated as done)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.removeMember(input: GroupMemberInput) : GroupPayload", when: "Remove confirmed", after: "the member goes", repeat: "yes (same result)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: GROUP_FULL, user_sees: "This group is full (20 places, including invitations)."}
+  - {code: NOT_FRIENDS, user_sees: "You can only do this with friends. (named at the friend)"}
+  - {code: ALREADY_MEMBER, user_sees: "counts as done"}
+  - {code: ALREADY_INVITED, user_sees: "counts as done"}
+  - {code: FRIEND_CHECK_UNAVAILABLE, user_sees: "We couldn't check your friends. Try again in a moment."}
+  - {code: OWNER_MUST_TRANSFER, user_sees: "Hand the group to another member before you leave."}
+  - {code: FORBIDDEN, user_sees: "the page loads again without the owner's buttons"}
+  - {code: NOT_FOUND, user_sees: "Page not found"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the group", kept_in: "store (W03-06)", until: "30 s fresh, 5 minutes unused, lost access or the session ends"}
+  - {what: "failed items", kept_in: "the dialog", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "One call for the whole page."
+  inp: "Removing redraws one row."
+  cls: "Grey parts in the final size."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Every action reachable with Tab; the dialog traps focus (W02-09)."]
+  focus: ["The h1 on open; back to the button after a dialog."]
+  screen_reader: ["'Adding 2 of 5' and the result are read politely; failed items are a list."]
+security:
+  network: []
+  shown_text: ["Names as plain text."]
+  access: ["Members only; owner actions checked by the backend; non-member and made-up look the same."]
+  device: []
+  never_log: ["Group and person names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a group with 15 members and 4 pending invitations", when: "the owner opens Invite friends", then: "members and invited people can't be chosen and only 1 more can be chosen", covers: [FR-GR-02]}
+  - {id: AC-2, given: "a member and the owner", when: "the member leaves and the owner tries to leave, and then removes another member", then: "the member is out, the owner is told to hand the group over first, and the removed member is out", covers: [FR-GR-03]}
+  - {id: AC-3, given: "a non-member's link and a made-up link", when: "each is opened", then: "both show the same Page not found", covers: [FR-GR-12]}
+  - {id: AC-4, given: "two members who are friends", when: "one removes the other as a friend", then: "both are still members", covers: [FR-GR-13]}
+  - {id: AC-5, given: "a member who changes their username", when: "the group page loads again", then: "the new username shows", covers: [FR-PF-08]}
+  - {id: AC-6, given: "a vendor's session and another customer's session", when: "they ask for the group", then: "nothing of it is given", covers: [NFR-PR-03]}
+tests:
+  unit: ["sendOneByOne: order, stop on full, done codes, failed list", "useGroup: rights by role"]
+  component: ["GroupPage for owner and member", "InviteDialog: progress, failed items"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on the page and the dialog"]
+fake_data: ["A group with 15 members and 4 invitations; a former friend; a non-member"]
+storybook: ["GroupPage: owner, member", "InviteDialog: choosing, adding, some failed"]
+out_of_scope: ["Rename, delete, make owner (W12-04)", "Rooms (W12-05)"]
+done_when:
+  - All acceptance criteria pass.

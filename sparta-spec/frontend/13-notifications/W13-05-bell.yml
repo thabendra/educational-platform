@@ -1,0 +1,145 @@
+# W13-05 · Bell and live changes
+id: W13-05
+title: "Bell and live changes"
+module: "M13 Notifications"
+step: 3
+status: "ready"
+depends_on:
+  - W13-01
+  - W03-08
+used_by:
+  - W18-01
+goal: "The unread number is right within 30 seconds in all tabs."
+pages: []
+requirements:
+  functional:
+    - FR-NT-01
+    - FR-NT-08
+  non_functional:
+    - NFR-PE-11
+    - NFR-DI-02
+    - NFR-RE-05
+  change_requests: []
+design:
+  - M13.5
+  - M13.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user on any page
+  i_want: a bell with the right unread number, and new notifications to appear without reloading
+  so_that: I notice news within seconds wherever I am (FR-NT-01, FR-NT-08, M13.5, M13.9)
+priority: Must
+preconditions:
+  - "W13-01 (list) and W03-08 (notification stream) are done."
+postconditions:
+  - "The bell sits in the top bar for every role; the list and the number follow the live stream or ask every 30 s."
+business_rules:
+  - "FR-NT-01: the bell (in the top bar's place, W01-04) shows the unread number with CountBadge: nothing for 0, '99+' above 99. A click opens /notifications."
+  - "FD-45: the number always comes from the backend: notificationBell with the first load, each live bell event, and each action's answer (W13-03). The browser counts by itself only between a click and the answer."
+  - "Live (W03-08 useNotificationStream): bell {count} → the new number; notification.created → into the list if it fits the filter, and announce 'notification arrived' {kind, targetId} (W03-01); notification.updated → read, gone or handled, in its place; notification.deleted → it disappears; resync.required → list and number load again and 'notification arrived' without a kind is announced. The popup event isn't M13's (M15 shows 'Uploaded successfully')."
+  - "New at the top (M13.2): at the top of the list a new row appears at once; if the user has scrolled down, '1 new notification' appears and the list doesn't move."
+  - "NFR-DI-02: the same notification ID twice is shown once."
+  - "FD-46 / FR-NT-08: without a live stream (W03-09 liveOff), the bell asks notificationBell every web.notify.poll-sec (30 s) while the tab is visible, and stops when the stream is back. If the number went up, the list loads again and 'notification arrived' without a kind is announced."
+  - "NFR-RE-05: the number can't load → the bell without a number and no error; it still opens the list; videos and login keep working."
+  - "The bell's code is very small and never holds back a page; the list code loads only on /notifications."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  decisions: [FD-45, FD-46]
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Bell with number in the top bar", "'1 new notification' above the list"]
+  wide: "The bell left of the account menu."
+  narrow: "The same."
+  states: {loading: "The bell without a number (space kept).", empty: "No number.", filled: "1 to 99, or 99+.", working: none, error: "No number.", offline: "The last number stays."}
+  texts:
+    - {where: "new", text: "1 new notification"}
+    - {where: "bell label", text: "Notifications, 3 unread"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A friend sends a request while the customer watches a video."
+    - "2. Within 30 s the bell shows 1, in every tab."
+    - "3. On /notifications at the top, the row appears at once."
+  alternative_flows:
+    - name: No stream
+      steps:
+        - "The 6th tab has no stream; its bell asks every 30 s and shows the new number."
+  edge_cases:
+    - "The Notification service is down — videos play; the bell has no number."
+    - "Scrolled down when one arrives — '1 new notification', nothing moves."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Bell, gets: "the number", tells: "open the list"}
+    - {component: NewNotificationsNotice, gets: "count", tells: "show"}
+  controller:
+    - {name: bellState, does: "number from the backend, stream events, asking every 30 s without the stream, announcements"}
+  data:
+    - {name: notificationBell, does: "through W03-06"}
+    - {name: "useNotificationStream (W03-08)", does: "the live events"}
+offers:
+  - {name: Bell, gets: "nothing", gives: "the bell for the top bar place (W01-04)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/notification.graphqls", operation: "Query.notificationBell : NotificationBell", when: "the session is known; every 30 s without the stream", after: "the number", repeat: "yes (a read)"}
+live:
+  - {topic: "notification stream (A-14)", event: bell, does: "sets the number"}
+  - {topic: "notification stream (A-14)", event: notification.created, does: "adds it by ID; announces 'notification arrived'"}
+  - {topic: "notification stream (A-14)", event: notification.updated, does: "changes it in its place"}
+  - {topic: "notification stream (A-14)", event: notification.deleted, does: "removes it"}
+  - {topic: "notification stream (A-14)", event: resync.required, does: "loads list and number again; announces without a kind"}
+announcements: {sends: ["notification arrived {kind, targetId} or without a kind"], reacts_to: ["connection lost", "connection back", "session ended"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the number", kept_in: "memory", until: "the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser, on every page"
+  lcp: "Never holds back a page."
+  inp: "A new number redraws only the bell."
+  cls: "The bell keeps space for '99+'; new rows go in only at the top."
+  size: "under 1.5 KB compressed for the bell"
+accessibility:
+  keyboard: ["The bell is a link."]
+  focus: []
+  screen_reader: ["The bell reads 'Notifications, 3 unread'; a new number is read politely at most once every 10 s."]
+security:
+  network: ["The stream sends the token in the header, never in the address (6.6)."]
+  shown_text: []
+  access: ["The backend takes the user from the token."]
+  device: []
+  never_log: ["Notification texts"]
+configuration:
+  - web.notify.poll-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "3 unread notifications for each role", when: "the bell is looked at and clicked", then: "it shows 3 and opens the list", covers: [FR-NT-01]}
+  - {id: AC-2, given: "a friend request sent to an open page and to a 6th tab without a stream", when: "the time is measured", then: "both bells show it within 30 s", covers: [FR-NT-08, NFR-PE-11]}
+  - {id: AC-3, given: "the same notification sent twice", when: "the list shows", then: "it shows once", covers: [NFR-DI-02]}
+  - {id: AC-4, given: "the Notification service stopped", when: "a video is watched", then: "it plays and the bell has no number and no error", covers: [NFR-RE-05]}
+tests:
+  unit: ["bellState: stream events, asking without the stream, number from answers"]
+  component: ["Bell: none, 3, 99+", "NewNotificationsNotice"]
+  browser: ["AC-1, AC-3, AC-4 with the fake stream", "AC-2 in the timing test"]
+  accessibility: ["the bell with a screen reader"]
+fake_data: ["A fake stream with every event; a stopped service"]
+storybook: ["Bell", "NewNotificationsNotice"]
+out_of_scope: ["The stream connection (W03-08)"]
+done_when:
+  - All acceptance criteria pass.

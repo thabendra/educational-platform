@@ -1,0 +1,103 @@
+# WRK-06 · Results, retries and DLQ
+id: WRK-06
+title: "Results, retries and DLQ"
+service: "Processing worker"
+layer: 1
+status: "ready"
+depends_on:
+  - WRK-05
+used_by:
+  - INT-01
+goal: "Report DONE, REJECTED or FAILED; retry up to 3 times; heartbeat; DLQ."
+requirements:
+  functional:
+    - BR-PR-04
+    - BR-PR-05
+    - FR-PR-05
+  non_functional:
+    - NFR-RE-07
+  change_requests: []
+architecture:
+  - §5.2
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Video service (and the vendor)
+  i_want: "one clear result for every job (done, rejected with a reason, or failed after quiet retries)"
+  so_that: the video is published or the vendor is told, and no job is stuck or lost (FR-PR-04 to 06, NFR-RE-07)
+priority: Must
+actors: [Worker, SQS sparta-results and sparta-jobs, Video (handles results, VID-07)]
+preconditions:
+  - "WRK-05 (outputs) is done."
+postconditions:
+  - "The result step and the retry rule of the Worker."
+business_rules:
+  - "Result message processing.result {jobId, videoId, attempt, outcome DONE | REJECTED | FAILED, reason, durationSec, width, height, qualities, hlsManifestKey, dashManifestKey, thumbnailKey} sent with SendMessage to sparta-results (attributes type = processing.result, eventId = a new UUIDv7, traceparent), not through an outbox (the Worker has no database)."
+  - "The job message is deleted only after the result was accepted by SQS; a crash in between sends the result again (Video's conditional publish handles it)."
+  - "REJECTED: a known result (WRK-02 / WRK-04 reason codes: NOT_MP4, NO_VIDEO, NO_AUDIO, NOT_LANDSCAPE, RESOLUTION_NOT_ACCEPTED, THUMBNAIL_INVALID, THUMBNAIL_MISSING), sent at once, no retries."
+  - "BR-PR-05 / FR-PR-05: any other error → set the message's visibility to 0 so it comes back at once, silently (the vendor is not told about retries)."
+  - "FR-PR-06: when an error happens on receive worker.max-attempts (3), or a message arrives with receiveCount above 3 (a pod crashed on the 3rd try), send FAILED with reason INTERNAL and delete the message."
+  - "The jobs queue's dead-letter limit is 5 receives (events.yaml), above the Worker's 3, so the DLQ only ever gets messages that fail to be even parsed; any message there raises an alert (PLT-17) and is redriven after a fix."
+  - "Results are small (< 2 KB)."
+traceability:
+  use_cases: [UC-11]
+  stories: [ST-02]
+  journeys: [J-2]
+  decisions: ["§5.2 Flow 2 diagram 2 (rejected, failed, DLQ)", "BR-PR-04, BR-PR-05"]
+behaviour:
+  main_flow:
+    - "Success: build the DONE result from meta.json; SendMessage; DeleteMessage."
+    - "Reject: build REJECTED with the code; SendMessage; DeleteMessage."
+    - "Error: receiveCount < 3 → ChangeMessageVisibility 0 and return; receiveCount ≥ 3 → FAILED INTERNAL; SendMessage; DeleteMessage."
+  alternative_flows:
+    - name: sparta-results unreachable
+      steps: ["Keep the job message (heartbeat stops; it comes back after 900 s) — the whole job runs again later, ending at the done marker and resending."]
+  edge_cases:
+    - "A FAILED after a partial upload — Video deletes the files (VID-07)."
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: processing.result, when: "end of every job", contract: "asyncapi/events.yaml (resultsQueue)"}
+  consumes: []
+  work_queues:
+    - {queue: sparta-results, role: send}
+    - {queue: sparta-jobs, role: "delete / change visibility"}
+security:
+  authentication: "Worker IAM role (send on sparta-results)"
+  authorization: []
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "SQS", timeout: "SDK", retry: "SDK", breaker: no, on_failure: "job reappears and runs again", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [{case: "result sent twice", solution: "Video's conditional update"}], idempotency: "results are safe to repeat"}
+caching: []
+performance: {targets: [{metric: "result to Video", target: "≤ 2 s", source: "§7"}], expected_load: "-"}
+observability:
+  metrics: ["worker_jobs_total{outcome}", "worker_retries_total"]
+  logs: [{event: job.result_sent, level: INFO, fields: "jobId, videoId, outcome, reason, receiveCount"}]
+  alerts: ["dlq-not-empty on sparta-jobs-dlq (PLT-17)"]
+configuration: [worker.max-attempts]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an error on the 1st and 2nd receive and success on the 3rd", when: "the job runs", then: "one DONE result and no other result", covers: [FR-PR-05, BR-PR-05]}
+  - {id: AC-2, given: "an error on every receive", when: "the 3rd fails", then: "FAILED INTERNAL is sent and the message deleted", covers: [FR-PR-06]}
+  - {id: AC-3, given: "a vertical video", when: "processed", then: "REJECTED NOT_LANDSCAPE on the 1st receive, no retries", covers: [FR-PR-04]}
+  - {id: AC-4, given: "a pod killed after sending DONE but before deleting", when: "the job comes back", then: "DONE is sent again from the done marker; Video publishes once", covers: [NFR-RE-07]}
+tests:
+  unit: ["retry decision table"]
+  integration: ["LocalStack SQS with fault injection: AC-1 to AC-4"]
+  contract: ["processing.result via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Upload a vertical clip and watch the REJECTED result arrive in Video"]
+out_of_scope: ["Video's handling (VID-07)"]
+done_when: ["All acceptance criteria pass in CI."]

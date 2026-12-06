@@ -1,0 +1,147 @@
+# W18-03 · Room page
+id: W18-03
+title: "Room page"
+module: "Pages put together"
+step: 4
+status: "ready"
+depends_on:
+  - W04-08
+  - W04-07
+  - W07-08
+  - W12-09
+  - W12-10
+  - W12-08
+used_by:
+  - W19-01
+goal: "The player above the room chat, with the videos of the room."
+pages:
+  - C-12
+requirements:
+  functional:
+    - FR-GR-05
+    - FR-GR-07
+    - FR-GR-08
+    - FR-GR-12
+    - FR-DL-10
+    - FR-DL-13
+  non_functional:
+    - NFR-RE-05
+  change_requests: []
+design:
+  - M12.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member
+  i_want: the room page with the player above the chat and the room's videos beside it
+  so_that: we watch and talk about the same videos together (M12.7)
+priority: Must
+preconditions:
+  - "W04-08, W04-07, W07-08, W12-09, W12-10 and W12-08 are done."
+postconditions:
+  - "/room/[id] (C-12) puts together Player, the room's video list, RoomChat and the VideoPicker for adding videos."
+business_rules:
+  - "M12.7: the video at the top (Player, W04-01, autoStart no, saveAndCount yes), 'Videos in this room (2 of 20)' beside it, RoomChat (W12-06) below. ?v= chooses the video; without it, or if it isn't in the room, the first one is shown (replace)."
+  - "The first video waits for Play; a click on another video saves the position first (W04) and starts it, because the user asked for it. Its details (title, channel) come from useVideoDetails (W05-05)."
+  - "FR-GR-05 / FR-GR-07: Add videos (any member) opens VideoPicker (W07-08) with at most 20 − current videos and the current ones not choosable; only Available videos. Remove a video, rename (RenameDialog, W12-04) and delete the room only when canManage (W12-05). The only video: 'A room needs at least one video. Delete the room instead.'"
+  - "FR-GR-08: the chat is members only; text 1 to 1,000 characters, oldest first; own messages can be edited and deleted (W12-09); unsent messages wait with 'Waiting for connection' (W12-08)."
+  - "FR-GR-12: a non-member, a vendor or the Super Admin sees 'Page not found', the same as for a room that doesn't exist (W12-10, W01-07)."
+  - "FR-DL-13: a deleted video disappears from the list; if it was playing it plays on until the end; the room stays writable for the other videos."
+  - "FR-DL-10: the only video of a room was deleted: 'The video of this room was deleted.' instead of the player; the chat is read-only with the date when it is deleted (W12-10)."
+  - "NFR-RE-05: Chat down → the chat shows its own error and the video still plays; Video down → the player's own error and the chat still works."
+  - "W04-08: starting this video pauses players in other tabs."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: []
+  prototype: [C-12]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Player with title and channel", "Videos in this room with Add videos", "Room chat", "Room menu: Rename, Delete (canManage)"]
+  wide: "Player left, the video list right, the chat below the player."
+  narrow: "Player, the list as a row that scrolls sideways, then the chat."
+  states: {loading: "Grey player, list and chat in the final size.", empty: "No messages yet (W12-06).", filled: "Player, list and chat.", working: "Adding videos.", error: "Each part's own error.", offline: "Loaded parts stay; messages wait (W12-08)."}
+  texts:
+    - {where: "list title", text: "Videos in this room (2 of 20)"}
+    - {where: "only video", text: "A room needs at least one video. Delete the room instead."}
+    - {where: "video deleted", text: "The video of this room was deleted."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A member opens a room; the first video waits for Play and the chat shows."
+    - "2. They click the second video; its position is saved and it plays; the address has ?v=."
+    - "3. They add two videos with the picker; the list shows 4 of 20."
+  alternative_flows:
+    - name: Not a member
+      steps:
+        - "A non-member opens the link — 'Page not found'."
+  edge_cases:
+    - "Another member removes the playing video — it plays on and leaves the list."
+    - "The only video was deleted — the text instead of the player; the chat is read-only."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: RoomPage, gets: "room ID, ?v=", tells: "nothing"}
+    - {component: RoomVideoList, gets: "videos, chosen, canManage", tells: "choose, add, remove"}
+  controller:
+    - {name: roomPageParts, does: "chosen video from the address, save before switching, places for the pieces, error boundaries"}
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "Page not found (W01-07)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "chosen video", kept_in: "address ?v=", until: "changed or leaving"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The player's picture."
+  inp: "Choosing a video redraws the player and the list's mark only."
+  cls: "Player 16:9 place; list and chat in the final size."
+  size: "The pieces' sizes."
+accessibility:
+  keyboard: ["Player, list and chat in reading order; the list is a list of buttons."]
+  focus: ["The room name on open; the player after choosing a video."]
+  screen_reader: ["The chosen video is marked as current."]
+security:
+  network: []
+  shown_text: ["Messages, names and titles as plain text (each piece)."]
+  access: ["Members only (backend); everyone else gets 'Page not found'."]
+  device: []
+  never_log: ["Messages"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a room with 19 videos", when: "a member adds 1, then tries to add 2 more, also a preparing video", then: "the first is added; the 21st and the preparing video can't be chosen", covers: [FR-GR-05]}
+  - {id: AC-2, given: "a normal member and the group owner", when: "each tries to remove videos, also the only one", then: "the member can only add, the owner can remove, and the only video shows the delete-the-room text", covers: [FR-GR-07]}
+  - {id: AC-3, given: "two members", when: "they chat, edit and delete", then: "messages show oldest first and each edits and deletes only their own", covers: [FR-GR-08]}
+  - {id: AC-4, given: "a non-member, a vendor, the Super Admin and a made-up room ID", when: "each opens the room", then: "all see the same 'Page not found'", covers: [FR-GR-12]}
+  - {id: AC-5, given: "a single-video room whose video is deleted", when: "a participant opens it during the week", then: "the text shows instead of the player and the chat is read-only", covers: [FR-DL-10]}
+  - {id: AC-6, given: "a room with 3 videos, one deleted", when: "the room opens", then: "it lists 2 and chatting works", covers: [FR-DL-13]}
+  - {id: AC-7, given: "Chat stopped, then Video stopped", when: "the room is used", then: "the other part keeps working each time", covers: [NFR-RE-05]}
+tests:
+  unit: ["roomPageParts: ?v= rules, save before switching"]
+  component: ["RoomPage: filled, only video deleted, not a member", "RoomVideoList: member, manager"]
+  browser: ["AC-1 to AC-7 with the fake backend"]
+  accessibility: ["axe on the page", "keyboard only"]
+fake_data: ["Rooms with 1, 3 and 19 videos; a deleted video; a non-member"]
+storybook: ["RoomPage", "RoomVideoList"]
+out_of_scope: ["The chat itself (W12-06 to W12-10)"]
+done_when:
+  - All acceptance criteria pass.

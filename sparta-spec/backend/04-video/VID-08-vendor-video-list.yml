@@ -1,0 +1,136 @@
+# VID-08 · Vendor video list and search
+id: VID-08
+title: "Vendor video list and search"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-07
+used_by:
+  - VID-09
+goal: "The vendor's own videos, newest first, with search, suggestions and statuses including Rejected."
+requirements:
+  functional:
+    - FR-VL-01
+    - FR-VL-02
+    - FR-VL-03
+    - FR-VL-04
+    - FR-VL-05
+    - FR-VL-06
+    - FR-VL-07
+    - FR-PR-03
+    - FR-VL-09
+    - FR-VL-08
+  non_functional:
+    - NFR-PE-08
+  change_requests:
+    - CR-09
+    - CR-24
+    - CR-14
+architecture:
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor
+  i_want: a list of my own videos with status, counts and search
+  so_that: I can find any of my videos, see which are preparing or failed, and act on them
+priority: Must
+actors: [Vendor, Video, GraphQL (adds open / solved doubt counts from Chat, BFF-04)]
+preconditions:
+  - "VID-07 (statuses set by processing) is done."
+postconditions:
+  - "gRPC VideoService/ListMyVideos and MyVideoSuggestions served."
+business_rules:
+  - "FR-VL-02: own videos only (vendor_id = X-User-Id)."
+  - "FR-VL-03 / CR-09: shows PREPARING, AVAILABLE, DELETE_FAILED and REJECTED (with its reason and a Delete button); UPLOADING, UPLOAD_ENDED, DELETING and DELETED are not listed (FR-DL-05: a deleted video leaves the list at once)."
+  - "Each item: id, description (the delete dialog shows it, FR-DL-02, CR-24; fetched only if the query asks for it), thumbnail URL (CDN, unsigned thumbnails/{id}/{version}.jpg; none while PREPARING), title, uploadedAt (created_at), publishedAt, status, rejectedReason, likeCount and viewCount (copies); doubt counts come from Chat through GraphQL."
+  - "FR-VL-04 / FR-VL-08: newest upload first; 20 per page (video.my-videos.page-size), page numbers."
+  - "FR-VL-05 / FR-VL-07: search by part of the title ignoring capital letters (trigram index), shown when the vendor clicks Search; FR-VL-06: up to 10 suggestions while typing (video.search.suggestions-max)."
+  - "Only VENDOR."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-12]
+  stories: [ST-03]
+  journeys: [J-2]
+  decisions: ["§8.8 index (vendor_id, created_at DESC)", "CR-09", "CR-14 page size 20"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "ListMyVideos {search, page}: SELECT … FROM videos WHERE vendor_id = ? AND status IN ('PREPARING','AVAILABLE','DELETE_FAILED','REJECTED') [AND lower(title) LIKE ?] ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET …; count for page info."
+    - "MyVideoSuggestions {text}: the same filter, SELECT DISTINCT title … ORDER BY similarity(lower(title), lower(text)) DESC LIMIT 10; empty text → empty list."
+  alternative_flows: []
+  edge_cases:
+    - "A video PREPARING has no thumbnail yet — thumbnailUrl empty; the web app shows a placeholder."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Query.myVideos, Query.myVideoSuggestions"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/ListMyVideos}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/MyVideoSuggestions}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: read}
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → metadata"
+  authorization: ["VENDOR, own videos only"]
+  input_validation: ["search ≤ 100", "page"]
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits:
+  - {scope: "per user, suggestions", limit: "120 / min (@rateLimit)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Video DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency: {transactions: [], races: [], idempotency: "reads"}
+caching: []
+performance:
+  targets:
+    - {metric: "list", target: "≤ 2 s p95", source: NFR-PE-08}
+    - {metric: "suggestions", target: "≤ 0.5 s p95", source: NFR-PE-06}
+  expected_load: "low"
+observability: {metrics: [], logs: [], alerts: []}
+configuration:
+  - video.my-videos.page-size
+  - video.search.suggestions-max
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "vendor A and B with videos", when: "A lists", then: "only A's, newest upload first, 20 per page", covers: [FR-VL-02, FR-VL-04, FR-VL-08]}
+  - {id: AC-2, given: "videos PREPARING, AVAILABLE, DELETE_FAILED, REJECTED, DELETING", when: "listed", then: "all but DELETING, REJECTED with its reason", covers: [FR-VL-03, FR-PR-03, CR-09, FR-DL-05]}
+  - {id: AC-3, given: "\"Intro to C Sharp\" and \"Java INTRO\"", when: "searching \"intro\"", then: "both", covers: [FR-VL-05]}
+  - {id: AC-4, given: "30 titles with \"int\"", when: "suggestions for \"int\"", then: "at most 10", covers: [FR-VL-06]}
+  - {id: AC-5, given: "a video with a description", when: "listed", then: "the item has the full description", covers: [FR-DL-02]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-5"]
+  contract: ["proto messages"]
+  api: ["@ApiTest myVideos, myVideoSuggestions; @AccessTest per role"]
+  security: ["another vendor's videos never returned"]
+  performance: []
+test_data: []
+local_run: ["GraphQL as a vendor: { myVideos(search: \"intro\") { items { title status } } }"]
+out_of_scope: ["Doubt counts (CHT-18, BFF-04)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,186 @@
+# VID-16 · Delete a video
+id: VID-16
+title: "Delete a video"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-07
+  - PLT-07
+  - VID-11
+  - VID-12
+used_by:
+  - VID-17
+  - VID-18
+  - VID-23
+  - INT-02
+goal: "Hide the video at once, delete files and CDN cache with retries, keep a tombstone, send video.deleted."
+requirements:
+  functional:
+    - FR-DL-01
+    - FR-DL-02
+    - FR-DL-03
+    - FR-DL-04
+    - FR-DL-05
+    - FR-DL-06
+    - FR-DL-14
+    - FR-UP-15
+    - BR-UP-05
+    - BR-DL-02
+  non_functional:
+    - NFR-DI-08
+  change_requests:
+    - CR-24
+architecture:
+  - §5.7
+  - §8.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor
+  i_want: to delete one of my videos, with an optional reason I can report to the Super Admin
+  so_that: it disappears for customers at once and everything about it is cleaned up everywhere (FR-DL-01 to 14)
+priority: Must
+actors: [Vendor, Video (delete job), S3, CloudFront, Engagement / Chat / Notification (video.deleted)]
+preconditions:
+  - "VID-07, PLT-07 (jobs), PLT-04 (outbox) are done."
+postconditions:
+  - "POST /v1/videos/{videoId}/delete served; the delete_jobs table and job video.delete-jobs exist."
+business_rules:
+  - "FR-DL-01 / BR-DL-02: one of the vendor's own videos at a time (NOT_FOUND for others' or unknown; FORBIDDEN for non-vendors)."
+  - "Allowed from AVAILABLE, PREPARING (FR-PR-03: stops preparation) and REJECTED (CR-09); DELETE_FAILED uses delete-again (VID-17); anything else → INVALID_STATE."
+  - "FR-DL-03: reason optional (0–500 characters, missing = empty); reportToSuperAdmin true without a reason → FIELD_INVALID on reason (CR-24); reportToSuperAdmin true → the Super Admin is told (Notification) and it shows on the reported reasons page (VID-23); otherwise only the vendor sees it."
+  - "FR-UP-15 / FR-DL-04 / BR-UP-05: hide first, in one transaction: status → DELETING, deleted_at, delete_reason, delete_reported, a delete_jobs row, outbox video.deleted {videoId, vendorId, title, reason, reported}. From then on every customer query skips it (FR-DL-06) and stream renewal fails (VID-10)."
+  - "FR-DL-05: reply 202 {videoId, status DELETING}; it leaves the vendor's list at once (VID-08 doesn't list DELETING)."
+  - "Delete job video.delete-jobs (@SpartaJob every video.delete.job-interval-sec 10 s, fixed rate, one pod by the PLT-07 lease; rows still claimed with FOR UPDATE SKIP LOCKED so a paused pod coming back can't process a row twice): delete prefixes raw/{id}/, streams/{id}/, thumbnails/{id}/ (a missing object counts as success); CloudFront invalidation of /streams/{id}/* and /thumbnails/{id}/* (AWS only); delete watch_history and views rows of the video (FR-HI-07); then status DELETED (tombstone, FR-DL-14) and the job row removed."
+  - "Failure: attempts + 1, next_try_at = now + video.delete.retry-backoff-sec[attempt]; after video.delete.max-attempts (3) → DELETE_FAILED, still hidden, with \"Delete again\" (VID-17)."
+  - "FR-DL-07 to FR-DL-13 happen in the listeners of video.deleted (Engagement, Chat, Notification); FR-DL-09: no notice to subscribers, likers or history holders."
+  - "After commit DEL feed:latest:p1 (VID-13)."
+  - "FR-DL-14: never restorable (no API)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-13]
+  stories: [ST-04]
+  journeys: []
+  decisions: ["§5.7 Flow 7", "§8.8 delete_jobs", "BR-UP-05"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/videos/{videoId}/delete {reason, reportToSuperAdmin}; role VENDOR; own video."
+    - "2. Transaction: conditional UPDATE … WHERE status IN ('AVAILABLE','PREPARING','REJECTED'); INSERT delete_jobs (video_id, attempts 0, next_try_at now()); outbox video.deleted."
+    - "3. After commit: DEL feed key; 202."
+    - "Job: SELECT … FROM delete_jobs WHERE next_try_at <= now() ORDER BY next_try_at LIMIT 10 FOR UPDATE SKIP LOCKED; for each run the steps; success → DELETED, delete the job row; failure → attempts, backoff, last_error; at 3 → DELETE_FAILED."
+  alternative_flows:
+    - name: Deleted while watching
+      steps:
+        - "The player plays its buffer; renewals fail (VID-10); invalidation stops new segments."
+    - name: Deleted while preparing
+      steps:
+        - "The Worker sees the raw file gone and stops (WRK-02); a late result is handled by VID-07."
+  edge_cases:
+    - "Two deletes at once (double click) — the conditional update lets one pass; the other gets INVALID_STATE, which the web app treats as done."
+    - "Thousands of segments — prefix delete in batches of 1,000 (DeleteObjects)."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: INVALID_STATE, text: "This can't be done right now."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: deleteVideo, path: "POST /v1/videos/{videoId}/delete"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: delete_jobs
+      purpose: "Pending file clean-up of a deleted video (§8.8); resumed after a crash."
+      columns:
+        - {name: video_id, type: uuid, null: false}
+        - {name: attempts, type: smallint, null: false, default: "0"}
+        - {name: next_try_at, type: timestamptz, null: false}
+        - {name: last_error, type: varchar(500), null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [video_id]
+      unique: []
+      foreign_keys: ["delete_jobs_video_id_fk: video_id → videos(id)"]
+      checks: ["delete_jobs_attempts_ck: attempts BETWEEN 0 AND 3"]
+      indexes: [{name: delete_jobs_next_idx, columns: next_try_at, reason: "the job's poll"}]
+      triggers: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: "update"}
+    - {name: watch_history, owner_spec: VID-11, access: delete}
+    - {name: views, owner_spec: VID-12, access: delete}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: ["V8__create_delete_jobs.sql"]
+redis:
+  - {key: "feed:latest:p1", value: "-", ttl: "-", written_by: "deleted here"}
+storage:
+  - {bucket: "sparta-raw, sparta-media", key: "raw/{id}/, streams/{id}/, thumbnails/{id}/", access: "prefix delete"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: video.deleted, when: "the video is hidden", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["VENDOR, own video"]
+  input_validation: ["reason 0–500", "reportToSuperAdmin boolean"]
+  data_classes: ["reason: private (vendor, and the Super Admin if reported)"]
+  never_log: [reason text]
+  threats: []
+rate_limits:
+  - {scope: per user, limit: "10 / min (gateway.rate-limit.vendor-action-per-user-per-min)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: "S3 / CloudFront", timeout: "10 s per call", retry: "3 attempts with backoff", breaker: no, on_failure: "DELETE_FAILED, still hidden", cap: "AVAILABILITY (hidden first)"}
+consistency:
+  transactions: ["status + job + event"]
+  races: [{case: "double click", solution: "conditional update"}]
+  idempotency: "deleting a missing object = success"
+caching: []
+performance:
+  targets:
+    - {metric: "delete reply", target: "≤ 1 s p95", source: NFR-PE-07}
+    - {metric: "files gone", target: "≤ 5 min normally", source: "FR-UP-15"}
+  expected_load: "rare; up to 200 at once on vendor removal (VID-18)"
+observability:
+  metrics: ["video_delete_jobs_pending (gauge)", "video_delete_total{result=done|retry|failed}"]
+  logs: [{event: video.delete_failed, level: WARN, fields: "videoId, attempts, error"}]
+  alerts: ["job-overdue for video.delete-jobs (PLT-17)"]
+configuration:
+  - video.delete.max-attempts
+  - video.delete.job-interval-sec
+  - video.delete.retry-backoff-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an AVAILABLE video", when: "the vendor deletes it with a reported reason", then: "202; customer queries no longer show it; video.deleted with reported true; files gone and status DELETED shortly after", covers: [FR-DL-01, FR-DL-03, FR-DL-04, FR-DL-05, FR-DL-06]}
+  - {id: AC-2, given: "S3 failing 3 times", when: "the job runs", then: "DELETE_FAILED, still hidden", covers: [FR-UP-15]}
+  - {id: AC-3, given: "another vendor's video", when: "deleted", then: "NOT_FOUND", covers: [NFR-SE-04]}
+  - {id: AC-4, given: "a PREPARING video", when: "deleted", then: "DELETING; the raw file is removed so the Worker stops", covers: [FR-PR-03]}
+  - {id: AC-5, given: "history and view rows for the video", when: "the job finishes", then: "they are gone", covers: [FR-HI-07, NFR-DI-08]}
+  - {id: AC-6, given: "a pod killed during the job", when: "another pod runs", then: "the job finishes", covers: [NFR-RE-07]}
+  - {id: AC-7, given: "no reason", when: "deleted with reportToSuperAdmin false, then another with true", then: "202; FIELD_INVALID on reason", covers: [FR-DL-03]}
+tests:
+  unit: []
+  integration: ["LocalStack S3 + Testcontainers: AC-1 to AC-7"]
+  contract: ["video.deleted with EventContract"]
+  api: ["REST Assured every status"]
+  security: ["AC-3"]
+  performance: []
+test_data: []
+local_run: ["curl -X POST localhost:8080/v1/videos/<id>/delete -H 'Authorization: Bearer …' -d '{\"reason\":\"old\",\"reportToSuperAdmin\":false}'"]
+out_of_scope: ["Listeners in other services (ENG-13, CHT-17, NTF-08); delete again (VID-17); vendor removal (VID-18); the whole cascade test (INT-02)"]
+done_when: ["All acceptance criteria pass in CI."]

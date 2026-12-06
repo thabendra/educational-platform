@@ -1,0 +1,155 @@
+# W11-01 · Friends list
+id: W11-01
+title: "Friends list"
+module: "M11 Friends"
+step: 3
+status: "ready"
+depends_on:
+  - W01-05
+  - W02-12
+used_by:
+  - W11-02
+  - W11-05
+goal: "The page with its tabs, the list of friends, search and Remove."
+pages:
+  - C-09
+requirements:
+  functional:
+    - FR-FR-01
+    - FR-FR-06
+    - FR-FR-07
+    - FR-PF-08
+  non_functional:
+    - NFR-PR-03
+    - NFR-US-04
+  change_requests: []
+design:
+  - M11.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: one Friends page with my friends, my requests and a way to find people, and to remove a friend when I want
+  so_that: I manage the people I share videos and groups with (FR-FR-01, FR-FR-06, FR-FR-07, M11.4)
+priority: Must
+preconditions:
+  - "W01-05 (moving between pages) and W02-12 (Load more) are done."
+postconditions:
+  - "/friends (C-09) has three tabs; the Friends tab lists the user's friends with search and Remove."
+business_rules:
+  - "FR-FR-01 / M11.4: tabs Friends, Requests, Find people (W02 Tabs). The open tab is in the address (?tab=friends|requests|find, W01-01), written with replace (W01-05). Only the open tab loads; the others load when opened (M11.12)."
+  - "Friends tab: myFriends(search, first: 20) through W03-06, newest friends first, 20 more while scrolling (W02-12 useLoadMore). Each row: ProfilePicture (W02-08), first and last name, @username, and Remove in its ⋮ menu."
+  - "FR-FR-06: a SearchBox above the list searches the whole list in the backend by name or username, after web.ui.search-pause-ms (300 ms), at most 50 characters; an older answer that arrives late is thrown away. The search isn't put in the address (names, M11.6). Nothing found: 'Nobody matches ‘ravi’'."
+  - "FR-FR-07 / NFR-US-04: Remove asks first (useConfirm): 'Remove Ravi Kumar as a friend?' with 'They aren't told. Groups you share stay as they are.', action 'Remove'. FD-39: removeFriend waits for the backend; then the row goes and the person's state becomes NONE (W11-02 relation state, so every button agrees). NOT_FOUND: 'This item doesn't exist or is no longer available.' and the row goes."
+  - "Keeping (M11.11): friends and requests follow the normal rule of W03-06 (web.data.fresh-sec, 30 s), not FD-27: new data matters more than the same place here."
+  - "FR-PF-08: names come from the backend each load, so a friend's new username shows at the next load; the user's own new username shows at once wherever the app draws it (W06-07)."
+  - "NFR-PR-03: the friends list is private: it is read only with the user's own session, never for another person, and nothing is saved on the device. Only name and username are shown; the backend never sends emails here."
+  - "Empty: 'You have no friends on SPARTA yet.' with 'Find people', which opens the Find people tab."
+  - "Errors: the list fails → ErrorBox with Try again in this tab; the other tabs work. INVALID_CURSOR → 'The list changed.' with Load again."
+  - "CSR page in the app layout, customers only (W01-01)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-16]
+  decisions: [FD-39]
+  prototype: [C-09]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title 'Friends'", "Tabs: Friends, Requests, Find people", "Search box", "Rows: picture, name, @username, ⋮ Remove"]
+  wide: "Tabs under the title; rows in one column with ⋮ on the right."
+  narrow: "Tabs scroll sideways if needed; the same rows."
+  states: {loading: "Grey rows.", empty: "You have no friends on SPARTA yet.", filled: "Rows.", working: "Remove working in the dialog.", error: "ErrorBox with Try again in the tab.", offline: "The loaded list stays; a first load shows the ErrorBox with the no-network text."}
+  texts:
+    - {where: "tabs", text: "Friends · Requests · Find people"}
+    - {where: "search placeholder", text: "Search your friends"}
+    - {where: "nothing found", text: "Nobody matches ‘ravi’"}
+    - {where: "remove confirm", text: "Remove Ravi Kumar as a friend? They aren't told. Groups you share stay as they are."}
+    - {where: "empty", text: "You have no friends on SPARTA yet."}
+    - {where: "empty button", text: "Find people"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer opens Friends; 20 friends show, newest first."
+    - "2. They type 'ra'; after the pause, the friends matching 'ra' show."
+    - "3. They remove Ravi after the question; Ravi's row goes."
+  alternative_flows:
+    - name: Opened on a tab
+      steps:
+        - "/friends?tab=requests opens with Requests; Friends loads only when its tab is opened."
+  edge_cases:
+    - "Ravi removed the user a moment before — Remove answers NOT_FOUND; the row goes with the catalogue text."
+    - "Reload — the open tab stays; the search box is empty."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: FriendsPage, gets: "the open tab", tells: "tab changes"}
+    - {component: FriendsTab, gets: "the list", tells: "search, remove, load more"}
+    - {component: PersonRow, gets: "a PersonCard and a button or menu", tells: "nothing more"}
+  controller:
+    - {name: useFriends, does: "myFriends with search and pages; remove with confirmation"}
+  data:
+    - {name: "myFriends, removeFriend", does: "through W03-06"}
+offers:
+  - {name: PersonRow, gets: "a PersonCard and the right side (button or menu)", gives: "one person's row (used by W11-02, W11-03, W11-05)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Query.myFriends(search, first: 20, after) : FriendConnection", when: "the Friends tab opens, search, scrolling", after: "rows show", repeat: "yes (a read)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.removeFriend(input: PersonIdInput) : RelationPayload", when: "Remove confirmed", after: "the row goes; the person's state is NONE", repeat: "yes (sets a state)"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended (forget the lists)"]}
+errors:
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "open tab", kept_in: "address ?tab=", until: "changed or leaving"}
+  - {what: "friends lists", kept_in: "store (W03-06)", until: "30 s fresh, forgotten after 5 minutes unused or when the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "One call for the open tab."
+  inp: "Removing redraws one row."
+  cls: "Grey rows in the final size."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Tabs with the arrow keys; rows, ⋮ and Load more with Tab."]
+  focus: ["After Remove, the next row or the empty text's button."]
+  screen_reader: ["Tabs are a tablist; each row reads name and username; the ⋮ button is named 'More actions for Ravi Kumar'."]
+security:
+  network: []
+  shown_text: ["Names as plain text (6.7)."]
+  access: ["Customers only; own friends only."]
+  device: ["Nothing saved on the device."]
+  never_log: ["Search texts", "Names"]
+configuration:
+  - web.ui.search-pause-ms (300)
+  - web.data.fresh-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer with friends, a received and a sent request", when: "they open each tab", then: "Friends lists the friends and Requests shows the received and the sent one", covers: [FR-FR-01]}
+  - {id: AC-2, given: "45 friends with one 'Ravi'", when: "the customer scrolls and searches 'RAV'", then: "20, 20 and 5 load, and the search shows Ravi also before he was loaded", covers: [FR-FR-06]}
+  - {id: AC-3, given: "the friend Ravi in a group with the user", when: "the user removes him", then: "a question came first, neither sees the other as a friend, Ravi gets no notification and the group is unchanged", covers: [FR-FR-07, NFR-US-04]}
+  - {id: AC-4, given: "a friend who changes their username", when: "the list loads again after 30 s", then: "the new username shows", covers: [FR-PF-08]}
+  - {id: AC-5, given: "customer A and customer B", when: "B's session asks for A's friends in any way", then: "nothing of A's list is given, and no email appears in any answer", covers: [NFR-PR-03]}
+tests:
+  unit: ["useFriends: search, late answers, remove"]
+  component: ["FriendsTab: loading, empty, nothing found, error", "PersonRow"]
+  browser: ["AC-1 to AC-5 with the fake backend"]
+  accessibility: ["axe on the page", "the tabs with the keyboard only"]
+fake_data: ["45 friends, received and sent requests, a renamed friend"]
+storybook: ["FriendsPage: each tab", "PersonRow"]
+out_of_scope: ["Requests (W11-02)", "Find people (W11-03)"]
+done_when:
+  - All acceptance criteria pass.

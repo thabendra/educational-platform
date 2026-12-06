@@ -1,0 +1,173 @@
+# VID-01 · Vendor copy listener
+id: VID-01
+title: "Vendor copy listener"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-06
+  - CON-01
+  - PLT-05
+used_by:
+  - VID-02
+  - VID-06
+  - VID-07
+  - VID-10
+  - VID-13
+  - VID-18
+  - VID-23
+goal: "Keep vendor_copy (channel name, status) current from account events."
+requirements:
+  functional:
+    - FR-UP-04
+    - FR-VM-04
+    - FR-VM-11
+    - FR-HF-06
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Video service
+  i_want: my own copy of each vendor's channel name, status and content-rights flag, kept current from Account's events
+  so_that: cards and uploads use the channel name and rules without calling Account (FR-UP-04, FR-VM-04)
+priority: Must
+actors: [Video, Account (sender of account.* events and the sync call)]
+preconditions:
+  - "PLT-06 (copy library, resync), PLT-05 (listener base), CON-01 (events) are done."
+postconditions:
+  - "vendor_copy exists and is filled from account.created / renamed / suspended / reactivated / removed / content_rights_accepted (vendors only) and by resync from AccountSyncService."
+  - "In-process signals for later specs, published inside the handler's transaction: VendorRenamed (after commit: VID-13 drops its feed key; losing it only delays a cache refresh), VendorSuspended and VendorRemoved (BEFORE_COMMIT: VID-06 marks the vendor's upload to end, VID-18 writes its delete jobs, so their work is saved in the same transaction and can't be lost, NFR-RE-07)."
+business_rules:
+  - "§8.8: vendor_copy has two field groups (PLT-06): name group (channel_name, status, rights_accepted; name_version, from Account) and subscribers group (subscribers; subs_version, from Engagement, VID-19)."
+  - "Only role VENDOR events are applied; customer and Super Admin events are ignored (deleted from the queue as handled)."
+  - "Status mapping (PLT-06): INVITED, ACTIVE, SUSPENDED as is; account.removed → DELETED."
+  - "account.content_rights_accepted sets rights_accepted = true (start upload refuses without it, VID-02)."
+  - "Listener dedupe = false (versioned copy, PLT-05); every apply is WHERE name_version < aggregateVersion."
+  - "FR-HF-06: a removed vendor's channel disappears (DELETED status filters it out of channel and search queries); a suspended vendor's videos stay (E-4)."
+  - "Resync: on start-up when the table is empty and weekly (PLT-06) from ListAccountsForSync, vendors only."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-10]
+  stories: [ST-01]
+  journeys: [J-2]
+  decisions: ["§8.8 vendor_copy", "§8.3 copy tables", "PLT-06 field groups"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. @SpartaListener(queue = sparta-video--account-events) for each of the six types, dedupe false."
+    - "2. role ≠ VENDOR → return (handled)."
+    - "3. Copies.apply(vendor_copy, \"name\", userId, values from the event, aggregateVersion)."
+    - "4. account.renamed applied → VendorRenamed(vendorId) (after commit)."
+    - "5. account.suspended applied → VendorSuspended(vendorId) (before commit); account.removed → status DELETED and VendorRemoved(vendorId) (before commit). One queue and type has one handler, so later specs hook in through these signals."
+  alternative_flows:
+    - name: Event for a vendor not yet copied (update before create)
+      steps:
+        - "The upsert inserts the row with the event's fields (PLT-06)."
+  edge_cases:
+    - "account.created for a vendor arrives after their first rename — older version, ignored."
+    - "A signal listener throws before commit — the whole event rolls back and comes back from the queue (PLT-05), so copy and cascade stay together."
+user_messages: []
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {method: sparta.account.v1.AccountSyncService/ListAccountsForSync, policy: "client-policies.yaml (caller video)", on_failure: RETRY_LATER}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: vendor_copy
+      purpose: "Copy of Account's vendor data plus Engagement's subscriber count (§8.8)."
+      columns:
+        - {name: vendor_id, type: uuid, null: false}
+        - {name: channel_name, type: varchar(50), null: true}
+        - {name: status, type: varchar(16), null: true, notes: "INVITED | ACTIVE | SUSPENDED | DELETED"}
+        - {name: rights_accepted, type: boolean, null: false, default: "false"}
+        - {name: name_version, type: bigint, null: false, default: "0"}
+        - {name: subscribers, type: integer, null: false, default: "0"}
+        - {name: subs_version, type: bigint, null: false, default: "0"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [vendor_id]
+      unique: []
+      foreign_keys: []
+      checks: ["vendor_copy_status_ck: status IS NULL OR status IN ('INVITED','ACTIVE','SUSPENDED','DELETED')", "vendor_copy_subscribers_ck: subscribers >= 0"]
+      indexes:
+        - {name: vendor_copy_channel_name_trgm_idx, columns: "lower(channel_name) gin_trgm_ops", where: "status IN ('ACTIVE','SUSPENDED')", reason: "channel search (FR-HF-04)"}
+      triggers: ["vendor_copy_set_updated_at (sparta_copy_set_updated_at, PLT-06)"]
+  uses_tables:
+    - {name: processed_events, owner_spec: PLT-05, access: "not used (dedupe false)"}
+  migrations:
+    - "V1__create_vendor_copy.sql"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes:
+    - {event: account.created, queue: sparta-video--account-events, idempotency: "version check"}
+    - {event: account.renamed, queue: sparta-video--account-events, idempotency: "version check"}
+    - {event: account.suspended, queue: sparta-video--account-events, idempotency: "version check"}
+    - {event: account.reactivated, queue: sparta-video--account-events, idempotency: "version check"}
+    - {event: account.removed, queue: sparta-video--account-events, idempotency: "version check"}
+    - {event: account.content_rights_accepted, queue: sparta-video--account-events, idempotency: "version check"}
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["events parsed into generated classes"]
+  data_classes: ["channel names: public"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience:
+  - {dependency: "sparta-video--account-events", timeout: "-", retry: "SQS redelivery", breaker: no, on_failure: "DLQ after 5", cap: AVAILABILITY}
+consistency:
+  transactions: ["one upsert per event"]
+  races:
+    - {case: "events out of order", solution: "name_version check"}
+  idempotency: "version check"
+caching: []
+performance:
+  targets:
+    - {metric: "rename visible on cards", target: "≤ 1 min (seconds normally)", source: "FR-VM-04, NFR-DI-09"}
+  expected_load: "a few events a day"
+observability:
+  metrics: ["copy_apply_total{table=vendor_copy} (PLT-06)"]
+  logs: []
+  alerts: ["copy-lag (PLT-17)"]
+configuration: []
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "account.created for a vendor", when: "handled", then: "a vendor_copy row with the channel name and status INVITED", covers: [FR-UP-04]}
+  - {id: AC-2, given: "account.renamed version 5 then version 4", when: "both handled", then: "the name of version 5 stays; the feed key is evicted once", covers: [FR-VM-04]}
+  - {id: AC-3, given: "account.created for a customer", when: "handled", then: "nothing is written", covers: []}
+  - {id: AC-4, given: "account.content_rights_accepted", when: "handled", then: "rights_accepted true", covers: [FR-VM-11]}
+  - {id: AC-5, given: "an empty vendor_copy and 500 vendors in Account (stub)", when: "Video starts", then: "the resync fills 500 rows", covers: [NFR-DI-09]}
+tests:
+  unit: []
+  integration: ["Testcontainers + LocalStack SQS with EventExamples: AC-1 to AC-5"]
+  contract: ["handlers use generated event classes"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "Create a vendor (ACC-15) and query vendor_copy in the video database"
+out_of_scope:
+  - "Subscriber counts (VID-19); the removed-vendor cascade (VID-18); upload abort on suspension (VID-06)"
+done_when:
+  - All acceptance criteria pass in CI.

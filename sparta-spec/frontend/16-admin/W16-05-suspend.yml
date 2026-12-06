@@ -1,0 +1,154 @@
+# W16-05 · Suspend and reactivate
+id: W16-05
+title: "Suspend and reactivate"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-03
+  - W16-04
+  - W02-09
+used_by: []
+goal: "The same two actions for customers and vendors, with a reason."
+pages: []
+requirements:
+  functional:
+    - FR-CM-04
+    - FR-CM-05
+    - FR-CM-08
+    - FR-CM-09
+    - FR-VM-05
+    - FR-VM-06
+  non_functional:
+    - NFR-US-03
+    - NFR-US-04
+  change_requests: []
+design:
+  - M16.8
+  - M16.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: to suspend and reactivate customers and vendors with a reason, in the same way
+  so_that: I can stop misuse quickly and undo it, without doing anything twice (FR-CM-04, FR-VM-05, M16.8)
+priority: Must
+preconditions:
+  - "W16-03 (customers), W16-04 (vendors) and W02-09 (dialogs) are done."
+postconditions:
+  - "Suspend and Reactivate work from both lists, and only the changed row changes."
+business_rules:
+  - "FR-CM-04: Suspend a customer — confirm with a reason box (W02-09), 1 to 500 characters, required: 'Only you can see it. They are logged out within a minute and get an email.' Without a reason: 'Write a reason.' and no call."
+  - "FR-VM-05: Suspend a vendor — the same, and: 'Their videos stay available.'"
+  - "FR-CM-05 / FR-VM-06: Reactivate — confirm: 'They can log in again and get an email.'"
+  - "suspendCustomer / suspendVendor {accountId, reason}; reactivateCustomer / reactivateVendor {accountId} through W03-06."
+  - "FD-56: the button works and the dialog stays open until the backend answers; only then the row changes: Suspended with Reactivate (and the reason for vendors), or Active with Suspend. The focus goes back to the row."
+  - "FR-CM-09: changed false → 'Already suspended.' or 'Already active.'; the row is corrected; nothing happens twice."
+  - "No answer: asked once more (the backend allows it). If the first call had worked, it counts as done, without 'Already…'."
+  - "INVALID_STATE or NOT_FOUND → 'This item doesn't exist or is no longer available.' (NOT_FOUND) or 'This can't be done right now.' (INVALID_STATE); the dialog closes and the list loads again."
+  - "FR-CM-08: what a suspension keeps (groups, requests, doubts, notifications, subscriptions) is the backend's work; the page shows nothing about it."
+  - "NFR-US-03: every text says what happened; the typed reason stays after every error."
+  - "After an action the home and the action log load again when opened."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-13, ST-14]
+  decisions: [FD-56]
+  prototype: [A-02, A-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Suspend confirm with reason box", "Reactivate confirm"]
+  wide: "Medium dialog."
+  narrow: "The dialog fills the screen."
+  states: {loading: none, empty: "An empty reason box.", filled: "The typed reason.", working: "The button works; the dialog stays.", error: "The error inside; the reason kept.", offline: "The no-network text inside."}
+  texts:
+    - {where: "suspend customer", text: "Only you can see it. They are logged out within a minute and get an email."}
+    - {where: "suspend vendor", text: "Their videos stay available."}
+    - {where: "reactivate", text: "They can log in again and get an email."}
+    - {where: "no reason", text: "Write a reason."}
+    - {where: "already", text: "Already suspended. · Already active."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin presses Suspend on a customer, writes a reason and confirms."
+    - "2. After the answer the row shows Suspended and Reactivate."
+  alternative_flows:
+    - name: Reactivate
+      steps:
+        - "They press Reactivate and confirm — the row shows Active."
+  edge_cases:
+    - "Double-click on Suspend — one log entry and one email."
+    - "Suspend without a reason — 'Write a reason.', no call."
+    - "Another admin tab suspended the account first — 'Already suspended.'"
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: "confirm with reason (W02-09)", gets: "the texts", tells: "confirm, cancel"}
+  controller:
+    - {name: useAccountStatusAction, does: "customer or vendor, reason rule, wait for the answer, changed false, one repeat, row update"}
+  data:
+    - {name: "suspendCustomer, reactivateCustomer, suspendVendor, reactivateVendor", does: "through W03-06"}
+offers:
+  - {name: useAccountStatusAction, gets: "an account and the action", gives: "the dialog flow (used by W16-03 and W16-04)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Mutation.suspendCustomer / suspendVendor(input: SuspendInput)", when: "Suspend confirmed with a reason", after: "the row shows Suspended", repeat: "yes (changes nothing twice)"}
+  - {contract: "graphql/account.graphqls", operation: "Mutation.reactivateCustomer / reactivateVendor(input: AccountIdInput)", when: "Reactivate confirmed", after: "the row shows Active", repeat: "yes (safe)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: FIELD_INVALID, user_sees: "Write a reason."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available. (the list loads again)"}
+  - {code: INVALID_STATE, user_sees: "This can't be done right now. (the list loads again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment. (in the dialog)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the reason", kept_in: "the dialog", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The dialog opens without a call."
+  cls: "Only the changed row changes, in place."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["The dialog traps focus; Esc cancels."]
+  focus: ["Back to the row's new button; if the row is gone, the page title."]
+  screen_reader: ["The result is read politely."]
+security:
+  network: ["The token is in the header, not a cookie, so another site can't suspend anyone (6.10)."]
+  shown_text: []
+  access: ["Super Admin only (backend)."]
+  device: []
+  never_log: ["The reason"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an active customer", when: "Suspend is confirmed without and then with a reason", then: "the first is refused without a call; the second suspends, logs them out within a minute and sends the email", covers: [FR-CM-04, NFR-US-04]}
+  - {id: AC-2, given: "a suspended customer", when: "Reactivate is confirmed", then: "they can log in again and get the email", covers: [FR-CM-05]}
+  - {id: AC-3, given: "a suspended customer who owns a group and has a pending friend request", when: "the other members and the friend use them", then: "the group goes on and the request can still be accepted", covers: [FR-CM-08]}
+  - {id: AC-4, given: "a double-click on Suspend, and a second tab that already suspended", when: "the results are checked", then: "one log entry and one email; the second tab shows 'Already suspended.'", covers: [FR-CM-09]}
+  - {id: AC-5, given: "an active vendor with videos", when: "they are suspended", then: "they are logged out within a minute and customers still watch their videos", covers: [FR-VM-05]}
+  - {id: AC-6, given: "a suspended vendor", when: "Reactivate is confirmed", then: "they can log in again and get the email", covers: [FR-VM-06]}
+  - {id: AC-7, given: "each error of these calls", when: "the texts are reviewed", then: "each says what happened, with no codes, and the reason stays", covers: [NFR-US-03]}
+tests:
+  unit: ["useAccountStatusAction: reason rule, changed false, repeat, errors"]
+  component: ["Suspend and reactivate confirms for customer and vendor"]
+  browser: ["AC-1 to AC-7 with the fake backend"]
+  accessibility: ["axe on the dialogs", "keyboard only"]
+fake_data: ["Accounts in each state; a lost answer; a second tab"]
+storybook: ["Suspend customer", "Suspend vendor", "Reactivate"]
+out_of_scope: ["What a suspension keeps (backend)"]
+done_when:
+  - All acceptance criteria pass.

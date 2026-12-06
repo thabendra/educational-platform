@@ -1,0 +1,171 @@
+# VID-10 · Watch data and stream access
+id: VID-10
+title: "Watch data and stream access"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-07
+  - VID-01
+used_by:
+  - VID-11
+  - VID-12
+  - INT-01
+  - INT-04
+goal: "Return watch-page data and a 1-minute signed stream cookie, renewed every 40 seconds."
+requirements:
+  functional:
+    - FR-WT-01
+    - FR-WT-02
+    - FR-WT-10
+    - FR-WT-11
+    - FR-DL-07
+    - FR-VL-10
+  non_functional:
+    - NFR-SE-05
+    - NFR-SE-20
+    - NFR-SE-21
+    - NFR-CO-05
+    - NFR-SE-13
+    - NFR-SE-14
+    - NFR-PR-06
+  change_requests:
+    - CR-24
+    - CR-13
+architecture:
+  - §5.3
+  - §8.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer (and a vendor on their own videos)
+  i_want: the watch page's video data and permission to stream it from the CDN
+  so_that: playback starts fast, every quality plays with one short-lived permission, and a deleted video or a suspended user stops within a minute
+priority: Must
+actors: [Customer, Vendor, Video, CloudFront (checks the cookie), GraphQL (watch page, BFF-03)]
+preconditions:
+  - "VID-07 (AVAILABLE videos and their manifests), PLT-10 (CloudFront key group, secret sparta/video/cloudfront-key) are done."
+postconditions:
+  - "gRPC VideoService/GetWatchVideo served; REST POST /v1/videos/{videoId}/stream-access served."
+business_rules:
+  - "FR-WT-01: customers may watch any AVAILABLE video; FR-VL-10: a vendor may play their own AVAILABLE videos; anything else for a vendor → NOT_FOUND; the Super Admin can't watch (FORBIDDEN)."
+  - "FR-WT-10 / FR-DL-06: not AVAILABLE (preparing, deleting, deleted, rejected) → 410 VIDEO_UNAVAILABLE (GraphQL: errors [VIDEO_UNAVAILABLE] in a 200, §5.3); unknown id → NOT_FOUND."
+  - "FR-UP-03 / CR-24: uploadedAt (created_at) is filled only when the caller is the video's vendor; customers never get it."
+  - "M04.4: thumbnail_url is built as for cards (VID-13): SPARTA_MEDIA_BASE_URL + /thumbnails/{id}/{version}.jpg, unsigned; an AVAILABLE video always has one."
+  - "FR-WT-11: watch data = title, description, channel {id, name, subscriberCount (copy)}, publishedAt, durationSec, viewCount, qualities, likeCount (fallback copy), resumePositionSec (VID-11; null until that spec exists)."
+  - "§8.11 / NFR-SE-05 / NFR-SE-20 / NFR-SE-21 (CR-13): stream access signs a CloudFront custom policy for https://media.<domain>/streams/{videoId}/* valid video.stream.cookie-ttl-sec (60 s), returned as three cookies (CloudFront-Policy, CloudFront-Signature, CloudFront-Key-Pair-Id) with Domain=<domain> (the parent domain: a reply from api.<domain> may not set a cookie for its sibling media.<domain>), Path=/streams/{videoId}/, Secure, HttpOnly, SameSite=Strict, Max-Age 60. The path limits where the browser sends them (only stream requests of that video). The reply body is StreamAccess {manifests {hls, dash}, expiresInSec 60, renewAfterSec 40, qualities} (decision A-35)."
+  - "CORS for this route only (A-35): Access-Control-Allow-Credentials: true with the exact web origin, because the browser stores Set-Cookie from a cross-origin fetch only with credentials. Every other route keeps credentials off (CON-04). No other cookie is ever set (NFR-PR-06)."
+  - "The player renews every renewAfterSec (40 s), so playback never stops for expiry (NFR-SE-21) and a delete or suspension takes effect at the CDN within 1 minute; renewal re-checks everything above."
+  - "NFR-SE-13 / NFR-SE-14: one cookie covers every segment of the video (≈ 700 bytes per request, well under 1 KB and 1 %), checked by the CDN with no call to Video."
+  - "stream_start:{userId}:{videoId} in Video Redis records the first access time for the played-time check (VID-11, VID-12). Every renewal sets its TTL to 2 × duration again, so it lasts as long as the customer keeps watching (CR-20)."
+  - "Locally there is no CDN (§9.3): streams come from LocalStack S3, whose local bucket policy allows reads of streams/ only on LocalStack; stream access still returns the manifests and sets the cookies (checked by unit tests)."
+  - "Rate limit 10 per minute per user per video (GW-03), enough for renewals every 40 s."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-08]
+  stories: [ST-05]
+  journeys: [J-1]
+  decisions: ["§5.3 Flow 3", "§8.11 how the CDN checks a stream cookie", "CR-13 the one cookie", "A-35 stream cookie domain and credentials"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "GetWatchVideo {id}: load video + vendor_copy; apply the role and status rules; reply WatchVideo."
+    - "POST /v1/videos/{videoId}/stream-access (bearer): same checks; build the policy JSON; sign with RSA-SHA1 as CloudFront requires, using the private key from the secret; base64-url-safe as CloudFront expects; set the three cookies; SET NX stream_start, then EXPIRE it again; reply 200 StreamAccess."
+  alternative_flows:
+    - name: Deleted while watching (FR-DL-07)
+      steps:
+        - "The next renewal gets 410 VIDEO_UNAVAILABLE; the CDN refuses new segments after the last cookie expires (and after VID-16's invalidation); the player plays its buffer, then shows \"This video is unavailable\"."
+    - name: Suspended while watching (FR-LI-11)
+      steps:
+        - "The next renewal fails at the gateway (token) or the refresh fails (ACC-02); the cookie runs out within 60 s."
+  edge_cases:
+    - "Clock skew between Video and CloudFront — the 60 s life minus the 40 s renewal leaves 20 s of slack."
+    - "Many tabs on the same video — each renews; the rate limit (10 / min) still allows two tabs."
+user_messages:
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: RATE_LIMITED, text: "Too many requests. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: getStreamAccess, path: "POST /v1/videos/{videoId}/stream-access"}
+    - {contract: graphql/video.graphqls, operation: "Query.video (WatchVideo)"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetWatchVideo}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: read}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: []
+redis:
+  - {key: "stream_start:{userId}:{videoId}", value: "first access time (ms)", ttl: "2 × duration (at least 1 h) after the last access", written_by: "SET NX + EXPIRE here", notes: "for the played-time check (VID-11, VID-12)"}
+storage:
+  - {bucket: sparta-media, key: "streams/{videoId}/master.m3u8, manifest.mpd, segments", access: "read by CloudFront with the signed cookie"}
+secrets:
+  - {name: "sparta/video/cloudfront-key", holds: "CloudFront private key and key pair id"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["customer: AVAILABLE; vendor: own AVAILABLE; Super Admin: none"]
+  input_validation: ["videoId UUID"]
+  data_classes: ["cookie: secret, 1 minute, one video, read only"]
+  never_log: [the signature, the private key]
+  threats:
+    - {threat: "A copied cookie or link", mitigation: "1 minute, one video's path only (NFR-SE-05)"}
+    - {threat: "Cookie sent to other hosts of the domain", mitigation: "Path=/streams/{videoId}/: only stream paths, which only the CDN serves"}
+rate_limits:
+  - {scope: "per user per video", limit: "10 / min (video.stream.per-user-per-min)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Video DB, timeout: "500 ms", retry: none, breaker: no, on_failure: "503; the player retries the renewal with backoff while its buffer lasts", cap: "CONSISTENCY (renewal fails closed, §8.3)"}
+consistency: {transactions: [], races: [], idempotency: "safe to repeat"}
+caching:
+  - {what: "the CloudFront private key", where: "memory", ttl: "secret refresh 5 min", invalidation: "rotation (PLT-16 runbook)"}
+performance:
+  targets:
+    - {metric: "stream access", target: "≤ 100 ms p95", source: "NFR-PE-02 start ≤ 3 s"}
+    - {metric: "watch data", target: "≤ 300 ms p95 (page ≤ 2 s)", source: NFR-PE-01}
+  expected_load: "about 25 renewals per second at 1,000 viewers"
+observability:
+  metrics: ["video_stream_access_total{result}", "video_active_viewers (gauge: distinct stream_start keys renewed in the last 90 s, PLT-17)"]
+  logs: []
+  alerts: []
+configuration:
+  - video.stream.cookie-ttl-sec
+  - video.stream.renew-after-sec
+  - video.stream.per-user-per-min
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["The stream cookie is scoped to the parent domain with a /streams/{id}/ path, so app and API hosts would receive it only on /streams/ paths, which they don't serve (A-35)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an AVAILABLE video", when: "a customer asks for stream access", then: "200 with manifests, expiresInSec 60, renewAfterSec 40, and three Set-Cookie headers with Domain=<domain>, Path=/streams/{id}/, Secure, HttpOnly, Max-Age 60", covers: [NFR-SE-05, NFR-SE-20]}
+  - {id: AC-2, given: "the signed policy", when: "checked with the public key", then: "valid, resource streams/{id}/*, expiry 60 s ahead", covers: [NFR-SE-05]}
+  - {id: AC-3, given: "a PREPARING or deleted video", when: "watch data or stream access is asked", then: "VIDEO_UNAVAILABLE", covers: [FR-WT-10, FR-DL-06, FR-PR-02]}
+  - {id: AC-4, given: "vendor B and vendor A's video", when: "B asks for stream access", then: "NOT_FOUND; A gets access to their own", covers: [FR-VL-10, NFR-SE-04]}
+  - {id: AC-5, given: "the preflight for stream-access from the app origin", when: "sent", then: "Access-Control-Allow-Credentials true and the exact origin; other routes have no credentials header", covers: [NFR-PR-06]}
+  - {id: AC-6, given: "renewals every 40 s for 10 minutes", when: "they run", then: "no 429 and no gap", covers: [NFR-SE-21]}
+  - {id: AC-7, given: "an AVAILABLE video", when: "its vendor and a customer read the watch data", then: "uploadedAt for the vendor, nothing for the customer", covers: [FR-UP-03]}
+tests:
+  unit: ["policy and signature against CloudFront's documented examples", "cookie attributes"]
+  integration: ["Testcontainers + Redis: AC-1, AC-3, AC-4, AC-6, AC-7"]
+  contract: ["StreamAccess shape"]
+  api: ["REST Assured stream-access; @ApiTest video; @AccessTest per role"]
+  security: ["AC-5; signature never logged"]
+  performance: ["PLT-15 watch scenario"]
+test_data: ["a test CloudFront key pair in test resources"]
+local_run: ["curl -i -X POST localhost:8080/v1/videos/<id>/stream-access -H 'Authorization: Bearer …'"]
+out_of_scope: ["Resume and history (VID-11), views (VID-12), the player (frontend)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,579 @@
+# Fields answered by the Discussion and chat service (through GraphQL only): groups, invites, rooms,
+# room messages (history and read markers), public doubts and answers.
+# Sending, editing and deleting room messages, and all live updates, go over the chat WebSocket (§5.4, §5.12).
+# Groups and rooms are visible to members only; for anyone else they are NOT_FOUND (FR-GR-12, NFR-PR-03).
+
+
+enum GroupRole {
+  OWNER
+  MEMBER
+}
+
+enum RoomStatus {
+  ACTIVE
+  "The week after its only video was deleted (FR-DL-10)."
+  READ_ONLY
+}
+
+enum InviteState {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  INVALID
+}
+
+enum DoubtFilter {
+  ALL
+  OPEN
+  SOLVED
+}
+
+enum DoubtStatus {
+  OPEN
+  SOLVED
+  REMOVED_BY_CHANNEL
+  READ_ONLY
+}
+
+type GroupCard {
+  id: UUID!
+  name: String!
+  myRole: GroupRole!
+  memberCount: Int!
+  "All rooms, read-only ones included (CR-23)."
+  roomCount: Int!
+  "Sum of room unread counts, capped at 100 (shown as 99+)."
+  unreadCount: Int!
+}
+
+type GroupCardEdge {
+  cursor: String!
+  node: GroupCard!
+}
+
+type GroupCardConnection {
+  edges: [GroupCardEdge!]!
+  pageInfo: PageInfo!
+}
+
+type Group {
+  id: UUID!
+  name: String!
+  owner: PersonCard!
+  myRole: GroupRole!
+  members: [PersonCard!]!
+  "Owner only; empty for members."
+  pendingInvites: [GroupInvite!]!
+  rooms: [RoomCard!]!
+  "Members + pending invites, at most 20 (CR-03)."
+  placesUsed: Int!
+}
+
+type GroupInvite {
+  id: UUID!
+  invitee: PersonCard!
+  state: InviteState!
+  expiresAt: DateTime!
+}
+
+"An open invitation for me, on the Groups page (FR-GR-02, CR-23). Answer it with acceptInvite / declineInvite."
+type Invitation {
+  id: UUID!
+  groupName: String!
+  invitedBy: PersonCard!
+  expiresAt: DateTime!
+}
+
+type RoomCard {
+  id: UUID!
+  groupId: UUID!
+  groupName: String!
+  name: String!
+  videoCount: Int!
+  "Capped at 100 (shown as 99+, FR-GR-10)."
+  unreadCount: Int!
+  status: RoomStatus!
+  lastMessageAt: DateTime
+}
+
+type RoomVideo {
+  videoId: UUID!
+  title: String!
+  thumbnailUrl: String!
+  available: Boolean!
+  addedBy: PersonCard!
+  addedAt: DateTime!
+}
+
+type Room {
+  id: UUID!
+  group: GroupCard!
+  name: String!
+  creator: PersonCard!
+  status: RoomStatus!
+  readOnlyUntil: DateTime
+  videos: [RoomVideo!]!
+  "Newest messages; older ones with roomMessages(before:)."
+  messages(last: Int = 50): MessageConnection!
+    @cost(weight: 1, multipliers: ["last"])
+  "True when the viewer may rename or delete the room and remove videos (room creator or group owner, FR-GR-07)."
+  canManage: Boolean!
+}
+
+type Message {
+  id: UUID!
+  sender: PersonCard!
+  "Empty when deleted."
+  text: String!
+  sentAt: DateTime!
+  editedAt: DateTime
+  deleted: Boolean!
+  "Set after Make public (FR-GR-11)."
+  madePublicDoubtId: UUID
+}
+
+type MessageEdge {
+  cursor: String!
+  node: Message!
+}
+
+type MessageConnection {
+  edges: [MessageEdge!]!
+  pageInfo: PageInfo!
+}
+
+type RoomPickerGroup {
+  groupId: UUID!
+  groupName: String!
+  rooms: [RoomPickerRoom!]!
+}
+
+type RoomPickerRoom {
+  roomId: UUID!
+  name: String!
+  "Already has this video: shown greyed out."
+  hasVideo: Boolean!
+  "At 20 videos (CR-04)."
+  full: Boolean!
+}
+
+type Doubt {
+  id: UUID!
+  videoId: UUID!
+  author: PersonCard!
+  "“Removed by channel” when removed (FR-PD-10)."
+  text: String!
+  status: DoubtStatus!
+  createdAt: DateTime!
+  editedAt: DateTime
+  answerCount: Int!
+  solution: Answer
+  "Solution first, then vendor answers, then most Helpful, then newest (FR-PD-08)."
+  answers(first: Int = 20, after: String): AnswerConnection!
+    @cost(weight: 1, multipliers: ["first"])
+  "The viewer is the author."
+  mine: Boolean!
+  "Has a report nobody handled yet. Only for the video's vendor, null for everyone else (FR-PD-10, CR-21)."
+  reported: Boolean
+  "Title of its video. Only in vendorDashboard.newestOpenDoubts, null everywhere else (FR-VD-02, CR-24)."
+  videoTitle: String
+}
+
+"The discussion of a deleted video, in its read-only week (FR-DL-10, CR-21). Its doubts come from videoDoubts."
+type Discussion {
+  videoId: UUID!
+  videoTitle: String!
+  "When the discussion is deleted."
+  readOnlyUntil: DateTime!
+  "My read-only rooms that were only about this video (CR-23). Empty for the vendor."
+  myRooms: [RoomCard!]!
+    @timeout(ms: 1000, onTimeout: EMPTY)
+}
+
+type DoubtEdge {
+  cursor: String!
+  node: Doubt!
+}
+
+type DoubtConnection {
+  edges: [DoubtEdge!]!
+  pageInfo: PageInfo!
+}
+
+type Answer {
+  id: UUID!
+  doubtId: UUID!
+  "Null when the author is the video's vendor (then channelName is set)."
+  author: PersonCard
+  "Set for the vendor's answers: the Channel badge (FR-PD-04)."
+  channelName: String
+  text: String!
+  helpfulCount: Int!
+  helpfulByMe: Boolean!
+  isSolution: Boolean!
+  removedByChannel: Boolean!
+  createdAt: DateTime!
+  editedAt: DateTime
+  mine: Boolean!
+  "Has a report nobody handled yet. Only for the video's vendor, null for everyone else (FR-PD-10, CR-21)."
+  reported: Boolean
+}
+
+type AnswerEdge {
+  cursor: String!
+  node: Answer!
+}
+
+type AnswerConnection {
+  edges: [AnswerEdge!]!
+  pageInfo: PageInfo!
+}
+
+union Post = Doubt | Answer
+
+type GroupPayload {
+  group: Group!
+}
+
+type InvitePayload {
+  invite: GroupInvite!
+}
+
+type RoomPayload {
+  room: Room!
+}
+
+type DoubtPayload {
+  doubt: Doubt!
+}
+
+type AnswerPayload {
+  answer: Answer!
+}
+
+type PostPayload {
+  post: Post!
+}
+
+type OkPayload {
+  ok: Boolean!
+}
+
+extend type Query {
+  "My groups (FR-GR-01)."
+  myGroups(first: Int = 20, after: String): GroupCardConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-01", "FR-GR-10", "FR-GR-12"])
+
+  "My open invitations, newest first, at most 50 (CR-23)."
+  myInvitations: [Invitation!]!
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-02", "FR-GR-12"])
+
+  "A group page: members, invites (owner), rooms."
+  group(id: UUID!): Group
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-01", "FR-GR-02", "FR-GR-05", "FR-GR-12"])
+
+  "A room: videos and the newest messages."
+  room(id: UUID!): Room
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-05", "FR-GR-08", "FR-GR-12", "FR-DL-10"])
+
+  "Older messages, oldest first in the result (FR-GR-08)."
+  roomMessages(roomId: UUID!, before: String, last: Int = 50): MessageConnection!
+    @cost(weight: 1, multipliers: ["last"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-08"])
+    @errors(codes: ["NOT_FOUND", "INVALID_CURSOR"])
+
+  "Add-to-room picker: my groups and rooms, marking rooms that already have the video (FR-GR-06)."
+  roomPicker(videoId: UUID!): [RoomPickerGroup!]!
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-06", "FR-WT-17"])
+
+  "A video's public doubts, newest first, with All / Open / Solved (FR-PD-02). Also nested in video(id)."
+  videoDoubts(videoId: UUID!, filter: DoubtFilter = ALL, first: Int = 20, after: String): DoubtConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR])
+    @req(ids: ["FR-PD-02", "FR-VL-11"])
+    @errors(codes: ["VIDEO_UNAVAILABLE", "INVALID_CURSOR"])
+
+  "One doubt with its answers (from a notice link)."
+  doubt(id: UUID!): Doubt
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [CUSTOMER, VENDOR])
+    @req(ids: ["FR-PD-02", "FR-NT-07"])
+
+  "A deleted video's discussion: null when its week is over or the viewer didn't take part (FR-DL-10, CR-21)."
+  discussion(videoId: UUID!): Discussion
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [CUSTOMER, VENDOR])
+    @req(ids: ["FR-DL-10", "FR-DL-11"])
+}
+
+extend type Mutation {
+  "Create a group; the creator is the owner (FR-GR-01)."
+  createGroup(input: CreateGroupInput!): GroupPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 10, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-01"])
+    @errors(codes: ["FIELD_INVALID"])
+
+  "Rename (owner only, FR-GR-04)."
+  renameGroup(input: RenameInput!): GroupPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-04"])
+    @errors(codes: ["FIELD_INVALID", "NOT_FOUND", "FORBIDDEN"])
+
+  "Delete the group with its rooms and messages; members are told (owner only, FR-GR-04)."
+  deleteGroup(input: IdInput!): OkPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-04", "FR-GR-10"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN"])
+
+  "Invite a friend (owner only). Friend check over gRPC fails closed (§5.9); members + pending ≤ 20 (CR-03)."
+  inviteToGroup(input: InviteInput!): InvitePayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 30, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-02", "CR-03", "NFR-RE-05"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN", "GROUP_FULL", "NOT_FRIENDS", "ALREADY_MEMBER", "ALREADY_INVITED", "FRIEND_CHECK_UNAVAILABLE"])
+
+  "Accept an invite (also from the notice). Friendship is checked again (CR-03)."
+  acceptInvite(input: IdInput!): GroupPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-02", "FR-NT-05", "CR-03"])
+    @errors(codes: ["NOT_FOUND", "INVITE_NO_LONGER_VALID", "INVITE_EXPIRED", "ALREADY_HANDLED", "FRIEND_CHECK_UNAVAILABLE"])
+
+  "Decline an invite; the owner isn't told."
+  declineInvite(input: IdInput!): OkPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-02", "CR-03"])
+    @errors(codes: ["NOT_FOUND", "ALREADY_HANDLED"])
+
+  "Leave a group; the owner must hand over ownership first (FR-GR-03)."
+  leaveGroup(input: IdInput!): OkPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-03"])
+    @errors(codes: ["NOT_FOUND", "OWNER_MUST_TRANSFER"])
+
+  "Remove a member (owner only); they are told (FR-GR-03, FR-GR-10)."
+  removeMember(input: GroupMemberInput!): GroupPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-03", "FR-GR-10"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN"])
+
+  "Hand ownership to another member (FR-GR-03)."
+  transferOwnership(input: GroupMemberInput!): GroupPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-03"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN"])
+
+  "Create a room with its first video; any member (FR-GR-05, CR-04)."
+  createRoom(input: CreateRoomInput!): RoomPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 20, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-05", "FR-GR-06", "CR-04"])
+    @errors(codes: ["FIELD_INVALID", "NOT_FOUND", "VIDEO_UNAVAILABLE", "VIDEO_CHECK_UNAVAILABLE"])
+
+  "Rename a room (creator or owner, FR-GR-07)."
+  renameRoom(input: RenameInput!): RoomPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-07"])
+    @errors(codes: ["FIELD_INVALID", "NOT_FOUND", "FORBIDDEN", "READ_ONLY"])
+
+  "Delete a room (creator or owner, FR-GR-07)."
+  deleteRoom(input: IdInput!): OkPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-07"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN"])
+
+  "Add a video to a room; any member; only Available videos; at most 20 (FR-GR-07, CR-04)."
+  addVideoToRoom(input: RoomVideoInput!): RoomPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 30, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-06", "FR-GR-07", "FR-WT-17", "CR-04"])
+    @errors(codes: ["NOT_FOUND", "ROOM_FULL", "ALREADY_IN_ROOM", "VIDEO_UNAVAILABLE", "VIDEO_CHECK_UNAVAILABLE", "READ_ONLY"])
+
+  "Remove a video (creator or owner); never the last one (CR-04)."
+  removeVideoFromRoom(input: RoomVideoInput!): RoomPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-07", "CR-04"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN", "LAST_VIDEO"])
+
+  "Mark messages read up to this id (FR-GR-10)."
+  markRoomRead(input: MarkRoomReadInput!): OkPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-10"])
+    @errors(codes: ["NOT_FOUND"])
+
+  "Post my room message as a public doubt on one of the room's videos, once (FR-GR-11, CR-06)."
+  makePublic(input: MakePublicInput!): DoubtPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 10, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-GR-11", "CR-06"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN", "ALREADY_PUBLIC", "VIDEO_UNAVAILABLE"])
+
+  "Ask a public doubt, 1–1000 characters (FR-PD-01). ≤ 1 s p95 (NFR-PE-07)."
+  askDoubt(input: AskDoubtInput!): DoubtPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 10, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-PD-01", "FR-PD-05", "FR-WT-18", "NFR-PE-07"])
+    @errors(codes: ["TEXT_LENGTH", "VIDEO_UNAVAILABLE", "READ_ONLY"])
+
+  "Answer a doubt; customers and the video's vendor (FR-PD-03, FR-VL-11)."
+  answerDoubt(input: AnswerDoubtInput!): AnswerPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 20, windowSec: 60)
+    @auth(roles: [CUSTOMER, VENDOR])
+    @req(ids: ["FR-PD-03", "FR-PD-04", "FR-PD-05", "FR-VL-11"])
+    @errors(codes: ["TEXT_LENGTH", "NOT_FOUND", "READ_ONLY", "FORBIDDEN"])
+
+  "Mark one answer as the Solution (asker only, FR-PD-06)."
+  markSolution(input: IdInput!): DoubtPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-PD-06"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN", "READ_ONLY"])
+
+  "Unmark the Solution; the doubt is Open again (FR-PD-06)."
+  unmarkSolution(input: IdInput!): DoubtPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-PD-06"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN", "READ_ONLY"])
+
+  "Mark an answer Helpful, once per answer (FR-PD-07)."
+  markHelpful(input: IdInput!): AnswerPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 60, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-PD-07"])
+    @errors(codes: ["NOT_FOUND", "READ_ONLY"])
+
+  "Undo Helpful (FR-PD-07)."
+  unmarkHelpful(input: IdInput!): AnswerPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 60, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-PD-07"])
+    @errors(codes: ["NOT_FOUND", "READ_ONLY"])
+
+  "Edit my doubt or answer; shown as edited (FR-PD-09)."
+  editPost(input: EditPostInput!): PostPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 20, windowSec: 60)
+    @auth(roles: [CUSTOMER, VENDOR])
+    @req(ids: ["FR-PD-09"])
+    @errors(codes: ["TEXT_LENGTH", "NOT_FOUND", "FORBIDDEN", "READ_ONLY"])
+
+  "Delete my doubt (with its answers) or answer (FR-PD-09)."
+  deletePost(input: IdInput!): OkPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR])
+    @req(ids: ["FR-PD-09"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN", "READ_ONLY"])
+
+  "Report a doubt or answer to the video's vendor, once per person (FR-PD-10)."
+  reportPost(input: ReportPostInput!): OkPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 10, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-PD-10"])
+    @errors(codes: ["FIELD_INVALID", "NOT_FOUND", "ALREADY_REPORTED"])
+
+  "Remove a post on my own video: shows “Removed by channel” (FR-PD-10)."
+  removePost(input: IdInput!): PostPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [VENDOR])
+    @req(ids: ["FR-PD-10"])
+    @errors(codes: ["NOT_FOUND", "FORBIDDEN"])
+}
+
+input IdInput {
+  id: UUID!
+}
+
+input RenameInput {
+  id: UUID!
+  "1–50 characters."
+  name: String!
+}
+
+input CreateGroupInput {
+  idempotencyKey: UUID!
+  "1–50 characters."
+  name: String!
+}
+
+input InviteInput {
+  groupId: UUID!
+  friendId: UUID!
+}
+
+input GroupMemberInput {
+  groupId: UUID!
+  memberId: UUID!
+}
+
+input CreateRoomInput {
+  idempotencyKey: UUID!
+  groupId: UUID!
+  "1–50 characters."
+  name: String!
+  videoId: UUID!
+}
+
+input RoomVideoInput {
+  roomId: UUID!
+  videoId: UUID!
+}
+
+input MarkRoomReadInput {
+  roomId: UUID!
+  lastMessageId: UUID!
+}
+
+input MakePublicInput {
+  messageId: UUID!
+  "One of the room's videos."
+  videoId: UUID!
+}
+
+input AskDoubtInput {
+  idempotencyKey: UUID!
+  videoId: UUID!
+  "1–1000 characters."
+  text: String!
+}
+
+input AnswerDoubtInput {
+  idempotencyKey: UUID!
+  doubtId: UUID!
+  "1–1000 characters."
+  text: String!
+}
+
+input EditPostInput {
+  id: UUID!
+  "1–1000 characters."
+  text: String!
+}
+
+input ReportPostInput {
+  id: UUID!
+  "Optional, up to 500 characters."
+  reason: String
+}

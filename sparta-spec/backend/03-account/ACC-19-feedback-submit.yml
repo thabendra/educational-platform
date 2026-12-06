@@ -1,0 +1,184 @@
+# ACC-19 · Submit feedback
+id: ACC-19
+title: "Submit feedback"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-02
+  - ACC-03
+used_by:
+  - ACC-20
+  - ACC-23
+goal: "A customer sends feedback, at most 5 a day, once per double click."
+requirements:
+  functional:
+    - FR-FB-01
+    - FR-FB-02
+    - FR-FB-03
+  non_functional:
+    - NFR-DI-06
+  change_requests:
+    - CR-15
+architecture:
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to send feedback about a problem or an improvement
+  so_that: the team learns what to fix, without me sending it twice by double-clicking or flooding the inbox
+priority: Must
+actors: [Customer, Account]
+preconditions:
+  - "ACC-02 (sessions) and PLT-03 (browser retry id pattern) are done."
+postconditions:
+  - "gRPC AccountService/SubmitFeedback served (GraphQL submitFeedback); the feedback table exists."
+business_rules:
+  - "FR-FB-01 / CR-15: type PROBLEM or IMPROVEMENT; category from that type's list (problem: VIDEO_PLAYBACK, UPLOAD, ACCOUNT_LOGIN, CHAT_GROUPS, DOUBTS_ANSWERS, NOTIFICATIONS, SEARCH_HOME, PERFORMANCE, OTHER; improvement: NEW_FEATURE, VIDEOS_LEARNING, SOCIAL, DESIGN_USABILITY, PERFORMANCE, OTHER); severity required for problems and empty for improvements; priority required for improvements and empty for problems; title 5–100, description 20–2000 (multi-line allowed), rating optional 1–5. A category of the other type → FIELD_INVALID (field category)."
+  - "FR-FB-02: stored with the customer, the time and status NEW; the reply carries the new id; the web app shows \"Thank you for your feedback\"."
+  - "FR-FB-03: at most account.feedback.per-day (5) per customer in any 24 hours (rolling, so no time zone question) → FEEDBACK_LIMIT; a double click creates one item: the request's idempotencyKey is stored as client_request_id with a unique (customer_id, client_request_id); a repeat returns the first item's id."
+  - "The limit holds under simultaneous submits: the count and the insert run in one transaction holding pg_advisory_xact_lock(hashtext('feedback:' || customer_id))."
+  - "Only CUSTOMER (FORBIDDEN otherwise)."
+  - "Feedback is private (customer and Super Admin only, PLT-18); kept 1 year (ACC-23)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-28]
+  stories: [ST-22]
+  journeys: []
+  decisions: ["§8.6 feedback table", "CR-15 lists", "§8.2 browser retry ids"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. SubmitFeedback {idempotency_key, type, category, severity, priority, title, description, rating}; role check; field and list rules."
+    - "2. Transaction: advisory lock for the customer; INSERT … ON CONFLICT (customer_id, client_request_id) DO NOTHING RETURNING id → none returned: SELECT the existing id and reply it (repeat)."
+    - "3. New row: count the customer's rows in the last 24 h (excluding this one); ≥ 5 → roll back, FEEDBACK_LIMIT."
+    - "4. Commit; reply {feedback_id}."
+  alternative_flows: []
+  edge_cases:
+    - "A repeat of an item that was refused for the limit — no row exists, so it is checked again (still FEEDBACK_LIMIT if within 24 h)."
+    - "Rating 0 or 6 — FIELD_INVALID."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FEEDBACK_LIMIT, text: "You can send 5 feedback items a day. Try again tomorrow."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Mutation.submitFeedback"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/SubmitFeedback}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: feedback
+      purpose: "Customer feedback (§8.6)."
+      columns:
+        - {name: id, type: uuid, null: false}
+        - {name: customer_id, type: uuid, null: false}
+        - {name: client_request_id, type: uuid, null: false, notes: "the idempotencyKey"}
+        - {name: type, type: varchar(16), null: false}
+        - {name: category, type: varchar(32), null: false}
+        - {name: severity, type: varchar(16), null: true}
+        - {name: priority, type: varchar(16), null: true}
+        - {name: title, type: varchar(100), null: false}
+        - {name: description, type: varchar(2000), null: false}
+        - {name: rating, type: smallint, null: true}
+        - {name: status, type: varchar(16), null: false, default: "'NEW'"}
+        - {name: reviewed_at, type: timestamptz, null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["feedback_customer_request_uk: (customer_id, client_request_id)"]
+      foreign_keys: ["feedback_customer_id_fk: customer_id → users(id)"]
+      checks:
+        - "feedback_type_ck: type IN ('PROBLEM','IMPROVEMENT')"
+        - "feedback_type_fields_ck: (type = 'PROBLEM' AND severity IS NOT NULL AND priority IS NULL) OR (type = 'IMPROVEMENT' AND priority IS NOT NULL AND severity IS NULL)"
+        - "feedback_rating_ck: rating IS NULL OR rating BETWEEN 1 AND 5"
+        - "feedback_status_ck: status IN ('NEW','REVIEWED')"
+        - "feedback_title_ck: char_length(title) BETWEEN 5 AND 100"
+        - "feedback_description_ck: char_length(description) BETWEEN 20 AND 2000"
+      indexes:
+        - {name: feedback_customer_created_idx, columns: "customer_id, created_at", reason: "5 in 24 h (FR-FB-03)"}
+        - {name: feedback_status_created_idx, columns: "status, created_at", reason: "admin list and filters (ACC-20)"}
+        - {name: feedback_new_idx, columns: created_at, where: "status = 'NEW'", reason: "the New count (FR-FB-05)"}
+      triggers: ["feedback_set_updated_at (sparta_set_updated_at)"]
+  uses_tables: []
+  migrations:
+    - "V9__create_feedback.sql (category lists are checked in the app from config, not in SQL, so CR-15 lists can change without a migration)"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["CUSTOMER only"]
+  input_validation: ["lists from config", "lengths", "rating"]
+  data_classes: ["feedback text: private"]
+  never_log: [title, description]
+  threats: []
+rate_limits:
+  - {scope: "per user, submitFeedback", limit: "5 / min (@rateLimit) and 5 per 24 h (business rule)", reply: "429 RATE_LIMITED / FEEDBACK_LIMIT"}
+resilience:
+  - {dependency: Account DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["advisory lock + count + insert"]
+  races:
+    - {case: "6 submits at once", solution: "advisory lock per customer; exactly 5 pass"}
+    - {case: "double click", solution: "unique (customer_id, client_request_id)"}
+  idempotency: "by idempotencyKey"
+caching: []
+performance:
+  targets:
+    - {metric: "submit", target: "≤ 1 s p95", source: NFR-PE-07}
+  expected_load: "low"
+observability:
+  metrics: ["account_feedback_submitted_total{type, result}"]
+  logs: [{event: feedback.submitted, level: INFO, fields: "feedbackId, customerId, type, category, requestId"}]
+  alerts: []
+configuration:
+  - account.feedback.per-day
+  - account.feedback.title-length
+  - account.feedback.description-length
+  - account.feedback.problem-categories
+  - account.feedback.improvement-categories
+  - account.feedback.severities
+  - account.feedback.priorities
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a valid problem", when: "submitted", then: "a NEW item with the customer and time; the reply has its id", covers: [FR-FB-01, FR-FB-02]}
+  - {id: AC-2, given: "5 items in the last 24 h", when: "a 6th is sent", then: "FEEDBACK_LIMIT", covers: [FR-FB-03]}
+  - {id: AC-3, given: "the same idempotencyKey twice", when: "both are sent", then: "one item and the same id", covers: [FR-FB-03]}
+  - {id: AC-4, given: "6 different items sent at the same moment by one customer with 0 today", when: "they run", then: "exactly 5 are stored", covers: [FR-FB-03]}
+  - {id: AC-5, given: "an improvement with category UPLOAD", when: "sent", then: "FIELD_INVALID on category", covers: [CR-15]}
+  - {id: AC-6, given: "a problem with a priority", when: "sent", then: "FIELD_INVALID", covers: [CR-15]}
+tests:
+  unit: ["list rules"]
+  integration: ["Testcontainers: AC-1 to AC-6"]
+  contract: ["proto enums match CR-15 lists in config"]
+  api: ["@ApiTest submitFeedback; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "GraphQL as a customer: mutation { submitFeedback(input: {…}) { feedbackId } }"
+out_of_scope:
+  - "The admin page (ACC-20)"
+done_when:
+  - All acceptance criteria pass in CI.

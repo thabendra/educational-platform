@@ -1,0 +1,129 @@
+# W12-12 · Numbers in the menu
+id: W12-12
+title: "Numbers in the menu"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-06
+  - W12-08
+used_by:
+  - W18-01
+goal: "Number of unread messages for the menu, and of unsent messages for Log out."
+pages: []
+requirements:
+  functional:
+    - FR-GR-10
+  non_functional: []
+  change_requests: []
+design:
+  - M12.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: the menu to show how many room messages I haven't read, and Log out to know about unsent ones
+  so_that: I notice new messages and never lose unsent ones by accident (FR-GR-10, M12.13)
+priority: Must
+preconditions:
+  - "W12-06 (chat reading) and W12-08 (messages without internet) are done."
+postconditions:
+  - "GroupsCount fills the side menu's Groups place; useUnsentCount gives Log out its number."
+business_rules:
+  - "GroupsCount (M12.13): the sum of unreadCount of the first 50 groups (myGroups(first: 50), the same data as the Groups page, so no extra call there), shown with CountBadge (W02-08): 1 to 99, '99+' above 99, nothing for 0. It loads once a customer's session is known."
+  - "FR-GR-10: while the chat connection is open, unread.updated {roomId, unreadCount} on user:{userId} (W03-07) changes the room's number, its group's number and the menu at once, in every tab; markRoomRead (W12-06) brings them to 0. Without a chat connection the numbers follow the normal rule of W03-06 (30 s, and on return to the tab). The 5 seconds of FR-GR-09 are only for an open room."
+  - "No notification-list entry is made for a message (the backend); invitations, removals and group deletion do make notifications (W13)."
+  - "The number can't load: no number and no error in the menu."
+  - "useUnsentCount: the number of this user's messages in the outbox (deviceStore.outbox.count, W03-10), updated through onChange; W01-04 asks before Log out when it is above 0."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: []
+  prototype: [C-10]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Number next to Groups in the side menu"]
+  wide: "At the end of the Groups menu item."
+  narrow: "In the menu drawer, and a dot on the menu button."
+  states: {loading: "Nothing (space kept).", empty: "No number.", filled: "1 to 99, or 99+.", working: none, error: "No number.", offline: "The last number stays."}
+  texts:
+    - {where: "menu", text: "Groups 4 · Groups 99+"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A friend writes in a room while the customer is on Home with the chat connected; the menu shows Groups 1."
+    - "2. The customer opens the room and sees the message; the number goes to 0 in all tabs."
+  alternative_flows:
+    - name: Without a chat connection
+      steps:
+        - "The number is loaded again after 30 s or on return to the tab."
+  edge_cases:
+    - "150 unread — '99+'."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: GroupsCount, gets: "the number", tells: "nothing"}
+  controller:
+    - {name: unreadNumbers, does: "applies unread.updated to rooms, groups and the menu"}
+    - {name: useUnsentCount, does: "outbox count for this user"}
+  data:
+    - {name: "myGroups(first: 50)", does: "shared with W12-01 through W03-06"}
+offers:
+  - {name: GroupsCount, gets: "nothing", gives: "the number for the side menu place (W01-04)"}
+  - {name: useUnsentCount, gets: "nothing", gives: "the number of unsent messages (W01-04 Log out)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.myGroups(first: 50) : GroupCardConnection", when: "the session is known, 30 s fresh without a chat connection", after: "the number", repeat: "yes (a read)"}
+live:
+  - {topic: "user:{userId}", event: unread.updated, does: "changes the room, group and menu numbers"}
+announcements: {sends: [], reacts_to: ["connection back", "session ended"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "groups' first page with numbers", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser, after the page"
+  lcp: "Never holds back the page."
+  inp: none
+  cls: "The menu keeps space for '99+'."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["The menu item reads 'Groups, 4 unread messages'."]
+security:
+  network: []
+  shown_text: []
+  access: ["Customers only."]
+  device: []
+  never_log: []
+configuration:
+  - web.data.fresh-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer on Home with the chat connected", when: "a friend writes in a room", then: "the menu number rises and no notification-list entry is made", covers: [FR-GR-10]}
+  - {id: AC-2, given: "two tabs and unread messages", when: "the room is read in one tab", then: "the numbers go to 0 in both", covers: [FR-GR-10]}
+  - {id: AC-3, given: "150 unread messages", when: "the menu shows", then: "'99+' and no layout shift", covers: [FR-GR-10]}
+tests:
+  unit: ["unreadNumbers", "useUnsentCount with onChange"]
+  component: ["GroupsCount: none, 4, 99+"]
+  browser: ["AC-1 to AC-3 with the fake chat server and two tabs"]
+  accessibility: ["the menu item with a screen reader"]
+fake_data: ["Groups with unread numbers; unread.updated events"]
+storybook: ["GroupsCount"]
+out_of_scope: ["The log out question (W01-04)"]
+done_when:
+  - All acceptance criteria pass.

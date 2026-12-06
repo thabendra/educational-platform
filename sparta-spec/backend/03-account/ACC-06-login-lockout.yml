@@ -1,0 +1,181 @@
+# ACC-06 · Login and lockout
+id: ACC-06
+title: "Login and lockout"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-02
+  - ACC-03
+used_by:
+  - ACC-08
+  - ACC-12
+goal: "One login for all roles, the same message for any wrong field, lockout after 5 failures for 15 minutes."
+requirements:
+  functional:
+    - FR-LI-01
+    - FR-LI-02
+    - FR-LI-03
+    - FR-LI-04
+    - FR-LI-05
+    - FR-LI-06
+    - FR-LI-07
+    - FR-FP-13
+  non_functional:
+    - NFR-SE-06
+  change_requests: []
+architecture:
+  - §5.5
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer, Vendor or Super Admin
+  i_want: to log in with my email and password on one login page
+  so_that: I reach my own home, while password guessing is stopped and the login never reveals which emails exist
+priority: Must
+actors: [Customer, Vendor, Super Admin, Account]
+preconditions:
+  - "ACC-02 (sessions), ACC-03 (users) are done."
+postconditions:
+  - "POST /v1/auth/login served: a session and tokens on success; lockout after 5 failures in a row for 15 minutes."
+business_rules:
+  - "FR-LI-01: one login for all roles, by email (compared in lower case) and password."
+  - "FR-LI-02: the same answer for a wrong email, a wrong password and a removed account: 401 INVALID_CREDENTIALS; an unknown email still runs a dummy Argon2id check, so timing reveals nothing."
+  - "FR-LI-03: 5 failures in a row (account.login.max-failures) lock that email for 15 minutes (account.login.lock-sec) → 429 ACCOUNT_LOCKED with details.retryAfterSec; a locked email is refused before any hashing. Counted per email (lower case), so switching IPs doesn't help; the gateway's per-IP limit (20 / min, GW-03) stops one IP trying many emails."
+  - "\"In a row\": a successful login clears the failure count."
+  - "FR-LI-05: password first, then status: SUSPENDED → 403 ACCOUNT_SUSPENDED only after a correct password (a wrong password never reveals a suspension); REMOVED or INVITED → 401 INVALID_CREDENTIALS."
+  - "FR-LI-06: rememberMe is allowed only for customers (ignored for vendors and the Super Admin)."
+  - "FR-LI-07: a Super Admin login ends the older Super Admin session (ACC-02)."
+  - "FR-FP-13: a successful login deletes any pending password reset for that account (reset:{lower(email)} keys)."
+  - "Success: UPDATE users SET last_login_at = now(), version = version + 1 (no version check: last save wins for this column, PLT-03); create the session; 200 AuthTokens."
+  - "FR-PF-04: wrong current passwords in change password count towards the same lockout (ACC-12 calls record_failure)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-02]
+  stories: [ST-10]
+  journeys: [J-1, J-2, J-5]
+  decisions: ["§5.5 Flow 5 (lockout first, record_failure, same answer)", "§6.2 Lua", "§8.6 keys (lockout per email, see redis)"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/auth/login {email, password, rememberMe?}; field checks (email format, password 1–128)."
+    - "2. e = lower(trimmed email); lock:{e} exists → 429 ACCOUNT_LOCKED (retryAfterSec = its TTL)."
+    - "3. Load the user by lower(email); none → dummy Argon2id verify, then failure path."
+    - "4. Argon2id verify (constant time); wrong → failure path."
+    - "5. Status: ACTIVE → continue; SUSPENDED → 403 ACCOUNT_SUSPENDED (no failure counted); REMOVED / INVITED → failure path (looks like a wrong password)."
+    - "6. DEL fail:{e}; DEL reset keys of e; UPDATE users SET last_login_at = now(), version = version + 1."
+    - "7. SessionService.create(userId, role, rememberMe && role == CUSTOMER) → 200 AuthTokens."
+    - "Failure path: EVALSHA record_failure(e): INCR fail:{e} (TTL 15 min on first); at 5 SET lock:{e} 15 min and DEL fail:{e}; reply 401 INVALID_CREDENTIALS (or 429 ACCOUNT_LOCKED if this attempt locked it)."
+  alternative_flows:
+    - name: Account Redis down
+      steps:
+        - "503 SERVICE_UNAVAILABLE (lockout can't be checked; never log in without it)."
+  edge_cases:
+    - "Simultaneous wrong attempts — record_failure is atomic; exactly the 5th sets the lock."
+    - "Email with different capital letters or spaces — trimmed and lower-cased before every lookup."
+    - "Password hash parameters changed in config — verify uses the parameters stored in the hash string; on success, if they differ from config, the password is re-hashed and saved (gradual upgrade)."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: INVALID_CREDENTIALS, text: "Invalid email or password"}
+  - {code: ACCOUNT_SUSPENDED, text: "Your account is suspended."}
+  - {code: ACCOUNT_LOCKED, text: "Too many attempts, try again in 15 minutes"}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: login, path: "POST /v1/auth/login"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "read; update last_login_at (and password_hash on re-hash)"}
+  migrations: []
+redis:
+  - {key: "fail:{lower(email)}", value: integer, ttl: "15 min from the first failure", written_by: record_failure, notes: "§5.5 counts per email; §8.6's fail:{userId} is superseded so unknown emails behave the same"}
+  - {key: "lock:{lower(email)}", value: "1", ttl: "15 min (account.login.lock-sec)", written_by: record_failure}
+storage: []
+lua_scripts:
+  - {name: record_failure, does: "INCR fail key, set TTL on first, at max-failures set lock and clear fail; returns {locked, retryAfterSec}"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "public"
+  authorization: []
+  input_validation: ["email format, ≤ 254", "password 1–128 characters"]
+  data_classes: ["password: secret; email: private"]
+  never_log: [password, email]
+  threats:
+    - {threat: "Password guessing", mitigation: "lockout per email + per-IP gateway limit"}
+    - {threat: "Account enumeration", mitigation: "same reply and timing for unknown, removed and wrong (dummy hash)"}
+    - {threat: "Locking out a victim on purpose", mitigation: "accepted: the lock is only 15 min and password reset still works (FR-FP-07 clears it)"}
+rate_limits:
+  - {scope: per IP, limit: "20 / min (account.login.per-ip-per-min, GW-03)", reply: "429 RATE_LIMITED"}
+  - {scope: per email, limit: "5 failures in a row → 15 min lock", reply: "429 ACCOUNT_LOCKED"}
+resilience:
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+  - {dependency: Account DB, timeout: "statement 5 s", retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+consistency:
+  transactions: ["last_login_at update alone"]
+  races:
+    - {case: "parallel guesses", solution: "atomic record_failure"}
+  idempotency: "each successful login makes a new session"
+caching: []
+performance:
+  targets:
+    - {metric: "login reply", target: "≤ 1 s p95 (Argon2id about 100 ms)", source: "NFR-PE-07"}
+  expected_load: "low; bursts limited by the gateway"
+observability:
+  metrics: ["account_login_total{result=ok|wrong|locked|suspended}"]
+  logs:
+    - {event: login.ok, level: INFO, fields: "userId, role, requestId"}
+    - {event: login.locked, level: WARN, fields: "emailHash, requestId"}
+  alerts: []
+configuration:
+  - account.login.max-failures
+  - account.login.lock-sec
+  - account.login.per-ip-per-min
+  - account.password.max-length
+  - account.password.argon2.memory-kib
+  - account.password.argon2.iterations
+  - account.password.argon2.parallelism
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["Someone can lock another person's email for 15 minutes by guessing (reset still works)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an active customer", when: "they log in with Remember me", then: "200 with tokens; the session lives 30 days", covers: [FR-LI-01, FR-LI-06]}
+  - {id: AC-2, given: "an unknown email, a wrong password and a removed account", when: "each logs in", then: "the same 401 INVALID_CREDENTIALS, with response times within 50 ms of each other", covers: [FR-LI-02]}
+  - {id: AC-3, given: "4 wrong passwords", when: "the 5th is wrong", then: "429 ACCOUNT_LOCKED; the right password is refused for 15 min", covers: [FR-LI-03]}
+  - {id: AC-4, given: "10 wrong passwords sent at the same moment", when: "they run", then: "the email is locked after exactly 5 counted failures", covers: [NFR-SE-06]}
+  - {id: AC-5, given: "3 wrong then 1 right", when: "2 more wrong follow", then: "not locked (the count restarted)", covers: [FR-LI-03]}
+  - {id: AC-6, given: "a suspended customer", when: "they log in with the right password", then: "403 ACCOUNT_SUSPENDED; with a wrong password 401", covers: [FR-LI-05]}
+  - {id: AC-7, given: "a vendor with rememberMe true", when: "they log in", then: "the session uses the 30-min idle rule", covers: [FR-LI-06]}
+  - {id: AC-8, given: "a pending password reset", when: "the user logs in", then: "the reset code stops working", covers: [FR-FP-13]}
+tests:
+  unit: ["email normalisation"]
+  integration: ["Testcontainers: AC-1 to AC-8 (timing for AC-2 measured over 50 runs each)"]
+  contract: ["reply matches AuthTokens"]
+  api: ["REST Assured: every status"]
+  security: ["AC-2, AC-4; password never logged"]
+  performance: []
+test_data: ["demo users"]
+local_run:
+  - "curl -X POST localhost:8080/v1/auth/login -d '{\"email\":\"demo-customer-01@example.test\",\"password\":\"…\"}'"
+out_of_scope:
+  - "Refresh and session rules (ACC-02), logout (ACC-07)"
+done_when:
+  - All acceptance criteria pass in CI.

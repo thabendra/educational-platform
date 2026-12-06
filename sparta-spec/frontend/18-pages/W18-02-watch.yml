@@ -1,0 +1,156 @@
+# W18-02 · Watch page
+id: W18-02
+title: "Watch page"
+module: "Pages put together"
+step: 4
+status: "ready"
+depends_on:
+  - W04-08
+  - W04-07
+  - W08-02
+  - W08-03
+  - W09-06
+  - W11-05
+  - W12-11
+  - W12-09
+used_by:
+  - W19-01
+goal: "Player, details, doubts, rooms, share and add to room on one page, and each can fail alone."
+pages:
+  - C-05
+requirements:
+  functional:
+    - FR-WT-01
+    - FR-WT-12
+    - FR-WT-15
+    - FR-WT-16
+    - FR-WT-17
+    - FR-WT-18
+  non_functional:
+    - NFR-PE-02
+    - NFR-RE-05
+  change_requests: []
+design:
+  - M08.4
+  - "4 Where modules meet"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: one watch page with the player, details, buttons, doubts and my rooms
+  so_that: I watch, ask, share and study together in one place, and one broken part never stops the video (M08.4, design §4)
+priority: Must
+preconditions:
+  - "W04-08, W04-07, W08-02, W08-03, W09-06, W11-05, W12-11 and W12-09 are done."
+postconditions:
+  - "/watch/[id] (C-05) puts together Player, VideoDetails, LikeButton, ShareButton, ChatButton, SubscribeButton, AddToRoomButton and ChatPanel with the doubts and room tabs."
+business_rules:
+  - "FR-WT-01: customers only (W01-02); a visitor goes to login with next; a vendor or the Super Admin gets the refused page."
+  - "M08.4: four things start at the same time: the details (SSR on the first load, loadVideoDetailsOnServer, W05-05), the access to the files (Player, W04-01, autoStart yes, saveAndCount yes), the doubts (DoubtsPanel, W09-01) and the rooms (useMyRoomsForVideo, W12-11). The details appear as soon as they are there; none waits for the others."
+  - "FR-WT-12: below the player, VideoDetails (W08-01) gets in its places LikeButton (W05-03), ShareButton (W08-02) and ChatButton (W08-03) on the left, and SubscribeButton (W05-04) on the right; AddToRoomButton (W12-11) beside Share."
+  - "FR-WT-15: ShareButton gets FriendPicker (W11-05); only friends can be chosen."
+  - "FR-WT-16: ChatPanel (W08-03) is open by default and can be hidden; its first tab 'Public doubts' (DoubtsPanel) is open; one tab per room that includes this video (RoomChat, W12-06), from useMyRoomsForVideo. Rooms without this video are never listed. Tab places are kept, so nothing moves."
+  - "FR-WT-17: AddToRoomButton adds the video to a new or existing room; the new room's tab appears in the panel."
+  - "FR-WT-18: a doubt asked in the Public doubts tab is public (W09-03); room messages stay in their room, and Make public (W12-09) turns one into a public doubt."
+  - "?doubt=[id] opens the panel with that doubt at the top (W09-01, W09-08)."
+  - "A deleted or unknown video shows only 'This video is unavailable' with Back to home (W01-07), without details, Share or Chat."
+  - "NFR-RE-05: each part fails alone: Chat down → the panel's tab shows its own error and the player plays; Engagement down → Like and Subscribe show their own state; Notification down → nothing changes here."
+  - "W04-08: starting this video pauses players in other tabs; W04-07: the view is counted at three quarters."
+  - "NFR-PE-02: click → first frame within 3 s p95 at 10 Mbit/s."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  decisions: []
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Player", "Details with Like, Share, Add to room, Chat and Subscribe", "Chat panel: Public doubts and room tabs"]
+  wide: "Player and details on the left; the panel on the right (360 px)."
+  narrow: "Player, details, then the panel below; Chat hides it."
+  states: {loading: "Grey details and panel in the final size; the player's own loading.", empty: "No doubts yet (W09-01).", filled: "Everything.", working: none, error: "Each part's own error; the player plays.", offline: "The player's own offline state; loaded parts stay."}
+  texts:
+    - {where: "unavailable", text: "This video is unavailable"}
+    - {where: "first tab", text: "Public doubts"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer clicks a video card; the details show at once and the video starts within 3 s."
+    - "2. They ask a doubt in Public doubts; it is public."
+    - "3. They open their room's tab and chat; then they share the video with a friend."
+  alternative_flows:
+    - name: Add to room
+      steps:
+        - "They add the video to a new room — its tab appears in the panel."
+  edge_cases:
+    - "Chat is down — the doubts tab shows its own error and the video plays."
+    - "/watch/[deleted] — only 'This video is unavailable'."
+    - "/watch/[id]?doubt=[d] — the panel opens with that doubt at the top."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: WatchPage, gets: "the video ID, the server details, the optional doubt ID", tells: "nothing"}
+  controller:
+    - {name: watchPageParts, does: "starts the four loads together, gives each piece its place and its error boundary"}
+  data:
+    - {name: "loadVideoDetailsOnServer (W05-05)", does: "the details in the first HTML"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable (W01-07)"}
+  - {code: NOT_FOUND, user_sees: "This video is unavailable (W01-07)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "panel open or hidden, chosen tab", kept_in: "memory of the page", until: "leaving"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR for the details on the first load; the player, panel and buttons in the browser"
+  lcp: "The video's picture in the player place, from the first HTML."
+  inp: "Each piece redraws only itself."
+  cls: "Player 16:9 place, grey details and tab places in the final size."
+  size: "The pieces' sizes; the doubts and chat code load after the first frame is asked for."
+accessibility:
+  keyboard: ["Player, buttons and panel in reading order."]
+  focus: ["The video title on open."]
+  screen_reader: ["Regions: Video, Details, Chat."]
+security:
+  network: []
+  shown_text: ["Every user text as plain text (each piece)."]
+  access: ["Customers only; rooms only the user's own (backend)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a visitor, a vendor and a customer", when: "each opens /watch/[id]", then: "only the customer sees and plays the video", covers: [FR-WT-01]}
+  - {id: AC-2, given: "the watch page", when: "it is looked at", then: "Like with count, Share and Chat are on the left below the player and Subscribe on the right", covers: [FR-WT-12]}
+  - {id: AC-3, given: "the customer's friends and others", when: "Share is opened", then: "only friends can be chosen and a logged-out recipient can't watch", covers: [FR-WT-15]}
+  - {id: AC-4, given: "rooms with and without this video", when: "the page opens and Chat is pressed", then: "the panel is open with Public doubts and only the rooms with this video, and Chat hides it", covers: [FR-WT-16]}
+  - {id: AC-5, given: "a room of the customer", when: "the video is added to it from the page", then: "the video is in the room and its tab appears", covers: [FR-WT-17]}
+  - {id: AC-6, given: "a doubt asked in Public doubts", when: "another customer opens the video", then: "they see it", covers: [FR-WT-18]}
+  - {id: AC-7, given: "1,000 viewers at 10 Mbit/s", when: "click to first frame is measured", then: "it is within 3 s p95", covers: [NFR-PE-02]}
+  - {id: AC-8, given: "Chat, then Engagement, then Notification stopped", when: "a video is watched each time", then: "it plays every time and only the broken part shows its own error", covers: [NFR-RE-05]}
+tests:
+  unit: ["watchPageParts: parallel starts, error boundaries"]
+  component: ["WatchPage with each part failing"]
+  browser: ["AC-1 to AC-6, AC-8 with the fake backend", "AC-7 in the load test"]
+  accessibility: ["axe on the page", "keyboard only"]
+fake_data: ["A video with doubts; rooms with and without it; friends; services that can be stopped"]
+storybook: ["WatchPage: filled, Chat down, unavailable"]
+out_of_scope: ["Each piece's own behaviour"]
+done_when:
+  - All acceptance criteria pass.

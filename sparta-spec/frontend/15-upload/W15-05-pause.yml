@@ -1,0 +1,158 @@
+# W15-05 · Pause, resume and network lost
+id: W15-05
+title: "Pause, resume and network lost"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W15-04
+used_by:
+  - W15-08
+goal: "The upload stops and continues by hand or with the network, and ends in time."
+pages: []
+requirements:
+  functional:
+    - FR-UP-09
+    - FR-UP-10
+    - FR-UP-11
+    - FR-UP-12
+    - FR-UP-17
+  non_functional:
+    - NFR-RE-08
+  change_requests: []
+design:
+  - M15.9
+  - M15.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor uploading
+  i_want: to pause and resume by hand, and the upload to wait and go on by itself when the network drops
+  so_that: I never start a long upload again because of a short break (FR-UP-09, FR-UP-10, M15.9, M15.10)
+priority: Must
+preconditions:
+  - "W15-04 (the box) is done."
+postconditions:
+  - "The box's Pause and Resume work; network loss and return need no action; the two time limits show as countdowns."
+business_rules:
+  - "FR-UP-09 Pause: the running parts stop at once (XMLHttpRequest abort), then pauseUpload (POST /v1/uploads/{uploadId}/pause, X-Upload-Token). The answer (UploadState) has autoDeleteAt; the box counts down to it. The percent can fall a little (M15.2)."
+  - "Pause never reached the backend: the box goes to No network with the 10-minute rule, because the backend knows nothing of the pause."
+  - "FR-UP-09 Resume: resumeUpload (POST /v1/uploads/{uploadId}/resume) answers with partsStored; only the missing parts are sent. Safe to repeat."
+  - "FR-UP-10 No network starts when the browser says offline, or when the same part failed 3 times. The engine tries again after 1, 2, 4 s and so on up to web.upload.retry-max-sec (30 s), and at once on the browser's online event. Back again: getUpload (GET /v1/uploads/{uploadId}) gives partsStored and the upload goes on; the vendor does nothing."
+  - "The 10 minutes (FR-UP-12) start at the last answer from the backend, not at the loss; the box counts from there, so it never shows more time than there is."
+  - "The computer slept: on wake the engine asks getUpload first; if the upload still exists it goes on."
+  - "A part that gets no further for web.upload.part-stall-sec (60 s) is stopped and sent again with a new URL."
+  - "FR-UP-11: 20 minutes paused → the backend deletes it. The box: 'The upload was deleted, because it was paused for 20 minutes.' with Close."
+  - "FR-UP-12: 10 minutes without network → the backend deletes it. The box: 'Failed to upload. The network didn't come back in time.' with Close."
+  - "FR-UP-17: after an automatic delete the backend adds 'Failed to upload' or 'Successfully deleted' to the notifications only; the box text is in this tab, and there is no popup."
+  - "UPLOAD_ENDED, UPLOAD_NOT_FOUND or UPLOAD_CREDENTIAL_INVALID (or getUpload status ENDED): if one of the two times is over, its text; if not: 'This upload was stopped. Start it again.'"
+  - "An upload older than web.upload.max-hours (24 h): 'This upload has expired. Start it again.'"
+  - "NFR-RE-08: a server restart looks like a short network loss; the upload goes on within the two rules."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01]
+  decisions: []
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Pause and Resume in the box", "Countdowns", "End texts with Close"]
+  wide: "In the box (W15-04)."
+  narrow: "In the box (W15-04)."
+  states: {loading: none, empty: none, filled: "Paused with the countdown.", working: "Resume is working.", error: "An end text with Close.", offline: "No network. Waiting to continue. with the 10-minute countdown."}
+  texts:
+    - {where: "paused", text: "Paused · deleted in 18:20 if not resumed"}
+    - {where: "no network", text: "No network. Waiting to continue."}
+    - {where: "10 minutes over", text: "Failed to upload. The network didn't come back in time."}
+    - {where: "20 minutes over", text: "The upload was deleted, because it was paused for 20 minutes."}
+    - {where: "stopped", text: "This upload was stopped. Start it again."}
+    - {where: "too old", text: "This upload has expired. Start it again."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. At 40 % the vendor presses Pause; the box shows the 20-minute countdown."
+    - "2. They press Resume; it goes on at about 40 %."
+  alternative_flows:
+    - name: Network lost
+      steps:
+        - "Wi-Fi goes off at 30 % for 3 minutes — No network with the countdown, then it goes on by itself."
+    - name: Too long
+      steps:
+        - "Wi-Fi stays off for 11 minutes — 'Failed to upload…' with Close, and the notification is there."
+  edge_cases:
+    - "Pause without network — the box shows No network with the 10 minutes."
+    - "The laptop sleeps for 5 minutes — on wake it asks first and goes on."
+    - "A part hangs for 60 s — sent again with a new URL."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: "UploadBox (W15-04)", gets: "time left, end text", tells: "pause, resume, close"}
+  controller:
+    - {name: uploadRecovery, does: "pause, resume, offline detection, waits 1 s to 30 s, stall check, wake check, the two countdowns, end texts"}
+  data:
+    - {name: "pauseUpload, resumeUpload, getUpload (REST)", does: "through W03-02 with X-Upload-Token"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/uploads/{uploadId}/pause (pauseUpload)", when: "Pause", after: "the 20-minute countdown", repeat: "yes"}
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/uploads/{uploadId}/resume (resumeUpload)", when: "Resume", after: "only the missing parts are sent", repeat: "yes (safe)"}
+  - {contract: "openapi/video-api.yaml", operation: "GET /v1/uploads/{uploadId} (getUpload)", when: "the network is back, or after waking", after: "goes on with the missing parts, or shows the end", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["connection lost", "connection back"]}
+errors:
+  - {code: UPLOAD_ENDED, user_sees: "the text of the time that is over, else 'This upload was stopped. Start it again.'"}
+  - {code: UPLOAD_NOT_FOUND, user_sees: "as UPLOAD_ENDED"}
+  - {code: UPLOAD_CREDENTIAL_INVALID, user_sees: "as UPLOAD_ENDED"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "auto-delete time, last backend answer time, tries", kept_in: "memory of the engine", until: "the upload ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Pause stops the parts at once; the countdown redraws once a second, only itself."
+  cls: none
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Pause and Resume swap in the same place, so the focus stays on the button."]
+  focus: ["Stays on the swapped button."]
+  screen_reader: ["Paused, No network and the end texts are read politely; the countdown is read only on focus."]
+security:
+  network: ["The upload token only in X-Upload-Token."]
+  shown_text: []
+  access: []
+  device: []
+  never_log: ["The upload token"]
+configuration:
+  - web.upload.part-stall-sec (60)
+  - web.upload.retry-max-sec (30)
+  - web.upload.max-hours (24)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an upload at 40 %", when: "Pause and then Resume are pressed", then: "it stops at once and goes on at about 40 % without sending stored parts again", covers: [FR-UP-09]}
+  - {id: AC-2, given: "an upload at 30 %", when: "Wi-Fi is off for 3 minutes and comes back", then: "the box shows No network and the upload goes on by itself from about 30 %", covers: [FR-UP-10]}
+  - {id: AC-3, given: "a paused upload", when: "20 minutes pass", then: "the box shows the 20-minute text and nothing of it remains on the server", covers: [FR-UP-11]}
+  - {id: AC-4, given: "an upload without network", when: "11 minutes pass", then: "the box shows 'Failed to upload…' and nothing remains on the server", covers: [FR-UP-12]}
+  - {id: AC-5, given: "an automatic delete after each rule", when: "the notifications are opened", then: "each has its entry and no popup appeared", covers: [FR-UP-17]}
+  - {id: AC-6, given: "an upload at 50 %", when: "the Video service restarts", then: "the upload goes on and finishes", covers: [NFR-RE-08]}
+tests:
+  unit: ["uploadRecovery: waits, stall, wake, countdown from the last answer, end texts"]
+  component: ["UploadBox: Paused, No network, each end text"]
+  browser: ["AC-1 to AC-5 with the fake backend, fake S3 and a fake clock", "AC-6 in the restart test"]
+  accessibility: ["screen reader hears the states"]
+fake_data: ["A fake clock; a network that can be cut; a backend that deletes after 10 and 20 minutes"]
+storybook: ["UploadBox: Paused, No network, 10 minutes over, 20 minutes over"]
+out_of_scope: ["Cancel (W15-06)"]
+done_when:
+  - All acceptance criteria pass.

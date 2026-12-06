@@ -1,0 +1,158 @@
+# W10-02 · Watch history
+id: W10-02
+title: "Watch history"
+module: "M10 Library"
+step: 3
+status: "ready"
+depends_on:
+  - W10-01
+  - W05-02
+used_by: []
+goal: "Watched videos by day, with Continue watching, Remove and Clear all."
+pages:
+  - C-06
+requirements:
+  functional:
+    - FR-HI-01
+    - FR-HI-02
+    - FR-HI-03
+    - FR-HI-05
+    - FR-HI-06
+    - FR-HI-07
+    - FR-RS-04
+    - FR-RS-08
+  non_functional:
+    - NFR-US-04
+  change_requests: []
+design:
+  - M10.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: to see the videos I watched by day, continue unfinished ones, and remove what I don't want kept
+  so_that: I get back to a video quickly and control my history (FR-HI-01, FR-HI-03, FR-HI-05, M10.5)
+priority: Must
+preconditions:
+  - "W10-01 (library lists) and W05-02 (video card) are done."
+postconditions:
+  - "/history (C-06) shows the user's history in day groups, with the Continue watching filter, Remove and Clear all."
+business_rules:
+  - "FR-HI-01: watchHistory(search, continueWatching, first: 15) through useLibraryList (W10-01), most recent first, one entry per video. Watching again moves it to the top; it is at the top the next time History is opened from the menu (W10-01 marked old), not with Back (M10.2)."
+  - "Groups (M10.5): Today, Yesterday, This week (the 5 days before), This month (up to 30 days ago), Older, from lastWatchedAt and the clock and time zone of the user's device. The browser makes them; a group without entries isn't shown."
+  - "SSR (CR-27): the web server can't know the device's clock, so on the first load it hands the first 15 entries to the store and sends the page with grey rows in the final size; the browser draws the groups at once from that data, without a second call."
+  - "FR-HI-02 / FR-RS-08: each entry shows the picture, title, channel, when watched ('2 hours ago', W02-08) and 'Watched' if finished. No progress bar, also not for unfinished videos."
+  - "FR-HI-03: the filter All or Continue watching (?show=continue) sends continueWatching true; the backend gives only unfinished videos with a saved position from the last week (FR-RS-04). Empty: 'No unfinished videos from the last week.'"
+  - "Click: opens /watch/[id]; the player resumes by itself (M04.10, W04-06). A video deleted meanwhile is still in the list until the next load; the click shows 'This video is unavailable' (W01-07)."
+  - "Remove (FR-HI-05, NFR-US-04): in each entry's ⋮ menu. It asks first (useConfirm): 'Remove from history?' with '‘Title’ will start from the beginning next time.', action 'Remove'. removeHistoryEntry {videoId}; the entry goes after the backend confirms it."
+  - "Clear all (FR-HI-05, NFR-US-04): a button at the top, shown when the history isn't empty. It asks first (danger): 'Clear all history?' with 'Every entry and saved position is deleted, not only the ones you see now. Your likes stay. This can't be undone.', action 'Clear all'. clearHistory; then the whole list is empty (also during a search, with the search box emptied) and a message 'History cleared.'"
+  - "Remove or Clear all fails: the dialog stays open with the error; nothing disappears."
+  - "FR-HI-06 / FR-HI-07: entries older than 90 days and deleted videos are removed by the backend; a suspended vendor's videos stay. The page shows what the backend gives."
+  - "A video playing in another tab makes a new entry with its next save; this is right (M10.5)."
+  - "Empty: 'You haven't watched any videos yet.' with 'Go to Home'."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-20]
+  decisions: []
+  prototype: [C-06]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title 'History' with search", "Filter: All, Continue watching", "Clear all", "Day groups with entries", "Entry: picture, title, channel, when, Watched, ⋮ Remove"]
+  wide: "Entries as rows: picture on the left, text on the right."
+  narrow: "The same rows, smaller picture; the filter and Clear all below the search."
+  states: {loading: "Grey rows.", empty: "You haven't watched any videos yet. / No unfinished videos from the last week.", filled: "Day groups.", working: "Remove or Clear all working in the dialog.", error: "ErrorBox with Try again; dialog errors in the dialog.", offline: "The loaded list stays; Remove shows the no-network text in the dialog."}
+  texts:
+    - {where: "title", text: "History"}
+    - {where: "filter", text: "All · Continue watching"}
+    - {where: "groups", text: "Today · Yesterday · This week · This month · Older"}
+    - {where: "label", text: "Watched"}
+    - {where: "remove confirm", text: "Remove from history? ‘Title’ will start from the beginning next time."}
+    - {where: "clear confirm", text: "Clear all history? Every entry and saved position is deleted, not only the ones you see now. Your likes stay. This can't be undone."}
+    - {where: "cleared", text: "History cleared."}
+    - {where: "empty", text: "You haven't watched any videos yet."}
+    - {where: "empty filter", text: "No unfinished videos from the last week."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer opens History from the menu; entries show under Today and Yesterday."
+    - "2. They choose Continue watching and click a video; it resumes where they stopped."
+    - "3. Back shows the same filtered list; they remove one entry after the question."
+  alternative_flows:
+    - name: Clear all during a search
+      steps:
+        - "With 'java' searched, Clear all says every entry goes; afterwards History is empty and the search box too."
+  edge_cases:
+    - "The last entry of Yesterday is removed — the Yesterday heading disappears."
+    - "Just after midnight on the device — yesterday evening's entries are under Yesterday."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: HistoryPage, gets: "the list, filter", tells: "filter, clear all"}
+    - {component: HistoryEntryRow, gets: "an entry", tells: "open, remove"}
+  controller:
+    - {name: useHistory, does: "useLibraryList with watchHistory, the filter, remove and clear all"}
+    - {name: dayGroups, does: "puts entries into the five groups by the device's clock"}
+  data:
+    - {name: "watchHistory, removeHistoryEntry, clearHistory", does: "through W03-06"}
+    - {name: loadHistoryOnServer, does: "the first 15 entries on the web server for SSR"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.watchHistory(search, continueWatching, first: 15, after) : HistoryConnection", when: "the page opens, search, filter, scrolling", after: "entries in day groups", repeat: "yes (a read)"}
+  - {contract: "graphql/video.graphqls", operation: "Mutation.removeHistoryEntry(input: VideoIdInput) : RemoveHistoryPayload", when: "Remove confirmed", after: "the entry goes", repeat: "yes (removed 0 on repeat is treated as done)"}
+  - {contract: "graphql/video.graphqls", operation: "Mutation.clearHistory : RemoveHistoryPayload", when: "Clear all confirmed", after: "the list is empty; 'History cleared.'", repeat: "yes (same result)"}
+live: []
+announcements: {sends: [], reacts_to: ["position saved (W10-01)"]}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment. (in the dialog)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "history lists", kept_in: "store (W03-06, W10-01)", until: "5 minutes unused or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR of the data on the first load; groups drawn in the browser"
+  lcp: "The first picture."
+  inp: "Removing redraws one group."
+  cls: "Grey rows and headings in the final size."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Entries, ⋮, the filter and Clear all reachable with Tab."]
+  focus: ["After Remove, the next entry; after Clear all, the empty text's button."]
+  screen_reader: ["Each group is a list with its heading; 'Watched' is read with the title."]
+security:
+  network: ["First-load HTML private, no-store (W10-01)."]
+  shown_text: []
+  access: ["Customers only; own history only."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "videos watched today, yesterday, 4 days, 20 days and 60 days ago, one twice", when: "History opens", then: "they show in the five groups, the twice-watched one once and at the top", covers: [FR-HI-01]}
+  - {id: AC-2, given: "a finished and an unfinished video", when: "History shows them", then: "only the finished one has 'Watched' and neither has a progress bar", covers: [FR-HI-02, FR-RS-08]}
+  - {id: AC-3, given: "unfinished videos watched 2 and 8 days ago", when: "Continue watching is chosen and the first is clicked", then: "only the 2-day one shows and it resumes", covers: [FR-HI-03, FR-RS-04]}
+  - {id: AC-4, given: "a history of 40 entries", when: "one is removed and then Clear all is confirmed", then: "each action asked first, the entry went, then History was empty, and a resumed video starts at 0:00 while likes stay", covers: [FR-HI-05, NFR-US-04]}
+  - {id: AC-5, given: "an entry watched 91 days ago and a deleted video", when: "History loads", then: "neither shows", covers: [FR-HI-06, FR-HI-07]}
+tests:
+  unit: ["dayGroups around midnight and in another time zone", "useHistory remove and clear all"]
+  component: ["HistoryEntryRow: watched, unfinished", "HistoryPage: groups, empty, empty filter"]
+  browser: ["AC-1 to AC-5 with the fake backend and a fake clock"]
+  accessibility: ["axe on the page and both dialogs"]
+fake_data: ["History over 100 days with finished, unfinished and deleted videos"]
+storybook: ["HistoryPage: groups, empty, filter empty", "HistoryEntryRow"]
+out_of_scope: ["Resuming in the player (W04-06)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,191 @@
+# PLT-13 · Seed data
+id: PLT-13
+title: "Seed data"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-02
+  - PLT-03
+  - PLT-06
+used_by:
+  - PLT-14
+  - PLT-15
+  - PLT-16
+goal: "Repeatable seed data for local and test environments: customers, vendors, videos and groups, never in production."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-06
+    - NFR-PR-05
+    - NFR-CAP-01
+    - NFR-CAP-02
+    - NFR-CAP-03
+  change_requests: []
+architecture:
+  - §8.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer and tester
+  i_want: one command that fills a fresh environment with the same realistic demo data, or with year-1 sized load data
+  so_that: every laptop and every test run starts from known data, and capacity can be tested at 10,000 customers, 500 vendors and 2,000 videos (NFR-CAP-01 to 03)
+priority: Must
+actors: [Developer, CI smoke and load runs, each service's seed runner]
+preconditions:
+  - "PLT-02 (local environment), PLT-03 (ids, base entity) and PLT-06 (resync, used to fill copies after seeding) are done."
+postconditions:
+  - "deploy/seed/demo.yaml and deploy/seed/load.yaml (generator settings) describe the data once, with fixed ids, for all services."
+  - "libs/platform-seed: a seed runner each service uses with its own SeedWriter; scripts/local/seed.sh demo|load|system runs it as one Kubernetes Job per service in order."
+  - "The system set (deploy/seed/system.yaml, for INT-03): vendor-200 with 200 AVAILABLE videos written directly (media copied server-side as in the load set), 50 subscribers, likes on 20 videos, 5 doubts and 1 room; added on top of the demo set."
+  - "Each service spec that owns data adds its SeedWriter (for example ACC-04 writes users, VID-07 writes videos); this spec defines how, not what each service writes."
+business_rules:
+  - "§8.15: three kinds of seed data. Bootstrap (every environment, only the Super Admin) is ACC-21, not here. Demo (laptops and CI only) and load (load tests only) are here."
+  - "Demo and load data never run in production: the runner refuses to start when SPARTA_ENVIRONMENT is aws, and the aws Helm values contain no seed Jobs (two locks)."
+  - "NFR-PR-05: never real user data. Names are made up from fixed word lists, emails end in @example.test, passwords are fixed test values that live only in deploy/seed/demo.yaml (test values for this app only)."
+  - "One manifest, many services: every service reads the same manifest and writes only its own tables (§4.2); cross-service references (a like's video id, a member's user id) use the manifest's fixed ids, so the data fits together without calling other services."
+  - "Ids: deterministic UUIDv7 — the timestamp part from the record's planned created_at in the manifest and the random part from a seeded generator (seed = hash of the record key). Running the seed twice gives the same ids."
+  - "Copies (user_copy, video_copy, vendor_copy) are not seeded directly: after all owners are seeded, each listening service runs its resync (PLT-06). This also tests resync (§8.15)."
+  - "Counts (likes, subscribers, views) are written by their owners' seed writers; Engagement's recount job (ENG-11) then sends engagement.counts so Video's copies match."
+  - "Seeding uses the services' own repositories and SQL (not a shared database script), so every table rule (checks, unique keys, triggers) applies to seed data too."
+  - "Passwords: demo accounts are hashed with Argon2id at seed time (12 accounts); the 10,000 load accounts all get one Argon2id hash computed once at the start of the run (same test password), because hashing 10,000 times would take minutes and much memory. Login still checks the hash normally."
+  - "Seeded videos that go through processing (demo clips) emit their normal events through the outbox; only rows written directly by seed writers skip the outbox."
+  - "Safe to run again: each writer upserts by id (ON CONFLICT (id) DO NOTHING); --reset first runs reset.sh-style truncation of that service's tables (laptops only)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.15 seed data, three kinds", "§4.2 each service owns its data", "§7.1 copies start with a resync"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. scripts/local/seed.sh demo (or load) checks the kind context and that SPARTA_ENVIRONMENT is local or ci."
+    - "2. It runs one Job per service in dependency order: account → video → engagement → chat → notification. Each Job runs the service's own image with --spring.profiles.active=seed and SPARTA_SEED_SET=demo|load (same image, no separate tool, NFR-MA-06)."
+    - "3. The runner loads the manifest, builds the records with deterministic ids, and calls the service's SeedWriter in batches of 500 per transaction."
+    - "4. Demo media: the video seed Job makes 3 test clips of 10 seconds with FFmpeg (test pattern + tone), uploads them to sparta-raw and sends real processing jobs, so the Worker produces real CMAF streams (the full path is exercised)."
+    - "5. Load media: 3 real encodings (from the demo run) are copied in S3 under each of the 2,000 video ids (server-side copy), and the videos are written AVAILABLE directly (no 2,000 encodes)."
+    - "6. After all owners: POST /actuator/resync/<copy table> on engagement, chat and video (PLT-06), then the recount job (ENG-11) once."
+    - "7. seed.sh prints the totals per service and the demo logins."
+  demo_set:
+    customers: "12 (demo-customer-01 … 12), with friendships between 1–6, pending requests 7→1 and 8→2"
+    vendors: "3 (Physics with Anna, Code Club, History Hub), 1 suspended vendor"
+    videos: "3 processed clips per active vendor (9), 1 rejected, 1 being processed"
+    social: "likes, subscriptions, 2 groups with 2 rooms each and a few messages, 4 public doubts with answers and one solution"
+    super_admin: "not seeded here (ACC-21 bootstrap); for demos ACC-21's local values set a known test password"
+    logins: "every demo account uses the password from deploy/seed/demo.yaml (test value, local only)"
+  load_set:
+    customers: 10000
+    vendors: 500
+    videos: 2000
+    per_customer: "about 200 likes, 20 subscriptions, 25 friendships, 50 history rows (§8.13)"
+    chat: "200 groups, 50 active rooms with 1,000 messages each; 4,000 doubts"
+    notifications: "90 days of new-video notices (about 200,000)"
+    time_spread: "created_at spread over the last 365 days so retention jobs and cursors behave as in year 1"
+  alternative_flows:
+    - name: A service has no SeedWriter yet (early in the build)
+      steps:
+        - "Its Job is skipped with a WARN; the others still run; references to its ids simply have no target yet."
+    - name: Seeding fails halfway
+      steps:
+        - "Batches already committed stay; running seed.sh again continues (upsert by id)."
+  edge_cases:
+    - "Manifest changed but ids kept — upserts don't overwrite existing rows; run with --reset to apply the new values."
+    - "Load set on a laptop with little memory — seed.sh load warns that it needs about 4 GB extra and 20 minutes."
+    - "Unique names in load data (usernames, channel names, titles per channel) — generated with a running number, so FR-SU-02, FR-VM-04 and BR-UP-02 hold."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  used_endpoints: ["POST /actuator/resync/{table} (PLT-06)", "POST /actuator/jobs/{name}/run (PLT-07) for the recount"]
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []          # writes only through each service's own SeedWriter into that service's tables
+  uses_tables: []
+  migrations: []
+redis: []
+storage:
+  - {bucket: sparta-raw, key: "raw/{videoId}/source.mp4 (demo clips)", access: "video seed Job writes"}
+  - {bucket: sparta-media, key: "streams/{videoId}/… (load: copies of the demo encodings)", access: "video seed Job copies"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: ["seed writers do not write outbox rows (no event storm); copies are filled by resync instead"]
+  consumes: []
+  work_queues:
+    - {queue: sparta-jobs, role: "send (demo videos only, through Video's normal job dispatch)"}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "SeedWriter<T> (per service): Class<T> type(); void write(List<T> batch) — implemented by the owning feature spec"
+  - "SeedManifest.load(set): typed records (SeedUser, SeedVendor, SeedVideo, SeedLike, …) with deterministic ids"
+  - "SeedIds.of(key, plannedCreatedAt): UUID (v7, deterministic)"
+security:
+  authentication: "-"
+  authorization: ["seed Jobs use the service's app database user (no extra rights)"]
+  input_validation: []
+  data_classes: ["fake data only (NFR-PR-05)"]
+  never_log: ["demo passwords"]
+  threats:
+    - {threat: "Seed data reaches production", mitigation: "runner refuses SPARTA_ENVIRONMENT=aws; no seed Jobs in aws values; CI test of both locks (AC-6)"}
+rate_limits: []
+resilience: []
+consistency:
+  transactions: ["one transaction per batch of 500"]
+  races: []
+  idempotency: "upsert by deterministic id; running twice gives the same data"
+caching: []
+performance:
+  targets:
+    - {metric: "seed.sh demo on kind", target: "≤ 5 min (incl. processing 9 short clips)", source: "developer time"}
+    - {metric: "seed.sh load on kind", target: "≤ 20 min", source: "PLT-15 preparation"}
+  expected_load: "-"
+observability:
+  metrics: []
+  logs: [{event: seed.finished, level: INFO, fields: "service, set, records per type, durationMs"}]
+  alerts: []
+configuration: []          # sizes live in deploy/seed/load.yaml; this is test tooling, not service behaviour
+files:
+  - {path: deploy/seed/demo.yaml, contents: "the demo records with keys, names, test passwords, relations"}
+  - {path: deploy/seed/load.yaml, contents: "generator settings: counts, distributions, random seed, time spread"}
+  - {path: deploy/seed/wordlists/, contents: "first names, last names, channel words, title words (made up, no real people)"}
+  - {path: scripts/local/seed.sh, contents: "demo | load [--reset]; runs the Jobs in order, then resync and recount"}
+  - {path: deploy/helm/sparta-service/templates/seed-job.yaml, contents: "rendered only when values.seed.enabled (never in aws values)"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["Load media is the same 3 encodings under many ids: storage and CDN sizes are not realistic (§8.13 numbers are calculated instead)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a fresh kind environment with all services", when: "seed.sh demo runs", then: "every demo account can log in, the 9 clips play, and Find people, Liked, groups and doubts show the demo data", covers: [NFR-MA-06]}
+  - {id: AC-2, given: "seed.sh demo has run", when: "it runs again", then: "no row count changes and the ids are the same", covers: []}
+  - {id: AC-3, given: "the load set", when: "seed.sh load runs", then: "10,000 customers, 500 vendors and 2,000 AVAILABLE videos exist, within 20 minutes", covers: [NFR-CAP-01, NFR-CAP-02, NFR-CAP-03]}
+  - {id: AC-4, given: "seeding finished", when: "user_copy in Engagement and Chat is counted", then: "it matches Account's customers (filled by resync, not by the seed)", covers: [NFR-DI-09]}
+  - {id: AC-5, given: "the seed data", when: "it is scanned", then: "every email ends in @example.test and no name comes from outside the word lists", covers: [NFR-PR-05]}
+  - {id: AC-6, given: "SPARTA_ENVIRONMENT=aws", when: "the seed runner starts", then: "it exits with an error before touching data; and helm template with aws values renders no seed Job", covers: []}
+  - {id: AC-7, given: "the load set", when: "usernames, channel names and titles per channel are checked", then: "all are unique (ignoring capital letters)", covers: [FR-SU-02, FR-VM-04, BR-UP-02]}
+tests:
+  unit: ["deterministic ids", "load generator distributions"]
+  integration: ["the runner with a test SeedWriter on Testcontainers PostgreSQL (AC-2, AC-6)"]
+  contract: []
+  api: []
+  security: ["AC-5, AC-6"]
+  performance: ["AC-3 timing"]
+  e2e: ["AC-1, AC-4 in the kind smoke after the services exist (INT specs reuse the demo set)"]
+test_data: ["this spec is the test data"]
+local_run:
+  - "scripts/local/seed.sh demo"
+  - "scripts/local/seed.sh load --reset (before PLT-15)"
+out_of_scope:
+  - "The Super Admin bootstrap (ACC-21)"
+  - "Each service's SeedWriter (added in the spec that owns the table)"
+  - "Load test scripts (PLT-15)"
+done_when:
+  - The runner, manifests and seed.sh exist and AC-2 and AC-6 pass in CI.
+  - AC-1, AC-3, AC-4, AC-5, AC-7 pass once the owning services have their SeedWriters (checked again by PLT-15).

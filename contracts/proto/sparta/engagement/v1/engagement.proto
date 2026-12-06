@@ -1,0 +1,196 @@
+// Engagement service (no public API). EngagementService is called by GraphQL (engagement.graphqls);
+// FriendService and SubscriptionLookupService by other services (§4.3).
+// All actions set a state, never toggle; repeats are harmless (NFR-DI-02).
+syntax = "proto3";
+
+package sparta.engagement.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sparta.contracts.engagement.v1";
+
+import "google/protobuf/timestamp.proto";
+import "sparta/common/v1/common.proto";
+
+service EngagementService {
+  // likeVideo / unlikeVideo. Errors: VIDEO_UNAVAILABLE.
+  rpc Like(sparta.common.v1.IdRequest) returns (LikeState);
+  rpc Unlike(sparta.common.v1.IdRequest) returns (LikeState);
+  // Watch page and cards: likedByMe + count for a batch of videos.
+  rpc GetLikeStates(sparta.common.v1.IdsRequest) returns (LikeStatesResponse);
+  // Liked list: ids and times; GraphQL loads the cards from Video GetVideoCards.
+  rpc ListLiked(SearchPageRequest) returns (LikedPage);
+  // subscribe / unsubscribe. Errors: NOT_FOUND, SUBSCRIPTION_LIMIT.
+  rpc Subscribe(sparta.common.v1.IdRequest) returns (SubscriptionState);
+  rpc Unsubscribe(sparta.common.v1.IdRequest) returns (SubscriptionState);
+  // subscribedByMe + count for a batch of channels.
+  rpc GetSubscriptionStates(sparta.common.v1.IdsRequest) returns (SubscriptionStatesResponse);
+  rpc ListMySubscriptions(SearchPageRequest) returns (SubscriptionPage);
+  // Errors: FIELD_INVALID, VIDEO_UNAVAILABLE, NOT_FRIENDS.
+  rpc ShareVideo(ShareVideoRequest) returns (ShareVideoResponse);
+  rpc ListFriends(SearchPageRequest) returns (FriendPage);
+  rpc ListFriendRequests(FriendRequestsRequest) returns (FriendRequestPage);
+  // At least 3 characters; at most 20 results. Errors: FIELD_INVALID.
+  rpc FindPeople(FindPeopleRequest) returns (FindPeopleResponse);
+  // Errors: NOT_FOUND, PENDING_LIMIT, FRIEND_LIMIT, DECLINED_RECENTLY.
+  rpc SendFriendRequest(sparta.common.v1.IdRequest) returns (RelationState);
+  // Errors: ALREADY_HANDLED, FRIEND_LIMIT.
+  rpc AcceptFriendRequest(sparta.common.v1.IdRequest) returns (RelationState);
+  // Errors: ALREADY_HANDLED.
+  rpc DeclineFriendRequest(sparta.common.v1.IdRequest) returns (RelationState);
+  rpc CancelFriendRequest(sparta.common.v1.IdRequest) returns (RelationState);
+  // Errors: NOT_FOUND.
+  rpc RemoveFriend(sparta.common.v1.IdRequest) returns (RelationState);
+}
+
+// Called by Chat (invite and accept, §5.9). Deadline 1 s, circuit breaker, FAIL CLOSED.
+service FriendService {
+  rpc AreFriends(AreFriendsRequest) returns (AreFriendsResponse);
+}
+
+// Called by Video (home feed, §5.11; fail open) and Notification (new-video fan-out, §8.7; retried from the queue).
+service SubscriptionLookupService {
+  rpc GetSubscribedChannels(UserRequest) returns (SubscribedChannelsResponse);
+  // Pages of 500 subscriber ids, oldest subscription first.
+  rpc ListSubscribers(ListSubscribersRequest) returns (ListSubscribersResponse);
+}
+
+enum Relation {
+  RELATION_UNSPECIFIED = 0;
+  NONE = 1;
+  REQUEST_SENT = 2;
+  REQUEST_RECEIVED = 3;
+  FRIENDS = 4;
+}
+
+enum RequestDirection {
+  REQUEST_DIRECTION_UNSPECIFIED = 0;
+  RECEIVED = 1;
+  SENT = 2;
+}
+
+message SearchPageRequest {
+  string search = 1;
+  sparta.common.v1.PageRequest page = 2;
+}
+
+message LikeState {
+  string video_id = 1;
+  bool liked_by_me = 2;
+  int64 like_count = 3;
+}
+
+message LikeStatesResponse {
+  repeated LikeState items = 1;
+}
+
+message LikedEntry {
+  string video_id = 1;
+  google.protobuf.Timestamp liked_at = 2;
+}
+
+message LikedPage {
+  repeated LikedEntry items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message SubscriptionState {
+  string channel_id = 1;
+  bool subscribed_by_me = 2;
+  int64 subscriber_count = 3;
+}
+
+message SubscriptionStatesResponse {
+  repeated SubscriptionState items = 1;
+}
+
+message SubscriptionEntry {
+  string channel_id = 1;
+  google.protobuf.Timestamp subscribed_at = 2;
+}
+
+message SubscriptionPage {
+  repeated SubscriptionEntry items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message ShareVideoRequest {
+  string idempotency_key = 1;
+  string video_id = 2;
+  repeated string friend_ids = 3;   // 1-20
+}
+
+message ShareVideoResponse {
+  int32 shared_with_count = 1;
+}
+
+message FriendEntry {
+  sparta.common.v1.PersonCard person = 1;
+  google.protobuf.Timestamp friends_since = 2;
+}
+
+message FriendPage {
+  repeated FriendEntry items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message FriendRequestsRequest {
+  RequestDirection direction = 1;
+  sparta.common.v1.PageRequest page = 2;
+}
+
+message FriendRequest {
+  sparta.common.v1.PersonCard person = 1;
+  RequestDirection direction = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message FriendRequestPage {
+  repeated FriendRequest items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message FindPeopleRequest {
+  string text = 1;
+}
+
+message PersonResult {
+  sparta.common.v1.PersonCard person = 1;
+  Relation relation = 2;
+}
+
+message FindPeopleResponse {
+  repeated PersonResult items = 1;
+}
+
+message RelationState {
+  sparta.common.v1.PersonCard person = 1;
+  Relation relation = 2;
+}
+
+message AreFriendsRequest {
+  string user_a = 1;
+  string user_b = 2;
+}
+
+message AreFriendsResponse {
+  bool friends = 1;
+}
+
+message UserRequest {
+  string user_id = 1;
+}
+
+message SubscribedChannelsResponse {
+  repeated string channel_ids = 1;  // at most 1,000 (FR-SB-06)
+}
+
+message ListSubscribersRequest {
+  string channel_id = 1;
+  string after = 2;                 // cursor; empty = start
+  int32 page_size = 3;              // default and maximum 500
+}
+
+message ListSubscribersResponse {
+  repeated string user_ids = 1;
+  string next_cursor = 2;           // empty = done
+}

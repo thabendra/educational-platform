@@ -1,0 +1,90 @@
+# VID-20 · gRPC GetVideoSummary
+id: VID-20
+title: "gRPC GetVideoSummary"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - CON-02
+  - VID-07
+used_by: []
+goal: "Answer whether a video is Available, with title, thumbnail and version."
+requirements:
+  functional:
+    - FR-GR-05
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Chat service
+  i_want: to ask Video whether a video is Available, with its title and thumbnail
+  so_that: only Available videos are added to rooms (CR-04, FR-GR-05)
+priority: Must
+actors: [Chat (caller), Video]
+preconditions:
+  - "CON-02 (VideoLookupService), VID-07 (statuses) are done."
+postconditions:
+  - "gRPC VideoLookupService/GetVideoSummary served."
+business_rules:
+  - "Reply VideoSummary {id, vendorId, status, title, thumbnailUrl, version}; unknown id → NOT_FOUND. Chat decides from status (only AVAILABLE may be added)."
+  - "Answered from the database (no cache), so a just-deleted video is never reported Available."
+  - "Callers: Chat only (mesh allowed calls, PLT-11); no user metadata needed."
+  - "Deadline 1 s (Chat's policy, fail closed with VIDEO_CHECK_UNAVAILABLE on Chat's side)."
+traceability:
+  use_cases: [UC-35]
+  stories: [ST-08]
+  journeys: [J-4]
+  decisions: ["§5.10 Flow 11", "§4.3 call 2"]
+behaviour:
+  main_flow: ["SELECT id, vendor_id, status, title, thumbnail_key, version FROM videos WHERE id = ?."]
+  alternative_flows: []
+  edge_cases: ["A PREPARING video — returned with status PREPARING (Chat refuses it)."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+api:
+  external: []
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoLookupService/GetVideoSummary}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables: [{name: videos, owner_spec: VID-02, access: read}]
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "mesh identity (Chat)"
+  authorization: ["only Chat may call (PLT-11)"]
+  input_validation: ["id UUID"]
+  data_classes: ["public data"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: Video DB, timeout: "500 ms", retry: none, breaker: no, on_failure: "UNAVAILABLE (Chat fails closed)", cap: CONSISTENCY}]
+consistency: {transactions: [], races: [], idempotency: "read"}
+caching: []
+performance: {targets: [{metric: "GetVideoSummary", target: "≤ 50 ms p95", source: "Chat's 1 s deadline"}], expected_load: "a few per minute"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an AVAILABLE video", when: "asked", then: "status AVAILABLE, title, thumbnail URL, version", covers: [FR-GR-05]}
+  - {id: AC-2, given: "an unknown id", when: "asked", then: "NOT_FOUND", covers: []}
+  - {id: AC-3, given: "a video deleted a moment ago", when: "asked", then: "status DELETING (never AVAILABLE)", covers: [NFR-DI-08]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-3"]
+  contract: ["proto"]
+  api: ["@ApiTest GetVideoSummary"]
+  security: ["PLT-11 policy: only Chat"]
+  performance: []
+test_data: []
+local_run: ["grpcurl -plaintext video:9090 sparta.video.v1.VideoLookupService/GetVideoSummary (inside the cluster)"]
+out_of_scope: ["Chat's room rules (CHT-07)"]
+done_when: ["All acceptance criteria pass in CI."]

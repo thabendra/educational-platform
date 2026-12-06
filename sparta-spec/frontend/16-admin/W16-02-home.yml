@@ -1,0 +1,131 @@
+# W16-02 · Admin home
+id: W16-02
+title: "Admin home"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-01
+used_by: []
+goal: "Four number cards and the latest actions."
+pages:
+  - A-01
+requirements:
+  functional:
+    - FR-CM-07
+    - FR-FB-05
+  non_functional:
+    - NFR-PE-08
+  change_requests: []
+design:
+  - M16.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: a home page with four numbers and my latest actions
+  so_that: I see at once what waits for me (M16.4)
+priority: Must
+preconditions:
+  - "W16-01 (admin lists) is done."
+postconditions:
+  - "/admin (A-01) is the Super Admin's first page after login."
+business_rules:
+  - "4 number cards (W05-01 short numbers): Customers, Vendors, New feedback, Reported delete reasons. Each card opens its page."
+  - "One request brings everything: adminHome {customerCount, vendorCount, newFeedbackCount}, reportedDeleteReasons(pageSize: 1).pageInfo.totalItems and actionLog(pageSize: 5) in one GraphQL document through W03-06."
+  - "If one part fails, only that card shows '–', or only the log shows 'Latest actions couldn't be loaded.' with Try again."
+  - "FR-CM-07: 'Latest actions': the newest 5 entries of the action log, with the texts of W16-10; 'Show all' opens /admin/log. Empty: 'No actions yet.'"
+  - "FR-FB-05: the New feedback card uses the same number as the menu (W16-09)."
+  - "It loads again when opened after an action (M16.8), on return to the tab after 30 s (W03-06), and when 'notification arrived' is about a reported delete reason or has no kind (M16.12)."
+  - "NFR-PE-08: on the screen within 2 s p95."
+  - "CSR; customers and vendors never download this code."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-13]
+  decisions: []
+  prototype: [A-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["4 number cards", "Latest actions with Show all"]
+  wide: "Cards in one row; the log below."
+  narrow: "Cards 2 a row."
+  states: {loading: "Grey cards and rows in the final size.", empty: "No actions yet.", filled: "Cards and the log.", working: none, error: "'–' on a failed card; the log's own error.", offline: "The loaded page stays."}
+  texts:
+    - {where: "cards", text: "Customers · Vendors · New feedback · Reported delete reasons"}
+    - {where: "no actions", text: "No actions yet."}
+    - {where: "log failed", text: "Latest actions couldn't be loaded."}
+    - {where: "link", text: "Show all"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin logs in; four cards and the newest 5 actions show."
+    - "2. They click New feedback; the Feedback page opens."
+  alternative_flows: []
+  edge_cases:
+    - "The Video service is down — the delete reasons card shows '–'; the rest works."
+    - "A vendor reports a delete reason while the page is open — it loads again."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: AdminHomePage, gets: "counts or null, latest actions", tells: "try again"}
+  controller:
+    - {name: useAdminHome, does: "one document, part failures, loading again"}
+  data:
+    - {name: "adminHome + reportedDeleteReasons + actionLog", does: "one GraphQL document through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Query.adminHome : AdminHome; Query.actionLog(pageSize: 5) : ActionLogPage", when: "the page opens, return after 30 s, after an action, a delete-reason notification", after: "cards and log", repeat: "yes (a read)"}
+  - {contract: "graphql/video.graphqls", operation: "Query.reportedDeleteReasons(pageSize: 1) : ReportedDeleteReasonPage (totalItems only)", when: "in the same document", after: "the fourth card", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["notification arrived (delete reason or no kind)"]}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "'–' on that card, or the log's own error"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the home data", kept_in: "store (W03-06)", until: "30 s fresh, an action, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The number cards."
+  inp: none
+  cls: "Grey cards and rows in the final size."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Cards and Show all are links."]
+  focus: ["The h1 on open."]
+  screen_reader: ["Each card reads its label and number."]
+security:
+  network: []
+  shown_text: ["Names and reasons as plain text."]
+  access: ["Super Admin only (backend)."]
+  device: []
+  never_log: ["Names and reasons"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "8 logged actions", when: "the home opens", then: "the newest 5 show with action, account, time and reason", covers: [FR-CM-07]}
+  - {id: AC-2, given: "3 new feedback items", when: "one is marked reviewed and the home opens again", then: "the card shows 2, the same as the menu", covers: [FR-FB-05]}
+  - {id: AC-3, given: "capacity data", when: "the home is timed", then: "it shows within 2 s p95", covers: [NFR-PE-08]}
+tests:
+  unit: ["useAdminHome: part failures, reload"]
+  component: ["AdminHomePage: filled, empty, one card failed, log failed"]
+  browser: ["AC-1, AC-2 with the fake backend", "AC-3 in the load test"]
+  accessibility: ["axe on the page"]
+fake_data: ["8 actions; 3 new feedback; Video down"]
+storybook: ["AdminHomePage: filled, empty, part failed"]
+out_of_scope: ["The full log (W16-10)"]
+done_when:
+  - All acceptance criteria pass.

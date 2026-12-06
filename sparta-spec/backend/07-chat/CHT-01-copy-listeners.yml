@@ -1,0 +1,146 @@
+# CHT-01 · User and video copy listeners
+id: CHT-01
+title: "User and video copy listeners"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-06
+  - CON-01
+used_by:
+  - CHT-02
+  - CHT-08
+  - CHT-12
+goal: "Keep user_copy and video_copy current from account and video events."
+requirements:
+  functional:
+    - FR-PD-04
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Chat service"
+  i_want: "my own copy of people's names and of videos (title, thumbnail, channel, status)"
+  so_that: "rooms, doubts and the Channel badge show without calling another service, and I can tell at once whether a video is available (§5.12, FR-PD-04)"
+priority: Must
+actors: [Chat, Account (account.* events, ListAccountsForSync), Video (video.* events, ListVideosForSync, GetVideoSummary)]
+preconditions:
+  - "PLT-06 (copy tables and resync) and CON-01 (event schemas) are done."
+postconditions:
+  - "Tables user_copy and video_copy in the Chat database, read by CHT-02 to CHT-18."
+business_rules:
+  - "§8.3 / PLT-06: listeners apply only newer versions (WHERE version < aggregateVersion; dedupe false). Copies hold public data only, never email (NFR-PR-01)."
+  - "user_copy: every role (customers chat; vendors answer with the Channel badge; the Super Admin only to be refused). Fields username, first_name, last_name, role, status, version. Status mapping as ENG-01: account.created → ACTIVE (every role); suspended → SUSPENDED; reactivated → ACTIVE; removed → DELETED (row kept)."
+  - "video_copy (§8.10): vendor_id, title, thumb_key, status (AVAILABLE | DELETED), version, plus the channel-name group (channel_name, channel_name_version from Account, PLT-06). video.published → AVAILABLE with both groups; video.updated → title and thumb_key (CR-04); video.deleted → DELETED, the marked-gone record against the add-to-room race (§5.10); account.renamed of a vendor → channel_name of all their rows WHERE channel_name_version < new."
+  - "A third writer is allowed for video_copy: when CreateRoom or AddVideoToRoom gets a VideoSummary from Video (CHT-06, CHT-07), it is applied with the same upsert and the same version rule, so a video published a moment ago can be added before its event arrives. Nothing else writes the copies."
+  - "The thumbnail URL is built when read: SPARTA_MEDIA_BASE_URL + '/' + thumb_key (unsigned, versioned key, §8.11), the same rule as Video's cards."
+  - "Resync (PLT-06): user_copy from ListAccountsForSync, video_copy from ListVideosForSync; at start-up when empty and weekly. DELETED rows are kept."
+  - "CHT-08 adds to the account.suspended and account.removed handlers (close the user's sockets); CHT-17 adds to the video.deleted handler (read-only week)."
+traceability:
+  use_cases: []
+  stories: [ST-07, ST-08]
+  journeys: []
+  decisions: ["§8.10 copies (title and thumbnail once per video)", "§5.10 marked-gone record", "§5.12 Chat's video copy"]
+behaviour:
+  main_flow:
+    - "Account listener (sparta-chat--account-events) → user_copy upsert; a vendor rename also updates video_copy.channel_name."
+    - "Video listener (sparta-chat--video-events) → video_copy upsert of the video group; video.published also the channel-name group."
+    - "Resync job pages through both sync calls with the same upserts."
+  alternative_flows:
+    - name: Late video.published after video.deleted
+      steps: ["Its version is lower; nothing changes."]
+  edge_cases: ["Event before create — the upsert creates the row (PLT-06)."]
+user_messages: []
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountSyncService/ListAccountsForSync, policy: "client-policies.yaml (RETRY_LATER)"}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoSyncService/ListVideosForSync, policy: "client-policies.yaml (RETRY_LATER)"}
+database:
+  owns_tables:
+    - name: user_copy
+      purpose: "Copy of Account's public user data."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: role, type: varchar(16), null: true, notes: "CUSTOMER | VENDOR | SUPER_ADMIN"}
+        - {name: status, type: varchar(16), null: true, notes: "ACTIVE | SUSPENDED | DELETED"}
+        - {name: username, type: varchar(30), null: true}
+        - {name: first_name, type: varchar(50), null: true}
+        - {name: last_name, type: varchar(50), null: true}
+        - {name: version, type: bigint, null: false, default: "0"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [user_id]
+      unique: []
+      foreign_keys: []
+      checks: ["user_copy_role_ck: role IS NULL OR role IN ('CUSTOMER','VENDOR','SUPER_ADMIN')", "user_copy_status_ck: status IS NULL OR status IN ('ACTIVE','SUSPENDED','DELETED')"]
+      indexes: []
+      triggers: ["user_copy_set_updated_at (sparta_copy_set_updated_at, PLT-06)"]
+    - name: video_copy
+      purpose: "Copy of Video's AVAILABLE and DELETED videos plus the channel name (§8.10)."
+      columns:
+        - {name: video_id, type: uuid, null: false}
+        - {name: vendor_id, type: uuid, null: true}
+        - {name: status, type: varchar(16), null: true, notes: "AVAILABLE | DELETED"}
+        - {name: title, type: varchar(100), null: true}
+        - {name: thumb_key, type: varchar(200), null: true, notes: "thumbnails/{videoId}/{version}.jpg"}
+        - {name: version, type: bigint, null: false, default: "0"}
+        - {name: channel_name, type: varchar(50), null: true}
+        - {name: channel_name_version, type: bigint, null: false, default: "0"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [video_id]
+      unique: []
+      foreign_keys: []
+      checks: ["video_copy_status_ck: status IS NULL OR status IN ('AVAILABLE','DELETED')"]
+      indexes:
+        - {name: video_copy_vendor_idx, columns: "vendor_id", where: "", reason: "channel rename"}
+      triggers: ["video_copy_set_updated_at (sparta_copy_set_updated_at, PLT-06)"]
+  uses_tables:
+    - {name: processed_events, owner_spec: PLT-05, access: "not used (dedupe false)"}
+  migrations:
+    - "V1__create_user_copy_video_copy.sql"
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: account.created, queue: sparta-chat--account-events, idempotency: "version check"}
+    - {event: account.renamed, queue: sparta-chat--account-events, idempotency: "version check"}
+    - {event: account.suspended, queue: sparta-chat--account-events, idempotency: "version check (CHT-08 closes sockets)"}
+    - {event: account.reactivated, queue: sparta-chat--account-events, idempotency: "version check"}
+    - {event: account.removed, queue: sparta-chat--account-events, idempotency: "version check (CHT-08 closes sockets)"}
+    - {event: video.published, queue: sparta-chat--video-events, idempotency: "version check"}
+    - {event: video.updated, queue: sparta-chat--video-events, idempotency: "version check"}
+    - {event: video.deleted, queue: sparta-chat--video-events, idempotency: "version check (CHT-17 adds the read-only week)"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: ["events parsed into the generated classes"], data_classes: ["public names and titles; no email"], never_log: [], threats: []}
+rate_limits: []
+resilience:
+  - {dependency: "Account / Video sync calls", timeout: "5 s", retry: "3 (reads)", breaker: no, on_failure: "the resync runs at its next turn", cap: AVAILABILITY}
+consistency: {transactions: ["one upsert per event"], races: [{case: "events out of order", solution: "version per field group"}], idempotency: "version check"}
+caching: []
+performance: {targets: [{metric: "event to copy", target: "≤ 1 min", source: NFR-DI-09}], expected_load: "a few hundred events a day"}
+observability: {metrics: ["sparta_copy_lag_seconds{copy} (PLT-06)"], logs: [], alerts: []}
+configuration: [shared.copy.resync-weekly-cron]
+accepted_risks: ["A rename takes a few seconds to show in Chat (§5.16 Flow 17)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "video.published", when: "handled", then: "video_copy AVAILABLE with title, thumb_key, vendor and channel name", covers: [FR-PD-04]}
+  - {id: AC-2, given: "video.deleted then a late video.updated", when: "handled", then: "still DELETED", covers: [NFR-DI-08]}
+  - {id: AC-3, given: "a vendor renamed", when: "handled", then: "channel_name of all their videos changes; a late older rename changes nothing", covers: [FR-PD-04]}
+  - {id: AC-4, given: "an empty database", when: "Chat starts", then: "the resync fills both copies", covers: [NFR-DI-09]}
+tests:
+  unit: ["event → upsert mapping"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-4"]
+  contract: ["account.* and video.* via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: ["EventExamples"]
+local_run: ["Publish a demo video, then SELECT * FROM video_copy in the Chat database"]
+out_of_scope: ["Read-only week (CHT-17); closing sockets (CHT-08)"]
+done_when: ["All acceptance criteria pass in CI."]

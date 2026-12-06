@@ -1,0 +1,148 @@
+# W03-02 · The way of one call
+id: W03-02
+title: "The way of one call"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W00-03
+  - W00-04
+used_by:
+  - W03-03
+  - W03-04
+goal: "One door for all GraphQL and REST calls, with token, request ID and time limit."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-02
+    - NFR-SE-06
+    - NFR-SE-18
+    - NFR-MA-01
+    - NFR-PE-07
+  change_requests: []
+design:
+  - M03.4
+  - 6.1
+  - 6.2
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A developer of a feature module
+  i_want: one door through which every GraphQL and REST call goes, adding the token, a request ID and a time limit
+  so_that: no module handles tokens or addresses itself, and every call follows the security rules (M03.4, 6.1, 6.2)
+priority: Must
+preconditions:
+  - "W00-03 (generated types and operations) and W00-04 (fake backend) are done."
+postconditions:
+  - "base/api offers graphql(operation, variables) and rest(name, values), used only by the data layer of each module."
+business_rules:
+  - "6.1 / FD-10: no module calls fetch; the lint rule of W00-02 allows fetch only in base/api and src/server. Modules name a call; they never write an address."
+  - "GraphQL: the operation comes from the generated documents (W00-03), so its types are known. The body is {query, variables, operationName}, sent by POST to SPARTA_PUBLIC_API_URL + /v1/graphql. Persisted operations are not used in v1."
+  - "REST: a call has a name from the generated list (for example 'account.login'). Its path, method and the parts of the path are filled from the generated types. Values that are personal or secret go in the body, never in the address (6.2, NFR-SE-18)."
+  - "6.2 / NFR-SE-02: before sending, the address is checked: it must start with the API address from /config.js and use https (http only when SPARTA_ENVIRONMENT is local). Anything else is refused in code and reported (W03-03)."
+  - "Headers: Authorization: Bearer <access token> from the session (W03-04) for calls that need login; public calls (login and the other token calls go to the web server, W03-11) carry none. X-Request-Id: a new UUID for each call (also for each repeat), so a user can quote it (M03.5). Content-Type application/json. credentials: 'omit', so no cookie goes to the API (6.2); the only exceptions are the player's access call and the player itself (CR-13, W04)."
+  - "Time limit (M03.4): api.timeout-ms (12 s), through AbortSignal.timeout joined with the caller's signal. A timeout becomes the error kind no-answer (W03-03)."
+  - "Leaving a page (M03.4): reading calls get the page's AbortSignal (TanStack Query gives one), so they stop. Changes never get it and always finish."
+  - "NFR-SE-06: the door never sends a call again by itself; only W03-03 decides repeats, and never in a loop. A RATE_LIMITED reply keeps its retryAfterSec for W03-03."
+  - "Every answer is checked: the HTTP status, the JSON shape, and for GraphQL data and errors[] with extensions.code. Errors go to W03-03; nothing raw from the server is given to a module as text (NFR-US-03)."
+  - "GraphQL part answers (M03.5): data and errors both go back, so the module shows the good part."
+  - "NFR-MA-01: the X-Request-Id of each call is the ID the gateway and every service log, so one user request can be followed end to end; the same ID is in the error text the user can quote and in our reports. The door is one small file with no knowledge of features. NFR-PE-07: the door adds nothing to the time of a call beyond the headers (no extra round trip, no waiting for anything but a token renewal)."
+  - "When the user changes (log out, then another login), answers that arrive for the old user are thrown away: each call carries the session number at its start and is dropped if it changed (M03.13)."
+  - "The old user's AbortController for all running calls is aborted when the session ends (W03-05)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-10, FD-15, FD-16]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A module's data layer calls graphql(VideoDocument, {id})."
+    - "2. The door asks the session for a token (W03-04); it may renew first."
+    - "3. It checks the address, adds the headers and sends, with the time limit."
+    - "4. A good answer goes back typed; an error goes to W03-03."
+  alternative_flows:
+    - name: UNAUTHENTICATED
+      steps:
+        - "The door asks the session to renew once (W03-04) and sends the call again with a new request ID. A second UNAUTHENTICATED ends nothing by itself; it goes to W03-03."
+  edge_cases:
+    - "The user leaves the page while a reading call runs — it is stopped; nothing is shown."
+    - "The user logs out while a change runs — the answer is thrown away."
+    - "An answer that isn't JSON (an HTML error page from a proxy) — becomes the error kind server-error with the request ID."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: door, does: "address check, headers, request ID, time limit, sending, checking the answer, session number"}
+offers:
+  - {name: graphql, gets: "a generated operation and its variables, an optional signal", gives: "typed data, or data and errors, or an error kind (W03-03)"}
+  - {name: rest, gets: "a call name and its values, an optional signal, an Idempotency-Key for safe changes", gives: "the typed reply, or an error kind"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: openapi/bff-api.yaml, operation: "POST /v1/graphql (every GraphQL operation)", when: "a module's data layer asks", after: "the answer goes to the module or to W03-03", repeat: "only as W03-03 decides"}
+  - {contract: "openapi/account-api.yaml, openapi/video-api.yaml", operation: "the REST calls that aren't GraphQL", when: "a module's data layer asks", after: "the same", repeat: "only as W03-03 decides"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended (abort all running calls)"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "session number and the AbortController of running calls", kept_in: "memory of the tab", until: "the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only (the web server has its own ssrQuery, W00-08)"
+  lcp: "The door is in the first download, so it stays small."
+  inp: none
+  cls: none
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["HTTPS only to the API address; token only in the header; no cookies to the API; secrets only in the body (6.2)."]
+  shown_text: ["No raw server text reaches a module as text."]
+  access: ["Only base/api may import the door's token code (build check, M03.13)."]
+  device: []
+  never_log: ["Tokens, variables, bodies and answers."]
+configuration:
+  - web.api.timeout-ms (12000)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a GraphQL call with the fake backend", when: "it is sent", then: "it has the Bearer token in the header, a new X-Request-Id, no cookie, and nothing personal in the address", covers: [NFR-SE-18, NFR-SE-02, NFR-MA-01]}
+  - {id: AC-2, given: "an address made to point at https://evil.example or http://api.sparta.example in aws", when: "the door is asked to send", then: "nothing is sent and it is reported", covers: [NFR-SE-02]}
+  - {id: AC-3, given: "a fake answer that takes 15 s", when: "a call is sent", then: "it stops after 12 s with the kind no-answer", covers: [NFR-PE-07]}
+  - {id: AC-4, given: "a module file that calls fetch", when: "lint runs", then: "it fails", covers: []}
+  - {id: AC-5, given: "a reading call and a change running", when: "the user leaves the page", then: "the reading call is stopped and the change finishes", covers: []}
+  - {id: AC-6, given: "a change running when the user logs out and another user logs in", when: "its answer comes", then: "it is thrown away", covers: []}
+  - {id: AC-7, given: "a reply 429 RATE_LIMITED with details.retryAfterSec 20", when: "it comes", then: "the door doesn't send the call again by itself and gives W03-03 the kind rate-limited with 20 s", covers: [NFR-SE-06]}
+tests:
+  unit: ["address check", "headers", "time limit", "answer checking for REST and GraphQL", "session number"]
+  component: []
+  browser: ["AC-1 by reading the request in Playwright"]
+  accessibility: []
+fake_data: ["A slow answer, a non-JSON answer and a part answer in the fake backend"]
+storybook: []
+out_of_scope: ["Error kinds and repeats (W03-03)", "Getting and renewing the token (W03-04)", "SSR calls (W00-08)"]
+done_when:
+  - All acceptance criteria pass.

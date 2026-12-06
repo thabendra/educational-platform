@@ -1,0 +1,114 @@
+# W00-06 · Storybook
+id: W00-06
+title: "Storybook"
+module: "Setup"
+step: 0
+status: "ready"
+depends_on:
+  - W00-01
+  - W00-04
+used_by:
+  - W00-07
+  - W02-01
+goal: "Every piece can be seen alone, in all states, dark and light, at 375 px and 1440 px."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-01
+    - NFR-US-05
+  change_requests: []
+design:
+  - M02.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of the web app, and the client
+  i_want: every piece and part to be visible alone, in all its states, dark and light, wide and narrow
+  so_that: the UI kit can be built and checked before any page exists, and a change shows where it looks different (FD-14)
+priority: Must
+preconditions:
+  - "W00-01 and W00-04 are done."
+postconditions:
+  - "npm run storybook opens Storybook at http://localhost:6006. npm run build-storybook makes a static Storybook."
+business_rules:
+  - "Storybook for Next.js (the @storybook/nextjs-vite framework), with the app's aliases and CSS Modules (CR-27). Stories show client components only: the pieces of the UI kit and the parts of the modules. Pages (server components) are tested in browser tests, not in Storybook."
+  - "Stories sit next to their component: Button.stories.tsx next to Button.tsx. Base UI pieces are under 'UI kit', feature parts under the module's name."
+  - "Each story file shows every state the spec lists in screen.states (loading, empty, filled, working, error, offline) and the spec's storybook part. A state the spec names but no story shows fails the review."
+  - "Toolbar: Theme (dark, the default, and light) and Width (375 px and 1440 px). Both are global, so every story can be seen in all four ways (M02.12)."
+  - "Stories that load data use the fake handlers (W00-04) through the MSW addon in the browser, never hand-made props for data that comes from the backend."
+  - "The accessibility addon runs axe on every story. In CI every story is also run as a test (Storybook test runner with the Vitest addon): it must render without an error and without a serious axe finding."
+  - "Storybook is only a tool for development. It is never deployed with the app, and its files are never in the web server image."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-11, FD-14]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Storybook with the toolbar Theme and Width, and a welcome page that explains the groups and links to the frontend design."]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Install Storybook, its a11y, MSW and Vitest addons, pinned."
+    - "2. preview.tsx wraps every story in the app's providers (theme, the Next.js router mock of the framework, query store) and sets the theme class from the toolbar."
+    - "3. A sample story of a plain button and one of a part with data, to prove both kinds work."
+  alternative_flows: []
+  edge_cases:
+    - "A story that needs a logged-in user — the decorator withSession(role) gives base/api a fake access token and role, without the web server."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers: {ui: [], controller: [], data: []}
+offers:
+  - {name: "Storybook decorators", gets: "role, theme, width", gives: "withSession, withScenario"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed: {rendering: none, lcp: none, inp: none, cls: none, size: "0 bytes in the production build"}
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["The a11y addon shows findings for each story."]
+security:
+  network: []
+  shown_text: []
+  access: ["Storybook is never published (no public copy of unreleased screens)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions:
+  - "Comparing screenshots of stories between versions (visual tests) is not planned for v1. It can be added later without changing the stories."
+acceptance:
+  - {id: AC-1, given: "the sample stories", when: "Storybook opens", then: "both show in dark and light, at 375 and 1440 px", covers: [NFR-US-01]}
+  - {id: AC-2, given: "a story with a serious axe finding", when: "the story tests run", then: "they fail and name the story", covers: [NFR-US-05]}
+  - {id: AC-3, given: "the story of a part with data", when: "it opens", then: "its data comes from the fake backend", covers: []}
+tests:
+  unit: []
+  component: ["every story is a test (render + axe)"]
+  browser: []
+  accessibility: ["AC-2"]
+fake_data: []
+storybook: ["sample button", "sample part with data"]
+out_of_scope: ["The stories of each piece (written in that piece's spec)"]
+done_when:
+  - All acceptance criteria pass.

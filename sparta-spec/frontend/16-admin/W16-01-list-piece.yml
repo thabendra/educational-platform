@@ -1,0 +1,151 @@
+# W16-01 · Admin lists
+id: W16-01
+title: "Admin lists"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W02-07
+  - W02-12
+  - W02-05
+  - W01-05
+used_by:
+  - W16-02
+  - W16-03
+  - W16-04
+  - W16-08
+  - W16-09
+  - W16-10
+goal: "The list that all five admin pages share, with search, filters and pages."
+pages: []
+requirements:
+  functional:
+    - FR-CM-01
+    - FR-CM-02
+    - FR-VM-02
+  non_functional:
+    - NFR-PE-08
+    - NFR-PR-03
+  change_requests: []
+design:
+  - M16.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: every admin list to search, filter and page in the same way
+  so_that: I learn one way and find any account quickly (FR-CM-02, FR-VM-02, M16.5)
+priority: Must
+preconditions:
+  - "W02-07 (lists), W02-12 (paging), W02-05 (search box) and W01-05 (moving between pages) are done."
+postconditions:
+  - "AdminList is the one list piece that A-02 to A-06 use (FD-54)."
+business_rules:
+  - "FD-54: one list piece inside M16 for all five lists; each page gives its columns, filters, call and empty word."
+  - "20 rows on a page, newest first, with PageButtons (W02-12)."
+  - "Page and filters in the address, for example ?status=suspended&page=2 (W01-01). A reload and Back show the same list. A wrong filter value is ignored; a page above the last opens the last page (replace)."
+  - "FD-55: the search text is kept in memory per list, never in the address, because it is often an email. It goes only in the body of the call. It stays until the page is reloaded or the session ends."
+  - "FR-CM-02 / FR-VM-02: the list changes while typing, after web.ui.search-pause-ms (300 ms) (W02-05 SearchBox without suggestions). Matching is partial and ignores capital letters (backend)."
+  - "A new search or filter starts again at page 1. An old answer that arrives late is thrown away, so the list always fits the text in the box. During a search the old rows stay until the new ones are there."
+  - "Below 960 px each row becomes a small box (W02-07)."
+  - "Nothing found: 'No customers match.' (the page's word) with 'Clear search and filters'."
+  - "A list can't load: ErrorBox with Try again; search and filters stay."
+  - "NFR-PR-03: the lists show only the fields the page needs; private data never goes beyond the Super Admin's own screen (no addresses, no logs)."
+  - "NFR-PE-08: a list is on the screen within 2 s p95 at capacity."
+  - "Session ended: every list is removed from memory and from the screen (W03-05, 6.9)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-13, ST-14]
+  decisions: [FD-54, FD-55]
+  prototype: [A-02, A-03, A-04, A-05, A-06]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title with page actions", "Search box", "Filters", "Table or small boxes", "Page buttons", "Nothing found with Clear search and filters"]
+  wide: "A table; search and filters in one row above it."
+  narrow: "Below 960 px each row is a small box; filters below the search."
+  states: {loading: "Grey rows in the final height.", empty: "No customers match. (the page's word)", filled: "Rows.", working: "Old rows stay while a new search loads.", error: "ErrorBox with Try again; search and filters stay.", offline: "The loaded page stays; a first load shows the no-network text."}
+  texts:
+    - {where: "nothing found", text: "No customers match."}
+    - {where: "clear", text: "Clear search and filters"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin types 'joh'; after the pause John shows; the address has no 'joh'."
+    - "2. They choose the filter Suspended; page 1 opens and the address has ?status=suspended."
+  alternative_flows:
+    - name: Fast typing
+      steps:
+        - "They type quickly and change the text — the list fits the last text; late answers are thrown away."
+  edge_cases:
+    - "?status=xyz — ignored."
+    - "?page=99 with 3 pages — page 3 opens."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: AdminList, gets: "columns, rows, filters, page, total pages, empty word, state", tells: "search, filter, page, clear, try again"}
+  controller:
+    - {name: useAdminList, does: "address filters and page, search in memory, pause, late answers, page 1 on change, last page"}
+  data:
+    - {name: "the page's list query", does: "through W03-06"}
+offers:
+  - {name: "AdminList, useAdminList", gets: "columns, filters, the list query and its words", gives: "the list (used by W16-03, W16-04, W16-08, W16-09, W16-10)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["session ended"]}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+  - {code: FIELD_INVALID, user_sees: "the filter is ignored and the list loads without it"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "page and filters", kept_in: "address", until: "changed or leaving"}
+  - {what: "search text of each list", kept_in: "memory", until: "reload or the session ends"}
+  - {what: "loaded pages", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows."
+  inp: "At most 20 rows; typing changes only the box, the list follows after the pause."
+  cls: "Grey rows in the final height; action buttons have a fixed place."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Search, filters, rows' buttons and page buttons with Tab."]
+  focus: ["The table heading after a page change."]
+  screen_reader: ["The table has column headers; the number of results is read politely after a search."]
+security:
+  network: ["Search text and filters go in the call's body, never in an address."]
+  shown_text: ["Everything as plain text; links in texts can't be clicked (6.7)."]
+  access: ["Super Admin only; the backend checks the role on every call."]
+  device: ["Nothing is saved on the device."]
+  never_log: ["Search text", "Names and emails"]
+configuration:
+  - web.ui.search-pause-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "45 customers", when: "the Super Admin uses the page buttons and reloads page 2", then: "20, 20 and 5 show, and the reload shows page 2 again", covers: [FR-CM-01]}
+  - {id: AC-2, given: "customers John and Ann (suspended)", when: "'joh' is typed and the filter Suspended is chosen", then: "John is found, the address has no 'joh', and with the filter only Ann shows", covers: [FR-CM-02]}
+  - {id: AC-3, given: "vendors 'Code Club' and 'Math Hub'", when: "'club' is searched and the filter Active chosen", then: "only matching vendors show", covers: [FR-VM-02]}
+  - {id: AC-4, given: "capacity data (500 vendors, 10,000 customers)", when: "each list is timed", then: "it shows within 2 s p95", covers: [NFR-PE-08]}
+  - {id: AC-5, given: "a search by email", when: "the browser history, addresses and error reports are checked", then: "the email is in none of them", covers: [NFR-PR-03]}
+tests:
+  unit: ["useAdminList: address, memory search, late answers, last page"]
+  component: ["AdminList: loading, filled, nothing found, error, narrow"]
+  browser: ["AC-1 to AC-3, AC-5 with the fake backend", "AC-4 in the load test"]
+  accessibility: ["axe on the list", "keyboard only"]
+fake_data: ["45 customers, 30 vendors in each status"]
+storybook: ["AdminList: each state"]
+out_of_scope: ["Each page's columns and actions (W16-03 to W16-10)"]
+done_when:
+  - All acceptance criteria pass.

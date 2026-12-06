@@ -1,0 +1,129 @@
+# W04-07 · Counting a view
+id: W04-07
+title: "Counting a view"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W04-06
+used_by:
+  - W18-02
+  - W18-03
+goal: "The time really played is measured, and the view is counted once at three quarters."
+pages: []
+requirements:
+  functional:
+    - FR-RS-07
+  non_functional: []
+  change_requests: []
+design:
+  - M04.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor (and every viewer reading view counts)
+  i_want: a view to count only when a customer really watched three quarters of a video, also over several visits
+  so_that: view numbers are honest and can't be raised by seeking (FR-RS-07, CR-20, M04.11)
+priority: Must
+preconditions:
+  - "W04-06 (saving the position) is done."
+postconditions:
+  - "The player adds up the real playing time, sends it with each save and calls recordView once at three quarters."
+business_rules:
+  - "Real playing time: only time while the video actually plays at normal speed adds up (the difference between two time updates, at most 1.5 s each). Seeking, pausing, loading and a hidden player that doesn't advance add nothing."
+  - "CR-20: the total starts from WatchVideo.playedSec (earlier visits) and grows with this visit; it is sent as playedSec with every savePosition (W04-06). Sending the same total twice changes nothing."
+  - "FR-RS-07: when the total reaches 3/4 of the length, the player sends recordView {videoId, playedSec} once. No answer: it is sent again with the next save. Sending it twice is safe; the backend counts at most one view per customer per video in 24 hours."
+  - "After an answer to recordView (counted or not), or at the end of the video, the player's total starts again at 0, so the next view needs 3/4 again."
+  - "The backend keeps the sum for 1 week after the last watching and never lets it grow faster than time passes; the browser's count is only for comfort."
+  - "Only with saveAndCount (customers on the watch page and in rooms); vendors never count."
+  - "Failures show nothing."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-06]
+  decisions: []
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: "The view call waits for the next save."}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer watches 30 minutes of a 40-minute video."
+    - "2. At 30:00 of real playing, recordView is sent once; the view count goes up by 1."
+  alternative_flows:
+    - name: Two visits
+      steps:
+        - "15 minutes today and 15 tomorrow — the second visit starts from playedSec 900 and recordView is sent at 1,800."
+  edge_cases:
+    - "Seeking to the end — no view."
+    - "Watching twice within 24 hours — one view."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: playedTime, does: "adds real playing time, the 3/4 check, reset after an answer or the end"}
+  data:
+    - {name: recordView, does: "the GraphQL call through W03-02"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Mutation.recordView(input: RecordViewInput) : RecordViewPayload", when: "the real playing total reaches 3/4 of the length; again with the next save if unanswered", after: "the total starts again at 0", repeat: "yes (counted once in 24 h)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: FIELD_INVALID, user_sees: "nothing"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "nothing"}
+  - {code: RATE_LIMITED, user_sees: "nothing; sent with the next save"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "real playing total and 'view sent'", kept_in: "memory", until: "the player closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: none
+  cls: none
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["The backend checks the total against the time that passed."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a 40-minute video", when: "a customer watches 30 minutes, and another seeks to the end", then: "the first adds one view and the second none", covers: [FR-RS-07]}
+  - {id: AC-2, given: "15 minutes watched today and 15 tomorrow", when: "the second visit ends", then: "one view is counted", covers: [FR-RS-07]}
+  - {id: AC-3, given: "a counted view", when: "the customer watches the whole video again within 24 hours", then: "no second view", covers: [FR-RS-07]}
+  - {id: AC-4, given: "recordView's answer lost", when: "the next save comes", then: "it is sent again and the view counts once", covers: [FR-RS-07]}
+tests:
+  unit: ["playedTime: seeking, pausing, hidden, speed, reset, 3/4 border"]
+  component: []
+  browser: ["AC-1 to AC-4 with the fake backend and a fake clock"]
+  accessibility: []
+fake_data: ["playedSec 900 from an earlier visit"]
+storybook: []
+out_of_scope: ["Counting in the backend"]
+done_when:
+  - All acceptance criteria pass.

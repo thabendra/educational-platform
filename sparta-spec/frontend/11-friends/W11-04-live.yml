@@ -1,0 +1,136 @@
+# W11-04 · Live changes and menu number
+id: W11-04
+title: "Live changes and menu number"
+module: "M11 Friends"
+step: 3
+status: "ready"
+depends_on:
+  - W11-02
+  - W03-08
+used_by:
+  - W18-01
+goal: "Lists and the number of requests follow what others do."
+pages: []
+requirements:
+  functional:
+    - FR-FR-04
+    - FR-PF-08
+  non_functional:
+    - NFR-DI-04
+  change_requests: []
+design:
+  - M11.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: new requests to show at once in the menu and the Requests tab, and accepted ones to move to Friends
+  so_that: I can answer quickly and my lists are right without reloading (FR-FR-04, M11.7)
+priority: Must
+preconditions:
+  - "W11-02 (requests) and W03-08 (notification stream) are done."
+postconditions:
+  - "The side menu shows the number of received requests; the lists follow notifications."
+business_rules:
+  - "Menu number (FD-40, M11.7): it comes from the first page of Received, friendRequests(RECEIVED, first: 20), the same data as the tab (no extra call when the tab is open). The App shell's Friends count place (W01-04) shows it with CountBadge (W02-08): 1 to 20, '20+' when there is a next page, nothing for 0. It loads once a customer's session is known."
+  - "If the number can't load: no number and no error in the menu (M11.9)."
+  - "'notification arrived' (W03-01, from M13) of kind FRIEND_REQUEST: Received loads its first page again; the new request is at the top and the number goes up (M11.2: shown at once)."
+  - "Kind FRIEND_ACCEPTED (FR-FR-04): the person's relation becomes FRIENDS; Sent and Friends load again, so the person moves from Sent to Friends."
+  - "'notification arrived' without a kind (M13 asked instead of the stream, W03-08): Received loads again."
+  - "A declined request isn't told (FR-FR-04); it disappears from Sent at the next load (30 s fresh rule)."
+  - "Own actions: Accept, Decline (W11-02) and the notification's RequestActions update the number and the lists at once from the answer."
+  - "NFR-DI-04: crossed requests give exactly one friendship; whatever comes first (the answer of sendFriendRequest, or the FRIEND_ACCEPTED notification), the person is FRIENDS once, in Friends once and in no request list."
+  - "FR-PF-08: 'profile changed' (W03-01) changes the user's own name at once where the app draws it; friends' new usernames come with the next load of each list."
+  - "Coming back to the tab after more than 30 s, or 'connection back', loads the open list and the number again (W03-06 normal rule)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-16]
+  decisions: [FD-40]
+  prototype: [C-09]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Number next to Friends in the side menu"]
+  wide: "The number at the end of the Friends menu item."
+  narrow: "The same in the menu drawer, and a dot on the menu button."
+  states: {loading: "Nothing (space kept).", empty: "No number.", filled: "1 to 20, or 20+.", working: none, error: "No number.", offline: "The last number stays."}
+  texts:
+    - {where: "menu", text: "Friends 3 · Friends 20+"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Ravi sends the user a request; the notification arrives."
+    - "2. Within some seconds the menu shows Friends 1 and, with the Requests tab open, Ravi is at the top of Received."
+    - "3. Later Mia accepts the user's request; Mia moves from Sent to Friends."
+  alternative_flows:
+    - name: Notifications asked instead
+      steps:
+        - "Without the stream, the next ask finds a new notification; Received loads again."
+  edge_cases:
+    - "21 received requests — '20+'."
+    - "Both sent requests at once — one friendship, no request left."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: FriendsCount, gets: "the number", tells: "nothing"}
+  controller:
+    - {name: friendEvents, does: "reacts to notification kinds; keeps the number from Received's first page"}
+  data:
+    - {name: "friendRequests(RECEIVED, first: 20)", does: "shared with W11-02 through W03-06"}
+offers:
+  - {name: FriendsCount, gets: "nothing", gives: "the number for the side menu place (W01-04)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Query.friendRequests(direction: RECEIVED, first: 20) : FriendRequestConnection", when: "the session is known, a FRIEND_REQUEST notification, coming back after 30 s", after: "the number and Received", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["notification arrived (FRIEND_REQUEST, FRIEND_ACCEPTED, or no kind)", "profile changed", "connection back", "session ended"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "first page of Received", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser, after the page"
+  lcp: "Never holds back the page."
+  inp: none
+  cls: "The menu keeps space for '20+'."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["The menu item reads 'Friends, 3 requests'."]
+security:
+  network: []
+  shown_text: []
+  access: ["Customers only."]
+  device: []
+  never_log: []
+configuration:
+  - web.data.fresh-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the Requests tab open", when: "Ravi sends a request and later Mia accepts the user's request", then: "within some seconds the number rises and Ravi is at the top of Received, and Mia moves from Sent to Friends", covers: [FR-FR-04]}
+  - {id: AC-2, given: "two users pressing Add friend at the same moment with the page open", when: "both lists settle", then: "each sees the other once in Friends and in no request list", covers: [NFR-DI-04]}
+  - {id: AC-3, given: "21 received requests", when: "the menu shows", then: "'20+' and no layout shift", covers: [FR-FR-04]}
+  - {id: AC-4, given: "a friend who changes their username", when: "the user returns to the tab after 30 s", then: "the new username shows in Friends", covers: [FR-PF-08]}
+tests:
+  unit: ["friendEvents for each kind and without a kind", "the number from 0, 20 and 21 requests"]
+  component: ["FriendsCount"]
+  browser: ["AC-1 to AC-4 with the fake backend and a fake stream"]
+  accessibility: ["the menu item with a screen reader"]
+fake_data: ["Notifications FRIEND_REQUEST and FRIEND_ACCEPTED; 21 requests"]
+storybook: ["FriendsCount: none, 3, 20+"]
+out_of_scope: ["The notification list (W13)"]
+done_when:
+  - All acceptance criteria pass.

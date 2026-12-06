@@ -1,0 +1,154 @@
+# W15-03 · Sending the file in parts
+id: W15-03
+title: "Sending the file in parts"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W15-02
+used_by:
+  - W15-04
+goal: "The file goes straight to the storage in parts whose size follows the speed."
+pages: []
+requirements:
+  functional:
+    - FR-UP-08
+    - FR-UP-22
+  non_functional:
+    - NFR-PE-09
+    - NFR-SE-15
+    - NFR-DI-10
+  change_requests:
+    - CR-02
+design:
+  - M15.6
+  - M15.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor uploading a big video
+  i_want: the file sent straight to storage in parts sized to my connection
+  so_that: slow lines don't lose long parts and fast lines finish quickly (FR-UP-22, CR-02, M15.6, M15.7)
+priority: Must
+preconditions:
+  - "W15-02 (the form) is done."
+postconditions:
+  - "uploadEngine sends the thumbnail and all parts to S3 and keeps each part's code, ready for finishing (W15-07)."
+business_rules:
+  - "FD-49: the engine lives in the app layout, not in the page, so it survives a change of page."
+  - "FD-50 / FD-51: own code, no upload library. Parts go with XMLHttpRequest (it tells how many bytes are sent); every other call uses fetch through W03-02."
+  - "Thumbnail first: a PUT to thumbnailUpload.url with its headers."
+  - "Parts: the file is cut with Blob.slice, part by part, never loaded as a whole. For each part the engine asks getPartUrls (REST POST /v1/uploads/{uploadId}/part-urls, header X-Upload-Token) and PUTs the part to the returned URL. S3's ETag header is kept with the part number and size."
+  - "CR-02 / FR-UP-22: the first part has minPartBytes (5 MB). Then the speed is a moving average of the parts already sent; the next part gets about web.upload.part-target-sec (15 s) of sending, between minPartBytes and maxPartBytes (from UploadStarted). Only the last part may be smaller. At most maxParts parts."
+  - "FD-52: below web.upload.fast-mbit (10 Mbit/s) one part at a time; above it web.upload.parallel-parts (3). On a fast line up to 4 URLs in one call, to stay under 60 calls a minute."
+  - "NFR-SE-15: each getPartUrls also extends the upload credential (uploadCredentialIdleTtlSec) and counts as activity for the 10-minute rule; one part at a time on slow lines keeps these calls frequent."
+  - "FR-UP-08: progress = stored parts' bytes + bytes on their way, shown as a percent by W15-04, at most 99 % until all parts are stored."
+  - "S3 refuses a part because the URL is too old (403 with an expired-request answer): the vendor sees nothing; the engine asks a new URL for the same part number."
+  - "RATE_LIMITED: the vendor sees nothing; the engine waits as long as Retry-After says."
+  - "PART_NUMBER_INVALID or PART_SIZE_INVALID: a bug; the upload ends as Failed with 'The upload went wrong. Start it again.'"
+  - "NFR-PE-09: our servers never get the file; they only hand out URLs."
+  - "NFR-DI-10: each part's size is kept and checked; the backend checks number, codes and total size when finishing (W15-07)."
+  - "Reading a part fails (the file was changed or moved): the upload is cancelled (W15-06) with 'The file was changed or moved. Upload it again.'"
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01]
+  decisions: [FD-49, FD-50, FD-51, FD-52]
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; the progress box shows it (W15-04)"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: "Parts on their way.", error: "Failed state in the box.", offline: "No network state in the box (W15-05)."}
+  texts:
+    - {where: "part refused as a bug", text: "The upload went wrong. Start it again."}
+    - {where: "file changed", text: "The file was changed or moved. Upload it again."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The start answer arrives; the thumbnail goes to S3."
+    - "2. The first 5 MB part goes; the speed is measured."
+    - "3. On a 50 Mbit/s line the parts grow towards 50 MB and three go at once."
+  alternative_flows:
+    - name: Slow line
+      steps:
+        - "On 2 Mbit/s the parts stay about 5 MB and go one at a time; the credential is extended with every part."
+  edge_cases:
+    - "A URL older than 15 minutes is refused by S3 — a new URL, nothing shown."
+    - "RATE_LIMITED — waits and goes on."
+    - "The file is renamed during the upload — cancelled with its text."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: uploadEngine, does: "thumbnail, cutting, part size, one or three at once, URL batches, ETags, progress numbers"}
+    - {name: partSizer, does: "moving average speed → next part size between the limits"}
+  data:
+    - {name: "getPartUrls (REST)", does: "through W03-02 with X-Upload-Token"}
+    - {name: s3Put, does: "XMLHttpRequest PUT of the thumbnail and parts to the S3 host only; the one place that talks to S3"}
+offers:
+  - {name: uploadEngine, gets: "UploadStarted, the file and thumbnail", gives: "start, stop now, go on with missing parts, progress, parts with ETags, events (used by W15-04 to W15-07)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/uploads/{uploadId}/part-urls (getPartUrls) with X-Upload-Token", when: "before each part or batch of parts", after: "the parts are PUT to S3", repeat: "yes (a fresh URL for the same part)"}
+  - {contract: "S3 (presigned URL from the backend)", operation: "PUT thumbnail and each part", when: "after its URL", after: "the ETag is kept", repeat: "yes with a new URL"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: RATE_LIMITED, user_sees: "nothing; waits"}
+  - {code: PART_NUMBER_INVALID, user_sees: "The upload went wrong. Start it again."}
+  - {code: PART_SIZE_INVALID, user_sees: "The upload went wrong. Start it again."}
+  - {code: UPLOAD_NOT_ACTIVE, user_sees: "nothing; the box follows its state (paused or cancelling)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "upload token, part list with ETags and sizes, speed", kept_in: "memory of the engine", until: "the upload ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Parts are sliced, never read whole; progress events are combined to at most 2 a second."
+  cls: none
+  size: "under 5 KB compressed, loaded only for vendors"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["The upload token goes only in X-Upload-Token to our backend, never to S3 and never in an address.", "Parts go only to the https S3 host fixed in the build; the browser's connect rules allow no other (6.8)."]
+  shown_text: []
+  access: ["Each URL allows one part of one file for 15 minutes."]
+  device: ["Nothing is saved on the device."]
+  never_log: ["The upload token", "Presigned URLs"]
+configuration:
+  - web.upload.part-target-sec (15)
+  - web.upload.fast-mbit (10)
+  - web.upload.parallel-parts (3)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a 2 Mbit/s line and a 50 Mbit/s line", when: "a 1 GB file is uploaded on each", then: "the parts stay about 5 MB on the slow line and grow to about 50 MB on the fast one", covers: [FR-UP-22, CR-02]}
+  - {id: AC-2, given: "an upload running", when: "the percent is watched", then: "it rises from 0 and shows at most 99 % until every part is stored", covers: [FR-UP-08]}
+  - {id: AC-3, given: "50 uploads at once in the load test", when: "the throughput is measured", then: "each gets at least 20 Mbit/s and no byte of a file goes through our servers", covers: [NFR-PE-09]}
+  - {id: AC-4, given: "a 1 Mbit/s upload of an hour", when: "the credential and calls are checked", then: "each call carries a token younger than 15 minutes and the upload isn't deleted", covers: [NFR-SE-15]}
+  - {id: AC-5, given: "an upload with a refused old URL and a repeated part", when: "the stored file's fingerprint is compared", then: "it is identical to the original", covers: [NFR-DI-10]}
+tests:
+  unit: ["partSizer: first part, growth, limits, last part", "uploadEngine: one or three at once, URL batches, ETags, old URL, RATE_LIMITED"]
+  component: []
+  browser: ["AC-1, AC-2, AC-5 with a fake S3 and slow network", "AC-3, AC-4 in the load test"]
+  accessibility: []
+fake_data: ["A fake S3 that keeps parts and gives ETags, refuses old URLs and can be slowed down"]
+storybook: []
+out_of_scope: ["Pause and network loss (W15-05)", "Finishing (W15-07)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,115 @@
+# VID-09 · Vendor dashboard
+id: VID-09
+title: "Vendor dashboard"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-08
+  - VID-19
+used_by: []
+goal: "Summary cards and the top 5 videos by views."
+requirements:
+  functional:
+    - FR-VD-01
+    - FR-VD-03
+    - FR-VD-04
+    - FR-VD-05
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor
+  i_want: a dashboard with my subscribers, videos by status, total views and likes, and my top 5 videos
+  so_that: I see how my channel is doing as soon as I log in (FR-VL-01)
+priority: Must
+actors: [Vendor, Video, GraphQL (adds open-doubt counts and the 5 newest open doubts from Chat, BFF-04)]
+preconditions:
+  - "VID-08 (lists) and VID-19 (like and subscriber copies) are done."
+postconditions:
+  - "gRPC VideoService/GetVendorDashboard served."
+business_rules:
+  - "FR-VD-01: subscribers (vendor_copy.subscribers), videos by status (AVAILABLE, PREPARING, DELETE_FAILED), total views and total likes; open doubts come from Chat (BFF-04)."
+  - "FR-VD-03: the 5 most-viewed AVAILABLE videos (video.dashboard.top-videos) with views and likes, highest first (index videos_top_views_idx)."
+  - "FR-VD-05: deleted videos never count; views and likes count only AVAILABLE videos; a new vendor gets zeros (the web app shows \"Upload your first video\"); numbers are current when the page loads (no cache)."
+  - "Only VENDOR, own data."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-49]
+  stories: [ST-15]
+  journeys: []
+  decisions: ["§8.8 indexes", "§5.13 counts copied from Engagement"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. One query with filter clauses: count(*) FILTER (WHERE status = 'AVAILABLE'), … 'PREPARING', … 'DELETE_FAILED', sum(view_count) FILTER (AVAILABLE), sum(like_count) FILTER (AVAILABLE) FROM videos WHERE vendor_id = ?."
+    - "2. Top 5: SELECT id, title, thumbnail_key, view_count, like_count … WHERE vendor_id = ? AND status = 'AVAILABLE' ORDER BY view_count DESC, id LIMIT 5."
+    - "3. Subscribers from vendor_copy."
+  alternative_flows: []
+  edge_cases:
+    - "Counts up to about 5 s old (engagement.counts every 5 s) — accepted (NFR-DI-03)."
+user_messages:
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Query.vendorDashboard"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetVendorDashboard}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: read}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → metadata"
+  authorization: ["VENDOR, own data"]
+  input_validation: []
+  data_classes: ["counts only, never who liked or subscribed (NFR-PR-04)"]
+  never_log: []
+  threats: []
+rate_limits: [{scope: per user, limit: "general", reply: "429 RATE_LIMITED"}]
+resilience:
+  - {dependency: Video DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency: {transactions: [], races: [], idempotency: "read"}
+caching: []
+performance:
+  targets: [{metric: "dashboard", target: "≤ 2 s p95", source: NFR-PE-08}]
+  expected_load: "low"
+observability: {metrics: [], logs: [], alerts: []}
+configuration: [video.dashboard.top-videos]
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "2 AVAILABLE, 1 PREPARING, 1 DELETE_FAILED, 1 DELETED", when: "the dashboard is read", then: "2 / 1 / 1, views and likes summed over the 2 AVAILABLE only", covers: [FR-VD-01, FR-VD-05]}
+  - {id: AC-2, given: "7 AVAILABLE videos", when: "read", then: "top 5 by views, highest first", covers: [FR-VD-03]}
+  - {id: AC-3, given: "a new vendor", when: "read", then: "all zeros, empty top list", covers: [FR-VD-05]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-3"]
+  contract: ["proto messages"]
+  api: ["@ApiTest vendorDashboard; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL as a vendor: { vendorDashboard { subscriberCount availableCount } }"]
+out_of_scope: ["Doubt cards (CHT-18, BFF-04); shortcuts (frontend, FR-VD-04)"]
+done_when: ["All acceptance criteria pass in CI."]

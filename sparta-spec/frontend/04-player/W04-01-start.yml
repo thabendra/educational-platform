@@ -1,0 +1,152 @@
+# W04-01 · Starting a video
+id: W04-01
+title: "Starting a video"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W05-05
+  - W03-01
+used_by:
+  - W04-02
+  - W04-03
+  - W04-04
+  - W04-06
+goal: "The player shows the first frame within 3 seconds and starts by itself if the browser allows it."
+pages: []
+requirements:
+  functional:
+    - FR-WT-02
+    - FR-WT-03
+    - FR-WT-07
+    - FR-VL-10
+  non_functional:
+    - NFR-PE-02
+    - NFR-CO-05
+  change_requests: []
+design:
+  - M04.3
+  - M04.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer opening a video (or a vendor opening their own)
+  i_want: the video to start by itself within a few seconds, or with one click if my browser blocks that
+  so_that: I watch without waiting or searching for a button (FR-WT-02, FR-WT-03, M04.4)
+priority: Must
+preconditions:
+  - "W05-05 (video details) and W03-01 (announcements) are done."
+postconditions:
+  - "The Player (M04) takes what the page gives, loads the video and starts it; it is a base module that doesn't know which page it is on."
+business_rules:
+  - "What the page gives (M04.3): video ID, title, picture (thumbnailUrl), length, the start position (resumePositionSec), the time already played (playedSec), autoStart (yes on the watch page and V-04, no in a room), saveAndCount (yes for customers on the watch page and in rooms, no for vendors) and the 'unavailable' link ('Back to home' for customers, 'Back to My videos' for vendors). All come from W05-05; the player makes no details call of its own."
+  - "What the page gets back: playing or not, ended, unavailable. The player announces 'video playing' and 'video stopped' (W03-01)."
+  - "Opening (M04.4): the 16:9 frame shows at once with the video's picture (thumbnailUrl, checked against the media domain as in W05-02) and 'Loading…'. Three things load at the same time: the player's code (a separate download only on pages with a player), the details (W05-05) and the access to the files (W04-02). Then the player reads the HLS list and loads the first piece from the start position."
+  - "FR-WT-02: with autoStart, the player calls play() with sound as soon as the first piece is ready."
+  - "FR-WT-03: if the browser blocks it (play() is refused with NotAllowedError), the player shows the first frame with a big Play button; one click plays with sound. It never starts muted just to get around the block."
+  - "Without autoStart (a room): only the picture and the Play button; nothing is loaded from the media domain before the click."
+  - "FR-WT-07: at the end, the seek bar stays at the end and Play is enabled; Play starts again from 0:00."
+  - "FR-VL-10: a vendor's own video plays the same way on V-04; saveAndCount is off (no position, no view)."
+  - "The engine (FD-30): hls.js with the HLS list in every browser that supports Media Source; the native HLS player only where hls.js can't run (W04-08). Only the data layer knows hls.js."
+  - "NFR-PE-02: first frame within 3 s p95 after the click or open, on 10 Mbit/s with 1,000 viewers: the three loads run together and the first quality is small (W04-04)."
+  - "NFR-CO-05: the same start works on every supported browser, including Safari on iPhone (W04-08)."
+  - "The picture: WatchVideo.thumbnailUrl (added 2026-12-06). It is the frame's poster and loads first (LCP); a broken picture becomes the grey box with a play icon (W05-02)."
+  - "One state at a time (M04.5, W04-05); every button follows from the state."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  decisions: [FD-30]
+  prototype: [C-05, C-12, V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["16:9 video frame", "Loading… with a spinner", "Big Play button", "Controls below (W04-03)"]
+  wide: "The width of the page's player place."
+  narrow: "Full width at the top of the page."
+  states: {loading: "The video's picture with 'Loading…'.", empty: none, filled: "The video playing.", working: none, error: "W04-05's messages over the frame.", offline: "Loading…, then W04-05."}
+  texts:
+    - {where: "while loading", text: "Loading…"}
+    - {where: "big button", text: "Play"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The watch page opens; the frame shows 'Loading…'."
+    - "2. Code, details and access load together; the first piece loads from 12:34."
+    - "3. The video plays with sound; 'video playing' is announced."
+  alternative_flows:
+    - name: Autoplay blocked
+      steps:
+        - "play() is refused — the first frame and a big Play; one click plays with sound."
+    - name: In a room
+      steps:
+        - "Only the Play button; the click loads and plays."
+  edge_cases:
+    - "Play at the end — starts at 0:00."
+    - "A vendor's own video — plays; nothing is saved."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Player, gets: "video ID, title, length, start, played, autoStart, saveAndCount, unavailable link", tells: "playing, ended, unavailable"}
+    - {component: PlayerFrame, gets: "state", tells: "play click"}
+  controller:
+    - {name: usePlayer, does: "the state machine, start position, autoplay try, what the page gets back"}
+  data:
+    - {name: engine, does: "hls.js or the native player behind one small interface (load, play, pause, seek, levels, events)"}
+offers:
+  - {name: Player, gets: "the M04.3 values", gives: "the player, and playing / ended / unavailable"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: ["video playing", "video stopped"], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "player state", kept_in: "memory", until: "the player closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser (the frame is in the SSR HTML of the watch page)"
+  lcp: "The video's picture in the 16:9 frame (high priority); the player's code is its own download."
+  inp: "The click on Play reacts at once; hls.js unpacks pieces in a worker."
+  cls: "The 16:9 space is there from the start."
+  size: "player code under 15 KB compressed plus hls.js (light build) loaded only with a player"
+accessibility:
+  keyboard: ["Play is a real button; Enter and Space."]
+  focus: ["Focus doesn't move to the player by itself."]
+  screen_reader: ["The frame is named 'Video: <title>'; 'Loading…' is read politely."]
+security:
+  network: ["Media only through W04-02."]
+  shown_text: ["Title as text."]
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer opening a video", when: "the page opens", then: "the video plays by itself with sound", covers: [FR-WT-02]}
+  - {id: AC-2, given: "autoplay blocked", when: "the page opens", then: "the first frame and a big Play show; one click plays with sound", covers: [FR-WT-03]}
+  - {id: AC-3, given: "a video played to the end", when: "Play is pressed", then: "it starts at 0:00 and the seek bar was at the end before", covers: [FR-WT-07]}
+  - {id: AC-4, given: "a vendor on V-04", when: "they open their own video", then: "it plays and no position or view is sent", covers: [FR-VL-10]}
+  - {id: AC-5, given: "1,000 viewers on 10 Mbit/s", when: "videos are opened", then: "the first frame shows within 3 s p95", covers: [NFR-PE-02]}
+  - {id: AC-6, given: "Chrome, Edge, Firefox, Safari, an Android phone and an iPhone", when: "a video is opened", then: "it plays on each", covers: [NFR-CO-05]}
+  - {id: AC-7, given: "a room's player", when: "the room opens", then: "nothing is loaded from the media domain before Play is clicked", covers: []}
+tests:
+  unit: ["usePlayer state machine with a fake engine: open, blocked autoplay, end, replay"]
+  component: ["Player with a fake engine"]
+  browser: ["AC-1 to AC-4, AC-7 with the fake backend and a test HLS video", "AC-5 in the speed test", "AC-6 in the device run"]
+  accessibility: ["axe on the player"]
+fake_data: ["A short HLS test video in 4 qualities on the fake media server"]
+storybook: ["Player: loading, waiting for a click, playing, ended (fake engine)"]
+out_of_scope: ["Access (W04-02)", "Controls (W04-03)", "Errors (W04-05)", "Saving (W04-06)"]
+done_when:
+  - All acceptance criteria pass.

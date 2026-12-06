@@ -1,0 +1,96 @@
+# INT-04 · Suspend a user
+id: INT-04
+title: "Suspend a user"
+service: "Integration (cross-service flows)"
+layer: 3
+status: "ready"
+depends_on:
+  - INT-01
+  - ACC-14
+  - CHT-08
+  - NTF-02
+  - VID-10
+used_by: []
+goal: "Suspend a user who is chatting and watching; access ends within 1 minute."
+requirements:
+  functional:
+    - FR-LI-11
+  non_functional:
+    - NFR-SE-20
+  change_requests: []
+architecture:
+  - §5.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Client (product owner)"
+  i_want: "proof that suspending a customer who is chatting and watching ends all their access within a minute"
+  so_that: "a suspension really stops the person at once, everywhere (FR-LI-11, NFR-SE-20)"
+priority: Must
+actors: [System test, Super Admin, Account, Gateway, Chat, Notification, Video]
+preconditions:
+  - "INT-01's harness exists; ACC-14, CHT-08, NTF-02 and VID-10 are done."
+postconditions:
+  - "The suspend-user system test."
+business_rules:
+  - "Setup: customer S logged in, with an open chat WebSocket in a room, an open SSE stream, and stream access to a video (cookies set); a friend F in the same room."
+  - "Act: the Super Admin suspends S with a reason."
+  - "Within 5 s: S's chat socket is closed with 4001 and S's SSE stream ends (account.suspended, CHT-08, NTF-02)."
+  - "Within 60 s, all of: S's refresh fails (session gone, ACC-14); S's access token is refused by the gateway after it expires (≤ 60 s); a new WebSocket auth with S's last token is refused once it has expired; stream-access for S is refused; the signed stream cookie stops working after its 60 s life (NFR-SE-21); a login gives ACCOUNT_SUSPENDED."
+  - "FR-CM-08 stays true: F still sees S's old messages and S's public doubts; S's group and friendship are unchanged; a notice sent to S during the suspension is kept and shown after reactivation."
+  - "Reactivate: the Super Admin reactivates S; S can log in, and the kept notice is in the list."
+traceability:
+  use_cases: [UC-33]
+  stories: [ST-13]
+  journeys: []
+  decisions: ["§5.6 Flow 6 (suspend: sessions end, events speed up the rest)", "NFR-SE-20", "NFR-SE-21"]
+behaviour:
+  main_flow:
+    - "1. Setup; record the time."
+    - "2. Suspend; wait for the socket close and stream end (5 s)."
+    - "3. Check every access path until all are refused (60 s limit); record each time."
+    - "4. FR-CM-08 checks; reactivate; final checks."
+  alternative_flows: []
+  edge_cases: []
+user_messages: []
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Mutation.suspendCustomer, Mutation.reactivateCustomer"}
+    - {contract: openapi/account-api.yaml, operation: "POST /v1/auth/refresh, POST /v1/auth/login"}
+    - {contract: openapi/video-api.yaml, operation: "POST /v1/videos/{id}/stream-access"}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: auth}
+    - {contract: asyncapi/notification-sse.yaml, message: bell}
+  grpc_serves: []
+  grpc_calls: []
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "real logins", authorization: [], input_validation: [], data_classes: ["test data only"], never_log: ["tokens"], threats: []}
+rate_limits: []
+resilience: []
+consistency: {transactions: [], races: [], idempotency: "-"}
+caching: []
+performance: {targets: [{metric: "suspend → every access refused", target: "≤ 1 min", source: "FR-LI-11, NFR-SE-20"}], expected_load: "-"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "S chatting and streaming", when: "suspended", then: "socket 4001 and stream ended within 5 s", covers: [FR-LI-11]}
+  - {id: AC-2, given: "the suspension", when: "every access path is tried", then: "all refused within 60 s", covers: [NFR-SE-20, NFR-SE-21]}
+  - {id: AC-3, given: "the suspension", when: "F looks at the room and S's doubts", then: "S's content stays; group and friendship unchanged", covers: [FR-CM-08]}
+  - {id: AC-4, given: "a notice sent during the suspension", when: "S is reactivated and logs in", then: "the notice is in the list", covers: [FR-CM-08]}
+tests:
+  unit: []
+  integration: []
+  contract: []
+  api: []
+  security: []
+  performance: []
+  e2e: ["this spec's test on kind (system.yml)"]
+test_data: []
+local_run: ["./gradlew :tests:system:test --tests *SuspendUser*"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in system.yml on kind."]

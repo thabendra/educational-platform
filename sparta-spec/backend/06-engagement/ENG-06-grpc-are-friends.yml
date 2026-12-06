@@ -1,0 +1,101 @@
+# ENG-06 · gRPC AreFriends
+id: ENG-06
+title: "gRPC AreFriends"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-04
+  - CON-02
+used_by:
+  - INT-05
+goal: "Answer whether two users are friends."
+requirements:
+  functional:
+    - FR-GR-02
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Chat service
+  i_want: to ask whether two customers are friends right now
+  so_that: "groups stay friends-only: only friends can be invited, and an invite is checked again on accept (FR-GR-02)"
+priority: Must
+actors: [Chat (caller), Engagement]
+preconditions:
+  - "ENG-04 (friendships) and CON-02 (gRPC contracts) are done."
+postconditions:
+  - "gRPC FriendService/AreFriends served."
+business_rules:
+  - "Answer friends = true only when friend_pairs has a FRIENDS row for (smaller id, larger id); every other case (PENDING, DECLINED, no row, same id twice, unknown ids) is false."
+  - "Read from the primary database, never a replica or a cache: a wrong yes would break friends-only groups (client-policies.yaml FAIL_CLOSED), and a friend removed a second ago must already be false."
+  - "user_a and user_b must be UUIDs → else INVALID_ARGUMENT (FIELD_INVALID, field user_a or user_b)."
+  - "Service-to-service only: allowed caller chat (CON-02 allowed-callers by Linkerd identity); x-user-id is empty; any other caller → PERMISSION_DENIED (FORBIDDEN)."
+  - "Deadline 1,000 ms with 2 attempts on Chat's side; Engagement answers with one primary-key lookup."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.9 Flow 9 (friend check on invite and accept)", "client-policies.yaml chat → AreFriends FAIL_CLOSED"]
+behaviour:
+  main_flow:
+    - "1. Validate both ids; (lo, hi) = sorted."
+    - "2. SELECT 1 FROM friend_pairs WHERE user_lo = lo AND user_hi = hi AND status = 'FRIENDS'."
+    - "3. Return {friends}."
+  alternative_flows: []
+  edge_cases: ["user_a = user_b — false."]
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external: []
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: FriendService/AreFriends}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: friend_pairs, owner_spec: ENG-03, access: "read (friend_pairs_pair_uk)"}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "Linkerd mTLS identity of the caller"
+  authorization: ["caller chat only"]
+  input_validation: ["two UUIDs"]
+  data_classes: ["relationships"]
+  never_log: []
+  threats:
+    - {threat: "Another service probing friendships", mitigation: "allowed-callers list"}
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "500 ms", retry: none, breaker: no, on_failure: "UNAVAILABLE (Chat refuses with FRIEND_CHECK_UNAVAILABLE)", cap: CONSISTENCY}]
+consistency: {transactions: [], races: [{case: "friend removed during an invite", solution: "Chat checks again on accept"}], idempotency: "read"}
+caching: []
+performance:
+  targets: [{metric: "AreFriends", target: "≤ 20 ms p95", source: "client-policies.yaml deadline 1,000 ms"}]
+  expected_load: "a few calls per group invite"
+observability: {metrics: ["grpc server metrics (PLT-08)"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "A and B friends", when: "AreFriends(A, B) and AreFriends(B, A)", then: "true both", covers: [FR-GR-02]}
+  - {id: AC-2, given: "A's pending request to B", when: "asked", then: "false", covers: [FR-GR-02]}
+  - {id: AC-3, given: "A removed B a moment ago", when: "asked", then: "false", covers: [FR-GR-02]}
+  - {id: AC-4, given: "a call from the video service identity", when: "made", then: "PERMISSION_DENIED", covers: [NFR-SE-04]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + in-process gRPC: AC-1 to AC-3"]
+  contract: ["proto; Chat's GrpcStub expectations match"]
+  api: []
+  security: ["AC-4 with the allowed-callers interceptor"]
+  performance: []
+test_data: []
+local_run: ["grpcurl -d '{\"user_a\":\"…\",\"user_b\":\"…\"}' engagement:9090 sparta.engagement.v1.FriendService/AreFriends (through a chat-identity pod)"]
+out_of_scope: ["Group rules (CHT specs)"]
+done_when: ["All acceptance criteria pass in CI."]

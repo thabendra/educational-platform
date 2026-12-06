@@ -1,0 +1,271 @@
+# ACC-03 · Start sign-up
+id: ACC-03
+title: "Start sign-up"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-04
+  - CON-01
+  - CON-03
+  - CON-04
+used_by:
+  - ACC-04
+  - ACC-05
+  - ACC-06
+  - ACC-08
+  - ACC-13
+  - ACC-19
+goal: "A visitor submits the sign-up form; the server checks it, reserves the username and emails a 6-digit code."
+requirements:
+  functional:
+    - FR-SU-01
+    - FR-SU-02
+    - FR-SU-03
+    - FR-SU-04
+    - FR-SU-05
+    - FR-SU-06
+    - FR-SU-12
+    - FR-SU-16
+    - FR-SU-11
+  non_functional:
+    - NFR-SE-01
+    - NFR-SE-08
+    - NFR-RE-06
+    - NFR-DI-01
+  change_requests: []
+architecture:
+  - §5.8
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Visitor
+  i_want: to sign up with my name, a username, my email and a password, and get a code by email
+  so_that: I can prove the email is mine and start watching
+priority: Must
+actors: [Visitor, Account service, Email service (SES)]
+preconditions:
+  - The visitor is not logged in.
+  - The visitor has seen the privacy notice on the sign-up page (FR-SU-16).
+postconditions:
+  - A pending sign-up exists in Account Redis for 24 hours; nothing is written to the database yet.
+  - The username is held for 10 minutes so nobody else takes it while the code is valid.
+  - One email with a 6-digit code has been sent.
+business_rules:
+  - "FR-SU-01: first name, last name, username, email, password and confirmation are all required."
+  - "FR-SU-02: username 3–30 letters, digits or _, unique ignoring capital letters."
+  - "FR-SU-03: email in a valid format and unique ignoring capital letters; if registered, say so and link to Log in."
+  - "FR-SU-04: password at least 8 characters with an uppercase letter, a lowercase letter and a digit; the confirmation must match."
+  - "FR-SU-06: the code is 6 digits and valid 10 minutes."
+  - "FR-SU-11: sign-up only ever creates customers."
+  - "FR-SU-12: a newer sign-up for the same email replaces the older one."
+  - "FR-SU-14: at most 5 codes per email per hour, shared with password reset."
+  - "NFR-DI-01: an email or username is never taken twice, even with simultaneous requests."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-01]
+  stories: [ST-09]
+  journeys: [J-1]
+  decisions: [A-10 (REST for auth), A-29 (JPA maps, Flyway owns the schema), C-11 (tokens, no cookies), NFR-SE-08 (accepted risk)]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - 1. The gateway applies the per-IP limit (10 per minute) and passes the request to Account.
+    - 2. Account trims the text fields, refuses control characters and checks every field rule (FR-SU-01 to FR-SU-04).
+    - 3. Account checks the confirmation equals the password.
+    - 4. Account checks users for the email (lower case) and the username (lower case); either taken → 409.
+    - 5. Account hashes the password with Argon2id (the plain password is dropped from memory right after).
+    - "6. SET NX username:{lower(username)} = signupId, 10 min. If it fails and the holder is another sign-up → USERNAME_TAKEN."
+    - "7. EVALSHA send_code (Lua, one atomic call): check the 60 s cooldown and the 5-per-hour limit for this email; if signup_email:{lower(email)} points to an older sign-up, mark that hash replacedBy = new signupId and remove its code (the hash stays until its own 24 h end, so its screen can be told SIGNUP_REPLACED); store signup:{signupId} with the data, the code hash, codeExpiresAt = now + 10 min, tries 0, resends 0, for 24 h; point signup_email to the new id."
+    - 8. Send the email through SES right away, with one short retry (about 3 s in total).
+    - "9. Reply 202 {signupId, emailMasked, codeExpiresInSec: 600, resendAfterSec: 60, resendsLeft: 5}."
+  alternative_flows:
+    - name: Email service down (NFR-RE-06)
+      steps:
+        - SES fails or times out after the retry.
+        - EVALSHA undo_send drops the code and gives the send back to the limits.
+        - DEL username:{name} if this request set it.
+        - Reply 503 EMAIL_UNAVAILABLE.
+    - name: Cooldown or hourly limit
+      steps:
+        - send_code refuses; nothing changes; the username hold set in step 6 is released.
+        - Reply 429 RESEND_TOO_SOON with details.retryAfterSec, or 429 CODE_LIMIT.
+    - name: Same Idempotency-Key again within 24 h
+      steps:
+        - Return the stored 202 reply; send no second email.
+  edge_cases:
+    - Two tabs sign up with the same email at the same time — send_code runs one at a time in Redis; the second replaces the first, and the first signupId later gets SIGNUP_REPLACED (ACC-04).
+    - Two people pick the same free username at the same moment — SET NX lets exactly one hold it; the other gets USERNAME_TAKEN.
+    - The email exists as a removed vendor — it stays reserved (CR-10), so EMAIL_ALREADY_REGISTERED.
+    - Capital letters — "John_1" and "john_1" are the same username; emails are compared in lower case.
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field.  (the field's own rule is named, e.g. \"Username must be 3–30 letters, digits or _.\")"}
+  - {code: PASSWORD_MISMATCH, text: "The passwords don't match."}
+  - {code: EMAIL_ALREADY_REGISTERED, text: "This email is already registered."}
+  - {code: USERNAME_TAKEN, text: "This username is already taken."}
+  - {code: RESEND_TOO_SOON, text: "You can request a new code in {retryAfterSec} seconds."}
+  - {code: CODE_LIMIT, text: "Too many codes requested. Try again in an hour."}
+  - {code: EMAIL_UNAVAILABLE, text: "We couldn't send the email. Try again in a few minutes."}
+  - {code: RATE_LIMITED, text: "Too many requests. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/, never copies) ──────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: startSignup, path: "POST /v1/signups"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: users
+      purpose: Every account of every role (§8.6). This spec creates the table; ACC-04 writes the first rows.
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7, set by the app"}
+        - {name: role, type: varchar(16), null: false, notes: "CUSTOMER | VENDOR | SUPER_ADMIN"}
+        - {name: status, type: varchar(16), null: false, notes: "INVITED | ACTIVE | SUSPENDED | REMOVED (§8.4)"}
+        - {name: email, type: varchar(254), null: false}
+        - {name: username, type: varchar(30), null: true, notes: customers only}
+        - {name: first_name, type: varchar(50), null: true, notes: customers only}
+        - {name: last_name, type: varchar(50), null: true, notes: customers only}
+        - {name: vendor_name, type: varchar(50), null: true, notes: vendors only}
+        - {name: password_hash, type: varchar(255), null: true, notes: "Argon2id string; null while INVITED and after removal"}
+        - {name: rights_accepted_at, type: timestamptz, null: true, notes: vendors (FR-VM-11)}
+        - {name: last_login_at, type: timestamptz, null: true}
+        - {name: suspension_reason, type: varchar(500), null: true}
+        - {name: suspended_at, type: timestamptz, null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now(), notes: set by trigger}
+        - {name: version, type: bigint, null: false, default: "0", notes: "@Version, starts at 0 (PLT-03)"}
+      primary_key: [id]
+      unique:
+        - "users_email_uk: lower(email) — across all accounts, including removed ones (FR-VM-03, CR-10)"
+        - "users_username_uk: lower(username) WHERE username IS NOT NULL (FR-SU-02)"
+        - "users_vendor_name_uk: lower(vendor_name) WHERE vendor_name IS NOT NULL (FR-VM-04, CR-12)"
+      foreign_keys: []
+      checks:
+        - "role IN ('CUSTOMER','VENDOR','SUPER_ADMIN')"
+        - "status IN ('INVITED','ACTIVE','SUSPENDED','REMOVED')"
+        - "role <> 'CUSTOMER' OR (username IS NOT NULL AND first_name IS NOT NULL AND last_name IS NOT NULL)"
+        - "role <> 'VENDOR' OR vendor_name IS NOT NULL"
+      indexes:
+        - {columns: "lower(email)", reason: "login and the sign-up check (the users_email_uk index serves it)"}
+        - {columns: "role, status, created_at", name: users_role_status_created_idx, reason: "Customers and Vendors pages (ACC-13, BFF-05)"}
+      triggers:
+        - "users_set_updated_at: BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION sparta_set_updated_at() (shared function from PLT-03, A-29)"
+  uses_tables: []
+  migrations:
+    - V1__create_users.sql (table, checks, unique indexes)
+    - V2__users_updated_at_trigger.sql
+redis:
+  - {key: "signup:{signupId}", value: "hash: firstName, lastName, username, email, passwordHash, codeHash, codeExpiresAt, tries, resends, replacedBy, createdAt", ttl: 24 h, written_by: send_code, notes: "a newer sign-up for the same email sets replacedBy and removes the code"}
+  - {key: "signup_email:{lower(email)}", value: signupId, ttl: 24 h, written_by: send_code, notes: "finds the older sign-up to replace"}
+  - {key: "username:{lower(username)}", value: signupId, ttl: 10 min, written_by: "SET NX", notes: "released if the request fails"}
+  - {key: "code_cooldown:{lower(email)}", value: "1", ttl: 60 s, written_by: send_code}
+  - {key: "code_count:{lower(email)}", value: integer, ttl: 1 h, written_by: send_code, notes: "shared with password reset (FR-SU-14)"}
+  - {key: "(redis note)", value: "-", ttl: "-", written_by: "-", notes: "Account Redis runs with cluster mode off (PLT-10), so send_code may use keys of several hash slots in one script; the email keys already share the {lower(email)} hash tag (§6.2)."}
+  - {key: "idem:account.startSignup:ip:{ipHash}:{idempotencyKey}", value: "{requestHash, status, replyStatus, replyBody}", ttl: 24 h, written_by: "@Idempotent(store = REDIS) (CON-04; Redis because start sign-up writes no database rows)"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []           # account.created is sent by ACC-04, when the account really exists
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: public (no token)
+  authorization: ["Only CUSTOMER accounts can come from sign-up (FR-SU-11); role is never taken from the request."]
+  input_validation:
+    - Every field rule from the contract (lengths, pattern, email format), checked again on the server.
+    - "additionalProperties: false — unknown fields are refused."
+    - Password at most 128 characters, so hashing stays cheap.
+  data_classes: ["email: private", "names and username: public", "password, code: secret"]
+  never_log: [password, passwordConfirm, the code, the password hash]
+  threats:
+    - {threat: "Testing which emails exist", mitigation: "accepted risk NFR-SE-08 for sign-up; per-IP limit"}
+    - {threat: "Flooding someone's inbox", mitigation: "60 s cooldown and 5 codes per hour per email"}
+    - {threat: "Bots creating sign-ups", mitigation: "10 per minute per IP at the gateway; codes expire"}
+rate_limits:
+  - {scope: per IP, limit: 10 per minute, reply: "429 RATE_LIMITED + Retry-After"}
+  - {scope: per email, limit: "1 per 60 s, 5 per hour", reply: "429 RESEND_TOO_SOON / CODE_LIMIT"}
+resilience:
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "503 SERVICE_UNAVAILABLE (nothing saved)", cap: CONSISTENCY}
+  - {dependency: Account DB (read), timeout: 500 ms, retry: none, breaker: no, on_failure: "503 SERVICE_UNAVAILABLE", cap: CONSISTENCY}
+  - {dependency: SES, timeout: "about 3 s with one retry", retry: 1, breaker: yes (defaults), on_failure: "undo_send, 503 EMAIL_UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["No database transaction: nothing is written to PostgreSQL in this spec."]
+  races:
+    - {case: "same email, two tabs at once", solution: "send_code is one atomic Redis call; the newest sign-up wins"}
+    - {case: "same username, two people at once", solution: "SET NX — exactly one holds it"}
+  idempotency: "Idempotency-Key header (required); the 202 reply is stored 24 h and returned again without a second email."
+caching: []
+performance:
+  targets:
+    - {metric: reply time without the email, target: "≤ 1 s p95", source: NFR-PE-07}
+    - {metric: sign-up to watching, target: "< 2 min end to end", source: NFR-US-07}
+  expected_load: "low: about 10,000 customers in year 1 (NFR-CAP-01); bursts limited per IP"
+observability:
+  metrics:
+    - "signup_started_total{result=ok|email_taken|username_taken|limited|email_down}"
+    - "ses_send_seconds (histogram)"
+  logs:
+    - {event: signup.started, level: INFO, fields: "signupId, emailDomain (never the full email), requestId"}
+    - {event: signup.email_failed, level: WARN, fields: "signupId, sesError, requestId"}
+  alerts: ["email failures above 5 % for 5 minutes (NFR-MA-02)"]
+configuration:
+  - account.code.length
+  - account.code.ttl-sec
+  - account.code.resend-cooldown-sec
+  - account.code.per-email-per-hour
+  - account.signup.pending-ttl-hours
+  - account.signup.username-hold-sec
+  - account.signup.per-ip-per-min
+  - account.password.min-length
+  - account.password.max-length
+  - account.password.argon2.memory-kib
+  - account.password.argon2.iterations
+  - account.password.argon2.parallelism
+  - account.name.max-length
+  - account.username.pattern
+  - shared.idempotency.retention-hours
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["NFR-SE-08: the \"already registered\" message shows that an email exists."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: a new email and a free username, when: the visitor submits valid fields, then: "202 with a signupId, and exactly one email with a 6-digit code", covers: [FR-SU-01, FR-SU-06]}
+  - {id: AC-2, given: "\"john_1\" exists", when: someone signs up as "John_1", then: "409 USERNAME_TAKEN and no email", covers: [FR-SU-02]}
+  - {id: AC-3, given: the email is already an account, when: the visitor submits, then: "409 EMAIL_ALREADY_REGISTERED and no email", covers: [FR-SU-03]}
+  - {id: AC-4, given: "\"abc12345\" as the password", when: the visitor submits, then: "400 FIELD_INVALID on password", covers: [FR-SU-04]}
+  - {id: AC-5, given: SES is down, when: the visitor submits, then: "503 EMAIL_UNAVAILABLE and the hourly count is unchanged", covers: [NFR-RE-06]}
+  - {id: AC-6, given: a sign-up started 30 s ago for this email, when: another is submitted, then: "429 RESEND_TOO_SOON with retryAfterSec about 30", covers: [FR-SU-07]}
+  - {id: AC-7, given: the same Idempotency-Key twice, when: both are sent, then: "the same 202 twice and one email", covers: [NFR-DI-02]}
+  - {id: AC-8, given: two parallel requests with the same new username, when: both are sent, then: "one 202 and one 409 USERNAME_TAKEN", covers: [NFR-DI-01]}
+tests:
+  unit: ["field rules (username, email, password, names)", "masking the email"]
+  integration: ["each acceptance criterion with Testcontainers (PostgreSQL, Redis) and LocalStack SES", "send_code and undo_send scripts against a real Redis"]
+  contract: ["request and replies match openapi/account-api.yaml#startSignup", "every error code is in the error catalogue"]
+  api: ["REST Assured: one test per status code of POST /v1/signups"]
+  security: ["password and code never appear in logs (NFR-SE-10)", "unknown fields refused"]
+  performance: ["100 parallel sign-ups: p95 ≤ 1 s without the email"]
+test_data: ["emails @example.test only", "SES in LocalStack: read sent emails from its API"]
+local_run:
+  - Start the kind cluster and containers (PLT-02).
+  - "curl -X POST localhost:8080/v1/signups -H 'Idempotency-Key: <uuid>' -H 'Content-Type: application/json' -d '{…}'"
+  - Read the code from LocalStack SES's sent-email endpoint.
+out_of_scope:
+  - Verifying the code and creating the account (ACC-04)
+  - Resending the code (ACC-05)
+  - Vendor and Super Admin accounts (ACC-15, ACC-21)
+  - The sign-up page itself (frontend specs)
+done_when:
+  - All acceptance criteria pass in CI.
+  - The contract test against account-api.yaml passes.
+  - Migrations V1 and V2 run on an empty database with the migration user.
+  - The kind smoke test sends a code that arrives in LocalStack SES.

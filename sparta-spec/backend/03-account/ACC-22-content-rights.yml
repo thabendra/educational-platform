@@ -1,0 +1,131 @@
+# ACC-22 · Content-rights acceptance
+id: ACC-22
+title: "Content-rights acceptance"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-15
+  - ACC-11
+used_by: []
+goal: "A vendor must accept the content-rights statement before uploading."
+requirements:
+  functional:
+    - FR-VM-11
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor logging in for the first time
+  i_want: to accept the content-rights statement once
+  so_that: I can upload, and SPARTA has my confirmation that I own or have the rights to my videos (FR-VM-11, C-10)
+priority: Must
+actors: [Vendor, Account, Video (blocks uploads until accepted)]
+preconditions:
+  - "ACC-15 (vendors), ACC-11 (Me) are done."
+postconditions:
+  - "gRPC AccountService/AcceptContentRights served (GraphQL acceptContentRights); Me.mustAcceptContentRights is true until accepted."
+business_rules:
+  - "FR-VM-11: the statement is \"I own or have the rights to the videos I upload\"; accepting sets users.rights_accepted_at = now() once (safe to repeat: already set → no change)."
+  - "Only VENDOR (FORBIDDEN otherwise)."
+  - "One transaction: the update and outbox account.content_rights_accepted {userId} (a new add-only event, listened to by Video only); Video's vendor_copy keeps rights_accepted, and start upload refuses with CONTENT_RIGHTS_NOT_ACCEPTED until it is true (VID-02)."
+  - "AccountSyncItem carries content_rights_accepted, so a resync fills Video's copy too (PLT-06)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-10]
+  stories: [ST-01]
+  journeys: [J-2]
+  decisions: ["C-10 content rights", "§8.6 rights_accepted_at"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. AcceptContentRights: role check."
+    - "2. Transaction: UPDATE users SET rights_accepted_at = now(), version + 1 WHERE id = ? AND rights_accepted_at IS NULL; 1 row → outbox account.content_rights_accepted with aggregateVersion = new version."
+    - "3. Reply Me (mustAcceptContentRights false)."
+  alternative_flows: []
+  edge_cases:
+    - "Accepted on two devices at once — the conditional update lets one write; both replies show accepted."
+    - "Video hasn't received the event yet (seconds) — start upload says CONTENT_RIGHTS_NOT_ACCEPTED; the web app retries after a moment (the page waits for Me first)."
+user_messages:
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/common.graphqls, operation: "Mutation.acceptContentRights"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/AcceptContentRights}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "update rights_accepted_at"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: account.content_rights_accepted, when: "first acceptance", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["VENDOR only"]
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits:
+  - {scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["rights_accepted_at + outbox event"]
+  races: []
+  idempotency: "safe to repeat"
+caching: []
+performance:
+  targets:
+    - {metric: "accept", target: "≤ 1 s p95", source: NFR-PE-07}
+  expected_load: "once per vendor"
+observability:
+  metrics: []
+  logs: [{event: vendor.rights_accepted, level: INFO, fields: "vendorId, requestId"}]
+  alerts: []
+configuration: []
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a new vendor", when: "Me is read", then: "mustAcceptContentRights true", covers: [FR-VM-11]}
+  - {id: AC-2, given: "the vendor accepts", when: "Me is read again", then: "false; rights_accepted_at set; account.content_rights_accepted in the outbox", covers: [FR-VM-11]}
+  - {id: AC-3, given: "accept called twice", when: "both run", then: "one event", covers: []}
+  - {id: AC-4, given: "a customer", when: "they call acceptContentRights", then: "FORBIDDEN", covers: [NFR-SE-04]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-4; event validated with EventContract"]
+  contract: ["new event in events.yaml"]
+  api: ["@ApiTest acceptContentRights; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "GraphQL as a vendor: mutation { acceptContentRights { me { mustAcceptContentRights } } }"
+out_of_scope:
+  - "Video's check at start upload and its copy (VID-01, VID-02)"
+done_when:
+  - All acceptance criteria pass in CI.

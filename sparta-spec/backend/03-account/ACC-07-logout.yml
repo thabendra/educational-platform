@@ -1,0 +1,143 @@
+# ACC-07 · Logout and log out of all devices
+id: ACC-07
+title: "Logout and log out of all devices"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-02
+  - CON-02
+used_by:
+  - ACC-12
+goal: "End this device's session, or every session of the account."
+requirements:
+  functional:
+    - FR-LI-10
+    - FR-LI-12
+    - FR-UP-20
+  non_functional:
+    - NFR-SE-16
+  change_requests: []
+architecture:
+  - §5.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A logged-in user
+  i_want: to log out on this device, or on all my devices at once
+  so_that: nobody can keep using my session after I leave (NFR-SE-16), while an upload in progress is never cut off (FR-UP-20)
+priority: Must
+actors: [Customer, Vendor, Super Admin, Account, Video (HasActiveUpload)]
+preconditions:
+  - "ACC-02 (sessions) is done; VID-02 serves HasActiveUpload (stubbed with GrpcStub until then)."
+postconditions:
+  - "POST /v1/auth/logout and /v1/auth/logout-all served."
+business_rules:
+  - "FR-LI-10: logout ends only this device's session (named by the refresh token in the body, because the access JWT holds no session id, NFR-SE-19); logout-all ends every session of the user."
+  - "FR-LI-12: one Logout control in the web app (frontend); the server has these two operations only."
+  - "FR-UP-20: a vendor with an upload in UPLOADING can't log out (either operation) → 409 UPLOAD_IN_PROGRESS. Account asks Video HasActiveUpload(vendorId) only when X-Role is VENDOR; customers and the Super Admin never upload."
+  - "The Video check fails open (client-policies.yaml): if Video doesn't answer within 1 s, logout goes ahead — the upload keeps running anyway, because it uses its own upload credential (A-12)."
+  - "NFR-SE-16: after logout the refresh token is dead at once; the access token dies within its 60 s; open chat sockets close at token expiry (CHT-08)."
+  - "Logout is safe to repeat: an unknown or already-ended refresh token still answers 204."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-04]
+  stories: [ST-10]
+  journeys: []
+  decisions: ["§5.5 logout", "A-12 upload credential separate from the session", "§4.3 call 5 (Account → Video HasActiveUpload)"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Bearer route (GW-02): X-User-Id, X-Role."
+    - "2. If X-Role = VENDOR: HasActiveUpload(X-User-Id); active → 409 UPLOAD_IN_PROGRESS."
+    - "3. logout: hash the refresh token; find the session; it must belong to X-User-Id (else treat as unknown); endOne. logout-all: endAll(X-User-Id)."
+    - "4. 204."
+  alternative_flows:
+    - name: Video unavailable
+      steps:
+        - "FAIL_OPEN: log WARN, continue with the logout."
+  edge_cases:
+    - "Refresh token of another user in the body — ignored (no session of this user ended), still 204 (no information given)."
+    - "Logout-all from a device whose session already expired — still ends the others."
+user_messages:
+  - {code: UPLOAD_IN_PROGRESS, text: "Not possible while a video is uploading."}
+  - {code: UNAUTHENTICATED, text: "Please log in again."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: logout, path: "POST /v1/auth/logout"}
+    - {contract: openapi/account-api.yaml, operation: logoutAll, path: "POST /v1/auth/logout-all"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {method: sparta.video.v1.VideoLookupService/HasActiveUpload, policy: "client-policies.yaml (caller account)", on_failure: FAIL_OPEN}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis:
+  - {key: "session:{sid}, rt:{hash}, user_sessions:{userId}", value: "-", ttl: "-", written_by: "end_sessions (ACC-02)", notes: "deleted"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT (bearer)"
+  authorization: ["a session can be ended only by its own user"]
+  input_validation: ["refreshToken format (logout)"]
+  data_classes: []
+  never_log: [refresh token]
+  threats: []
+rate_limits:
+  - {scope: per user, limit: "general 100 / min (GW-03)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: "Video HasActiveUpload", timeout: "1 s", retry: "2 tries", breaker: "yes", on_failure: "FAIL_OPEN (allow logout)", cap: AVAILABILITY}
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "logout and logout-all are safe to repeat (204)"
+caching: []
+performance:
+  targets:
+    - {metric: "logout", target: "≤ 300 ms p95", source: NFR-PE-07}
+  expected_load: "low"
+observability:
+  metrics: ["account_logout_total{kind=one|all, result=ok|upload_in_progress}"]
+  logs: [{event: logout, level: INFO, fields: "userId, kind, requestId"}]
+  alerts: []
+configuration: []
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["If Video is down, a vendor may log out during an upload; the upload still finishes (its own credential)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer logged in on two devices", when: "device A logs out", then: "A's refresh fails, B's works", covers: [FR-LI-10]}
+  - {id: AC-2, given: "two devices", when: "logout-all is called", then: "both refreshes fail", covers: [FR-LI-10, NFR-SE-16]}
+  - {id: AC-3, given: "a vendor with an upload in UPLOADING (stub says active)", when: "they log out", then: "409 UPLOAD_IN_PROGRESS and the session stays", covers: [FR-UP-20]}
+  - {id: AC-4, given: "the Video stub times out", when: "a vendor logs out", then: "204 and a WARN log", covers: []}
+  - {id: AC-5, given: "an already-ended refresh token", when: "logout is called again", then: "204", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers Redis + GrpcStub for Video: AC-1 to AC-5"]
+  contract: ["HasActiveUpload request built from the proto"]
+  api: ["REST Assured: both operations"]
+  security: ["another user's refresh token can't end a session"]
+  performance: []
+test_data: []
+local_run:
+  - "curl -X POST localhost:8080/v1/auth/logout -H 'Authorization: Bearer …' -d '{\"refreshToken\":\"…\"}'"
+out_of_scope:
+  - "Ending sessions on suspension or password change (ACC-14, ACC-10, ACC-12 use the same SessionService)"
+done_when:
+  - All acceptance criteria pass in CI.

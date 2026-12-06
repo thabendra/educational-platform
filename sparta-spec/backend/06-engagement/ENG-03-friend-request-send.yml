@@ -1,0 +1,181 @@
+# ENG-03 · Send a friend request
+id: ENG-03
+title: "Send a friend request"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-01
+  - PLT-04
+used_by:
+  - ENG-02
+  - ENG-04
+  - ENG-07
+goal: "Create one row per pair with limits and the 7-day rule."
+requirements:
+  functional:
+    - FR-FR-03
+    - FR-FR-09
+    - FR-FR-10
+    - FR-FR-11
+  non_functional:
+    - NFR-DI-06
+  change_requests: []
+architecture:
+  - §5.14
+  - §8.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to send a friend request that the other person is told about at once
+  so_that: we can become friends, without duplicates, spam or breaking the limits (FR-FR-03, FR-FR-09 to 11)
+priority: Must
+actors: [Customer (sender), Customer (recipient), GraphQL (Mutation.sendFriendRequest), Engagement, Notification (engagement.friend_requested)]
+preconditions:
+  - "ENG-01 (user_copy) and PLT-04 (outbox) are done."
+postconditions:
+  - "Tables friend_pairs and user_counters; gRPC EngagementService/SendFriendRequest served; engagement.friend_requested sent."
+business_rules:
+  - "§5.14: one row per pair, keyed by (user_lo, user_hi) = (smaller id, larger id), so A→B and B→A share one row; requester_id says whose Received tab it is in."
+  - "The recipient must be in user_copy with role CUSTOMER and status ACTIVE, and not the sender → else NOT_FOUND (a suspended customer can't be found either, FR-FR-02; NFR-PR-03 same answer for every missing case)."
+  - "FR-FR-11: sending again, or to someone who is already a friend, creates nothing: PENDING sent by me → REQUEST_SENT; FRIENDS → FRIENDS; both without error and without a new notice."
+  - "FR-FR-08: a PENDING row sent by the other person means a crossed request: it is accepted in the same transaction with ENG-04's accept steps → FRIENDS, no pending request left."
+  - "FR-FR-09: a DECLINED row where I was the requester and declined_at is within engagement.friends.declined-wait-days (7) → DECLINED_RECENTLY. After 7 days, or if I was the one who declined, the row is reused as a new request."
+  - "FR-FR-10 / NFR-DI-06: pending sent ≤ engagement.friends.pending-sent-max (50): UPDATE user_counters SET pending_sent = pending_sent + 1 WHERE user_id = me AND pending_sent < 50 → 0 rows → PENDING_LIMIT and the whole transaction rolls back. A sender who already has engagement.friends.max (500) friends → FRIEND_LIMIT at once (the request could never be accepted); the recipient's limit is checked at accept (ENG-04)."
+  - "user_counters rows are created on first use (INSERT … ON CONFLICT DO NOTHING before the conditional UPDATE); counts are never negative (CHECK)."
+  - "FR-FR-03: a new or reused request writes outbox engagement.friend_requested {from, to, fromUsername} in the same transaction; Notification shows the notice with Accept and Decline within 30 s (FR-NT-08)."
+  - "A suspended sender's pending request stays and can still be accepted (CR-07, ENG-04)."
+  - "Caller: x-user-role CUSTOMER only (else FORBIDDEN). ≤ 1 s p95 (NFR-PE-07)."
+traceability:
+  use_cases: []
+  stories: [ST-16]
+  journeys: []
+  decisions: ["§5.14 Flow 14 (one row per pair, limits, 7-day rule)", "§8.9 friend_pairs and user_counters", "§8.4 statuses"]
+behaviour:
+  main_flow:
+    - "1. Check the recipient in user_copy; (lo, hi) = sorted (me, them)."
+    - "2. SELECT * FROM friend_pairs WHERE user_lo = lo AND user_hi = hi FOR UPDATE."
+    - "3. No row → INSERT (lo, hi, requester_id = me, status PENDING) ON CONFLICT (user_lo, user_hi) DO NOTHING. Inserted → step 5. Not inserted (the other person inserted at the same moment) → SELECT … FOR UPDATE again and go to step 4."
+    - "4. Row exists: PENDING by me → return REQUEST_SENT; PENDING by them → ENG-04 accept steps, return FRIENDS; FRIENDS → return FRIENDS; DECLINED → apply the 7-day rule, then UPDATE to requester_id = me, status PENDING, declined_at NULL, requested_at = now() and go to step 5 (created_at, a common column, never changes)."
+    - "5. Friend check for me (< 500), pending_sent + 1 (< 50), outbox friend_requested, commit; return REQUEST_SENT."
+  alternative_flows:
+    - name: A limit is reached
+      steps: ["Roll back; PENDING_LIMIT or FRIEND_LIMIT; nothing changed."]
+  edge_cases:
+    - "Double click — the second call finds its own PENDING row and returns REQUEST_SENT."
+    - "Two devices of the same person at once — the unique key lets one insert win; the counter moves once."
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: PENDING_LIMIT, text: "You have 50 requests waiting. Wait for answers or cancel some."}
+  - {code: FRIEND_LIMIT, text: "You or they already have 500 friends."}
+  - {code: DECLINED_RECENTLY, text: "You can send another request to this person after 7 days."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Mutation.sendFriendRequest}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/SendFriendRequest}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: friend_pairs
+      purpose: "One row per pair of customers: request, friendship or decline (§8.9, §5.14)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7 (PLT-03 common columns)"}
+        - {name: user_lo, type: uuid, null: false, notes: "the smaller user id"}
+        - {name: user_hi, type: uuid, null: false, notes: "the larger user id"}
+        - {name: requester_id, type: uuid, null: false, notes: "user_lo or user_hi"}
+        - {name: status, type: varchar(16), null: false, notes: "PENDING | FRIENDS | DECLINED (§8.4)"}
+        - {name: declined_at, type: timestamptz, null: true}
+        - {name: requested_at, type: timestamptz, null: false, default: now(), notes: "when the current request was sent (Requests tab order, FriendRequest.createdAt)"}
+        - {name: friends_since, type: timestamptz, null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["friend_pairs_pair_uk (user_lo, user_hi)"]
+      foreign_keys: []
+      checks: ["friend_pairs_order_ck: user_lo < user_hi", "friend_pairs_requester_ck: requester_id IN (user_lo, user_hi)", "friend_pairs_status_ck: status IN ('PENDING','FRIENDS','DECLINED')", "friend_pairs_declined_ck: (status = 'DECLINED') = (declined_at IS NOT NULL)", "friend_pairs_friends_ck: (status = 'FRIENDS') = (friends_since IS NOT NULL)"]
+      indexes:
+        - {name: friend_pairs_lo_status_idx, columns: "user_lo, status", where: "", reason: "friends list and requests where I am user_lo (FR-FR-01/06)"}
+        - {name: friend_pairs_hi_status_idx, columns: "user_hi, status", where: "", reason: "the same where I am user_hi"}
+        - {name: friend_pairs_declined_idx, columns: "declined_at", where: "status = 'DECLINED'", reason: "retention purge (ENG-14)"}
+      triggers: ["friend_pairs_set_updated_at (sparta_set_updated_at, PLT-03)"]
+    - name: user_counters
+      purpose: "Counters behind the per-person limits (§8.9)."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: friends, type: integer, null: false, default: "0"}
+        - {name: pending_sent, type: integer, null: false, default: "0"}
+        - {name: subscriptions, type: integer, null: false, default: "0", notes: "used by ENG-07"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [user_id]
+      unique: []
+      foreign_keys: []
+      checks: ["user_counters_nonneg_ck: friends >= 0 AND pending_sent >= 0 AND subscriptions >= 0"]
+      indexes: []
+      triggers: ["user_counters_set_updated_at (sparta_copy_set_updated_at, PLT-06: no version column)"]
+  uses_tables:
+    - {name: user_copy, owner_spec: ENG-01, access: read}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V2__create_friend_pairs_user_counters.sql"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: engagement.friend_requested, when: "a new or reused request", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER"]
+  input_validation: ["personId a UUID"]
+  data_classes: ["relationships (personal, never shown to others)"]
+  never_log: []
+  threats:
+    - {threat: "Request spam", mitigation: "50 pending, 7-day wait after a decline, sendFriendRequest 20 / min (GraphQL)"}
+rate_limits: [{scope: per user, limit: "sendFriendRequest 20 / min (GraphQL)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency:
+  transactions: ["pair row + counters + outbox in one transaction"]
+  races:
+    - {case: "double click / two devices", solution: "unique (user_lo, user_hi); FOR UPDATE on the row"}
+    - {case: "51 requests at once", solution: "conditional UPDATE WHERE pending_sent < 50"}
+    - {case: "A→B and B→A at once", solution: "one insert wins; the other accepts (ENG-04)"}
+  idempotency: "set-state: repeats return the current relation"
+caching: []
+performance:
+  targets: [{metric: "SendFriendRequest", target: "≤ 1 s p95 (aim ≤ 100 ms)", source: NFR-PE-07}]
+  expected_load: "a few requests per customer per week"
+observability:
+  metrics: ["engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}"]
+  logs: []
+  alerts: []
+configuration:
+  - engagement.friends.max
+  - engagement.friends.pending-sent-max
+  - engagement.friends.declined-wait-days
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "A and B strangers", when: "A sends", then: "one PENDING row, A's pending_sent 1, friend_requested in the outbox; B sees it in Received", covers: [FR-FR-03]}
+  - {id: AC-2, given: "A double-clicks", when: "both calls run", then: "one row, pending_sent 1, one event", covers: [FR-FR-11]}
+  - {id: AC-3, given: "A with 50 pending sent; 5 more sent at once", when: "they run", then: "all PENDING_LIMIT; still 50", covers: [FR-FR-10, NFR-DI-06]}
+  - {id: AC-4, given: "B declined A 3 days ago", when: "A sends again", then: "DECLINED_RECENTLY; after 8 days it works", covers: [FR-FR-09]}
+  - {id: AC-5, given: "B declined A 3 days ago", when: "B sends to A", then: "a new request from B", covers: [FR-FR-09]}
+  - {id: AC-6, given: "A and B already friends", when: "A sends", then: "FRIENDS, nothing changes", covers: [FR-FR-11]}
+  - {id: AC-7, given: "a suspended customer, a vendor id, my own id", when: "sent to", then: "NOT_FOUND each", covers: [FR-FR-02]}
+tests:
+  unit: ["state table for step 4"]
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-7; AC-3 with parallel threads"]
+  contract: ["engagement.friend_requested via EventContract"]
+  api: ["@ApiTest sendFriendRequest; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: ["two seed customers"]
+local_run: ["GraphQL: mutation { sendFriendRequest(input: {personId: \"…\"}) { relation } }"]
+out_of_scope: ["Accept, decline, cancel and the crossed case's accept steps (ENG-04)"]
+done_when: ["All acceptance criteria pass in CI."]

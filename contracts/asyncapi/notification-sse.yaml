@@ -1,0 +1,187 @@
+asyncapi: 3.0.0
+info:
+  title: SPARTA notification stream (SSE)
+  version: 1.0.0
+  description: |
+    The live side of the Notification service (A-11, A-14, §8.7). When a user comes online the web app first pulls the
+    list and the bell count with GraphQL (contracts/graphql/notification.graphqls), then opens this stream.
+    This document describes the Notification service and the events it sends.
+
+    Opening the stream
+    - GET https://api.sparta.example/v1/notifications/stream with `Accept: text/event-stream` and
+      `Authorization: Bearer <access JWT>`, opened with fetch (not EventSource, which can't send headers) — A-14.
+    - `Last-Event-ID` (optional): the id of the last event the tab saw, to catch up after a reconnect.
+    - HTTP replies before streaming starts: 200 (stream), 401 UNAUTHENTICATED, 429 TOO_MANY_STREAMS (more than 5 open
+      per user, one per tab) or RATE_LIMITED. Bodies of these errors use the REST Error shape (contracts/openapi/common.yaml).
+    - Response headers: Content-Type text/event-stream, Cache-Control no-store, X-Request-Id, and the security headers.
+      The gateway sets no time limit and doesn't buffer the stream (A-20).
+
+    Keeping it open
+    - The server first sends `retry: 3000` (reconnect after 3 s), then a `bell` event with the current count.
+    - A comment line `: ping` every 20 s keeps proxies from closing an idle stream.
+    - Token expiry (A-14): the stream is checked when it opens. The server ends the stream when the access token expires;
+      the web app reopens it at once with the fresh token and `Last-Event-ID`, so nothing is missed.
+    - Suspension and vendor removal end the stream at once (account.suspended / account.removed, §5.6, NFR-SE-20).
+    Logout and "log out of all devices" send no event: the stream ends at token expiry (at most 60 s) and can't be reopened (NTF-02).
+    - The pod holding a stream is found through Redis (sse:{userId}, channel notify:{userId}, §8.7).
+
+    Catching up: with `Last-Event-ID` the server first sends every notification.created newer than that id (ids are
+    UUIDv7, so they sort by time), up to 100, then a `bell`. If more were missed, or the id is older than 24 h, it sends
+    `resync.required` and the web app reloads the list with GraphQL.
+
+    Format of each event (standard SSE):
+        id: <event id, UUIDv7>
+        event: <type below>
+        data: <one line of JSON>
+    A lost push is harmless: the next pull shows it (A-11). A duplicate is harmless: the tab keys notices by id.
+defaultContentType: application/json
+servers:
+  production:
+    host: api.sparta.example
+    protocol: https
+    pathname: /v1/notifications/stream
+    description: AWS (scripted, not deployed, CR-01)
+  local:
+    host: localhost:8080
+    protocol: http
+    pathname: /v1/notifications/stream
+    description: local kind cluster (§9.3)
+channels:
+  stream:
+    address: /v1/notifications/stream
+    title: Notification stream
+    messages:
+      bell: {$ref: '#/components/messages/bell'}
+      notificationCreated: {$ref: '#/components/messages/notificationCreated'}
+      notificationUpdated: {$ref: '#/components/messages/notificationUpdated'}
+      notificationDeleted: {$ref: '#/components/messages/notificationDeleted'}
+      popup: {$ref: '#/components/messages/popup'}
+      resyncRequired: {$ref: '#/components/messages/resyncRequired'}
+    bindings:
+      http:
+        method: GET
+operations:
+  sendNotifications:
+    action: send
+    channel: {$ref: '#/channels/stream'}
+    summary: New notices within 30 s of the event (FR-NT-08), normally within a second or two.
+    messages:
+      - {$ref: '#/channels/stream/messages/notificationCreated'}
+      - {$ref: '#/channels/stream/messages/popup'}
+  sendChanges:
+    action: send
+    channel: {$ref: '#/channels/stream'}
+    summary: Changes made elsewhere (another tab, Accept in a notice, a target deleted).
+    messages:
+      - {$ref: '#/channels/stream/messages/notificationUpdated'}
+      - {$ref: '#/channels/stream/messages/notificationDeleted'}
+  sendBell:
+    action: send
+    channel: {$ref: '#/channels/stream'}
+    summary: The exact unread count after every change (FR-NT-01).
+    messages: [{$ref: '#/channels/stream/messages/bell'}]
+  sendResync:
+    action: send
+    channel: {$ref: '#/channels/stream'}
+    summary: Too much was missed; reload the list with GraphQL.
+    messages: [{$ref: '#/channels/stream/messages/resyncRequired'}]
+
+components:
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    Notification:
+      type: object
+      description: The same shape as the GraphQL Notification type.
+      required: [id, type, category, text, createdAt, read, unavailable]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        type:
+          type: string
+          enum: [NEW_VIDEO, FRIEND_REQUEST, FRIEND_ACCEPTED, VIDEO_SHARED, GROUP_INVITE, MEMBER_REMOVED, GROUP_DELETED, DOUBT_ASKED, DOUBT_ANSWERED, DISCUSSION_READONLY, DISCUSSION_DELETED, POST_REPORTED, UPLOAD_DONE, UPLOAD_REJECTED, UPLOAD_AUTO_DELETED, VIDEO_AVAILABLE, DELETE_REPORTED]
+        category:
+          type: string
+          enum: [VIDEOS, FRIENDS, DISCUSSIONS, UPLOADS, DOUBTS, REPORTS]
+        text: {type: string}
+        createdAt: {type: string, format: date-time}
+        read: {type: boolean}
+        unavailable: {type: boolean}
+        targetType:
+          type: [string, "null"]
+          enum: [VIDEO, DOUBT, FRIEND_REQUEST, GROUP, ROOM, CHANNEL, null]
+        targetId:
+          type: [string, "null"]
+          format: uuid
+        action:
+          type: [object, "null"]
+          properties:
+            kind:
+              type: string
+              enum: [FRIEND_REQUEST, GROUP_INVITE]
+            state:
+              type: string
+              enum: [PENDING, HANDLED]
+            targetId: {$ref: '#/components/schemas/Uuid'}
+  messages:
+    bell:
+      name: bell
+      title: Unread count
+      payload:
+        type: object
+        required: [unreadCount]
+        properties:
+          unreadCount: {type: integer, minimum: 0}
+      examples:
+        - payload: {unreadCount: 3}
+    notificationCreated:
+      name: notification.created
+      title: New notice
+      payload:
+        type: object
+        required: [notification]
+        properties:
+          notification: {$ref: '#/components/schemas/Notification'}
+    notificationUpdated:
+      name: notification.updated
+      title: Notice changed
+      summary: Read in another tab, its target gone (FR-NT-07), or Accept/Decline handled (FR-NT-05).
+      payload:
+        type: object
+        required: [id]
+        properties:
+          id: {$ref: '#/components/schemas/Uuid'}
+          read: {type: boolean}
+          unavailable: {type: boolean}
+          actionState:
+            type: string
+            enum: [PENDING, HANDLED]
+    notificationDeleted:
+      name: notification.deleted
+      title: Notice deleted
+      payload:
+        type: object
+        required: [id]
+        properties:
+          id: {$ref: '#/components/schemas/Uuid'}
+    popup:
+      name: popup
+      title: Show a popup
+      summary: Only for “Uploaded successfully” (FR-UP-16, FR-NT-06); the same notice also arrives as notification.created.
+      payload:
+        type: object
+        required: [notificationId, kind, text]
+        properties:
+          notificationId: {$ref: '#/components/schemas/Uuid'}
+          kind: {type: string, const: UPLOAD_DONE}
+          text: {type: string, examples: [Uploaded successfully]}
+          videoId: {$ref: '#/components/schemas/Uuid'}
+    resyncRequired:
+      name: resync.required
+      title: Reload needed
+      payload:
+        type: object
+        properties:
+          reason:
+            type: string
+            enum: [TOO_MANY_MISSED, TOO_OLD]

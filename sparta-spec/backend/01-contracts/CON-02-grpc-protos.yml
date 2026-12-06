@@ -1,0 +1,199 @@
+# CON-02 · gRPC contracts
+id: CON-02
+title: "gRPC contracts"
+service: "Contracts between services"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-01
+  - PLT-03
+used_by:
+  - PLT-06
+  - ACC-04
+  - ACC-07
+  - ACC-11
+  - ACC-13
+  - VID-02
+  - VID-14
+  - VID-20
+  - VID-21
+  - ENG-06
+  - ENG-08
+  - CHT-03
+  - CHT-06
+  - CHT-07
+  - CHT-18
+  - NTF-04
+  - BFF-01
+goal: "The versioned .proto files for every gRPC call, including GraphQL-to-service calls."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-CO-08
+    - NFR-RE-05
+    - NFR-SE-04
+  change_requests: []
+architecture:
+  - §4.3
+  - §5.9
+  - §5.10
+  - §5.11
+  - §5.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of a service that serves or calls gRPC (every service and GraphQL)
+  i_want: versioned .proto files with generated Java code, one way to set deadlines, retries and breakers from the policy file, and stub servers for tests
+  so_that: callers and servers always agree, every call has a deadline and a failure rule, and each service can be tested alone (A-30)
+priority: Must
+actors: [GraphQL (calls every service), Chat, Video, Notification, Engagement (service-to-service callers), every service (servers), CI]
+preconditions:
+  - "PLT-01 is done (gRPC server in the starter); PLT-03 (GrpcErrorMapper) is used by the generated clients."
+postconditions:
+  - "contracts/proto/sparta/<service>/v1/*.proto (6 files, 10 services, 103 methods) and contracts/proto/client-policies.yaml are the only definitions of internal calls."
+  - "libs/contracts-grpc (Gradle module, protobuf plugin) generates Java messages and gRPC stubs; buf.yaml and buf.gen.yaml at contracts/proto."
+  - "libs/platform-grpc-client: a client factory that builds every client with its policy from client-policies.yaml (Resilience4j deadline, retry, circuit breaker, bulkhead) and the metadata interceptor."
+  - "libs/contracts-test: GrpcStub — an in-process server for any service from the same protos, with programmable answers, used by each packet's tests."
+business_rules:
+  - "Packages are sparta.<service>.v1; a breaking change makes sparta.<service>.v2 next to v1 until every caller moved (NFR-CO-08). buf breaking (FILE rules) runs in CI against main (PLT-09)."
+  - "buf lint uses DEFAULT except 4 rules, each left out on purpose: ENUM_VALUE_PREFIX (enum values are named like their GraphQL enum values, for example INVITED, CATEGORY_UPLOAD, so GraphQL maps them by name), RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME and RPC_REQUEST_RESPONSE_UNIQUE (shared messages such as IdRequest, Empty and PageRequest are reused across methods)."
+  - "Proto rules kept: enums start with <ENUM>_UNSPECIFIED = 0; field numbers are never reused (removed fields go to reserved); ids are string UUIDs; times are google.protobuf.Timestamp (UTC); optional for \"there may be none\"; lists of ids for batch calls (§6.4)."
+  - "Paging messages from common.proto: PageRequest (first, after = signed cursor, CON-04), OffsetPageRequest (page from 1, page_size default 20, at most 100), SyncPageRequest (after_id, page_size default 500, at most 1000, resync only)."
+  - "Metadata on every call: x-user-id, x-user-role (set by GraphQL from the checked JWT; empty for service-to-service and resync calls), x-request-id; traceparent is added by the OpenTelemetry agent (PLT-08). A service trusts this metadata only because the mesh lets only the allowed callers reach it (PLT-11)."
+  - "Every client call has a deadline: the factory refuses to build a client without a policy entry; deadlines, retries (only UNAVAILABLE, reads only), breaker (5 failures in a row, open 30 s, 1 test call) and bulkhead (50 calls per target) come from client-policies.yaml and the shared.grpc.* settings."
+  - "onFailure in the policy decides what the caller does: FAIL_CLOSED (refuse with the given code), FAIL_OPEN (answer without that part), RETRY_LATER (leave the work for later: the message comes back, the job runs again)."
+  - "Errors: servers throw SpartaException; PLT-03's mapper sends the gRPC status from the catalogue plus ErrorInfo (reason = code). Clients turn it back into the same SpartaException."
+  - "Server side: every method checks role and ownership itself (NFR-SE-04) even though GraphQL checked @auth; a missing x-user-id on a user method gives UNAUTHENTICATED."
+  - "Messages stay under the default 4 MB; batch methods take at most 100 ids (GraphQL DataLoader batch size)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["A-10 GraphQL calls services over gRPC", "A-14 metadata", "A-17 mesh TLS", "A-30 stubs from the same protos", "§4.3 calls", "§6.4 batch calls"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A spec that needs a new method or field edits the .proto first; buf lint and buf breaking run in CI."
+    - "2. :libs:contracts-grpc generates Java (protoc + protoc-gen-grpc-java, versions pinned) on every build."
+    - "3. Server: the service implements the generated *ImplBase; Spring gRPC registers it on shared.service.grpc-port with the PLT-01 health service and PLT-03's error mapper."
+    - "4. Client: GrpcClients.get(FriendServiceGrpc.class) in Chat → the factory reads the policy for (caller = chat, method), applies deadline, retry, breaker, bulkhead and the metadata interceptor, and targets the Kubernetes Service engagement.sparta.svc.cluster.local:9090. Linkerd balances each gRPC request across the pods (HTTP/2-aware), so there is no client-side load balancing and new pods get traffic at once."
+    - "5. On failure the caller applies the policy's onFailure (in its own spec)."
+  alternative_flows:
+    - name: Breaker open
+      steps:
+        - "Calls fail at once with UNAVAILABLE (no network call) for openForSec; then one test call; the caller's onFailure applies. Metric grpc_client_breaker_state{target} shows it."
+    - name: A test of one packet
+      steps:
+        - "The test starts GrpcStub.of(EngagementServiceGrpc.class) with answers for the methods it needs (or with failures and delays to test onFailure), and points the client factory at it."
+  edge_cases:
+    - "A new enum value — old callers see it as an unknown number and must treat it like UNSPECIFIED (generated code keeps the number); servers never send a new value to a caller that can't handle it without a v2 if the meaning matters."
+    - "Long call chain (GraphQL → Video → Engagement) — the deadline travels with the call (gRPC deadline propagation), so the inner call never outlives the outer one."
+    - "Retry storms — retries only on UNAVAILABLE, at most 2 tries with jitter, and never for writes."
+    - "Pod scaled up — the Linkerd proxy sees the new endpoint and sends it requests at once; no client reconnect needed. Locally without Linkerd, a gRPC connection sticks to one pod (acceptable with 1 pod per service)."
+user_messages:
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+  - {code: GATEWAY_TIMEOUT, text: "That took too long. Try again."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []          # each method is served by the spec of its service
+  grpc_calls: []           # each call is made by the spec that needs it
+  contracts:
+    - {file: proto/sparta/common/v1/common.proto, holds: "Role, PageRequest / PageInfo, OffsetPageRequest / OffsetPageInfo, SyncPageRequest, PersonCard, VideoCard, IdRequest, IdsRequest, Empty"}
+    - {file: proto/sparta/account/v1/account.proto, services: "AccountService (19, GraphQL), AccountSyncService (1, resync)"}
+    - {file: proto/sparta/video/v1/video.proto, services: "VideoService (19, GraphQL), VideoLookupService (1, Chat), VideoSyncService (1, resync)"}
+    - {file: proto/sparta/engagement/v1/engagement.proto, services: "EngagementService (17, GraphQL), FriendService (1, Chat), SubscriptionLookupService (2, Video and Notification)"}
+    - {file: proto/sparta/chat/v1/chat.proto, services: "ChatService (37, GraphQL)"}
+    - {file: proto/sparta/notification/v1/notification.proto, services: "NotificationService (5, GraphQL)"}
+    - {file: proto/client-policies.yaml, holds: "defaults, service-to-service entries, graphql-to-services defaults, errorMapping"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "GrpcClients.get(Class<Stub> type): the policy-wrapped blocking stub for this service's role as caller (caller name = OTEL_SERVICE_NAME)"
+  - "GrpcStub.of(Class<?> serviceGrpc).answer(method, request -> reply).fail(method, code).delay(method, Duration)"
+  - "CallerContext.current(): userId, role, requestId from metadata (server side)"
+security:
+  authentication: "mesh identity between pods (PLT-11); user identity only as metadata set by GraphQL"
+  authorization: ["each server checks role and ownership (NFR-SE-04)", "mesh AuthorizationPolicy limits callers (PLT-11 allowed_calls)"]
+  input_validation: ["servers validate fields with the same rules as GraphQL and OpenAPI (lengths, ranges, formats)"]
+  data_classes: ["AccountSyncItem has no email (NFR-PR-01); replies carry only what the caller's page shows"]
+  never_log: ["message bodies (only method, status, duration are logged)"]
+  threats:
+    - {threat: "A pod fakes x-user-id", mitigation: "only GraphQL may call user methods (mesh policy); service-to-service methods take no user identity"}
+rate_limits: []
+resilience:
+  - {dependency: "any gRPC target", timeout: "per policy (1 s default; 2 s queries, 3 s mutations from GraphQL; 5 s resync)", retry: "UNAVAILABLE only, reads only, 2 tries", breaker: "5 in a row, open 30 s", on_failure: "per policy: FAIL_CLOSED / FAIL_OPEN / RETRY_LATER", cap: "per call (§8.3)"}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "mutations carry idempotency_key where the GraphQL mutation has idempotencyKey (CON-04)"
+caching: []
+performance:
+  targets:
+    - {metric: "in-cluster gRPC overhead (mesh included)", target: "≤ 5 ms p95 per hop", source: "§6.4, PE targets budget"}
+  expected_load: "-"
+observability:
+  metrics: ["grpc_client_breaker_state{caller, target}", "rpc.client.duration and rpc.server.duration from the agent (PLT-08)"]
+  logs: [{event: grpc.call_failed, level: WARN, fields: "caller, target, method, status, errorCode, durationMs, requestId"}]
+  alerts: []
+configuration:
+  - shared.grpc.default-deadline-ms
+  - shared.grpc.retry.max-attempts
+  - shared.grpc.retry.backoff-ms
+  - shared.grpc.breaker.consecutive-failures
+  - shared.grpc.breaker.open-sec
+  - shared.grpc.bulkhead.max-concurrent
+files:
+  - {path: contracts/proto/buf.yaml, contents: "lint DEFAULT except ENUM_VALUE_PREFIX, RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE (reasons as comments); breaking FILE"}
+  - {path: libs/contracts-grpc/build.gradle.kts, contents: "protobuf plugin, pinned protoc and grpc-java"}
+  - {path: libs/platform-grpc-client/, contents: "GrpcClients, policy loader (reads client-policies.yaml from the contracts jar), metadata interceptor"}
+  - {path: libs/contracts-test/, contents: "GrpcStub"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "contracts/proto", when: "buf lint and protoc run", then: "no errors; 10 services, 103 methods", covers: [NFR-CO-08]}
+  - {id: AC-2, given: "a pull request removing a field without reserving its number", when: "buf breaking runs", then: "it fails", covers: [NFR-CO-08]}
+  - {id: AC-3, given: "a caller asking for a client whose method has no policy entry", when: "the factory builds it", then: "start-up fails naming the method", covers: []}
+  - {id: AC-4, given: "a GrpcStub that delays 2 s on AreFriends (deadline 1 s)", when: "Chat calls it", then: "DEADLINE_EXCEEDED after about 1 s and Chat's onFailure (FAIL_CLOSED) applies", covers: [NFR-RE-05]}
+  - {id: AC-5, given: "a GrpcStub failing UNAVAILABLE 5 times in a row", when: "a sixth call is made", then: "it fails at once without a network call (breaker open) and the metric shows open", covers: []}
+  - {id: AC-6, given: "a server throwing SpartaException(FORBIDDEN)", when: "GraphQL calls it", then: "GraphQL gets SpartaException(FORBIDDEN) with the same details", covers: [CON-03]}
+  - {id: AC-7, given: "a call from GraphQL with x-request-id R", when: "the server logs", then: "its logs carry R", covers: [NFR-MA-01]}
+  - {id: AC-8, given: "client-policies.yaml", when: "a test compares it with the allowed calls of PLT-11", then: "every service-to-service policy has a matching allowed call, and the other way round", covers: [NFR-SE-04]}
+tests:
+  unit: ["policy loader", "metadata interceptor"]
+  integration: ["AC-3 to AC-7 with GrpcStub"]
+  contract: ["AC-1, AC-2, AC-8"]
+  api: []
+  security: ["AC-8"]
+  performance: []
+test_data: []
+local_run:
+  - "cd contracts/proto && buf lint && buf breaking --against '.git#branch=main,subdir=contracts/proto'"
+  - "./gradlew :libs:contracts-grpc:build :libs:platform-grpc-client:test"
+out_of_scope:
+  - "Each method's behaviour (in the spec of the service that serves it)"
+  - "GraphQL's own field timeouts and partial results (BFF-01)"
+done_when:
+  - All acceptance criteria pass in CI.
+  - One service (hello) serves a method and one calls it through GrpcClients on kind.

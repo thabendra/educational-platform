@@ -1,0 +1,142 @@
+# W07-07 · Channel page
+id: W07-07
+title: "Channel page"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W07-01
+  - W05-04
+used_by: []
+goal: "A channel with its subscriber count, Subscribe and its videos."
+pages:
+  - C-04
+requirements:
+  functional:
+    - FR-HF-05
+    - FR-HF-08
+    - FR-SB-03
+  non_functional: []
+  change_requests: []
+design:
+  - M07.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: a channel page with its name, subscribers, Subscribe and its videos
+  so_that: I can follow a channel and see all its videos (FR-HF-05, FR-SB-03, M07.3)
+priority: Must
+preconditions:
+  - "W07-01 (long lists) and W05-04 (Subscribe) are done."
+postconditions:
+  - "/channel/[id] (C-04) shows one channel from one call, drawn on the server on the first load."
+business_rules:
+  - "One call (M07.3): channel(id) gives name, subscriberCount, subscribedByMe and the first 12 videos; more with channel(id){videos(after)} through useVideoList (W07-01)."
+  - "FR-HF-05: header with the channel's round picture (letters, W02-08), the name as h1, SubscriberCount and SubscribeButton (W05-04, the Channel goes through putChannel); then the channel's available videos, newest first, 12 at a time. The number of videos is not shown (M07.2)."
+  - "FR-SB-03: the same page opens from a card's channel name (W05-02), from a search result (W07-06) and from My subscriptions (W10-04)."
+  - "FR-HF-08: no videos shows 'This channel has no videos yet'; end message 'That's all the videos of this channel.'"
+  - "Channel gone (M07.7): an empty answer without an error, or NOT_FOUND (a removed vendor), shows 'This channel doesn't exist or is no longer available.' with a link to Home and no Try again."
+  - "Empty answer with an error (the backend timed out): the ErrorBox 'This channel couldn't load.' with Try again; the channel may still exist."
+  - "A suspended vendor's channel and videos stay (FR-HF-06)."
+  - "SSR (CR-27) on the first load; the tab title is the channel name (W01-05)."
+  - "The channel name is text only."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-17, ST-19]
+  decisions: [FD-27]
+  prototype: [C-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Header: picture, name (h1), subscribers, Subscribe", "Videos with Load more"]
+  wide: "Header in one row over the grid."
+  narrow: "Header stacked; Subscribe full width."
+  states: {loading: "Grey header and cards.", empty: "This channel has no videos yet", filled: "Header and videos.", working: none, error: "This channel couldn't load. Try again", offline: "The ErrorBox with the no-network text."}
+  texts:
+    - {where: "no videos", text: "This channel has no videos yet"}
+    - {where: "end", text: "That's all the videos of this channel."}
+    - {where: "gone", text: "This channel doesn't exist or is no longer available."}
+    - {where: "gone link", text: "Go to Home"}
+    - {where: "error", text: "This channel couldn't load."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer clicks a channel name on a card; /channel/c1 opens with its header and 12 videos."
+    - "2. They press Subscribe; the count goes up at once."
+    - "3. They scroll; more videos load."
+  alternative_flows:
+    - name: Removed vendor
+      steps:
+        - "An old link to a removed vendor's channel — 'This channel doesn't exist or is no longer available.' with Go to Home."
+  edge_cases:
+    - "A channel without videos — the header and 'This channel has no videos yet'."
+    - "Subscribed on the watch page a moment ago — Subscribed shows (W05-04's 30 s rule)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ChannelPage, gets: "the channel", tells: "try again"}
+    - {component: ChannelHeader, gets: "a Channel", tells: "nothing (Subscribe inside)"}
+  controller:
+    - {name: useChannel, does: "reads the channel, tells gone from failed, fills the channel state, continues videos"}
+  data:
+    - {name: channel, does: "the query through W03-06"}
+    - {name: loadChannelOnServer, does: "the same on the web server for SSR"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.channel(id) : Channel (with videos(first: 12, after))", when: "the page opens, unless kept; near the end for more videos", after: "header and videos show", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "This channel doesn't exist or is no longer available."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This channel couldn't load. (Try again)"}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (W07-01)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the channel and its video pages", kept_in: "store, kept 5 minutes (FD-27)", until: "5 minutes unused"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load, CSR after"
+  lcp: "The channel name or the first card's picture, in the first HTML."
+  inp: "Subscribe changes in the same frame."
+  cls: "Grey header in the final size."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Subscribe right after the name."]
+  focus: ["Focus to the h1 on open."]
+  screen_reader: ["The subscriber count reads the whole number."]
+security:
+  network: []
+  shown_text: ["Channel name as text."]
+  access: ["Customers only."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a channel with 30 videos and 12,000 subscribers", when: "its page opens", then: "name, '12K subscribers', Subscribe and the videos newest first, 12 at a time", covers: [FR-HF-05]}
+  - {id: AC-2, given: "a card's channel name, a search result and a My subscriptions row", when: "each is clicked", then: "each opens the same channel page", covers: [FR-SB-03, FR-HF-05]}
+  - {id: AC-3, given: "a channel without videos", when: "its page opens", then: "'This channel has no videos yet'", covers: [FR-HF-08]}
+  - {id: AC-4, given: "a removed vendor's channel and a channel whose call times out", when: "each opens", then: "the first shows the 'no longer available' text without Try again and the second the ErrorBox with Try again", covers: [FR-HF-05]}
+tests:
+  unit: ["useChannel: gone versus failed"]
+  component: ["ChannelPage: loading, filled, no videos, gone, error"]
+  browser: ["AC-1 to AC-4 with the fake backend"]
+  accessibility: ["axe on the channel page"]
+fake_data: ["A channel with 30 videos, one with none, a removed vendor, a timed-out channel"]
+storybook: ["ChannelPage: filled, no videos, gone, error"]
+out_of_scope: ["Subscribe (W05-04)", "My subscriptions (W10-04)"]
+done_when:
+  - All acceptance criteria pass.

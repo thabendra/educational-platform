@@ -1,0 +1,113 @@
+# VID-18 · Removed vendor's videos
+id: VID-18
+title: "Removed vendor's videos"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-16
+  - VID-01
+used_by:
+  - INT-03
+goal: "On account.removed, hide and delete all of the vendor's videos and stop their uploads."
+requirements:
+  functional:
+    - FR-VM-07
+    - FR-VM-08
+  non_functional:
+    - NFR-RE-09
+  change_requests: []
+architecture:
+  - §5.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin (and customers)
+  i_want: a removed vendor's videos hidden at once and deleted within 24 hours
+  so_that: nothing of a removed vendor stays visible or stored (FR-VM-07, FR-VM-08, NFR-RE-09)
+priority: Must
+actors: [Video (on account.removed), Worker (stops on a missing raw file), Engagement / Chat / Notification (video.deleted per video)]
+preconditions:
+  - "VID-16 (delete jobs), VID-01 (VendorRemoved signal) are done."
+postconditions:
+  - "A VendorRemoved listener (before commit, inside VID-01's account.removed handler transaction) hides and schedules every video of the vendor."
+business_rules:
+  - "FR-VM-07: all the vendor's videos become unavailable at once and are deleted by the delete rules (VID-16): one transaction sets every video in AVAILABLE, PREPARING, REJECTED or DELETE_FAILED to DELETING with delete_reason \"Channel removed\", delete_reported false, adds one delete_jobs row and one outbox video.deleted per video."
+  - "FR-VM-08: processing stops: PREPARING videos are DELETING and their raw file is removed by the job, so the Worker stops (WRK-02); uploads are ended by VID-06 (end_reason VENDOR_REMOVED)."
+  - "NFR-RE-09: fully deleted within 24 h; the delete job handles them one batch at a time and resumes after a crash (NFR-RE-07)."
+  - "After commit DEL feed:latest:p1."
+  - "Safe to repeat: a redelivered account.removed finds no videos in those statuses."
+  - "FR-DL-11 sends a \"video deleted\" notice per video to participants (Notification); the open question about one combined notice per vendor (§5.7) stays open and is not changed here."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-41]
+  stories: [ST-14]
+  journeys: []
+  decisions: ["§5.7 remove vendor", "§8.12 vendor removed"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. VendorRemoved(vendorId) before commit: SELECT id, title FROM videos WHERE vendor_id = ? AND status IN (…) FOR UPDATE."
+    - "2. UPDATE … SET status = 'DELETING', deleted_at = now(), delete_reason = 'Channel removed', version + 1; INSERT delete_jobs for each; outbox video.deleted for each."
+    - "3. After commit: DEL feed key."
+  alternative_flows: []
+  edge_cases:
+    - "200 videos — one transaction of about 600 rows; well within the 5 s statement timeout."
+    - "A video already DELETING (vendor deleted it just before) — not in the list; its own job continues."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: update}
+    - {name: delete_jobs, owner_spec: VID-16, access: insert}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: video.deleted, when: "one per video of the removed vendor", contract: asyncapi/events.yaml}
+  consumes:
+    - {event: "account.removed (through VID-01's handler and the VendorRemoved signal)", queue: sparta-video--account-events, idempotency: "status filter (nothing left to change)"}
+  work_queues: []
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: Video DB, timeout: "5 s", retry: "event redelivery", breaker: no, on_failure: "the event comes back", cap: CONSISTENCY}]
+consistency: {transactions: ["copy update + all videos + jobs + events (one transaction)"], races: [], idempotency: "status filter"}
+caching: []
+performance: {targets: [{metric: "all videos hidden", target: "≤ 1 min after removal", source: FR-VM-07}, {metric: "all deleted", target: "≤ 24 h", source: NFR-RE-09}], expected_load: "rare"}
+observability: {metrics: ["video_vendor_removed_videos_total"], logs: [{event: vendor.videos_removed, level: INFO, fields: "vendorId, count"}], alerts: []}
+configuration: []
+accepted_risks: ["A participant in many of the vendor's discussions gets one notice per video (open question §5.7)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor with 200 videos in mixed statuses", when: "account.removed is handled", then: "all hidden at once, 200 jobs and 200 video.deleted rows", covers: [FR-VM-07]}
+  - {id: AC-2, given: "the jobs running", when: "24 h pass (simulated)", then: "every video DELETED and no files left", covers: [NFR-RE-09]}
+  - {id: AC-3, given: "a PREPARING video of the vendor", when: "removed", then: "DELETING and its raw file removed", covers: [FR-VM-08]}
+  - {id: AC-4, given: "account.removed delivered twice", when: "both handled", then: "no extra rows", covers: [NFR-DI-02]}
+tests:
+  unit: []
+  integration: ["Testcontainers + LocalStack: AC-1 to AC-4"]
+  contract: []
+  api: []
+  security: []
+  performance: ["AC-1 timing"]
+test_data: []
+local_run: ["Remove a demo vendor (ACC-17) and watch their videos disappear"]
+out_of_scope: ["The end-to-end test (INT-03)"]
+done_when: ["All acceptance criteria pass in CI."]

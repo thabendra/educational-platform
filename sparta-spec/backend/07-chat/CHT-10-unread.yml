@@ -1,0 +1,117 @@
+# CHT-10 · Unread markers
+id: CHT-10
+title: "Unread markers"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-09
+used_by: []
+goal: "Unread counts per room from read markers, shown as 99+ above 99."
+requirements:
+  functional:
+    - FR-GR-10
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Group member"
+  i_want: "to see how many messages I haven't read in each room and group"
+  so_that: "I know where something new happened, without a notification for every message (FR-GR-10)"
+priority: Must
+actors: [Members, GraphQL (markRoomRead, unread counts on groups and rooms), Chat]
+preconditions:
+  - "CHT-09 (messages) is done."
+postconditions:
+  - "Table room_reads; gRPC ChatService/MarkRoomRead served; unread counts for GroupCard, RoomCard and unread.updated pushes."
+business_rules:
+  - "§8.10: unread in a room = messages after my read marker, not sent by me and not deleted, counted up to chat.unread.cap (100) with LIMIT, so the count stays cheap; the web app shows 100 as \"99+\"."
+  - "No marker yet → count messages sent after I joined the group (group_members.joined_at), so a new member doesn't start with the whole history unread."
+  - "MarkRoomRead(roomId, lastMessageId): members only (else NOT_FOUND); the message must be in that room (else NOT_FOUND); the marker only moves forward: upsert WHERE room_reads.last_read_message_id < new (UUIDv7 ids sort by time). The web app calls it when the room is open and new messages are shown. After commit, unread.updated {roomId, groupId, unreadCount 0} on my user:{id} (my other tabs)."
+  - "CHT-10 adds to CHT-09's send: the sender's marker moves to their own message in the send transaction, and after commit every other member gets unread.updated with their new count (at most 20 members, one small query each)."
+  - "Group unread = sum of its rooms' unread, capped at 100 (GroupCard, CHT-02). RoomCard unread for rooms (CHT-06, CHT-07)."
+  - "On leave or remove (CHT-05), the person's markers for the group's rooms are deleted in the same transaction; a room deletion cascades its markers."
+  - "FR-GR-10: no notification-list entry per message (FR-NT-06)."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§8.10 room_reads, unread = messages after it, 99+", "§5.4 diagram 1 (unread)"]
+behaviour:
+  main_flow:
+    - "unread(room, me): SELECT count(*) FROM (SELECT 1 FROM messages WHERE room_id = ? AND id > coalesce(marker, the smallest UUIDv7 for joined_at's millisecond) AND sender_id <> me AND deleted_at IS NULL LIMIT 100) x."
+    - "MarkRoomRead: checks; upsert; push."
+  alternative_flows: []
+  edge_cases:
+    - "A deleted message that was unread — no longer counted (§5.4 diagram 2)."
+    - "Marking read with an older id — no change."
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Mutation.markRoomRead}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: unreadUpdated}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/MarkRoomRead}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: room_reads
+      purpose: "Each member's read marker per room (§8.10)."
+      columns:
+        - {name: room_id, type: uuid, null: false}
+        - {name: user_id, type: uuid, null: false}
+        - {name: last_read_message_id, type: uuid, null: false}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [room_id, user_id]
+      unique: []
+      foreign_keys: ["room_reads_room_fk: room_id → rooms(id) ON DELETE CASCADE"]
+      checks: []
+      indexes:
+        - {name: room_reads_user_idx, columns: "user_id", where: "", reason: "delete markers on leave"}
+      triggers: []
+  uses_tables:
+    - {name: messages, owner_spec: CHT-09, access: "read (messages_room_id_idx)"}
+    - {name: group_members, owner_spec: CHT-02, access: read}
+  migrations:
+    - "V6__create_room_reads.sql"
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["members only"]
+  input_validation: ["UUIDs"]
+  data_classes: ["private"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE (counts show on the next load)", cap: AVAILABILITY}]
+consistency: {transactions: ["marker upsert"], races: [{case: "two tabs marking read", solution: "forward-only upsert"}], idempotency: "forward-only"}
+caching: []
+performance: {targets: [{metric: "myGroups with 10 groups × 5 rooms", target: "≤ 300 ms p95", source: "NFR-PE-01"}], expected_load: "-"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: [chat.unread.cap]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "B outside the room", when: "A sends 3 messages", then: "B's room and group unread are 3; B gets unread.updated; no notification", covers: [FR-GR-10]}
+  - {id: AC-2, given: "120 unread", when: "counted", then: "100 (shown 99+)", covers: [FR-GR-10]}
+  - {id: AC-3, given: "B opens the room and marks read", when: "done", then: "0 on all B's tabs", covers: [FR-GR-10]}
+  - {id: AC-4, given: "a new member", when: "they join a room with 500 old messages", then: "unread 0", covers: []}
+  - {id: AC-5, given: "an unread message deleted by its author", when: "counted", then: "one fewer", covers: [NFR-DI-03]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-5"]
+  contract: []
+  api: ["@ApiTest markRoomRead; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Send in one tab; watch the group card count in another member's tab"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

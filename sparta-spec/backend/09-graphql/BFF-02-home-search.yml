@@ -1,0 +1,105 @@
+# BFF-02 · Home and search queries
+id: BFF-02
+title: "Home and search queries"
+service: "GraphQL layer (BFF)"
+layer: 2
+status: "ready"
+depends_on:
+  - BFF-01
+used_by:
+  - INT-06
+goal: "Home and search page queries."
+requirements:
+  functional:
+    - FR-HF-01
+    - FR-HF-02
+    - FR-HF-04
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer"
+  i_want: "home, search and channel pages that load in one request each"
+  so_that: "I find videos fast, and a slow subscriptions service never blanks my home page (FR-HF-01, FR-HF-02, FR-HF-04)"
+priority: Must
+actors: [Customer, GraphQL, Video (home, search, channel), Engagement (subscription states)]
+preconditions:
+  - "BFF-01 is done; VID-13, VID-14 and VID-15 serve their calls."
+postconditions:
+  - "Resolvers for Query.homeFeed, latestVideos, subscriptionFeed, searchSuggestions, search, channel and Channel.subscribedByMe."
+business_rules:
+  - "homeFeed → VideoService/GetHomeFeed (one call): Video itself asks Engagement for the subscribed channels and hides the section quietly if that fails (CR-05, VID-14), so GraphQL adds nothing and the page never errors because of Engagement."
+  - "latestVideos / subscriptionFeed → ListLatest / ListSubscriptionFeed with first and after passed through (cursors are signed by Video; GraphQL never reads them)."
+  - "searchSuggestions / search → SearchSuggestions / Search (up to 3 channels, then videos, FR-HF-04). channel(id) → GetChannel plus ListChannelVideos for Channel.videos (FR-HF-05); a removed channel → null (NOT_FOUND mapped to null, @timeout NULL)."
+  - "Channel.subscribedByMe → Engagement GetSubscriptionStates batched over every Channel in the response (DataLoader), 1,000 ms, NULL on failure (the button shows neutral, §5.13). Null for non-customers without a call. Channel.subscriberCount is Video's copy (up to about 5 s old, §5.15)."
+  - "VideoCard fields all come from Video in the same reply (title, thumbnail URL, channel ref, duration, views, published time): no extra calls per card."
+  - "Cost weights are those in video.graphqls; a home request with default sizes costs well under 1,000."
+traceability:
+  use_cases: []
+  stories: [ST-19]
+  journeys: [J-1]
+  decisions: ["§5.11 Flow 12 (home feed in Video)", "CR-05", "§6.4"]
+behaviour:
+  main_flow:
+    - "homeFeed { subscriptions, hasMoreSubscriptions, latest } → one GetHomeFeed."
+    - "search(text) { channels { …, subscribedByMe }, videos } → Search, then one GetSubscriptionStates for the channels."
+  alternative_flows:
+    - name: Engagement down
+      steps: ["Home: Video hides the subscriptions section; channels: subscribedByMe null with an errors[] entry."]
+    - name: Video down
+      steps: ["The page fields fail (FAIL); the web app shows its error state with retry."]
+  edge_cases: ["A customer with no subscriptions — subscriptions [] (FR-HF-02)."]
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: Query.homeFeed}
+    - {contract: graphql/video.graphqls, operation: Query.latestVideos}
+    - {contract: graphql/video.graphqls, operation: Query.subscriptionFeed}
+    - {contract: graphql/video.graphqls, operation: Query.searchSuggestions}
+    - {contract: graphql/video.graphqls, operation: Query.search}
+    - {contract: graphql/video.graphqls, operation: Query.channel}
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/video/v1/video.proto, method: "VideoService/GetHomeFeed, ListLatest, ListSubscriptionFeed, SearchSuggestions, Search, GetChannel, ListChannelVideos", policy: "graphql-to-services queries"}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/GetSubscriptionStates, policy: "crossServiceFields (1 s, fail open)"}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "gateway JWT (BFF-01)", authorization: ["CUSTOMER"], input_validation: ["schema types; services validate text and sizes"], data_classes: ["public catalogue"], never_log: ["search text"], threats: []}
+rate_limits: []
+resilience:
+  - {dependency: "Video", timeout: "2 s", retry: 1, breaker: yes, on_failure: "field fails", cap: AVAILABILITY}
+  - {dependency: "Engagement", timeout: "1 s", retry: 1, breaker: yes, on_failure: "subscribedByMe null", cap: AVAILABILITY}
+consistency: {transactions: [], races: [], idempotency: "reads"}
+caching: []
+performance:
+  targets: [{metric: "home page request", target: "≤ 2 s p95 end to end (GraphQL part ≤ 300 ms)", source: "NFR-PE-01"}]
+  expected_load: "1,000 customers opening home at peak"
+observability: {metrics: ["graphql_request_seconds{operation=Home}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer with subscriptions", when: "the Home query runs", then: "both sections from one GetHomeFeed call", covers: [FR-HF-02]}
+  - {id: AC-2, given: "Engagement stopped", when: "Home runs", then: "Latest shows; subscriptions empty; no error for the page", covers: [FR-HF-02, CR-05]}
+  - {id: AC-3, given: "search \"java\" with 3 channels", when: "run", then: "one Search and one GetSubscriptionStates call", covers: [FR-HF-04]}
+  - {id: AC-4, given: "a removed vendor's channel id", when: "channel(id)", then: "null", covers: [FR-HF-06]}
+tests:
+  unit: []
+  integration: ["GraphQL with GrpcStub Video and Engagement: AC-1 to AC-4 (call counts asserted)"]
+  contract: ["stubs from contracts-test"]
+  api: ["@ApiTest per query; @AccessTest per role"]
+  security: []
+  performance: ["PLT-15 browse scenario"]
+test_data: []
+local_run: ["GraphQL: query Home { homeFeed { subscriptions { title } latest(first: 12) { edges { node { title } } } } }"]
+out_of_scope: ["Video's feed logic (VID-13, VID-14, VID-15)"]
+done_when: ["All acceptance criteria pass in CI."]

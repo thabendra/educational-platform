@@ -1,0 +1,144 @@
+# W07-04 · Search box with suggestions
+id: W07-04
+title: "Search box with suggestions"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W02-05
+  - W03-06
+used_by:
+  - W07-05
+  - W07-06
+  - W07-08
+goal: "The search box of the top bar suggests videos and channels while typing."
+pages: []
+requirements:
+  functional:
+    - FR-HF-04
+  non_functional:
+    - NFR-PE-06
+  change_requests: []
+design:
+  - M07.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: the search box in the top bar to suggest my recent searches and matching titles while I type
+  so_that: I find videos and channels quickly (FR-HF-04, M07.5, FD-28)
+priority: Must
+preconditions:
+  - "W02-05 (search box) and W03-06 (data store) are done."
+postconditions:
+  - "TopSearch is offered to the App shell, which puts it in the top bar for customers (W01-04); it opens /search?q= and saves the search (W07-05)."
+business_rules:
+  - "Place: the App shell's top bar, customers only (W01-04); on phones on its own line under the top bar. Label 'Search videos and channels'. At most 100 characters (M07.5)."
+  - "The list under the box (M07.5, FD-28): empty and selected — the last 10 recent searches, each with ✕, and 'Clear all' (nothing if there are none). 1 letter — up to 3 matching recent searches. 2 letters or more — up to 3 matching recent searches at once, then up to 10 titles after the 300 ms pause (web.ui.search-pause-ms)."
+  - "Recent searches come first and appear at once; titles are added below them, so what the user points at doesn't move. A title that equals a recent search (ignoring capital letters) shows once, as the recent search."
+  - "Recent searches have a clock icon and ✕; titles a search icon (W02-05 kinds). Matching recent searches contain the typed text, ignoring capital letters."
+  - "Titles: searchSuggestions(text) through W03-06, kept web.data.suggestions-keep-sec (30 s) for the same text. A late answer for an older text is thrown away (W02-05 numbers). Suggestions fail: no titles and no error; searching still works."
+  - "Searching (FR-HF-04): Enter, the search button or a click on a line opens /search?q=<text> with push (W01-05). Spaces at both ends are removed; an empty search does nothing (FR-HF-08). The search is saved as a recent search (W07-05) when it is made."
+  - "The box shows the text only on the results page, read from ?q= (W01-01); on every other page it is empty."
+  - "Keyboard (W02-05): arrows move in the list, Enter searches, Esc closes the list, Delete removes the chosen recent search."
+  - "NFR-PE-06: titles appear within 0.5 s p95 after the pause."
+  - "Security (M07.11): the text is shown as text only; matching parts are made bold by splitting, never by HTML. Search texts are never in error reports."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-19]
+  decisions: [FD-28]
+  prototype: [C-01, C-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Search box with the search button", "List: recent searches with ✕ and Clear all, then titles"]
+  wide: "In the top bar's middle."
+  narrow: "Its own line under the top bar."
+  states: {loading: "Recent searches show; titles come after the pause.", empty: "No list when there is nothing to show.", filled: "Recent searches, then titles.", working: none, error: "No titles, no message.", offline: "Recent searches only."}
+  texts:
+    - {where: "label", text: "Search videos and channels"}
+    - {where: "list end", text: "Clear all"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer clicks the box; the last 10 searches show."
+    - "2. They type 'ja'; 'java basics' (recent) shows at once; after 300 ms 10 titles appear below it."
+    - "3. They press Enter; /search?q=ja opens and 'ja' is saved."
+  alternative_flows:
+    - name: Fast typing
+      steps:
+        - "'jav' typed before the answer for 'ja' — only the titles for 'jav' show."
+  edge_cases:
+    - "Only spaces and Enter — nothing happens."
+    - "A pasted 300-character text — cut to 100."
+    - "/search?q=<script> — the box shows the text; nothing runs."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: TopSearch, gets: "the text from ?q= on the results page", tells: "search, choose, remove, clear all"}
+  controller:
+    - {name: useSearchSuggestions, does: "builds the list: recent first, titles after, no doubles, late answers dropped"}
+  data:
+    - {name: searchSuggestions, does: "the query through W03-06, kept 30 s"}
+offers:
+  - {name: TopSearch, gets: "nothing", gives: "the search box for the App shell's top bar"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.searchSuggestions(text) : [String]", when: "2 letters or more and a 300 ms pause, unless kept for this text", after: "up to 10 titles below the recent searches", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: RATE_LIMITED, user_sees: "no titles, no message"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "no titles, no message"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "suggestions for a text", kept_in: "store (W03-06)", until: "30 s"}
+  - {what: "the search text", kept_in: "address ?q= on the results page", until: "the user leaves the results page"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser (drawn empty on the server)"
+  lcp: none
+  inp: "Typing redraws only the box and its list."
+  cls: "The list lies over the page."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Arrows, Enter, Esc, Delete as in W02-05."]
+  focus: ["The box keeps focus while choosing."]
+  screen_reader: ["The number of suggestions is read once per pause."]
+security:
+  network: []
+  shown_text: ["Text only, bold parts by splitting."]
+  access: ["Customers only."]
+  device: []
+  never_log: ["Search text"]
+configuration:
+  - web.ui.search-pause-ms (300)
+  - web.data.suggestions-keep-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "videos titled 'Java basics' and a channel 'Java Lanka'", when: "the customer types 'java' and presses Enter", then: "titles were suggested while typing and /search?q=java opens", covers: [FR-HF-04]}
+  - {id: AC-2, given: "the box at capacity", when: "'ja' is typed", then: "the titles appear within 0.5 s p95 after the pause", covers: [NFR-PE-06]}
+  - {id: AC-3, given: "'ja' then 'jav' quickly, with the 'ja' answer late", when: "the answers arrive", then: "only the titles for 'jav' show", covers: [FR-HF-04]}
+  - {id: AC-4, given: "searchSuggestions failing", when: "the customer types and presses Enter", then: "no titles and no message show, and the search opens", covers: [FR-HF-04]}
+  - {id: AC-5, given: "a keyboard user", when: "they type, move with arrows, remove a recent search with Delete and search with Enter", then: "each works without the mouse", covers: []}
+tests:
+  unit: ["useSearchSuggestions: order, no doubles, late answers"]
+  component: ["TopSearch: empty, recent only, recent and titles, failure"]
+  browser: ["AC-1, AC-3 to AC-5 with the fake backend", "AC-2 in the speed test"]
+  accessibility: ["axe with the list open", "AC-5"]
+fake_data: ["Titles for 'ja' and 'jav' with a slow 'ja'; failing suggestions"]
+storybook: ["TopSearch: empty with recent, typing with titles, no suggestions"]
+out_of_scope: ["Saving and removing recent searches (W07-05)", "The results page (W07-06)"]
+done_when:
+  - All acceptance criteria pass.

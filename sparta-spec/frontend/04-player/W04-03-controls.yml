@@ -1,0 +1,138 @@
+# W04-03 · Controls and keyboard
+id: W04-03
+title: "Controls and keyboard"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W04-01
+  - W02-02
+used_by:
+  - W04-08
+goal: "Play, seek bar, time, volume and full screen, by mouse, touch and keyboard."
+pages: []
+requirements:
+  functional:
+    - FR-WT-04
+    - FR-WT-07
+  non_functional:
+    - NFR-PE-04
+    - NFR-US-06
+    - NFR-CO-04
+  change_requests: []
+design:
+  - M04.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A viewer using a mouse, a touch screen or only the keyboard
+  i_want: simple controls below the video and keys that work while the player is selected
+  so_that: I can play, jump, change the volume and go fullscreen any way I like (FR-WT-04, M04.6)
+priority: Must
+preconditions:
+  - "W04-01 (starting a video) and W02-02 (buttons) are done."
+postconditions:
+  - "The player has play/pause, current and total time, seek bar, volume, quality and fullscreen, with mouse, touch and keyboard."
+business_rules:
+  - "FR-WT-04: Play/Pause, current time / total time (formatDuration, W05-01), seek bar, volume (with mute), quality (W04-04) and fullscreen. No other controls in v1. Always visible below the video (prototype); a click on the picture also plays or pauses."
+  - "FR-WT-07: at the end Play shows the replay icon and starts at 0:00."
+  - "Seek bar (NFR-PE-04): while the user drags, only the time text changes; the video jumps when they let go, so dragging doesn't load many pieces. After a jump, playing again within 2 s p95."
+  - "Volume: a slider and a mute button; remembered in localStorage (sparta.volume, also when muted) by modules/player/data/volume.ts (the W00-02 exception). Where a website can't change the volume (iPhone), only mute is shown."
+  - "Fullscreen: the controls lie over the video and hide after web.player.controls-hide-sec (3 s) without movement while it plays; any movement or key shows them. On phones it asks for landscape (screen.orientation.lock) when the browser allows it (NFR-CO-04). On iPhone, Apple's own player opens (W04-08)."
+  - "Keys (NFR-US-06), only while focus is inside the player: Space play/pause, ← → 5 s back or forward, ↑ ↓ volume, M mute, F fullscreen. A selected control uses its own keys first (↑ ↓ in the quality list choose a quality; ← → on the seek bar move it). Keys never act when focus is in a text box, so typing a doubt doesn't pause the video."
+  - "Every control is a real button or slider (W02-02), reachable with Tab in order: Play, seek bar, time, mute, volume, quality, fullscreen."
+  - "The moving time redraws only the time and the seek bar, 4 times a second."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  decisions: []
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Play/Pause", "Time 12:34 / 40:00", "Seek bar", "Mute and volume slider", "Quality", "Fullscreen"]
+  wide: "One row below the video."
+  narrow: "One row; the volume slider is hidden behind the mute button (shown on press)."
+  states: {loading: "Controls shown; Play off until ready.", empty: none, filled: "All controls on.", working: none, error: "Controls off except fullscreen during W04-05 messages.", offline: "As loading."}
+  texts:
+    - {where: "buttons (names)", text: "Play · Pause · Mute · Unmute · Quality · Fullscreen · Exit fullscreen"}
+    - {where: "seek bar value", text: "12:34 of 40:00"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user tabs to the seek bar and presses → three times; the video jumps 15 s."
+    - "2. They press F; fullscreen opens; after 3 s without movement the controls hide."
+    - "3. They press Space; the video pauses; the controls show."
+  alternative_flows:
+    - name: Dragging
+      steps:
+        - "Dragging the seek bar from 2:00 to 30:00 — only the time changes; one jump on letting go."
+  edge_cases:
+    - "Typing a space in the doubt box while the video plays — the video doesn't pause."
+    - "iPhone — only mute, no volume slider."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Controls, gets: "state, time, length, volume, quality list", tells: "play, pause, seek, volume, mute, quality, fullscreen"}
+    - {component: SeekBar, gets: "time, length, loaded part", tells: "seek on release"}
+  controller:
+    - {name: usePlayerKeys, does: "the keys while focus is in the player"}
+    - {name: useFullscreen, does: "fullscreen, landscape, hiding controls"}
+  data:
+    - {name: volume, does: "reads and saves sparta.volume"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "volume and mute", kept_in: "localStorage sparta.volume", until: "never (not private)"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Each control reacts in the same frame; the time redraws 4 times a second only."
+  cls: "The control row has a fixed height."
+  size: "under 5 KB compressed"
+accessibility:
+  keyboard: ["All keys as listed; every control reachable with Tab."]
+  focus: ["A visible focus ring on every control, also in fullscreen."]
+  screen_reader: ["Play/Pause and Mute are toggle buttons; the seek bar reads '12:34 of 40:00'."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: ["Only the volume number and mute."]
+  never_log: []
+configuration:
+  - web.player.controls-hide-sec (3)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a playing video", when: "each control is used with the mouse and with touch", then: "play/pause, time, seek, volume, mute, quality and fullscreen work and there are no other controls", covers: [FR-WT-04]}
+  - {id: AC-2, given: "the end of a video", when: "Play is pressed", then: "it starts at 0:00", covers: [FR-WT-07]}
+  - {id: AC-3, given: "10 Mbit/s", when: "the user seeks", then: "it plays again within 2 s p95 and dragging made one jump", covers: [NFR-PE-04]}
+  - {id: AC-4, given: "only a keyboard", when: "the user plays, seeks, changes volume, mutes, chooses a quality and goes fullscreen", then: "everything works", covers: [NFR-US-06]}
+  - {id: AC-5, given: "a phone", when: "fullscreen is pressed in portrait", then: "the video turns to landscape where the browser allows it, and the page works in portrait and landscape", covers: [NFR-CO-04]}
+tests:
+  unit: ["usePlayerKeys: focus rules, control keys first"]
+  component: ["Controls in every state", "SeekBar drag and release"]
+  browser: ["AC-1, AC-2, AC-4 with a test video", "AC-3 in the speed test", "AC-5 in the device run"]
+  accessibility: ["axe on the player", "AC-4"]
+fake_data: ["The test HLS video"]
+storybook: ["Controls: playing, paused, ended, fullscreen, iPhone (mute only)"]
+out_of_scope: ["The quality list's rules (W04-04)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,161 @@
+# VID-07 · Processing dispatch and results
+id: VID-07
+title: "Processing dispatch and results"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-04
+  - CON-01
+  - PLT-05
+  - VID-01
+used_by:
+  - VID-08
+  - VID-10
+  - VID-13
+  - VID-16
+  - VID-20
+  - VID-22
+goal: "Send jobs to the Worker and handle results: publish (AVAILABLE) or reject, with events. Also serves VideoSyncService/ListVideosForSync for resync jobs (PLT-06)."
+requirements:
+  functional:
+    - FR-PR-01
+    - FR-PR-02
+    - FR-PR-04
+    - FR-UP-16
+    - FR-PR-07
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.2
+  - §8.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor (and their subscribers)
+  i_want: my prepared video published, or rejected with a clear reason
+  so_that: customers can watch it as soon as it's ready and I know what went wrong if it can't be
+priority: Must
+actors: [Video (results listener), Worker (sends results), Notification / Engagement / Chat (listen to video.published / video.rejected)]
+preconditions:
+  - "VID-04 (jobs), CON-01 (processing.result, video.published, video.rejected), PLT-05 (listener) are done."
+postconditions:
+  - "Handler for sparta-results (processing.result) publishes, rejects or cleans up."
+  - "gRPC VideoSyncService/ListVideosForSync served for resync jobs (PLT-06)."
+business_rules:
+  - "§5.2 conditional publish: DONE → UPDATE videos SET status = 'AVAILABLE', published_at = now() (VG-14), ladder, duration_s, width, height, thumbnail_key, version + 1 WHERE id = ? AND status = 'PREPARING'; with processing_jobs DONE and outbox video.published {videoId, vendorId, channelName and channelNameVersion (from vendor_copy), title, description (FR-PR-08 notice), thumbKey, durationSec, publishedAt} in one transaction. A duplicate or late result updates 0 rows: nothing published twice."
+  - "Late DONE for a video being deleted (DELETING or DELETED): delete streams/{videoId}/ again (prefix delete with 3 tries), so no orphan files remain."
+  - "FR-PR-04 / CR-09: REJECTED (reason codes of WRK-02 / WRK-04) → PREPARING → REJECTED with a plain reason in rejected_reason; partial streams deleted; the raw file is kept until the vendor deletes the video (§8.11); outbox video.rejected {videoId, vendorId, title, reason}; the video shows as Rejected in the vendor's list with a Delete button."
+  - "FR-PR-05 / FR-PR-06 / BR-PR-05: the Worker retries by itself (WRK-06); FAILED means all tries failed → one transaction PREPARING → DELETING with video.rejected (plain reason, NFR-US-03) in the outbox; then this handler deletes raw/{id}/ and streams/{id}/ (3 tries each) and sets DELETED (tombstone); if the deletes still fail, DELETE_FAILED, so the vendor sees \"Delete again\" (VID-17). This spec does not use VID-16's delete jobs (VID-16 comes later)."
+  - "Reason texts (NFR-US-03): NO_AUDIO \"The video has no sound. Add a sound track and upload it again.\"; NO_VIDEO \"The file has no picture. Check the file and upload it again.\"; NOT_LANDSCAPE \"The video must be wider than it is tall. Rotate or crop it and upload it again.\"; NOT_MP4 \"The file is not a real MP4 video. Export it again as MP4 and upload it.\"; RESOLUTION_NOT_ACCEPTED \"The video must be 1080p, 720p, 480p, 360p or 240p. Export it in one of these and upload it again.\"; THUMBNAIL_INVALID \"The thumbnail must be a JPG or PNG of up to 2 MB. Choose another image and upload again.\"; THUMBNAIL_MISSING \"The thumbnail did not arrive. Upload the video again with its thumbnail.\"; any other code is treated like FAILED; FAILED \"We couldn't prepare this video. Try uploading it again; if it keeps failing, export it again as MP4.\""
+  - "FR-PR-07 / FR-PR-08: Notification adds the vendor's \"available\" notice (no popup) and tells every subscriber from video.published (NTF-04, NTF-07)."
+  - "video.updated: no v1 feature changes a published video's title or thumbnail (editing is UC-38, not in v1), so nothing sends it yet."
+  - "After a publish (or a reject of a video that was never shown) commits, DEL feed:latest:p1 (VID-13's key) so the new video shows on home within seconds."
+  - "Listener dedupe = false: the conditional updates make repeats harmless (PLT-05)."
+  - "Sync: ListVideosForSync returns AVAILABLE and DELETED videos in id order (page 500, max 1000) with vendor_id, status, title, thumb key, channel_name and channel_name_version from vendor_copy, published_at, version."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-11]
+  stories: [ST-02]
+  journeys: [J-2]
+  decisions: ["§5.2 Flow 2 (conditional publish)", "CR-09 rejected stays with its reason", "§8.4 video state machine"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. @SpartaListener(queue = sparta-results, type = processing.result, dedupe = false)."
+    - "2. outcome DONE / REJECTED / FAILED → the transactions above."
+    - "3. Results for unknown videos → WARN and handled (nothing to do)."
+  alternative_flows:
+    - name: Video DB down
+      steps:
+        - "The message comes back (PLT-05); results wait in the queue (4 days)."
+  edge_cases:
+    - "Deleted while preparing (FR-PR-03) — the vendor's delete moved it to DELETING; the Worker stops when the raw file is gone; a late DONE updates 0 rows and Video deletes streams again."
+    - "Vendor renamed between upload and publish — the event carries the current vendor_copy name and its version."
+user_messages: []
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoSyncService/ListVideosForSync}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: "update status and processing fields"}
+    - {name: processing_jobs, owner_spec: VID-04, access: update}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage:
+  - {bucket: sparta-media, key: "streams/{videoId}/", access: "prefix delete on reject or late result"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: video.published, when: "PREPARING → AVAILABLE", contract: asyncapi/events.yaml}
+    - {event: video.rejected, when: "REJECTED or FAILED", contract: asyncapi/events.yaml}
+  consumes:
+    - {event: processing.result, queue: sparta-results, idempotency: "conditional update"}
+  work_queues:
+    - {queue: sparta-results, role: receive}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "queue policy: only the Worker's role sends to sparta-results (PLT-12)"
+  authorization: []
+  input_validation: ["result parsed into the generated class"]
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience:
+  - {dependency: S3, timeout: 2 s, retry: 3, breaker: no, on_failure: "DELETE_FAILED (vendor can delete again)", cap: AVAILABILITY}
+consistency:
+  transactions: ["status + job + outbox"]
+  races:
+    - {case: "duplicate DONE", solution: "conditional update"}
+  idempotency: "conditional updates"
+caching: []
+performance:
+  targets:
+    - {metric: "result to AVAILABLE", target: "≤ 2 s p95", source: "§7"}
+  expected_load: "a few per day"
+observability:
+  metrics: ["video_processing_results_total{outcome}"]
+  logs: [{event: video.published, level: INFO, fields: "videoId, vendorId"}, {event: video.rejected, level: INFO, fields: "videoId, reasonCode"}]
+  alerts: ["dlq-not-empty on sparta-results (PLT-17)"]
+configuration:
+  - shared.copy.resync-page-size
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a PREPARING video", when: "DONE arrives", then: "AVAILABLE, published_at set, video.published with channelNameVersion in the outbox", covers: [FR-PR-07, FR-PR-08]}
+  - {id: AC-2, given: "DONE delivered twice", when: "both handled", then: "one video.published", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "REJECTED NOT_LANDSCAPE", when: "handled", then: "status REJECTED with the plain reason, raw file kept, video.rejected sent", covers: [FR-PR-04, CR-09]}
+  - {id: AC-4, given: "FAILED", when: "handled", then: "files deleted, row DELETED, video.rejected with the FAILED text", covers: [FR-PR-06]}
+  - {id: AC-5, given: "a video DELETING", when: "a late DONE arrives", then: "0 rows; streams/{id}/ deleted again; no event", covers: [FR-PR-03]}
+  - {id: AC-6, given: "1,234 videos", when: "ListVideosForSync pages", then: "only AVAILABLE and DELETED, ids ascending", covers: []}
+tests:
+  unit: ["reason texts"]
+  integration: ["Testcontainers + LocalStack: AC-1 to AC-6"]
+  contract: ["events validated with EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: ["EventExamples for processing.result"]
+local_run:
+  - "Upload a demo clip and watch the video become AVAILABLE"
+out_of_scope:
+  - "The Worker (WRK specs); notices (NTF)"
+done_when:
+  - All acceptance criteria pass in CI.

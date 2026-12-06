@@ -1,0 +1,157 @@
+# CHT-08 · WebSocket connect and auth
+id: CHT-08
+title: "WebSocket connect and auth"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-01
+used_by:
+  - CHT-09
+  - CHT-12
+  - INT-04
+goal: "Authenticate in the first message, re-auth after refresh, close at expiry."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-18
+  change_requests:
+    - CR-27
+architecture:
+  - §5.4
+  - §8.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer or vendor with the Chat panel open"
+  i_want: "one live connection that logs in safely, stays alive, and reaches me on whichever Chat pod I'm on"
+  so_that: "messages and doubts arrive live, my token never goes in a URL, and a suspended or logged-out user is cut off (NFR-SE-18, FR-LI-11)"
+priority: Must
+actors: [Browser, Gateway (GW-04), Chat pods, Chat Redis (pub/sub, socket registry), Account (JWKS)]
+preconditions:
+  - "CHT-01 (user_copy) is done; GW-04 routes /v1/chat/ws; ACC-01 publishes the JWKS."
+postconditions:
+  - "The WebSocket endpoint with auth, reauth, heartbeat, limits, topic subscribe / unsubscribe and the cross-pod fan-out that CHT-09 to CHT-17 publish through."
+business_rules:
+  - "Endpoint GET /v1/chat/ws (Spring WebSocket handler, plain JSON frames, not STOMP). Origin must be the web app origin (https://app.<domain>, locally http://localhost:3000, CR-27) → else close 1008. A query string is refused (GW-04)."
+  - "Envelope {type, id, ref?, payload} (chat-websocket.yaml). A frame over chat.ws.max-frame-bytes (8 KB) → close 1009; an envelope that can't be read → error INVALID_MESSAGE, then close 4400."
+  - "Auth (A-14, §5.4): the first message must be auth {accessToken} within chat.ws.auth-timeout-sec (10 s), else close 4001. Chat checks the JWT itself: RS256 against Account's JWKS (fetched from http://account:8080/.well-known/jwks.json, kept chat.jwks.cache-sec 300 s, an unknown kid triggers one refresh at most every chat.jwks.refresh-min-interval-sec 30 s), exp in the future, role CUSTOMER or VENDOR (SUPER_ADMIN → close 4003, FR-GR-12), and user_copy status not SUSPENDED or DELETED (→ 4001). ack {userId, expiresAt}."
+  - "Reauth: the browser sends reauth with each fresh token; it must have the same sub (else close 4001). If chat.ws.reauth-grace-sec (30 s) pass after exp without a valid reauth, close 4001. So logout or log-out-of-all-devices ends sockets within about 90 s (60 s token + 30 s), because no fresh token can be got (ACC-07, ACC-14)."
+  - "Suspension and vendor removal close sockets at once: CHT-01's account.suspended and account.removed handlers publish a close command on Chat Redis user:{userId}; every pod closes that user's sockets with 4001 within seconds (FR-LI-11, NFR-SE-20)."
+  - "Sockets per user: at most chat.ws.max-sockets-per-user (5) across pods. Lua socket_open on ws:{userId} (sorted set of socketId → last heartbeat): remove entries older than chat.ws.idle-close-sec (60 s); if 5 remain → refuse, close 4029; else add. Each ping refreshes the score; close removes it (socket_close). TTL 60 s on the key, refreshed."
+  - "Heartbeat: the browser sends ping every chat.ws.ping-interval-sec (25 s), the server answers pong; no frame for 60 s → close 1000."
+  - "user:{userId} is joined automatically after auth (unread counts, access changes, close commands)."
+  - "Topics: subscribe {topic, since?} / unsubscribe; at most chat.ws.max-topics (50) per socket → error TOO_MANY_SUBSCRIPTIONS. Each topic kind registers an access check: room:{id} (CHT-09, members only), video:{id}:doubts (CHT-12). A refused subscribe → error FORBIDDEN or NOT_FOUND; catch-up for since is CHT-11 / CHT-12."
+  - "Fan-out (§5.4): each pod SUBSCRIBEs a Chat Redis channel once per topic that has a local subscriber and UNSUBSCRIBEs when the last one leaves; publishers PUBLISH after their database commit. Pub/sub may drop messages when a pod isn't listening; the database is the truth and catch-up fills gaps."
+  - "Shutdown (§9.2): stop accepting, close every socket with 1012 (restarting) so browsers reconnect to another pod with backoff, then exit."
+  - "Chat Redis is noeviction (§6.1); if it is down, sockets stay open and saves still work; only live fan-out and the socket limit pause (the limit check fails open)."
+  - "Metric chat_open_sockets drives KEDA scaling (2–6 pods, 400 sockets per pod, PLT-11)."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.4 Flow 4 (token in the first message, pinned socket, Redis pub/sub, suspended)", "A-14", "§8.5", "GW-04"]
+behaviour:
+  main_flow:
+    - "1. Upgrade (origin check); start the 10 s auth timer."
+    - "2. auth → verify; socket_open; join user:{id}; ack."
+    - "3. Loop: ping/pong, reauth, subscribe/unsubscribe, feature messages (CHT-09…); expiry timer per token."
+    - "4. Close → socket_close; leave topics."
+  alternative_flows:
+    - name: Lost suspension event
+      steps: ["The token can't be refreshed; the socket closes at exp + 30 s (backstop)."]
+  edge_cases: ["A 6th tab — closed with 4029; the web app tells the user to close a tab."]
+user_messages:
+  - {code: AUTH_REQUIRED, text: "Please log in again."}
+  - {code: UNAUTHENTICATED, text: "Please log in again."}
+  - {code: INVALID_MESSAGE, text: "The message couldn't be read."}
+  - {code: TOO_MANY_SUBSCRIPTIONS, text: "Too many open conversations in this tab."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: auth}
+    - {contract: asyncapi/chat-websocket.yaml, message: reauth}
+    - {contract: asyncapi/chat-websocket.yaml, message: subscribe}
+    - {contract: asyncapi/chat-websocket.yaml, message: unsubscribe}
+    - {contract: asyncapi/chat-websocket.yaml, message: ping}
+    - {contract: asyncapi/chat-websocket.yaml, message: pong}
+    - {contract: asyncapi/chat-websocket.yaml, message: ack}
+    - {contract: asyncapi/chat-websocket.yaml, message: error}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: user_copy, owner_spec: CHT-01, access: "read (status at auth)"}
+  migrations: []
+redis:
+  - {key: "ws:{userId}", value: "sorted set socketId → last heartbeat (epoch ms)", ttl: "60 s, refreshed by pings", written_by: "socket_open, socket_close"}
+  - {key: "user:{userId}, room:{roomId}, video:{videoId}:doubts", value: "pub/sub channels (store nothing)", ttl: "-", written_by: "PUBLISH after commit"}
+lua_scripts:
+  - {name: socket_open, does: "drop stale entries, refuse at 5, else add; refresh TTL"}
+  - {name: socket_close, does: "remove the socket id"}
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: account.suspended, queue: sparta-chat--account-events, idempotency: "closing twice is harmless"}
+    - {event: account.removed, queue: sparta-chat--account-events, idempotency: "closing twice is harmless"}
+  work_queues: []
+security:
+  authentication: "access JWT in the first message, checked against the JWKS"
+  authorization: ["CUSTOMER or VENDOR; per-topic checks"]
+  input_validation: ["origin", "frame size", "envelope schema"]
+  data_classes: ["tokens (never logged)"]
+  never_log: ["accessToken", "message text"]
+  threats:
+    - {threat: "Cross-site WebSocket hijacking", mitigation: "origin check + token in the first message (no cookies)"}
+    - {threat: "Token in URL or logs", mitigation: "query string refused; token only in the auth payload; never logged (NFR-SE-18)"}
+    - {threat: "Socket exhaustion", mitigation: "5 sockets per user, 10 s auth timeout, per-IP upgrade limit at the gateway"}
+rate_limits: [{scope: per user, limit: "5 sockets", reply: "close 4029"}]
+resilience:
+  - {dependency: "Chat Redis", timeout: 50 ms, retry: none, breaker: "yes", on_failure: "sockets stay; live fan-out pauses; socket limit fails open", cap: AVAILABILITY}
+  - {dependency: "Account JWKS", timeout: "2 s", retry: "next refresh", breaker: no, on_failure: "keep the cached keys", cap: AVAILABILITY}
+consistency: {transactions: [], races: [{case: "suspended while authenticating", solution: "status read at auth + the close command"}], idempotency: "-"}
+caching: [{what: "JWKS", where: "memory", ttl: "300 s", invalidation: "unknown kid → refresh (max every 30 s)"}]
+performance:
+  targets:
+    - {metric: "open sockets per pod", target: "400 (scale point)", source: "PLT-11"}
+    - {metric: "publish → other pod's socket", target: "≤ 100 ms typical", source: "§5.4"}
+  expected_load: "1,000 sockets at peak (NFR-CAP-06)"
+observability:
+  metrics: ["chat_open_sockets (gauge)", "chat_socket_closes_total{code}", "chat_redis_fanout_seconds"]
+  logs: [{event: ws.closed, level: INFO, fields: "userId, code, reason"}]
+  alerts: ["chat_open_sockets over 2,000 in total (twice the planned peak)"]
+configuration:
+  - chat.ws.auth-timeout-sec
+  - chat.ws.reauth-grace-sec
+  - chat.ws.ping-interval-sec
+  - chat.ws.idle-close-sec
+  - chat.ws.max-frame-bytes
+  - chat.ws.max-topics
+  - chat.ws.max-sockets-per-user
+  - chat.jwks.cache-sec
+  - chat.jwks.refresh-min-interval-sec
+accepted_risks: ["After log-out-of-all-devices an open socket can live up to about 90 s (no event is sent for logout; the token can't be renewed)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a socket with no auth for 10 s", when: "waiting", then: "closed 4001", covers: [NFR-SE-18]}
+  - {id: AC-2, given: "a valid token", when: "auth is sent", then: "ack {userId, expiresAt}; user:{id} joined", covers: []}
+  - {id: AC-3, given: "a token expired and no reauth", when: "30 s pass", then: "closed 4001", covers: [FR-LI-11]}
+  - {id: AC-4, given: "a user chatting on two pods", when: "account.suspended is handled", then: "both sockets closed 4001 within 5 s", covers: [FR-LI-11, NFR-SE-20]}
+  - {id: AC-5, given: "5 open sockets", when: "a 6th connects", then: "closed 4029", covers: []}
+  - {id: AC-6, given: "an upgrade from another origin, a 9 KB frame, a broken envelope", when: "sent", then: "1008, 1009, 4400", covers: [NFR-SE-06]}
+  - {id: AC-7, given: "a Super Admin token", when: "auth", then: "closed 4003", covers: [FR-GR-12]}
+  - {id: AC-8, given: "two pods and subscribers on both", when: "a topic is published", then: "both receive it", covers: [FR-GR-09]}
+tests:
+  unit: ["envelope parsing", "timers"]
+  integration: ["two Chat instances + Testcontainers Redis + a test JWKS: AC-1 to AC-8"]
+  contract: ["chat-websocket.yaml schemas validate every frame in tests"]
+  api: []
+  security: ["AC-6, AC-7; token never in logs (log capture)"]
+  performance: ["PLT-15 chat scenario (1,000 sockets)"]
+test_data: ["test key pair (contracts-test)"]
+local_run: ["wscat -c ws://localhost:8080/v1/chat/ws -H 'Origin: http://localhost:3000', then send {\"type\":\"auth\",\"id\":\"…\",\"payload\":{\"accessToken\":\"…\"}}"]
+out_of_scope: ["Messages (CHT-09); catch-up (CHT-11); doubts topic (CHT-12)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,200 @@
+# PLT-08 · Observability
+id: PLT-08
+title: "Observability"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-01
+used_by:
+  - GW-01
+  - PLT-11
+  - PLT-17
+goal: "OpenTelemetry traces, metrics and logs with a shared request id; tokens and personal data masked in logs."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-01
+    - NFR-MA-02
+    - NFR-MA-03
+    - NFR-SE-10
+    - NFR-PR-07
+  change_requests: []
+architecture:
+  - A-24
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer and owner of SPARTA
+  i_want: every service to send traces, metrics and logs the same way, with one id that follows a request everywhere and no secrets or personal details in any log
+  so_that: I can follow one user's problem across all services (NFR-MA-01), see the key numbers (NFR-MA-03), and logs never leak data (NFR-SE-10, NFR-PR-07)
+priority: Must
+actors: [Every service and the gateway, the OpenTelemetry collector, Prometheus / Loki / Tempo / Grafana (local), CloudWatch / X-Ray (AWS, scripted)]
+preconditions:
+  - "PLT-01 is done (image with the agent folder, JSON logs on stdout, request-id filter)."
+postconditions:
+  - "Every service runs the OpenTelemetry Java agent with the same settings from the Helm library chart."
+  - "One collector per cluster (namespace platform) receives traces, metrics and logs over OTLP and sends them on: locally to Tempo, Prometheus and Loki; on AWS to X-Ray, CloudWatch metrics and CloudWatch Logs."
+  - "libs/platform-starter has the log masking layer and the logging rules; the collector has a second redaction layer."
+business_rules:
+  - "A-24: instrument once with OpenTelemetry; the backend (local or AWS) is only a collector setting."
+  - "NFR-MA-01: every request has a request id (X-Request-Id, made by the gateway) and a trace id (W3C traceparent). Both are in every log line, every span (attribute sparta.request_id), gRPC metadata (x-request-id), and every event envelope (requestId) and message attribute (traceparent, PLT-04/05)."
+  - "Propagation is W3C tracecontext only (propagators tracecontext,baggage). The X-Ray exporter in the collector converts trace ids; services never use X-Ray headers."
+  - "NFR-SE-10 / NFR-PR-07: logs hold user ids, never passwords, codes, tokens, cookies, email addresses, names or message text. Layer 1: the service never logs them (log fields are chosen on purpose, never whole objects or request bodies) and a masking provider hides known keys. Layer 2: the collector's redaction removes anything that looks like a JWT, a bearer token or an email address."
+  - "The agent never records HTTP headers, request bodies, or SQL parameter values (db statement sanitising stays on)."
+  - "Log levels: ERROR = a person must look; WARN = handled problem worth counting; INFO = one line per important business step (as each spec lists); DEBUG off in AWS."
+  - "Retention: logs 30 days (NFR-PR-02 table), traces 7 days, metrics 15 days locally (AWS metrics: CloudWatch standard)."
+  - "Metric names are exactly as each spec writes them (lower_snake, unit suffix _seconds, _total, _bytes); labels never hold ids or free text (no user ids as labels), so the number of series stays small."
+  - "Dashboards and alert rules are PLT-17; this spec only makes the data arrive."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [A-24 (OpenTelemetry, one collector per cluster), "§8.14 secrets and logs", "§9.2 platform namespace", "§9.3 Grafana stack optional locally"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The image starts java with -javaagent:/otel/opentelemetry-javaagent.jar (version pinned in the Gradle version catalog; the Dockerfile copies it)."
+    - "2. The chart sets: OTEL_SERVICE_NAME=<service>; OTEL_RESOURCE_ATTRIBUTES=service.version=<commit id>,deployment.environment=<local|aws>, plus k8s.pod.name and k8s.namespace.name from the downward API; OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.platform:4317; OTEL_EXPORTER_OTLP_PROTOCOL=grpc; OTEL_PROPAGATORS=tracecontext,baggage; OTEL_TRACES_SAMPLER=parentbased_traceidratio with the configured ratio; OTEL_METRIC_EXPORT_INTERVAL from config; OTEL_LOGS_EXPORTER=otlp."
+    - "3. The agent creates spans for Spring MVC, gRPC (server and client), JDBC, Lettuce (Redis), the AWS SDK (S3, SNS, SQS, SES) and outgoing HTTP; the request-id filter (PLT-01) adds sparta.request_id to the server span."
+    - "4. Logs: the service writes JSON to stdout (for kubectl logs) and the agent sends the same records over OTLP with trace_id and span_id attached. The agent copies the log context (MDC: request_id, user_id, event_id) into the record's attributes (otel.instrumentation.logback-appender.experimental.capture-mdc-attributes=*), and structured fields as attributes (capture-key-value-pair-attributes=true)."
+    - "5. Metrics: the agent's JVM and HTTP / gRPC / DB-pool metrics plus every custom metric (Micrometer, bridged to OpenTelemetry) are sent every 30 s."
+    - "6. The collector (Deployment, 1 replica locally, 2 on AWS): receivers otlp → processors memory_limiter, k8sattributes, redaction, batch → exporters (local: otlp to Tempo, prometheusremotewrite to Prometheus, otlphttp to Loki; AWS: awsxray, awsemf, awscloudwatchlogs)."
+  alternative_flows:
+    - name: Collector down
+      steps:
+        - "The agent buffers a little in memory and drops the rest; the service keeps working (observability never blocks a request)."
+        - "stdout JSON logs are still there for kubectl logs; the missing-data alert (PLT-17) fires."
+    - name: A secret reaches a log by mistake
+      steps:
+        - "Layer 1 hides known keys (value becomes \"***\"); layer 2 replaces JWT-, bearer- and email-shaped text with \"[REDACTED]\"; the log-inspection test in CI (tests.security) fails the build so the code is fixed."
+    - name: Observability stack off locally
+      steps:
+        - "Without --with observability (PLT-02) the collector still runs with only the debug exporter at a low verbosity, so services start the same way and nothing is stored."
+  edge_cases:
+    - "A request with no X-Request-Id reaching a service directly (tests, port-forward) — the filter makes one (PLT-01); traces still work."
+    - "An event handled hours later — the listener span links to the original trace (span link, not child) when the gap is over shared.observability.trace-link-after-sec (300 s), so traces don't become hours long; below that it is a child span (PLT-05)."
+    - "Very chatty spans (Redis calls in a loop) — the agent's Lettuce spans are kept; specs avoid loops by design (§6.4); no span suppression rules needed in v1."
+    - "Health probes — the agent ignores /actuator/** (no spans, no logs), so probes don't flood the data."
+    - "The agent's own AWS SDK messaging propagation — turned off (otel.instrumentation.aws-sdk.experimental-use-propagator-for-messaging=false); PLT-04/05 set traceparent themselves, so there is one message attribute, not two."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  telemetry_endpoints:
+    - {name: OTLP gRPC, address: "otel-collector.platform:4317", users: "every pod"}
+    - {name: Grafana (local), address: "http://localhost:3000", users: developer, notes: "data sources Prometheus, Loki, Tempo pre-provisioned; Loki field trace_id links to Tempo"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+telemetry_storage:
+  - {kind: traces, local: Tempo, aws: X-Ray, retention: 7 days}
+  - {kind: metrics, local: Prometheus, aws: "CloudWatch metrics (EMF)", retention: "15 days locally"}
+  - {kind: logs, local: Loki, aws: "CloudWatch Logs, one log group per service (/sparta/<service>)", retention: "30 days (NFR-PR-02)"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+log_format:
+  fields: ["@timestamp (UTC, ms)", level, service, logger, message, event (the spec's log event name, e.g. signup.started), request_id, trace_id, span_id, user_id (when known), "the event's own fields from the spec"]
+  rules:
+    - "message is a short fixed sentence; the variable parts are fields, never glued into the text."
+    - "Use the event names and fields each spec lists under observability.logs; nothing else at INFO."
+    - "Exceptions: one ERROR line with the stack trace as field error.stack; never log and re-throw the same exception twice."
+  implementation: "Spring Boot structured logging (logstash format) with a SpartaMaskingJsonProvider; the agent's logback appender sends the same records over OTLP."
+masking:
+  layer_1_keys: [password, passwordConfirm, currentPassword, newPassword, newPasswordConfirm, otp, verificationCode, resetCode, inviteCode, token, accessToken, refreshToken, resetToken, uploadToken, authorization, cookie, x-upload-token, email, firstName, lastName, body, text]
+  layer_1_rule: "a field with one of these names (any case) becomes \"***\"; email may instead be logged as emailDomain only. Error codes are logged as errorCode (never as code), and one-time codes are never put in a log field at all; the masking keys are the safety net."
+  layer_2_patterns: ["JWT: eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", "bearer: (?i)bearer\\s+\\S+", "email: [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"]
+  layer_2_where: "collector redaction / transform processor on log bodies and attributes, and on span attributes"
+security:
+  authentication: "inside the cluster only; the mesh gives mutual TLS to the collector (A-17)"
+  authorization: ["on AWS the collector's IAM role may only write to X-Ray, the /sparta/* log groups and CloudWatch metrics (§8.5)"]
+  input_validation: []
+  data_classes: ["telemetry may hold ids and public data only"]
+  never_log: [passwords, codes, tokens, cookies, email addresses, names, chat and doubt text, request and response bodies]
+  threats:
+    - {threat: "Personal data or secrets in logs", mitigation: "two masking layers plus a CI log-inspection test"}
+    - {threat: "Telemetry exposed outside", mitigation: "collector and Grafana are cluster-internal; Grafana reached only by port-forward locally"}
+rate_limits: []
+resilience:
+  - {dependency: collector, timeout: "agent export timeout 10 s", retry: "agent's own retry, then drop", breaker: no, on_failure: "data dropped, requests unaffected", cap: "AVAILABILITY (observability never blocks a request)"}
+consistency:
+  transactions: []
+  races: []
+  idempotency: ""
+caching: []
+performance:
+  targets:
+    - {metric: agent overhead, target: "≤ 5 % CPU and ≤ 100 MiB memory per pod", source: "PLT-01 resource limits"}
+    - {metric: log line to searchable in Loki, target: "≤ 30 s", source: "NFR-MA-02 (alert within 5 min needs fresh data)"}
+  expected_load: "year 1: well under 100 spans per second in total at peak"
+observability:
+  metrics: ["otelcol_* (the collector's own metrics), scraped by Prometheus locally"]
+  logs: []
+  alerts: ["no data from a service for 5 minutes (PLT-17 rule; it covers NFR-MA-02 \"down for more than 5 min\")"]
+configuration:
+  - shared.observability.trace-sample-ratio
+  - shared.observability.metric-export-interval-sec
+  - shared.observability.log-retention-days
+  - shared.observability.trace-retention-days
+  - shared.observability.metric-retention-days
+  - shared.observability.trace-link-after-sec
+files:
+  - {path: deploy/helm/sparta-service/templates/_otel-env.tpl, contents: "the OTEL_* variables above, included by every service chart"}
+  - {path: deploy/helm/otel-collector/values-local.yaml, contents: "pipelines to Tempo, Prometheus, Loki; debug exporter when the stack is off"}
+  - {path: deploy/helm/otel-collector/values-aws.yaml, contents: "pipelines to X-Ray, EMF, CloudWatch Logs; 2 replicas"}
+  - {path: deploy/helm/observability-local/, contents: "Prometheus, Loki, Tempo, Grafana with retention settings and data sources (installed by up.sh --with observability)"}
+  - {path: libs/platform-starter/src/main/resources/logback-spring.xml, contents: "structured JSON, masking provider, OTLP appender"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["When the collector is down, telemetry is lost for that time (by choice: requests are never slowed)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a request through the gateway to GraphQL, then Video by gRPC, then an event to Notification", when: "it is searched by its X-Request-Id in Grafana", then: "one trace shows every span, and every log line of all four services carries the same request_id", covers: [NFR-MA-01]}
+  - {id: AC-2, given: "a log call with a field password = \"Secret123\"", when: "the log is read in Loki", then: "the value is ***", covers: [NFR-SE-10]}
+  - {id: AC-11, given: "a request.rejected log with errorCode USERNAME_TAKEN", when: "it is read in Loki", then: "errorCode is shown in full, and request_id is an attribute of the record", covers: [NFR-MA-01]}
+  - {id: AC-3, given: "a log message containing a JWT and an email address in free text", when: "it passes the collector", then: "both are [REDACTED] in Loki", covers: [NFR-SE-10, NFR-PR-07]}
+  - {id: AC-4, given: "a request with Authorization and Cookie headers", when: "its span is read in Tempo", then: "no header values are recorded", covers: [NFR-SE-10]}
+  - {id: AC-5, given: "a JDBC query with a parameter value", when: "its span is read", then: "db.statement shows ? instead of the value", covers: [NFR-PR-07]}
+  - {id: AC-6, given: "a running service", when: "Prometheus is queried", then: "JVM, HTTP server and DB-pool metrics and the service's custom metrics are there with service and version labels", covers: [NFR-MA-03]}
+  - {id: AC-7, given: "the collector stopped", when: "100 requests are sent", then: "all succeed with normal response times", covers: []}
+  - {id: AC-8, given: "a published event with traceparent", when: "it is handled within 5 minutes", then: "the handler span is a child in the same trace; after 5 minutes it is a new trace with a link", covers: [NFR-MA-01]}
+  - {id: AC-9, given: "the readiness probe running every 5 s", when: "traces and logs are read", then: "no spans or logs for /actuator/**", covers: []}
+  - {id: AC-10, given: "an SQS message sent by the outbox", when: "its attributes are read", then: "exactly one traceparent attribute", covers: []}
+tests:
+  unit: ["masking provider: every layer-1 key, any case", "redaction patterns on sample strings"]
+  integration: ["hello service with an in-memory OTLP receiver (Testcontainers otel-collector with a file exporter): AC-2, AC-4 to AC-6, AC-9, AC-10"]
+  contract: []
+  api: []
+  security: ["CI log inspection: run the API tests of every service, collect all log output, and fail on any JWT, bearer token, email address, or a value from the test data's passwords and codes (NFR-SE-10, NFR-PR-07)"]
+  performance: ["agent overhead measured in the k6 smoke run (PLT-15)"]
+  e2e: ["AC-1, AC-3, AC-7, AC-8 on kind with --with observability (INT-01 reuses the trace check)"]
+test_data: ["test passwords and codes are fixed strings from the seed data, so the log inspection can search for them"]
+local_run:
+  - "scripts/local/up.sh --with observability"
+  - "kubectl -n platform port-forward svc/grafana 3000, open http://localhost:3000, Explore → Tempo → search by attribute sparta.request_id"
+out_of_scope:
+  - "Dashboards and alert rules (PLT-17)"
+  - "Business metrics of each feature (each spec's observability section)"
+  - "Browser-side telemetry (frontend specs)"
+done_when:
+  - All acceptance criteria pass (CI for integration ones, kind for e2e ones).
+  - The CI log-inspection test runs for every service.
+  - The logging rules (log_format, masking) are in the platform-starter README.

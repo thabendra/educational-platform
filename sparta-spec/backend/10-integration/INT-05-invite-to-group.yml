@@ -1,0 +1,91 @@
+# INT-05 · Invite to a group
+id: INT-05
+title: "Invite to a group"
+service: "Integration (cross-service flows)"
+layer: 3
+status: "ready"
+depends_on:
+  - INT-01
+  - CHT-04
+  - ENG-06
+  - NTF-06
+used_by: []
+goal: "Invite, notify, accept and join across Chat, Engagement and Notification."
+requirements:
+  functional:
+    - FR-GR-02
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Client (product owner)"
+  i_want: "proof that inviting a friend to a group works across Chat, Engagement and Notification, including the refusals"
+  so_that: "groups stay friends-only and the notice buttons always tell the truth (FR-GR-02)"
+priority: Must
+actors: [System test, Chat, Engagement, Notification]
+preconditions:
+  - "INT-01's harness exists; CHT-04, ENG-06 and NTF-06 are done."
+postconditions:
+  - "The invite-to-group system test."
+business_rules:
+  - "Happy path: A and B become friends (request and accept through GraphQL); A creates a group and invites B; B's SSE gets GROUP_INVITE with Accept / Decline within 30 s; B accepts with the invite id from the notice; B is a member; the notice turns Already handled (chat.member_joined)."
+  - "Not friends: A invites C (not a friend) → NOT_FRIENDS; no notice for C."
+  - "Unfriended before accepting: A invites D (a friend), then removes D as a friend; D accepts → INVITE_NO_LONGER_VALID and the place is freed (placesUsed back down)."
+  - "Engagement down (fail closed, NFR-RE-05): the test scales the engagement deployment to 0 (kubectl, kind only), A invites E → FRIEND_CHECK_UNAVAILABLE; chatting in A's rooms still works; then it scales Engagement back to its replicas and waits for readiness."
+  - "Places (CR-03): with 19 places used, two invites at once → one PENDING, one GROUP_FULL."
+  - "FR-GR-13: B, already a member, is unfriended by A and stays in the group."
+traceability:
+  use_cases: [UC-35]
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.9 Flow 10", "CR-03"]
+behaviour:
+  main_flow:
+    - "Each case above in its own test with its own accounts; the Engagement-down case runs last and alone (it stops a service)."
+  alternative_flows: []
+  edge_cases: []
+user_messages: []
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: "Mutation.createGroup, inviteToGroup, acceptInvite"}
+    - {contract: graphql/engagement.graphqls, operation: "Mutation.sendFriendRequest, acceptFriendRequest, removeFriend"}
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationUpdated}
+  grpc_serves: []
+  grpc_calls: []
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "real logins", authorization: [], input_validation: [], data_classes: ["test data only"], never_log: [], threats: [{threat: "Scaling a service down outside kind", mitigation: "the helper refuses unless the kube context is kind-sparta"}]}
+rate_limits: []
+resilience: []
+consistency: {transactions: [], races: [], idempotency: "-"}
+caching: []
+performance: {targets: [{metric: "invite → notice", target: "≤ 30 s", source: "FR-NT-08"}], expected_load: "-"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "friends A and B", when: "A invites and B accepts from the notice", then: "B is a member; the notice says Already handled", covers: [FR-GR-02, FR-NT-05]}
+  - {id: AC-2, given: "a non-friend, and an unfriended invitee", when: "invited / accepting", then: "NOT_FRIENDS; INVITE_NO_LONGER_VALID with the place freed", covers: [FR-GR-02, CR-03]}
+  - {id: AC-3, given: "Engagement scaled to 0", when: "A invites", then: "FRIEND_CHECK_UNAVAILABLE; chat still works", covers: [NFR-RE-05]}
+  - {id: AC-4, given: "19 places used", when: "two invites at once", then: "one GROUP_FULL", covers: [NFR-DI-06]}
+  - {id: AC-5, given: "a member unfriended", when: "the group is read", then: "still a member", covers: [FR-GR-13]}
+tests:
+  unit: []
+  integration: []
+  contract: []
+  api: []
+  security: []
+  performance: []
+  e2e: ["this spec's test on kind (system.yml)"]
+test_data: []
+local_run: ["./gradlew :tests:system:test --tests *InviteToGroup*"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in system.yml on kind."]

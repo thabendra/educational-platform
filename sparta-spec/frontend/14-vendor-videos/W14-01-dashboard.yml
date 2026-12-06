@@ -1,0 +1,146 @@
+# W14-01 · Vendor dashboard
+id: W14-01
+title: "Vendor dashboard"
+module: "M14 Vendor videos"
+step: 3
+status: "ready"
+depends_on:
+  - W01-05
+  - W05-01
+  - W02-08
+used_by: []
+goal: "Number cards, open doubts and most viewed videos."
+pages:
+  - V-01
+requirements:
+  functional:
+    - FR-VL-01
+    - FR-VD-01
+    - FR-VD-02
+    - FR-VD-03
+    - FR-VD-04
+    - FR-VD-05
+  non_functional: []
+  change_requests:
+    - CR-24
+design:
+  - M14.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor
+  i_want: a dashboard with my channel's numbers, my newest open doubts and my most viewed videos
+  so_that: I see at once how my channel is doing and what needs an answer (FR-VL-01, FR-VD-01, M14.4)
+priority: Must
+preconditions:
+  - "W01-05 (moving between pages), W05-01 (short numbers) and W02-08 (small displays) are done."
+postconditions:
+  - "/vendor (V-01) shows the dashboard; it is the vendor's first page after login."
+business_rules:
+  - "FR-VL-01: after login a vendor lands on /vendor (W01-01, W06-01)."
+  - "One call: vendorDashboard through W03-06. It loads again when the vendor comes back after more than 30 s (W03-06), and when 'notification arrived' is about a video or a doubt, or has no kind (FD-47), keeping the scroll place."
+  - "FR-VD-01: 7 number cards (W05-01 short numbers): Subscribers, Available, Preparing, Delete failed, Total views, Total likes, Open doubts. openDoubtCount null (Chat can't answer) → '–'."
+  - "FR-VD-05: counts exclude deleted videos; views and likes count only Available videos (backend). A new vendor sees zeros and, below the cards, 'Your channel is ready.' with 'Upload your first video'."
+  - "FR-VD-02 / CR-24: 'Newest open doubts': up to 5, each with the text (two lines), the video's title and the age. A click opens /vendor/video/[id]?doubt=[doubtId] where it can be answered (W09-01). Empty: 'No open doubts.' If Chat couldn't answer (openDoubtCount null): 'Doubts couldn't be loaded.' with Try again, never 'No open doubts.'"
+  - "FR-VD-03: 'Most viewed videos': up to 5 in order, with picture, title, views and likes; a click opens /vendor/video/[id]. Empty: 'No available videos yet.'"
+  - "FR-VD-04: 'Upload video' (/vendor/upload) and 'My videos' (/vendor/videos) at the top."
+  - "Errors: the dashboard can't load → ErrorBox with Try again; a running upload goes on (M15)."
+  - "CSR (the pages are private; customers never download this code)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-15]
+  decisions: [FD-47]
+  prototype: [V-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Upload video and My videos", "7 number cards", "Newest open doubts", "Most viewed videos", "New vendor message"]
+  wide: "Cards in a row of 4 and 3; doubts and top videos side by side."
+  narrow: "Cards 2 a row; doubts, then top videos."
+  states: {loading: "Grey cards and lists in the final size.", empty: "Zeros and 'Your channel is ready.'", filled: "Cards and lists.", working: none, error: "ErrorBox with Try again; doubts' own error.", offline: "The loaded dashboard stays; a first load shows the ErrorBox with the no-network text."}
+  texts:
+    - {where: "cards", text: "Subscribers · Available · Preparing · Delete failed · Total views · Total likes · Open doubts"}
+    - {where: "new vendor", text: "Your channel is ready."}
+    - {where: "new vendor button", text: "Upload your first video"}
+    - {where: "no doubts", text: "No open doubts."}
+    - {where: "doubts failed", text: "Doubts couldn't be loaded."}
+    - {where: "no videos", text: "No available videos yet."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A vendor logs in and lands on the dashboard."
+    - "2. They click the newest open doubt; its video's page opens with the doubt at the top."
+  alternative_flows:
+    - name: New vendor
+      steps:
+        - "All cards show 0; 'Your channel is ready.' with Upload your first video."
+  edge_cases:
+    - "Chat down — Open doubts shows '–' and the doubts list its own error."
+    - "A video becomes available — the notification loads the dashboard again; Preparing goes down."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VendorDashboardPage, gets: "the dashboard", tells: "try again"}
+    - {component: NumberCard, gets: "label, value or null", tells: "nothing"}
+  controller:
+    - {name: useVendorDashboard, does: "one call, load again on notifications and return"}
+  data:
+    - {name: vendorDashboard, does: "through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.vendorDashboard : VendorDashboard", when: "the page opens, return after 30 s, notifications about videos or doubts", after: "cards and lists", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["notification arrived (video, doubt or no kind)", "upload ended"]}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the dashboard", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The number cards, from one call."
+  inp: none
+  cls: "Grey cards in the final size; numbers change in their place."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Shortcuts, doubts and videos are links."]
+  focus: ["The h1 on open."]
+  screen_reader: ["Each card reads its label and number."]
+security:
+  network: []
+  shown_text: ["Doubts and titles as plain text."]
+  access: ["Vendors only; the backend takes the vendor from the token."]
+  device: []
+  never_log: ["Doubt texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor logging in", when: "the first page shows", then: "it is the dashboard with the correct subscriber count", covers: [FR-VL-01]}
+  - {id: AC-2, given: "a vendor's real data", when: "the cards show", then: "each card matches it", covers: [FR-VD-01]}
+  - {id: AC-3, given: "7 open doubts on the vendor's videos", when: "the dashboard opens and one is clicked", then: "the 5 newest show with their video titles and the click opens that video's page with the doubt", covers: [FR-VD-02, CR-24]}
+  - {id: AC-4, given: "8 available videos", when: "the dashboard opens", then: "the top 5 by views show in order with views and likes", covers: [FR-VD-03]}
+  - {id: AC-5, given: "the dashboard", when: "Upload video and My videos are clicked", then: "each opens its page", covers: [FR-VD-04]}
+  - {id: AC-6, given: "a new vendor, and a vendor who deleted a video", when: "each dashboard opens", then: "the new one sees zeros with the message, and the deleted video's views are gone from the totals", covers: [FR-VD-05]}
+tests:
+  unit: ["useVendorDashboard: reload on notifications"]
+  component: ["VendorDashboardPage: new, filled, doubts failed, error"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on the page"]
+fake_data: ["A new vendor; a vendor with 8 videos, 7 open doubts, one deleted video; Chat down"]
+storybook: ["VendorDashboardPage: new, filled, doubts failed"]
+out_of_scope: ["My videos (W14-02)", "Upload (W15)"]
+done_when:
+  - All acceptance criteria pass.

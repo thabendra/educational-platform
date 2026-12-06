@@ -1,0 +1,230 @@
+# Fields answered by the Engagement service (through GraphQL only; Engagement has no public API):
+# likes, subscriptions, shares, friends and Find people.
+# All actions set a state, never toggle, so repeats are harmless (FR-LK-05, FR-SB-04, FR-FR-11, NFR-DI-02).
+
+
+"How the viewer relates to another customer."
+enum Relation {
+  NONE
+  REQUEST_SENT
+  REQUEST_RECEIVED
+  FRIENDS
+}
+
+enum RequestDirection {
+  RECEIVED
+  SENT
+}
+
+type LikePayload {
+  videoId: UUID!
+  likedByMe: Boolean!
+  "The true count from Engagement."
+  likeCount: Int!
+}
+
+type SubscriptionPayload {
+  channelId: UUID!
+  subscribedByMe: Boolean!
+  subscriberCount: Int!
+}
+
+type LikedEntry {
+  video: VideoCard!
+  likedAt: DateTime!
+}
+
+type LikedEdge {
+  cursor: String!
+  node: LikedEntry!
+}
+
+type LikedConnection {
+  edges: [LikedEdge!]!
+  pageInfo: PageInfo!
+}
+
+type SubscriptionEntry {
+  channel: Channel!
+  subscribedAt: DateTime!
+  availableVideoCount: Int!
+}
+
+type SubscriptionEdge {
+  cursor: String!
+  node: SubscriptionEntry!
+}
+
+type SubscriptionConnection {
+  edges: [SubscriptionEdge!]!
+  pageInfo: PageInfo!
+}
+
+type FriendEntry {
+  person: PersonCard!
+  friendsSince: DateTime!
+}
+
+type FriendEdge {
+  cursor: String!
+  node: FriendEntry!
+}
+
+type FriendConnection {
+  edges: [FriendEdge!]!
+  pageInfo: PageInfo!
+}
+
+type FriendRequest {
+  person: PersonCard!
+  direction: RequestDirection!
+  createdAt: DateTime!
+}
+
+type FriendRequestEdge {
+  cursor: String!
+  node: FriendRequest!
+}
+
+type FriendRequestConnection {
+  edges: [FriendRequestEdge!]!
+  pageInfo: PageInfo!
+}
+
+type PersonResult {
+  person: PersonCard!
+  "Decides the button: Add friend, Request sent, Accept, or Friends (FR-FR-02)."
+  relation: Relation!
+}
+
+type RelationPayload {
+  person: PersonCard!
+  relation: Relation!
+}
+
+type SharePayload {
+  sharedWithCount: Int!
+}
+
+extend type Query {
+  "Liked videos, most recently liked first, 12 at a time; search title or channel (FR-LK-01, FR-LK-03). Nobody else sees this (FR-LK-07)."
+  likedVideos(search: String, first: Int = 12, after: String): LikedConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-LK-01", "FR-LK-03", "FR-LK-04", "FR-LK-06", "FR-LK-07", "NFR-PR-03"])
+    @errors(codes: ["INVALID_CURSOR"])
+
+  "My subscriptions, newest first; search channel name (FR-SB-01, FR-SB-07)."
+  mySubscriptions(search: String, first: Int = 20, after: String): SubscriptionConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-SB-01", "FR-SB-05", "FR-SB-07"])
+    @errors(codes: ["INVALID_CURSOR"])
+
+  "My friends; search name or username (FR-FR-06)."
+  myFriends(search: String, first: Int = 20, after: String): FriendConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-01", "FR-FR-06"])
+    @errors(codes: ["INVALID_CURSOR"])
+
+  "Friend requests received or sent (FR-FR-01)."
+  friendRequests(direction: RequestDirection!, first: Int = 20, after: String): FriendRequestConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-01"])
+
+  "Find people by username or name, at least 3 characters; never admins, suspended customers or yourself (FR-FR-02). At most 20 results."
+  findPeople(text: String!): [PersonResult!]!
+    @cost(weight: 5) @timeout(ms: 2000, onTimeout: FAIL) @rateLimit(max: 30, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-02"])
+    @errors(codes: ["FIELD_INVALID"])
+}
+
+extend type Mutation {
+  "Like a video (also the 5-second Undo after an unlike, FR-LK-02). ≤ 1 s p95 (NFR-PE-07)."
+  likeVideo(input: VideoIdInput!): LikePayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 60, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-WT-13", "FR-LK-02", "FR-LK-05", "NFR-PE-07"])
+    @errors(codes: ["VIDEO_UNAVAILABLE", "SERVICE_UNAVAILABLE"])
+
+  "Unlike a video."
+  unlikeVideo(input: VideoIdInput!): LikePayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 60, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-WT-13", "FR-LK-02", "FR-LK-05"])
+    @errors(codes: ["SERVICE_UNAVAILABLE"])
+
+  "Subscribe to a channel; at most 1,000 (FR-SB-06)."
+  subscribe(input: ChannelIdInput!): SubscriptionPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 30, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-WT-14", "FR-SB-04", "FR-SB-06", "NFR-PE-07"])
+    @errors(codes: ["NOT_FOUND", "SUBSCRIPTION_LIMIT", "SERVICE_UNAVAILABLE"])
+
+  "Unsubscribe; one click, no confirmation (FR-SB-02)."
+  unsubscribe(input: ChannelIdInput!): SubscriptionPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 30, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-WT-14", "FR-SB-02", "FR-SB-04"])
+    @errors(codes: ["SERVICE_UNAVAILABLE"])
+
+  "Share a video with friends; one notice per friend, once per click (FR-WT-15, FR-NT-10)."
+  shareVideo(input: ShareVideoInput!): SharePayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 20, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-WT-15", "FR-NT-10", "NFR-DI-02"])
+    @errors(codes: ["FIELD_INVALID", "VIDEO_UNAVAILABLE", "NOT_FRIENDS"])
+
+  "Send a friend request; crossed requests become a friendship (FR-FR-08)."
+  sendFriendRequest(input: PersonIdInput!): RelationPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 20, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-03", "FR-FR-08", "FR-FR-09", "FR-FR-10", "FR-FR-11"])
+    @errors(codes: ["NOT_FOUND", "PENDING_LIMIT", "FRIEND_LIMIT", "DECLINED_RECENTLY"])
+
+  "Accept a request (also from the notice, FR-NT-05). A suspended sender's request can be accepted (CR-07)."
+  acceptFriendRequest(input: PersonIdInput!): RelationPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-04", "FR-NT-05", "CR-07"])
+    @errors(codes: ["ALREADY_HANDLED", "FRIEND_LIMIT"])
+
+  "Decline a request; the sender isn't told (FR-FR-04)."
+  declineFriendRequest(input: PersonIdInput!): RelationPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-04", "FR-NT-05"])
+    @errors(codes: ["ALREADY_HANDLED"])
+
+  "Cancel a request I sent (FR-FR-05)."
+  cancelFriendRequest(input: PersonIdInput!): RelationPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-05"])
+    @errors(codes: ["ALREADY_HANDLED"])
+
+  "Remove a friend (the web app confirms first); the other person isn't told; shared groups stay (FR-FR-07)."
+  removeFriend(input: PersonIdInput!): RelationPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FR-07", "FR-GR-13"])
+    @errors(codes: ["NOT_FOUND"])
+}
+
+input ChannelIdInput {
+  channelId: UUID!
+}
+
+input PersonIdInput {
+  personId: UUID!
+}
+
+input ShareVideoInput {
+  idempotencyKey: UUID!
+  videoId: UUID!
+  "1–20 friends."
+  friendIds: [UUID!]!
+}

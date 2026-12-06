@@ -1,0 +1,140 @@
+# W16-09 · Feedback of customers
+id: W16-09
+title: "Feedback of customers"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-01
+  - W02-09
+used_by:
+  - W18-01
+goal: "Feedback with filters, Mark as reviewed, and the number for the menu."
+pages:
+  - A-05
+requirements:
+  functional:
+    - FR-FB-04
+    - FR-FB-05
+  non_functional: []
+  change_requests:
+    - CR-15
+design:
+  - M16.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: to read customers' feedback with filters and mark items as reviewed
+  so_that: I see what needs fixing and what I have already handled (FR-FB-04, FR-FB-05, M16.10)
+priority: Must
+preconditions:
+  - "W16-01 (admin lists) and W02-09 (dialogs) are done."
+postconditions:
+  - "/admin/feedback (A-05) lists feedback; the side menu shows the number of new items."
+business_rules:
+  - "FR-FB-04: columns date, type, category, level (severity or priority), title, username and status. feedbackItems(filter, page, pageSize: 20) through AdminList (W16-01), newest first. No search box."
+  - "Filters in the address: type, category, level, status (?type=problem&category=upload&level=high&status=new)."
+  - "CR-15: with the type Problem the category and level filters offer only problem categories (Video playback, Upload, Account and login, Chat and groups, Doubts and answers, Notifications, Search and home, Performance, Other) and severities (Low, Medium, High, Critical); with Improvement only improvement categories (New feature, Videos and learning, Social, Design and usability, Performance, Other) and priorities (Nice to have, Important, Essential); without a type all, and Performance and Other once. If the type changes, a choice that no longer fits is removed."
+  - "The level filter sends severity for problem levels and priority for improvement levels."
+  - "Open: a dialog with all fields, also rating and description, and the username. It opens at once with the row's data; feedbackItem(id) loads the newest values behind it. Opening doesn't mark it."
+  - "FR-FB-05: Mark as reviewed is in the dialog, only for New items. markFeedbackReviewed {feedbackId}; FD-56: it waits for the answer; then the row shows Reviewed and the menu number goes down by 1. It can't be undone. No answer: asked once more (safe)."
+  - "Menu number (offered to the side menu place of W01-04): adminHome.newFeedbackCount, loaded after login, on return to the tab and after Mark as reviewed; not live. Nothing for 0, '99+' above 99 (CountBadge)."
+  - "NOT_FOUND → 'This item doesn't exist or is no longer available.'; the dialog closes and the list loads again."
+  - "Feedback comes from strangers: everything as plain text; links can't be clicked (6.7)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-22]
+  decisions: [FD-56]
+  prototype: [A-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Filters: type, category, level, status", "Feedback list (W16-01)", "Feedback dialog with Mark as reviewed", "Count in the side menu"]
+  wide: "A table; a medium dialog."
+  narrow: "Small boxes; the dialog fills the screen."
+  states: {loading: "Grey rows.", empty: "No feedback matches.", filled: "Rows.", working: "Mark as reviewed works.", error: "ErrorBox with Try again; the dialog's own error.", offline: "The loaded page stays."}
+  texts:
+    - {where: "statuses", text: "New · Reviewed"}
+    - {where: "nothing found", text: "No feedback matches."}
+    - {where: "button", text: "Mark as reviewed"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin chooses Problem and High; only high problems show."
+    - "2. They open one; all its fields show."
+    - "3. They press Mark as reviewed; the row shows Reviewed and the menu number goes down by 1."
+  alternative_flows: []
+  edge_cases:
+    - "Category Social chosen, then the type Problem — Social is removed from the filter."
+    - "Feedback with <script> in it — shown as text."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: FeedbackPage, gets: "the list and filter choices", tells: "filter, open"}
+    - {component: FeedbackDialog, gets: "an item", tells: "mark as reviewed, close"}
+  controller:
+    - {name: useFeedbackAdmin, does: "filters that fit the type, level to severity or priority, mark reviewed, the menu number"}
+  data:
+    - {name: "feedbackItems, feedbackItem, markFeedbackReviewed, adminHome (count)", does: "through W03-06"}
+offers:
+  - {name: useNewFeedbackCount, gets: "nothing", gives: "the number of new items for the side menu place (W01-04)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Query.feedbackItems(filter, page, pageSize: 20) : FeedbackPage", when: "open, filter, page", after: "rows", repeat: "yes (a read)"}
+  - {contract: "graphql/account.graphqls", operation: "Query.feedbackItem(id) : FeedbackItem", when: "Open", after: "newest values", repeat: "yes (a read)"}
+  - {contract: "graphql/account.graphqls", operation: "Mutation.markFeedbackReviewed(input: FeedbackIdInput)", when: "Mark as reviewed", after: "Reviewed; the menu number goes down", repeat: "yes (safe)"}
+  - {contract: "graphql/account.graphqls", operation: "Query.adminHome { newFeedbackCount }", when: "after login, return to the tab, after Mark as reviewed", after: "the menu number", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended"]}
+errors:
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available. (the list loads again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "filters", kept_in: "address", until: "changed or leaving"}
+  - {what: "the menu number", kept_in: "memory", until: "the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows."
+  inp: "The dialog opens without waiting for a call."
+  cls: "Filters keep their width when their choices change."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Filters are select boxes; Open with Enter; Esc closes."]
+  focus: ["Back to the row after closing."]
+  screen_reader: ["The menu number is read with 'Feedback'; Reviewed is read politely."]
+security:
+  network: []
+  shown_text: ["Title, description and username as plain text; links can't be clicked (6.7)."]
+  access: ["Super Admin only (backend)."]
+  device: []
+  never_log: ["Feedback texts and usernames"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "feedback of both types in every category and level", when: "each filter is used and an item opened", then: "the filters work and the dialog shows every submitted field and the username", covers: [FR-FB-04]}
+  - {id: AC-2, given: "3 new items", when: "one is marked reviewed", then: "the menu number goes from 3 to 2 and no notification was made per item", covers: [FR-FB-05]}
+  - {id: AC-3, given: "the type filter changed from none to Problem to Improvement", when: "the category and level choices are checked", then: "they fit the type, Performance and Other show once without a type, and a choice that no longer fits is removed", covers: [CR-15]}
+tests:
+  unit: ["useFeedbackAdmin: filters per type, level mapping, count"]
+  component: ["FeedbackPage filters", "FeedbackDialog: new, reviewed"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on page and dialog"]
+fake_data: ["Feedback of each type, category and level; one with <script>"]
+storybook: ["FeedbackDialog", "Feedback filters"]
+out_of_scope: ["Sending feedback (W17)"]
+done_when:
+  - All acceptance criteria pass.

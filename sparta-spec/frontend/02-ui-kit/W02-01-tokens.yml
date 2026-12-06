@@ -1,0 +1,140 @@
+# W02-01 · Colours, font, sizes, light and dark
+id: W02-01
+title: "Colours, font, sizes, light and dark"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W00-06
+used_by:
+  - W02-02
+  - W02-03
+  - W02-08
+  - W02-11
+  - W01-06
+goal: "All shared values as CSS variables, with both themes applied before the page is drawn."
+pages: []
+requirements:
+  functional:
+    - FR-PF-07
+  non_functional:
+    - NFR-US-01
+    - NFR-US-05
+    - NFR-CO-03
+  change_requests: []
+design:
+  - M02.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of the web app, for every user
+  i_want: every colour, font and size to come from one list of shared values, with a dark and a light set
+  so_that: all pages look the same as the accepted prototype, and light/dark works everywhere by itself (M02.3)
+priority: Must
+preconditions:
+  - "W00-06 is done (Storybook shows the values)."
+postconditions:
+  - "src/base/ui/tokens has tokens.css (the values), fonts.ts (Lexend) and global.css (page basics). The root layout loads them once."
+  - "Setting data-theme on <html> to dark or light changes every colour of the app."
+business_rules:
+  - "M02.3: the colour values are exactly the table of the design, with the prototype's names as CSS variables: --bg, --surface, --soft, --ink, --muted, --line, --field, --brand, --brand-dark, --on-brand, --brand-soft, --link, --side-bg, --side-ink, --sun, --sun-ink, --warn, --warn-soft, --danger, --danger-soft, --ok, --ok-soft, --mine, --shadow, --lift. Dark values sit under :root[data-theme='dark'], light under :root[data-theme='light']."
+  - "FR-PF-07 / CR-16: dark is the default. The HTML made by the web server always has data-theme='dark'. The light/dark script (W01-06) changes it to light before the first drawing if the user chose light. Without JavaScript the page is dark."
+  - "color-scheme follows the theme (dark or light), so the browser's own parts (scroll bars, the dropdown list, date and file pickers) match."
+  - "Corners (M02.3): --btn 14px, --inp 16px, --tag 9px, --face 14px, --r 14px (small boxes), --r-lg 22px (boxes and video pictures), --box 30px (dialogs and the login box), --pill 999px."
+  - "Spaces: --s-1 4px, --s-2 8px, --s-3 12px, --s-4 16px, --s-5 20px, --s-6 24px, --s-8 32px, --s-12 48px. Layout sizes: --side 240px (side menu), --top 72px (top bar), --bar 52px (phone bottom bar). Modules use only these."
+  - "Font: Lexend, served from our own files with next/font/local (woff2, weights 400, 600 and 700, font-display swap). next/font makes a fallback font with the same size, so text doesn't jump when Lexend arrives. No request goes to Google or any other host (6.7)."
+  - "Text sizes from the prototype: body 16px with line height 1.55; page title (h1) clamp(1.55rem, 2.2vw, 1.95rem), weight 700, line height 1.18; section title (h2) 1.15rem, weight 700; small text 0.875rem; status labels 0.8rem, weight 700; buttons 0.95rem, weight 600."
+  - "Click size (M02.3, NFR-US-05): --hit 44px for buttons and menu items; --hit-small 36px for small links inside a list."
+  - "Focus (NFR-US-05): every element that can get focus shows a 3px outline in --brand with 2px space around it when it is reached with the keyboard (:focus-visible). The outline is never removed."
+  - "Contrast (NFR-US-05): text pairs at least 4.5 to 1, text box borders and focus outlines at least 3 to 1 against their background, in both themes. A test measures every pair, so a new value can't break it."
+  - "Widths (NFR-CO-03): pages work from 375px to 2560px without sideways scrolling. There is one switch point: narrow below 960px, wide from 960px. Media queries are written only as (min-width: 60rem) or (max-width: 59.99rem)."
+  - "Movement (M02.9): a change animates for at most 300ms (web.ui.motion-max-ms). With prefers-reduced-motion: reduce, every transition and animation is off, also the grey shapes' pulse."
+  - "Icons: one set, lucide-react, as React components inside the code (no icon font, no separate files, M02.9). Only the icons used are in the build. An icon next to text is hidden from screen readers; an icon alone needs a name (W02-02)."
+  - "global.css sets only page basics: box-sizing, body font and colours, no margin, overflow-wrap so long words never push the page wider, and the focus rule. Everything else is in each piece's CSS Module."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-05, FD-11, FD-12, CR-16]
+  prototype: [P-01, C-01, C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Storybook page 'UI kit / Shared values': every colour with its name and both values, the corners, spaces, text sizes and the icon list."]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The root layout (src/app/layout.tsx) imports global.css and tokens.css and puts the Lexend class and data-theme='dark' on <html>."
+    - "2. Every piece's CSS Module uses only var(--…) for colours, corners and spaces (Stylelint, W00-02)."
+    - "3. The theme switch (W01-06) changes data-theme; nothing else needs to know."
+  alternative_flows: []
+  edge_cases:
+    - "A user with forced colours (Windows high contrast) — borders and focus outlines use real borders, not only shadows, so pieces stay visible."
+    - "A user zooms text to 200 % — sizes are in rem, so nothing is cut off (WCAG 1.4.4)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: [{component: "tokens.css, global.css, fonts.ts", gets: "nothing", tells: "nothing"}]
+  controller: []
+  data: []
+offers:
+  - {name: "CSS variables of M02.3", gets: "-", gives: "colours, corners, spaces, sizes for every CSS Module"}
+  - {name: "Icon", gets: "an icon name of lucide-react", gives: "the icon at 20px, hidden from screen readers"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of every page (SSG, SSR and CSR)"
+  lcp: "One small style file, and only the three Lexend weights, preloaded by next/font."
+  inp: none
+  cls: "The fallback font has the size of Lexend, so the font change moves nothing (under 0.01)."
+  size: "tokens and global CSS under 4 KB compressed; Lexend files under 60 KB together"
+accessibility:
+  keyboard: []
+  focus: ["A visible 3px focus outline on everything that can get focus, in both themes."]
+  screen_reader: ["Icons next to text are hidden from screen readers."]
+security:
+  network: ["No font, icon or style from another host."]
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration:
+  - web.ui.motion-max-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "tokens.css", when: "it is compared with the M02.3 table", then: "every name has the same dark and light value", covers: [NFR-US-01]}
+  - {id: AC-2, given: "every text and border pair of both themes", when: "the contrast test runs", then: "text pairs are at least 4.5 to 1, borders and focus outlines at least 3 to 1", covers: [NFR-US-05]}
+  - {id: AC-3, given: "a page with data-theme light", when: "it is drawn", then: "all colours are the light ones; without JavaScript the same page is dark", covers: [FR-PF-07]}
+  - {id: AC-4, given: "a browser test opening a page", when: "the network is read", then: "Lexend comes from our own address, nothing from another host, and the layout shift of the font change is under 0.01", covers: []}
+  - {id: AC-5, given: "the Shared values story at 375px and 2560px", when: "it is shown", then: "there is no sideways scrolling", covers: [NFR-CO-03]}
+  - {id: AC-6, given: "prefers-reduced-motion reduce", when: "a page with grey shapes and a dialog opens", then: "nothing moves", covers: []}
+  - {id: AC-7, given: "a button reached with Tab", when: "it has focus", then: "the 3px outline is visible in both themes", covers: [NFR-US-05]}
+tests:
+  unit: ["contrast test over the token pairs", "token names equal the M02.3 list"]
+  component: []
+  browser: ["AC-3 with JavaScript on and off", "AC-4", "AC-6 with reduced motion"]
+  accessibility: ["AC-2", "AC-7"]
+fake_data: []
+storybook: ["UI kit / Shared values: colours (both themes), corners, spaces, text sizes, icons"]
+out_of_scope: ["The light/dark switch and its saved choice (W01-06)", "The look of each piece (its own spec)"]
+done_when:
+  - All acceptance criteria pass.

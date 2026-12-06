@@ -1,0 +1,153 @@
+# W01-05 · Moving between pages
+id: W01-05
+title: "Moving between pages"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W01-04
+used_by:
+  - W07-02
+  - W11-01
+  - W12-01
+  - W13-01
+  - W14-01
+  - W15-01
+  - W16-01
+  - W17-01
+goal: "Title, focus, scroll position and Back are right after each change of page."
+pages: []
+requirements:
+  functional:
+    - FR-UP-18
+  non_functional:
+    - NFR-US-05
+    - NFR-US-06
+    - NFR-SE-18
+  change_requests: []
+design:
+  - M01.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user moving between pages, with a mouse, a keyboard or a screen reader
+  i_want: the page title, focus and scroll position to be right after every move, Back to work, and an upload to keep going
+  so_that: I always know which page I'm on and never lose my place or my upload (M01.8)
+priority: Must
+preconditions:
+  - "W01-04 is done."
+postconditions:
+  - "Every move between pages sets the tab title, moves focus, sets the scroll position, keeps uploads running and can ask 'Leave without saving?'."
+business_rules:
+  - "FR-UP-18: pages change without reloading the browser (Next.js client moves), so an upload continues while the vendor opens other pages. The upload lives in M15 and its box in the app layout's place (W01-04)."
+  - "FR-UP-19: while an upload runs in this tab, closing the tab, refreshing or leaving SPARTA shows the browser's own warning (a beforeunload listener, only while the upload runs). This is the one allowed browser warning (NFR-US-02)."
+  - "Tab title (M01.8): '{page title} · SPARTA' from the page list (W01-01); a page may give a better title (the watch page shows the video title, the channel page the channel name) through Next.js generateMetadata on the server or a small useTitle in the browser."
+  - "Focus (NFR-US-05, NFR-US-06): after each move, focus goes to the page's h1 (tabindex -1, no visible outline for this programmatic focus), so keyboard and screen-reader users start at the new page. Each page has exactly one h1. A polite live region in the app layout also says the new title. The first load doesn't move focus."
+  - "Scroll (M01.8): a new page opens at the top. Back and Forward return to the old scroll position (Next.js keeps it; lists that load more keep their items in W03-06, so the position is right, W02-12)."
+  - "A change inside one page (a tab such as ?tab=requests, or a search ?q=) stays in the address with replace for tabs and push for searches, so Back and refresh keep them, and focus stays where it was (M01.8)."
+  - "Leave without saving (W02-06 isDirty, M06.9): a page or module that has unsaved changes registers a guard. Moving away by a link, the menu or Back first asks with the confirm frame (W02-09): 'Leave without saving? Your changes will be lost.' with 'Leave' and 'Stay'. Links and router moves go through the App shell's router wrapper, which checks the guards; Back is caught with a popstate listener that puts the address back and asks. Closing the tab doesn't ask (NFR-US-02, only the upload uses the browser warning)."
+  - "NFR-SE-18: no token or secret is ever put in an address by any move (the page list allows no such query, W01-01); M06 removes the invitation token from the address and its history entry with replace (M06.8). The router wrapper refuses to push an address whose query has a forbidden name."
+  - "How a page was reached (M10.8): the router wrapper already sees popstate, so it records for each move whether it came by Back/Forward or by a link or the menu (useArrivedBy). Lists use it to keep their place on Back."
+  - "Login and log out moves use replace, so Back doesn't return to a page of the old session."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-01, FD-04]
+  prototype: [V-02, C-09, C-15]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; the leave confirm uses the confirm frame"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts:
+    - {where: "leave without saving", text: "Leave without saving? Your changes will be lost."}
+    - {where: "buttons", text: "Leave / Stay"}
+    - {where: "tab title example", text: "Friends · SPARTA"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user clicks History in the menu."
+    - "2. The router wrapper checks guards (none), moves; the tab says 'Watch history · SPARTA'."
+    - "3. History opens at the top; focus is on its h1; the live region says the title."
+  alternative_flows:
+    - name: Unsaved profile
+      steps:
+        - "The user changed the profile and presses Back; the address stays; the confirm asks; Stay keeps the changes; Leave goes back."
+    - name: Upload running
+      steps:
+        - "A vendor at 50 % opens My videos; the upload goes on; closing the tab shows the browser's warning."
+  edge_cases:
+    - "Two guards (a form and a dialog) — one confirm."
+    - "A move started by the session ending (W03-05) — no guard asks; the session is over."
+    - "Back to a list after opening an item — same items, same place."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: routerWrapper, does: "guards, forbidden query names, replace or push, used by every link and move"}
+    - {name: afterMove, does: "title, focus to h1, live region, scroll"}
+    - {name: uploadUnloadWarning, does: "beforeunload only while an upload runs in this tab"}
+  data: []
+offers:
+  - {name: useLeaveGuard, gets: "is there something unsaved", gives: "nothing (registers and removes the guard)"}
+  - {name: "useTitle", gets: "a title", gives: "nothing"}
+  - {name: "AppLink, useAppRouter", gets: "an address", gives: "a move through the wrapper"}
+  - {name: useArrivedBy, gets: "nothing", gives: "'back' when the page was reached by Back or Forward (popstate), else 'link' (used by W10-01 to load an old list again only from the menu)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["upload started", "upload ended", "session ended (no guard)"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "page, search text, tab", kept_in: "address", until: "the user leaves the page"}
+  - {what: "active leave guards", kept_in: "memory", until: "the form is saved or closed"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "A move shows the loading frame at once; title and focus are set when the page is ready."
+  cls: none
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Every move works with Enter on links; Back with Alt+Left."]
+  focus: ["After each move: the page's h1."]
+  screen_reader: ["The new title is said once per move."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: ["No secret in any address or history entry (NFR-SE-18)."]
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor uploading at 50 %", when: "they open My videos and the Dashboard", then: "the upload goes on and its box stays", covers: [FR-UP-18]}
+  - {id: AC-2, given: "only the keyboard and a screen reader", when: "the user opens Friends from the menu", then: "focus is on the Friends h1, the title 'Friends · SPARTA' is said, and the tab shows it", covers: [NFR-US-05, NFR-US-06]}
+  - {id: AC-3, given: "the Friends page on ?tab=requests", when: "the page is refreshed and Back is pressed", then: "the Requests tab stays after refresh, and Back leaves the page", covers: [NFR-US-06]}
+  - {id: AC-4, given: "an unsaved profile", when: "Back is pressed and Stay chosen, then Back and Leave", then: "the first keeps the page and the changes, the second leaves", covers: [NFR-US-06]}
+  - {id: AC-5, given: "a vendor invitation opened from the email", when: "the page has read the token", then: "the address and the Back history have no token", covers: [NFR-SE-18]}
+  - {id: AC-6, given: "a code path that tries to push ?token=x", when: "it runs", then: "the move is refused and reported", covers: [NFR-SE-18]}
+tests:
+  unit: ["router wrapper guards and forbidden names", "afterMove"]
+  component: []
+  browser: ["AC-1 to AC-5 in Playwright"]
+  accessibility: ["AC-2 with an accessibility tree check"]
+fake_data: ["A slow fake upload"]
+storybook: []
+out_of_scope: ["The upload itself and its box (W15)", "The invitation page (W06)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,139 @@
+# CHT-04 · Accept, decline and expire invites
+id: CHT-04
+title: "Accept, decline and expire invites"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-03
+  - PLT-07
+used_by:
+  - CHT-05
+  - INT-05
+  - CHT-19
+goal: "Answer invites with a second friend check; expire them after 7 days."
+requirements:
+  functional:
+    - FR-GR-02
+    - FR-CM-08
+  non_functional: []
+  change_requests:
+    - CR-03
+    - CR-23
+architecture:
+  - §5.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Invited customer"
+  i_want: "to accept or decline a group invite from inside the notice, and have old invites expire"
+  so_that: "I join only while we are still friends, and unanswered invites don't hold places forever (FR-GR-02, CR-03)"
+priority: Must
+actors: [Invitee, GraphQL (myInvitations, acceptInvite, declineInvite), Chat, Engagement (AreFriends), Notification (member_joined, invite_declined, invite_expired)]
+preconditions:
+  - "CHT-03 (invites) and PLT-07 (jobs) are done."
+postconditions:
+  - "gRPC ChatService/ListMyInvitations, AcceptInvite and DeclineInvite served; the hourly invite expiry job registered."
+business_rules:
+  - "ListMyInvitations (FR-GR-02, CR-23), for the Groups page: the caller's own invites with status PENDING and expires_at > now(), newest first, at most chat.list.max-page-size (50), no pages. Each has id, groupName, invitedBy (PersonCard from user_copy) and expiresAt. Nothing else of the group is sent, because the invitee isn't a member yet (FR-GR-12)."
+  - "Only the invitee may answer; anyone else (or an unknown id) gets NOT_FOUND."
+  - "Accept, by the invite's state: ACCEPTED and I am a member → return the group (a second click); DECLINED or INVALID → ALREADY_HANDLED; EXPIRED, or PENDING with expires_at in the past → INVITE_EXPIRED (a past-due PENDING invite is expired in the same transaction, freeing its place)."
+  - "CR-03: for a PENDING invite, friendship is checked again: AreFriends(invited_by, invitee) with the same policy as CHT-03 (fail closed). Failure → FRIEND_CHECK_UNAVAILABLE and the invite stays PENDING. Not friends → one transaction: status INVALID WHERE status = 'PENDING', pending_invites − 1; commit, then INVITE_NO_LONGER_VALID (\"This invitation is no longer valid\")."
+  - "Friends → one transaction: UPDATE group_invites SET status = 'ACCEPTED' WHERE id = ? AND status = 'PENDING' (0 rows → read the state again and answer as above); groups members + 1 and pending_invites − 1 (the place was already held, so no limit check); INSERT group_members; outbox chat.member_joined {groupId, userId, inviteId} (Notification marks the notice done)."
+  - "Decline: DECLINED WHERE status = 'PENDING', pending_invites − 1, outbox chat.invite_declined {inviteId, invitee}; the owner isn't told (CR-03). Not PENDING → ALREADY_HANDLED."
+  - "Expiry job every chat.invite.expiry-job-interval-min (60), one pod (PLT-07 lease): in batches of shared.purge.batch-size, UPDATE … SET status = 'EXPIRED' WHERE status = 'PENDING' AND expires_at < now() RETURNING id, group_id, invitee_id; pending_invites − 1 per group; one outbox chat.invite_expired {inviteId, invitee} per invite; one transaction per batch."
+  - "FR-CM-08 / CR-03: a suspended invitee's invite stays PENDING and the 7-day expiry keeps running; a suspended owner's invites stay pending too."
+  - "The groups row is locked (FOR UPDATE) before its counters change, so accept, decline, expiry and new invites can't miscount."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.9 Flow 10 (accept re-checks friendship, ACCEPTED WHERE PENDING, hourly expiry with a leader lock)", "CR-03"]
+behaviour:
+  main_flow:
+    - "Accept: load the invite; state rules; AreFriends; the accept transaction; return the Group (CHT-02 shape)."
+    - "Decline: load; state rules; the decline transaction; return ok."
+    - "Expiry job: batches until none left."
+  alternative_flows:
+    - name: Double click on Accept
+      steps: ["The second call finds ACCEPTED and a membership and returns the group."]
+    - name: Accept while the expiry job runs
+      steps: ["Both use WHERE status = 'PENDING'; only one wins; the loser sees the winner's state."]
+  edge_cases: ["Group deleted before the answer — the invite was cascaded away; NOT_FOUND."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: INVITE_NO_LONGER_VALID, text: "This invitation is no longer valid"}
+  - {code: INVITE_EXPIRED, text: "This invitation has expired."}
+  - {code: ALREADY_HANDLED, text: "Already handled"}
+  - {code: FRIEND_CHECK_UNAVAILABLE, text: "We couldn't check your friends. Try again in a moment."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Query.myInvitations}
+    - {contract: graphql/chat.graphqls, operation: Mutation.acceptInvite}
+    - {contract: graphql/chat.graphqls, operation: Mutation.declineInvite}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListMyInvitations}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/AcceptInvite}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/DeclineInvite}
+  grpc_calls:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: FriendService/AreFriends, policy: "client-policies.yaml (FAIL_CLOSED)"}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: group_invites, owner_spec: CHT-03, access: "read (group_invites_invitee_idx), update"}
+    - {name: groups, owner_spec: CHT-02, access: update}
+    - {name: group_members, owner_spec: CHT-02, access: insert}
+    - {name: user_copy, owner_spec: CHT-01, access: "read (PersonCard)"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.member_joined, when: "accept", contract: asyncapi/events.yaml}
+    - {event: chat.invite_declined, when: "decline", contract: asyncapi/events.yaml}
+    - {event: chat.invite_expired, when: "expiry job", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER, the invitee only"]
+  input_validation: ["invite id a UUID"]
+  data_classes: ["private group content"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Engagement AreFriends", timeout: "1 s", retry: "2 attempts", breaker: yes, on_failure: "FRIEND_CHECK_UNAVAILABLE; invite unchanged", cap: CONSISTENCY}]
+consistency:
+  transactions: ["accept: invite + counters + member + outbox", "expiry: one per batch"]
+  races: [{case: "accept vs expiry vs decline", solution: "WHERE status = 'PENDING' and the group row lock"}]
+  idempotency: "accept is set-state for the member; others answer ALREADY_HANDLED"
+caching: []
+performance: {targets: [{metric: "AcceptInvite", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "-"}
+observability: {metrics: ["chat_invite_answers_total{action, result}", "chat_invites_expired_total"], logs: [], alerts: []}
+configuration:
+  - chat.list.max-page-size
+  - chat.invite.expiry-job-interval-min
+  - shared.purge.batch-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a PENDING invite between friends", when: "the invitee accepts", then: "a member, members +1, pending −1, chat.member_joined", covers: [FR-GR-02]}
+  - {id: AC-2, given: "the owner unfriended the invitee", when: "the invitee accepts", then: "INVITE_NO_LONGER_VALID; the invite INVALID; the place freed", covers: [CR-03]}
+  - {id: AC-3, given: "an invite of 8 days", when: "the expiry job runs", then: "EXPIRED, place freed, chat.invite_expired; Accept then gives INVITE_EXPIRED", covers: [CR-03]}
+  - {id: AC-4, given: "a decline", when: "done", then: "DECLINED, place freed, invite_declined; nothing to the owner", covers: [FR-GR-02]}
+  - {id: AC-5, given: "a double click on Accept", when: "both run", then: "one membership, members +1 once", covers: [NFR-DI-02]}
+  - {id: AC-6, given: "a suspended invitee", when: "7 days pass", then: "the invite expires as usual", covers: [FR-CM-08]}
+  - {id: AC-7, given: "one PENDING, one past-due and one declined invite", when: "the invitee and another customer call myInvitations", then: "only the PENDING one for the invitee; an empty list for the other", covers: [FR-GR-02, FR-GR-12]}
+tests:
+  unit: ["state table"]
+  integration: ["Testcontainers PostgreSQL + GrpcStub: AC-1 to AC-7; fixed clock for AC-3, AC-6, AC-7"]
+  contract: ["member_joined, invite_declined, invite_expired via EventContract"]
+  api: ["@ApiTest myInvitations, acceptInvite, declineInvite; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Invite as owner, accept as the friend in GraphQL"]
+out_of_scope: ["Notice texts (NTF specs)"]
+done_when: ["All acceptance criteria pass in CI."]

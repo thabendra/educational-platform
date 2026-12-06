@@ -1,0 +1,105 @@
+// Shared messages for every SPARTA gRPC service (CON-02, §11.1 conventions).
+//
+// Who calls gRPC:
+//   - GraphQL (BFF) calls every service for page data and actions (A-10).
+//   - Five service-to-service calls at request time (§4.3): Chat -> Engagement AreFriends, Chat -> Video GetVideoSummary,
+//     Video -> Engagement GetSubscribedChannels, Notification -> Engagement ListSubscribers,
+//     Account -> Video HasActiveUpload (FR-UP-20, added 2026-11-23).
+//   - Two resync calls used only by background jobs (PLT-06): AccountSyncService, VideoSyncService.
+//
+// Metadata on every call (A-14):
+//   x-user-id    the logged-in user's id, set by GraphQL from the checked JWT (empty for service-to-service)
+//   x-user-role  CUSTOMER | VENDOR | SUPER_ADMIN
+//   x-request-id the request id from the gateway (NFR-MA-01)
+// Services trust these only from inside the cluster (private network + mesh TLS, A-17) and still check
+// role and ownership themselves (NFR-SE-04).
+//
+// Errors: standard gRPC status codes, and the SPARTA error code (the catalogue, CON-03) in a
+// google.rpc.ErrorInfo detail: reason = code (e.g. "USERNAME_TAKEN"), domain = "sparta",
+// metadata: field = the field name, details = the details object as one JSON string (PLT-03).
+//   INVALID_ARGUMENT     400-type codes (FIELD_INVALID, TEXT_LENGTH, ...)
+//   UNAUTHENTICATED      UNAUTHENTICATED
+//   PERMISSION_DENIED    FORBIDDEN (wrong role; "not yours" is NOT_FOUND)
+//   NOT_FOUND            NOT_FOUND, SIGNUP_NOT_FOUND, UPLOAD_NOT_FOUND, ... ("not yours" too, NFR-PR-03)
+//   ALREADY_EXISTS       USERNAME_TAKEN, ALREADY_IN_ROOM, ...
+//   FAILED_PRECONDITION  INVALID_STATE, READ_ONLY, LAST_VIDEO, ...
+//   RESOURCE_EXHAUSTED   limits (ROOM_FULL, SUBSCRIPTION_LIMIT, RATE_LIMITED, ...)
+//   UNAVAILABLE          the service or something it needs is down (SERVICE_UNAVAILABLE)
+//   DEADLINE_EXCEEDED    the caller's deadline passed
+// Deadlines, retries and circuit breakers per caller: contracts/proto/client-policies.yaml.
+// Field rules (lengths, ranges) are the same as the GraphQL schema and OpenAPI files.
+syntax = "proto3";
+
+package sparta.common.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sparta.contracts.common.v1";
+
+import "google/protobuf/timestamp.proto";
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  CUSTOMER = 1;
+  VENDOR = 2;
+  SUPER_ADMIN = 3;
+}
+
+// Cursor paging for scrolled lists.
+message PageRequest {
+  int32 first = 1;          // items wanted; each method states its default and maximum
+  string after = 2;         // signed cursor from a previous PageInfo.end_cursor; empty = from the start
+}
+
+message PageInfo {
+  string end_cursor = 1;
+  bool has_next_page = 2;
+}
+
+// Paging for resync jobs only (PLT-06): rows in id order after after_id.
+message SyncPageRequest {
+  string after_id = 1;      // empty = from the start
+  int32 page_size = 2;      // default 500, at most 1000
+}
+
+// Page-number paging for admin lists (§5.15).
+message OffsetPageRequest {
+  int32 page = 1;           // from 1
+  int32 page_size = 2;      // default 20, at most 100
+}
+
+message OffsetPageInfo {
+  int32 page = 1;
+  int32 page_size = 2;
+  int32 total_items = 3;
+  int32 total_pages = 4;
+}
+
+// A customer as others see them (public fields only, NFR-PR-03).
+message PersonCard {
+  string id = 1;
+  string username = 2;
+  string first_name = 3;
+  string last_name = 4;
+}
+
+// A video as a card (FR-HF-01).
+message VideoCard {
+  string id = 1;
+  string title = 2;
+  string thumbnail_url = 3;
+  string channel_id = 4;
+  string channel_name = 5;
+  int32 duration_sec = 6;
+  int64 view_count = 7;
+  google.protobuf.Timestamp published_at = 8;
+}
+
+message IdRequest {
+  string id = 1;
+}
+
+message IdsRequest {
+  repeated string ids = 1;  // at most 100 per call (DataLoader batches, §6.4)
+}
+
+message Empty {}

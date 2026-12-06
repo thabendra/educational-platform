@@ -1,0 +1,130 @@
+# W18-06 · Notifications page
+id: W18-06
+title: "Notifications page"
+module: "Pages put together"
+step: 4
+status: "ready"
+depends_on:
+  - W13-02
+  - W13-03
+  - W13-04
+  - W11-02
+  - W12-02
+  - W09-08
+used_by:
+  - W19-01
+  - W19-04
+  - W19-05
+  - W19-06
+goal: "The list with the working buttons of Friends and Groups."
+pages:
+  - X-01
+requirements:
+  functional:
+    - FR-NT-05
+    - FR-NT-07
+  non_functional: []
+  change_requests: []
+design:
+  - M13.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: friend requests and group invitations answered right inside the notification list
+  so_that: I don't have to go to another page to say yes or no (FR-NT-05, M13.8)
+priority: Must
+preconditions:
+  - "W13-02, W13-03, W13-04, W11-02, W12-02 and W09-08 are done."
+postconditions:
+  - "/notifications (X-01) shows the list with working Accept and Decline buttons of Friends and Groups."
+business_rules:
+  - "W13-04's place gets RequestActions (W11-02) for FRIEND_REQUEST and InvitationActions (W12-02) for GROUP_INVITE, by kind. Their code loads only when such a row is on the screen."
+  - "FR-NT-05: after the answer the module announces it ('friend request answered' or 'group invitation answered'); the row shows 'Accepted' or 'Declined' instead of the buttons and is marked read (markRead, W13-03). After a reload, in other tabs, or when the request was answered on the Friends or Groups page: 'Already handled'."
+  - "FR-NT-07: a target that no longer exists (deleted video or doubt, removed group, cancelled request) keeps the row, says it's no longer available and opens nothing (W13-02)."
+  - "Doubt notifications open /doubt/[id] (W09-08), which finds the doubt's page."
+  - "Vendors and the Super Admin get the same page without these buttons (their kinds have none)."
+  - "NFR-RE-05: if Engagement or Chat can't answer, the buttons show their own error; the list works."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  decisions: []
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Notification list (W13-01)", "Accept and Decline in friend-request and invitation rows", "Result text"]
+  wide: "The buttons at the right of the row."
+  narrow: "The buttons below the row's text."
+  states: {loading: "As W13-01.", empty: "As W13-01.", filled: "Rows with buttons where they belong.", working: "The pressed button works.", error: "The buttons' own error in the row.", offline: "The loaded list stays."}
+  texts:
+    - {where: "results", text: "Accepted · Declined · Already handled"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer opens Notifications; a friend request has Accept and Decline."
+    - "2. They press Accept; the row says Accepted and is read; they are friends."
+  alternative_flows:
+    - name: Cancelled request
+      steps:
+        - "The sender cancelled before — the row says Already handled."
+  edge_cases:
+    - "A notification about a deleted video — it says it's no longer available and opens nothing."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NotificationsPage, gets: "the list", tells: "nothing"}
+  controller:
+    - {name: notificationActionsByKind, does: "kind → RequestActions or InvitationActions, loaded when needed"}
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["friend request answered", "group invitation answered"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows."
+  inp: "An answer redraws only its row."
+  cls: "Buttons and the result text use the same place."
+  size: "The action pieces load only when such a row shows."
+accessibility:
+  keyboard: ["Accept and Decline with Tab inside the row."]
+  focus: ["Stays on the row after the answer."]
+  screen_reader: ["The result is read politely."]
+security:
+  network: []
+  shown_text: ["Names as plain text."]
+  access: ["The backend checks that the request or invitation is the user's."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a friend request and a cancelled one", when: "Accept is pressed in the first and the second is looked at", then: "they become friends and the row says Accepted; the second says Already handled", covers: [FR-NT-05]}
+  - {id: AC-2, given: "notifications about a deleted video, a removed group and a cancelled request", when: "the list opens and they are clicked", then: "each says it's no longer available and opens nothing", covers: [FR-NT-07]}
+tests:
+  unit: ["notificationActionsByKind"]
+  component: ["NotificationsPage with action rows"]
+  browser: ["AC-1, AC-2 with the fake backend"]
+  accessibility: ["axe on the page"]
+fake_data: ["Friend requests, invitations, gone targets"]
+storybook: ["NotificationsPage with actions"]
+out_of_scope: ["The list (W13-01 to W13-05)"]
+done_when:
+  - All acceptance criteria pass.

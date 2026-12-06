@@ -1,0 +1,233 @@
+# PLT-07 · Scheduled jobs, leader lock and batched purge
+id: PLT-07
+title: "Scheduled jobs, leader lock and batched purge"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-03
+used_by:
+  - PLT-04
+  - PLT-05
+  - PLT-06
+  - VID-06
+  - VID-16
+  - VID-22
+  - ENG-11
+  - CHT-04
+  - CHT-17
+  - NTF-09
+  - CON-04
+  - ACC-23
+  - VID-24
+  - ENG-14
+  - CHT-19
+goal: "Run each scheduled job on one pod (leader or advisory lock) and delete old rows in batches of 1,000."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PR-02
+    - NFR-RE-07
+    - NFR-MA-09
+  change_requests: []
+architecture:
+  - §6.3
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of a service with clean-ups or other scheduled work
+  i_want: to declare a job once and have it run on exactly one pod, on time, safely, and delete old rows without locking tables
+  so_that: retention rules (NFR-PR-02) run by themselves, and no job is silently lost when pods restart (NFR-RE-07)
+priority: Must
+actors: [Account, Video, Engagement, Chat, Notification (the services with a database)]
+preconditions:
+  - "PLT-03 is done (Ids, common SQL, error types)."
+postconditions:
+  - "libs/platform-jobs exists: the job lock (job_lock table), the @SpartaJob scheduler with start jitter, the PurgeJob helper, job metrics and the management endpoint."
+  - "PLT-04, PLT-05 and PLT-06 register their purges and resync through it; each retention spec registers its own purges."
+business_rules:
+  - "§9.2: no Kubernetes CronJobs. Scheduled work runs inside the services; every pod has the scheduler, and a lock lets only one pod run each job at a time."
+  - "Lock: a lease row per job in the service's own job_lock table (PostgreSQL), taken with one atomic statement. A database lock was chosen over Redis SET NX (§6.3) because Engagement has no Redis and every service with jobs has a database; it is the \"advisory lock\" option of §8.12, but as a lease that survives connection pooling."
+  - "The lease is renewed while the job runs; if the pod dies, the lease runs out after shared.jobs.lease-sec and another pod can run the job."
+  - "§6.3: every scheduled start waits a random 0 to min(shared.jobs.start-jitter-max-sec, one tenth of the job's period) seconds, so pods and services don't all start in the same second. Fixed-rate jobs of a minute or less (for example the 5-second counts job, ENG-11) get no jitter."
+  - "Every cron is read in UTC (zone fixed in the scheduler, never the pod's time zone)."
+  - "§8.12: every job is safe to run late, twice or after a crash: it works from the data (for example \"rows older than 90 days\"), never from \"what the last run did\"."
+  - "§8.12: purges delete in batches of shared.purge.batch-size rows, one transaction per batch, using the time index the table already has; a short pause between batches."
+  - "Daily purges run at shared.purge.daily-cron (02:00 UTC) plus jitter; jobs use the 60 s job statement timeout (PLT-01)."
+  - "NFR-RE-07: every run is recorded (job_lock.last_success_at, metrics); a job with no success within 2 of its periods raises an alert."
+  - "On shutdown a running job stops after its current batch and releases the lease, so another pod can continue at the next run."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§6.3 leader lock + random start offset", "§8.12 one daily job per table, batches of 1,000", "§9.2 no Kubernetes CronJobs", "PLT-01 job statement timeout"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The feature declares a job: @SpartaJob(name = \"notification.purge-notices\", cron = \"${sparta.notification.purge.cron:${sparta.shared.purge.daily-cron}}\") on a method, or PurgeJob.register(…) for a plain purge."
+    - "2. At the cron time each pod waits a random 0 to start-jitter-max-sec seconds."
+    - "3. It tries to take the lease: INSERT INTO job_lock (name, locked_until, locked_by, locked_at) VALUES (?, now() + lease, ?, now()) ON CONFLICT (name) DO UPDATE SET locked_until = EXCLUDED.locked_until, locked_by = EXCLUDED.locked_by, locked_at = now() WHERE job_lock.locked_until < now() RETURNING name."
+    - "4. No row returned → another pod runs it; this pod does nothing (counted as skipped)."
+    - "5. Row returned → run the job. A renewer extends locked_until every shared.jobs.renew-every-sec while it runs, only WHERE locked_by = this pod."
+    - "6. End: UPDATE job_lock SET locked_until = now(), last_success_at = now() (or last_failure_at and last_error on failure) WHERE name = ? AND locked_by = ?."
+  purge_flow:
+    - "a. Loop: DELETE FROM <table> WHERE ctid IN (SELECT ctid FROM <table> WHERE <time column> < now() - <retention> [AND <extra condition>] ORDER BY <time column> LIMIT batch-size); one transaction per loop."
+    - "b. Stop when a batch deletes fewer than batch-size rows, or after shared.purge.max-run-minutes (the rest waits for tomorrow), or on shutdown."
+    - "c. Wait shared.purge.pause-ms between batches."
+    - "d. Record rows deleted (metric and log)."
+  alternative_flows:
+    - name: The pod dies during a job
+      steps:
+        - The renewer stops; the lease runs out after lease-sec.
+        - At the next scheduled time (or a manual run) another pod takes the lease and does the remaining work; already-deleted rows are simply not there any more.
+    - name: The job throws
+      steps:
+        - "The current batch rolls back; earlier batches stay done; last_failure_at and last_error are saved; the lease is released; the next run tries again."
+    - name: Manual run
+      steps:
+        - "POST /actuator/jobs/{name}/run on the management port: 202 if this pod took the lease and started it, 409 JOB_RUNNING if another pod holds it."
+    - name: The database is down at the scheduled time
+      steps:
+        - The lease can't be taken; log WARN; the job runs at its next time. A daily purge one day late breaks no rule (§8.12 \"safe to run late\").
+  edge_cases:
+    - "Two pods try at the same millisecond — the single INSERT … ON CONFLICT … WHERE gives the row to one of them."
+    - "A long GC pause longer than lease-sec — another pod may start the same job; both are safe to run together because each batch deletes by condition (no double effect)."
+    - "Clocks differ between pods — the lease uses the database's now() only."
+    - "A purge with nothing to delete — one cheap index query, then done."
+    - "A job scheduled while the previous run of the same job is still going on this pod — skipped (the lease is held)."
+user_messages:
+  - {code: JOB_RUNNING, text: "This job is already running."}
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  management_endpoints:
+    - {path: "GET /actuator/jobs", reply: "every job with cron, last success, last failure, current holder"}
+    - {path: "POST /actuator/jobs/{name}/run", reply: "202 started · 409 already running · 404 unknown job"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: job_lock
+      purpose: "One row per scheduled job: the lease and the last results. In the databases of Account, Video, Engagement, Chat and Notification. Not a changing table in the §8.3 sense (no version)."
+      columns:
+        - {name: name, type: varchar(80), null: false, notes: "e.g. notification.purge-notices"}
+        - {name: locked_until, type: timestamptz, null: false}
+        - {name: locked_by, type: varchar(100), null: false, notes: "pod name"}
+        - {name: locked_at, type: timestamptz, null: false}
+        - {name: last_success_at, type: timestamptz, null: true}
+        - {name: last_failure_at, type: timestamptz, null: true}
+        - {name: last_error, type: varchar(500), null: true}
+      primary_key: [name]
+      unique: []
+      foreign_keys: []
+      checks: ["job_lock_name_ck: name ~ '^[a-z]+\\.[a-z0-9-]+$' (service, dot, lowercase words with hyphens; no underscores)"]
+      indexes: []
+      triggers: []
+  uses_tables: ["any table registered for a purge (read and delete only through PurgeJob)"]
+  migrations:
+    - "libs/platform-jobs: db/jobs/V0_5__create_job_lock.sql (services with jobs add classpath:db/jobs to their Flyway locations)"
+  purge_registry_rule: "Every purge names its table, its time column and that column's index; a test checks the index exists (no full table scans)."
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "@SpartaJob(name, cron) on a no-argument method; the method gets a JobContext (shouldStop(), reportProgress(n))"
+  - "PurgeJob.register(name, table, timeColumn, Duration retention, String extraCondition) — extraCondition is fixed SQL from the spec, never user input"
+  - "JobLock.tryRun(name, Runnable) — for code that needs one-pod-at-a-time outside a schedule (the resync of PLT-06)"
+purges_registered_by_platform_specs:
+  - {name: "<svc>.purge-outbox", table: outbox, time_column: published_at, retention: "shared.outbox.published-retention-days", extra: "published_at IS NOT NULL", spec: PLT-04}
+  - {name: "<svc>.purge-processed-events", table: processed_events, time_column: processed_at, retention: "shared.processed-events.retention-days", extra: "", spec: PLT-05}
+  - {name: "<svc>.resync-<copy-table>", table: "(not a purge; e.g. engagement.resync-user-copy)", time_column: "-", retention: "weekly, shared.copy.resync-weekly-cron", extra: "", spec: PLT-06}
+security:
+  authentication: "management port only (PLT-01), not reachable through the gateway"
+  authorization: []
+  input_validation: ["job name in the URL must be a registered job; nothing else is accepted"]
+  data_classes: []
+  never_log: []
+  threats:
+    - {threat: "A purge deletes the wrong rows", mitigation: "conditions are fixed in code per spec; each purge has an integration test proving newer rows stay"}
+    - {threat: "Someone starts jobs repeatedly", mitigation: "management port is cluster-internal; the lease stops parallel runs"}
+rate_limits: []
+resilience:
+  - {dependency: own PostgreSQL, timeout: "job statement timeout 60 s (PLT-01)", retry: "next scheduled run", breaker: no, on_failure: "WARN, last_failure_at saved, alert after 2 missed periods", cap: CONSISTENCY}
+consistency:
+  transactions: ["lease take, renew and release: one statement each", "purge: one transaction per batch"]
+  races:
+    - {case: "two pods start the same job", solution: "lease row taken with one atomic statement"}
+    - {case: "a paused pod comes back after its lease ran out", solution: "its renew and release only touch rows WHERE locked_by = itself, so it can't release the new holder's lease; it stops at the next shouldStop()"}
+  idempotency: "jobs work from the data; running twice deletes nothing extra"
+caching: []
+performance:
+  targets:
+    - {metric: purge speed, target: "≥ 20,000 rows per minute without blocking normal writes", source: "§8.12"}
+    - {metric: largest daily purge, target: "≤ 15 min (Notification, about 9,000 notices a day; Chat messages are never purged by age)", source: "§8.13"}
+  expected_load: "a few jobs per service per day"
+observability:
+  metrics:
+    - "job_runs_total{job, result=ok|failed|skipped}"
+    - "job_duration_seconds{job} (histogram)"
+    - "job_rows_deleted_total{job}"
+    - "job_last_success_timestamp{job} — read from job_lock.last_success_at at each scrape, so it is the same on every pod and survives restarts"
+  logs:
+    - {event: job.started, level: INFO, fields: "job, pod"}
+    - {event: job.finished, level: INFO, fields: "job, rowsDeleted, durationMs"}
+    - {event: job.failed, level: ERROR, fields: "job, error"}
+  alerts: ["job_last_success_timestamp older than 2 periods (for a daily job: 48 h) (NFR-RE-07, PLT-17)"]
+configuration:
+  - shared.jobs.lease-sec
+  - shared.jobs.renew-every-sec
+  - shared.jobs.start-jitter-max-sec
+  - shared.purge.batch-size
+  - shared.purge.pause-ms
+  - shared.purge.daily-cron
+  - shared.purge.max-run-minutes
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["In a rare long pause two pods can run the same job at once; allowed because every job is safe to run twice (§8.12)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "3 service instances with the same job", when: "the scheduled time comes", then: "exactly one runs it; the others count skipped", covers: [NFR-RE-07]}
+  - {id: AC-2, given: "an instance running a job", when: "it is killed", then: "after lease-sec another instance can take the job, and the next run completes the work", covers: [NFR-RE-07]}
+  - {id: AC-3, given: "a job that runs longer than lease-sec", when: "it runs", then: "the lease is renewed and no second instance starts it", covers: []}
+  - {id: AC-4, given: "2,500 rows older than the retention and 100 newer", when: "the purge runs with batch size 1,000", then: "3 batches delete 2,500 rows; the 100 newer rows stay", covers: [NFR-PR-02]}
+  - {id: AC-5, given: "a purge running", when: "normal inserts and updates happen on the same table", then: "none waits more than 1 s (no long lock)", covers: []}
+  - {id: AC-6, given: "the purge fails in batch 3", when: "it is run again", then: "batches 1 and 2 stay deleted, and it finishes the rest", covers: [NFR-RE-07]}
+  - {id: AC-7, given: "a job holder that lost its lease", when: "it tries to release", then: "the new holder's lease is untouched", covers: []}
+  - {id: AC-8, given: "a job with no success for 2 periods", when: "metrics are read", then: "job_last_success_timestamp shows it and the alert rule fires (PLT-17)", covers: [NFR-RE-07]}
+  - {id: AC-9, given: "POST /actuator/jobs/x/run while x runs on another pod", when: "it is called", then: "409", covers: []}
+  - {id: AC-10, given: "the outbox purge", when: "it runs", then: "unpublished rows are never deleted, whatever their age", covers: [NFR-PR-02]}
+  - {id: AC-11, given: "a purge registered on a column without an index", when: "the tests run", then: "the index check test fails", covers: []}
+  - {id: AC-12, given: "SIGTERM during a purge", when: "the pod stops", then: "the current batch commits, the lease is released, and the pod exits within the grace time", covers: [NFR-RE-04]}
+tests:
+  unit: ["cron and jitter calculation", "purge SQL built from a registration"]
+  integration: ["Testcontainers PostgreSQL with several JobLock instances (simulated pods): AC-1 to AC-12", "one test per purge registered anywhere (generated from the registry) proving newer rows stay"]
+  contract: []
+  api: ["management endpoints on the hello service"]
+  security: []
+  performance: ["purge of 100,000 rows while 50 writes per second continue: no write waits more than 1 s"]
+test_data: ["test table purge_test (id uuid, created_at timestamptz with an index)"]
+local_run:
+  - "./gradlew :libs:platform-jobs:test"
+  - "On kind: kubectl port-forward deploy/hello 8081, then curl localhost:8081/actuator/jobs and curl -X POST localhost:8081/actuator/jobs/hello.purge-test/run"
+out_of_scope:
+  - "Each service's own purges and their retention periods (ACC-23, VID-24, ENG-14, CHT-19, NTF-09, VID-22)"
+  - "The 5-second counts job (ENG-11) and other frequent jobs use the same lock; their logic is in their own specs"
+  - "Alert rules and dashboards (PLT-17)"
+done_when:
+  - All acceptance criteria pass in CI.
+  - The purges of PLT-04 and PLT-05 are registered through this library and their tests pass.

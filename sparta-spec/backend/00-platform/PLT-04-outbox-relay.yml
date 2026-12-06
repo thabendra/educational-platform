@@ -1,0 +1,255 @@
+# PLT-04 · Outbox and relay
+id: PLT-04
+title: "Outbox and relay"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-03
+  - PLT-02
+  - PLT-07
+used_by:
+  - ACC-02
+  - ACC-03
+  - ACC-10
+  - ACC-11
+  - ACC-14
+  - ACC-15
+  - VID-02
+  - VID-04
+  - ENG-03
+  - ENG-07
+  - CHT-02
+goal: "Write events into the service's outbox in the same transaction as the change; a polling relay publishes them at least once."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-RE-07
+    - NFR-DI-02
+    - NFR-MA-01
+  change_requests: []
+architecture:
+  - §8.3
+  - A-15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of a service that sends events or jobs (Account, Video, Engagement, Chat)
+  i_want: to save a change and its event in one transaction and have the event reach the broker later, for sure
+  so_that: no event is ever lost and no event is ever sent for a change that was rolled back (no dual write, A-15)
+priority: Must
+actors: [Account, Video, Engagement, Chat (senders), AWS SNS and SQS (LocalStack locally)]
+preconditions:
+  - "PLT-03 is done (Ids, BaseEntity, the sparta_set_updated_at function)."
+  - "PLT-07 is done (batched purge job base), used to delete old published rows."
+postconditions:
+  - "libs/platform-outbox exists: the Outbox writer, the relay, the outbox table migration and the purge registration."
+  - "A service that adds the library and its migration sends every event it writes, at least once, normally within 1 second."
+business_rules:
+  - "A-15 / §8.3: the event is a row in the service's own outbox table, written in the same transaction as the change. Both are saved or neither."
+  - "The Outbox writer refuses to run outside a transaction (Propagation.MANDATORY), so an event can never be written on its own."
+  - "Every pod runs the relay (no leader): it polls every shared.outbox.poll-interval-ms and claims rows with FOR UPDATE SKIP LOCKED in a short transaction that sets a lease (next_attempt_at = now() + lease-sec), so pods never take the same rows and no lock is held during network calls."
+  - "Guarantee: at least once. A row is marked published only after the broker accepted it; a crash in between sends it again. Listeners ignore duplicates (PLT-05)."
+  - "Order is not guaranteed between rows (several pods, retries); listeners apply only newer aggregateVersion values (§7.1)."
+  - "A row is never dropped: failed sends are retried with growing waits until they succeed; old unsent rows raise an alert."
+  - "Destinations are only the ones in contracts/asyncapi/events.yaml: the service's own SNS topic (sparta-<service>-events) or, for Video, the sparta-jobs queue. A service may publish only to its own topic (§8.5 IAM)."
+  - "Account also uses the outbox for notice emails that nobody waits for (§5.6: suspended, reactivated, password changed): destination email:<template>, payload {to, templateData}. The relay sends them through SES. Codes and invites that a person is waiting for are sent at once, not through the outbox (ACC-03, ACC-15)."
+  - "Email rows retry on the §5.6 schedule — after 1, 5 and 30 minutes, then hourly — and after 24 hours they are marked failed (failed_at set, not retried again) and the email-failed alert fires (PLT-17). Event rows are never marked failed."
+  - "Topic messages: the body is the Envelope of events.yaml. Queue messages (sparta-jobs): the body is that channel's own message (processVideo), without the envelope. Both carry message attributes type, schemaVersion and eventId (filters, de-duplication) and traceparent (tracing, NFR-MA-01)."
+  - "A payload is at most shared.outbox.max-payload-bytes (64 KB) and never holds private data such as email (NFR-PR-01, NFR-PR-03)."
+  - "Published rows are deleted after shared.outbox.published-retention-days, in batches (PLT-07)."
+  - "The Worker has no database and no outbox: it sends results straight to sparta-results (WRK-06)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [A-15 (outbox, plain polling), §7.1 event rules, §8.3 outbox pattern, §8.5 one topic per sender, A-24 (tracing)]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Inside the feature's @Transactional method, after changing its rows, the code calls outbox.add(destination, type, schemaVersion, aggregateId, aggregateVersion, payload)."
+    - "2. The writer makes eventId = Ids.newId(), serialises the payload with the lenient mapper, checks its size, takes requestId from the log context and traceparent from the current trace, and INSERTs one outbox row. Nothing is sent yet."
+    - "3. The transaction commits: the change and the outbox row are both saved."
+    - "4. Claim (short transaction 1): UPDATE outbox SET next_attempt_at = now() + lease-sec WHERE id IN (SELECT id FROM outbox WHERE published_at IS NULL AND next_attempt_at <= now() ORDER BY id LIMIT batch-size FOR UPDATE SKIP LOCKED) RETURNING *; COMMIT."
+    - "5. Send (no transaction): group the claimed rows by destination into calls of 10 (SNS PublishBatch / SQS SendMessageBatch) and run all calls of the batch at the same time on virtual threads, each with publish-timeout-ms."
+    - "6. Mark (short transaction 2): accepted rows SET published_at = now(); refused rows SET attempts = attempts + 1, last_error = first 500 characters, next_attempt_at = now() + backoff. COMMIT. Rows of a call that timed out are treated as refused (they may be sent twice)."
+    - "7. If the batch was full, the next poll starts at once (catch up after an outage); otherwise the relay waits poll-interval."
+  alternative_flows:
+    - name: Broker down
+      steps:
+        - "Every send fails; rows stay unpublished with attempts raised; backoff doubles from poll-interval up to retry-backoff-max-ms per row."
+        - Business writes keep working (they only touch the database); events wait in the outbox.
+        - When the broker is back, the relay catches up in full batches.
+        - If the oldest unsent row is older than alert-age-sec, the alert fires (PLT-17).
+    - name: Pod crashes after the broker accepted but before step 6
+      steps:
+        - The rows' lease runs out after lease-sec; another pod claims them and sends them again (a duplicate, handled by PLT-05).
+    - name: Pod shutdown (SIGTERM)
+      steps:
+        - The relay finishes the current batch, commits and stops before the grace time ends (PLT-01); it takes no new batch.
+    - name: Payload too large
+      steps:
+        - "outbox.add throws IllegalStateException; the whole transaction rolls back; the request gets INTERNAL_ERROR. This is a programming error, found by the contract tests (CON-01)."
+  edge_cases:
+    - "Two pods poll at the same moment — SKIP LOCKED gives them different rows."
+    - "A send is slow — no lock is held; the lease (30 s) is much longer than the send timeout (2 s), so another pod never sends the same rows while the first is still trying."
+    - "The database is down — the relay's poll fails, it logs WARN once per minute and keeps trying; nothing is lost because nothing new can be written either."
+    - "One bad row (for example a destination that doesn't exist) — only that row backs off; the rest of the batch is published."
+    - "Clock differences between pods — next_attempt_at uses the database's now(), never the pod's clock."
+user_messages: []        # internal; callers only ever see INTERNAL_ERROR for a programming error
+
+# ── 4. API (pointers into contracts/, never copies) ──────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  publishes_to:
+    - {contract: asyncapi/events.yaml, channel: accountEvents, address: sparta-account-events, sender: Account}
+    - {contract: asyncapi/events.yaml, channel: videoEvents, address: sparta-video-events, sender: Video}
+    - {contract: asyncapi/events.yaml, channel: engagementEvents, address: sparta-engagement-events, sender: Engagement}
+    - {contract: asyncapi/events.yaml, channel: chatEvents, address: sparta-chat-events, sender: Chat}
+    - {contract: asyncapi/events.yaml, channel: jobsQueue, address: sparta-jobs, sender: Video}
+  message_format:
+    body: "topics: components.schemas.Envelope (eventId, type, schemaVersion, occurredAt, aggregateId, aggregateVersion, requestId, payload); queues: the payload only, as the channel's message defines (processVideo for sparta-jobs)"
+    attributes: "type (String), schemaVersion (Number), eventId (String), traceparent (String, when present)"
+    destination_resolution: "a destination is stored as topic:<name> or queue:<name>; the ARN or URL is built from the region and SPARTA_AWS_ACCOUNT_ID (000000000000 on LocalStack); the relay never creates topics or queues (PLT-12 does)"
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: outbox
+      purpose: "Events and jobs waiting to be sent, in every sending service's own database (§8.3). Not a changing table: no version, no updated_at trigger."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "= eventId, UUIDv7"}
+        - {name: destination, type: varchar(80), null: false, notes: "topic:sparta-video-events or queue:sparta-jobs"}
+        - {name: type, type: varchar(64), null: false, notes: "e.g. video.published"}
+        - {name: schema_version, type: integer, null: false}
+        - {name: aggregate_id, type: uuid, null: false}
+        - {name: aggregate_version, type: bigint, null: false}
+        - {name: request_id, type: uuid, null: true}
+        - {name: traceparent, type: varchar(55), null: true}
+        - {name: payload, type: jsonb, null: false}
+        - {name: occurred_at, type: timestamptz, null: false, default: now()}
+        - {name: published_at, type: timestamptz, null: true}
+        - {name: attempts, type: integer, null: false, default: "0"}
+        - {name: next_attempt_at, type: timestamptz, null: false, default: now()}
+        - {name: last_error, type: varchar(500), null: true}
+        - {name: failed_at, type: timestamptz, null: true, notes: "email rows only: given up after 24 h"}
+      primary_key: [id]
+      unique: []
+      foreign_keys: []
+      checks:
+        - "outbox_schema_version_ck: schema_version >= 1"
+        - "outbox_attempts_ck: attempts >= 0"
+        - "outbox_destination_ck: destination ~ '^(topic|queue):sparta-[a-z-]+$' OR destination ~ '^email:[a-z_]+$'"
+      indexes:
+        - {name: outbox_unpublished_idx, columns: "next_attempt_at, id", where: "published_at IS NULL AND failed_at IS NULL", reason: "the relay's poll; stays tiny because published and failed rows leave it"}
+        - {name: outbox_published_idx, columns: published_at, where: "published_at IS NOT NULL", reason: "the 7-day purge"}
+      triggers: []
+      storage_settings: "ALTER TABLE outbox SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02): rows are inserted, updated and deleted all day, so dead rows are cleaned early and the poll index stays small"
+  uses_tables: []
+  migrations:
+    - "libs/platform-outbox: db/outbox/V0_2__create_outbox.sql (a sending service adds classpath:db/outbox to its Flyway locations)"
+  grants: "the app user needs SELECT, INSERT, UPDATE, DELETE on outbox (given by the default privileges from PLT-02)"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []           # the library carries every event; each feature spec lists its own events
+  consumes: []
+  work_queues:
+    - {queue: sparta-jobs, role: send, notes: "Video only, through the same relay"}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "Outbox.add(String destination, String type, int schemaVersion, UUID aggregateId, long aggregateVersion, Object payload): UUID eventId — @Transactional(propagation = MANDATORY)"
+  - "Outbox.add(EventType type, UUID aggregateId, long aggregateVersion, Object payload): UUID eventId — the typed overload used by feature code; EventType (CON-01) gives destination, type name and schemaVersion. The untyped form above is used only by this library's own tests."
+  - "OutboxRelay — started by auto-configuration when sparta.outbox.enabled=true (default true in sending services); a SmartLifecycle that stops first on shutdown."
+security:
+  authentication: "AWS IAM role of the service (local: test credentials)"
+  authorization: ["IAM: sns:Publish only on the service's own topic; sqs:SendMessage only on sparta-jobs for Video (§8.5)"]
+  input_validation: ["payload size limit", "destination must match the CHECK pattern"]
+  data_classes: ["payloads hold public data and ids only (NFR-PR-03)"]
+  never_log: [payload contents]
+  threats:
+    - {threat: "A service publishes as another sender", mitigation: "IAM allows only its own topic; the topic's access policy allows only that role"}
+    - {threat: "Private data leaks through events", mitigation: "payload schemas in events.yaml have additionalProperties false; contract tests (CON-01) check every event"}
+rate_limits: []
+resilience:
+  - {dependency: SNS / SQS, timeout: "publish-timeout-ms (2 s) per batch call", retry: "forever, per row, backoff from 200 ms doubling to 5 s", breaker: "no (backoff per row does the job)", on_failure: "rows wait in the outbox; alert after 60 s", cap: "AVAILABILITY for the writer (business writes never wait for the broker)"}
+  - {dependency: own PostgreSQL, timeout: "statement timeout from PLT-01", retry: "next poll", breaker: no, on_failure: "WARN once per minute", cap: CONSISTENCY}
+consistency:
+  transactions: ["the business change + its outbox row(s), in the feature's transaction", "the relay: claim (short transaction), send (no transaction), mark (short transaction)"]
+  races:
+    - {case: "two pods relay at once", solution: "claim with FOR UPDATE SKIP LOCKED plus a lease"}
+    - {case: "crash between send and mark", solution: "lease runs out, row sent again; listeners de-duplicate (PLT-05)"}
+  idempotency: "eventId is the de-duplication key for listeners"
+caching: []
+performance:
+  targets:
+    - {metric: commit to broker accepted, target: "≤ 1 s p95 with the broker up", source: "A-15 (200 ms polling), §7"}
+    - {metric: relay throughput per pod, target: "≥ 500 events per second", source: "catch-up after an outage"}
+    - {metric: idle poll cost, target: "one index-only query on an empty partial index", source: "A-15"}
+  expected_load: "a few events per second in year 1 (§8.13); bursts on vendor removal (hundreds of video.deleted)"
+observability:
+  metrics:
+    - "outbox_unpublished_rows (gauge)"
+    - "outbox_oldest_unpublished_age_seconds (gauge)"
+    - "outbox_publish_total{destination, result=ok|failed}"
+    - "outbox_publish_seconds (histogram, per batch call)"
+  logs:
+    - {event: outbox.publish_failed, level: WARN, fields: "eventId, type, destination, attempts, error (once per row per minute at most)"}
+    - {event: outbox.relay_started, level: INFO, fields: "pollIntervalMs, batchSize"}
+  alerts: ["oldest unpublished row older than shared.outbox.alert-age-sec (60 s) for 2 minutes (PLT-17, NFR-MA-02)"]
+  tracing: "the relay continues the trace from traceparent, so one trace shows request → outbox → broker → listener (NFR-MA-01)"
+configuration:
+  - shared.outbox.poll-interval-ms
+  - shared.outbox.batch-size
+  - shared.outbox.published-retention-days
+  - shared.outbox.publish-timeout-ms
+  - shared.outbox.lease-sec
+  - shared.outbox.retry-backoff-max-ms
+  - shared.outbox.alert-age-sec
+  - shared.outbox.max-payload-bytes
+  - shared.purge.batch-size
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["An event can arrive twice or out of order (by design: at least once, §7.1)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a transaction that saves a row and calls outbox.add", when: "it commits", then: "one outbox row exists and the message reaches a test SQS queue subscribed to the topic within 1 s, with the Envelope body and the type, schemaVersion and eventId attributes", covers: [NFR-RE-07]}
+  - {id: AC-2, given: "the same transaction", when: "it rolls back", then: "no outbox row and no message", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "no transaction", when: "outbox.add is called", then: "it throws and writes nothing", covers: []}
+  - {id: AC-4, given: "LocalStack SNS stopped", when: "10 events are written", then: "the writes succeed, the rows stay unpublished with attempts > 0; after SNS is back all 10 arrive and are marked published", covers: [NFR-RE-07]}
+  - {id: AC-5, given: "3 relay instances on one database and 1,000 rows", when: "they run", then: "every row is published at least once and marked once; no row is taken by two instances in the same poll", covers: []}
+  - {id: AC-6, given: "a relay stopped (simulated crash) after the send and before the mark", when: "another relay runs after lease-sec", then: "the same eventId is sent again, and not before the lease ran out", covers: [NFR-RE-07]}
+  - {id: AC-7, given: "one row with destination topic:sparta-missing-events in a batch of 10", when: "the relay runs", then: "9 are published; the bad row backs off with last_error set", covers: []}
+  - {id: AC-8, given: "a payload of 70 KB", when: "outbox.add is called", then: "IllegalStateException and the transaction rolls back", covers: []}
+  - {id: AC-9, given: "published rows older than 7 days", when: "the purge job runs", then: "they are deleted in batches of 1,000; unpublished rows are never deleted", covers: [NFR-PR-02]}
+  - {id: AC-10, given: "a request with X-Request-Id R", when: "it writes an event", then: "the message's requestId is R and the listener's trace joins the request's trace", covers: [NFR-MA-01]}
+  - {id: AC-12, given: "an email row while LocalStack SES refuses", when: "24 hours pass (clock moved in the test)", then: "attempts follow 1, 5, 30 min then hourly; then failed_at is set and the row is no longer polled", covers: [NFR-RE-06]}
+  - {id: AC-11, given: "an unsent row older than 60 s", when: "metrics are read", then: "outbox_oldest_unpublished_age_seconds is above 60", covers: [NFR-MA-02]}
+tests:
+  unit: ["backoff calculation", "destination parsing and ARN / URL building", "size check"]
+  integration: ["Testcontainers PostgreSQL + LocalStack (SNS topic with an SQS subscription, sparta-jobs queue): AC-1 to AC-11"]
+  contract: ["the sent body validates against asyncapi/events.yaml Envelope and the message's payload schema (the CON-01 test helper)"]
+  api: []
+  security: ["a service's IAM policy (PLT-10) has sns:Publish only on its own topic"]
+  performance: ["10,000 rows backlog drains in ≤ 20 s with 1 relay (batch calls in parallel)"]
+test_data: ["a test event type test.ping with payload {n: integer} used only in this library's tests"]
+local_run:
+  - "./gradlew :libs:platform-outbox:test"
+  - "On kind: write a row through the hello service's test endpoint and read the message from a test queue with aws --endpoint-url http://localhost:4566 sqs receive-message"
+out_of_scope:
+  - "Receiving and de-duplicating (PLT-05)"
+  - "Creating topics, queues, subscriptions and DLQs (PLT-12)"
+  - "The event schemas and typed helpers (CON-01)"
+  - "Coalesced counts (count_dirty, ENG-11)"
+done_when:
+  - All acceptance criteria pass in CI.
+  - The four sending services list platform-outbox in their build and classpath:db/outbox in their Flyway locations (checked when each service's first event spec is built).

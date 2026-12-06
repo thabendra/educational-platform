@@ -1,0 +1,134 @@
+# W04-04 · Quality
+id: W04-04
+title: "Quality"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W04-01
+used_by:
+  - W04-05
+goal: "Quality follows the network by itself, or stays at the chosen one."
+pages: []
+requirements:
+  functional:
+    - FR-WT-05
+    - FR-WT-06
+  non_functional:
+    - NFR-PE-03
+    - NFR-PE-05
+    - NFR-CO-06
+  change_requests: []
+design:
+  - M04.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A viewer
+  i_want: the quality to follow my network by itself, or to stay at the quality I choose
+  so_that: the video rarely stops, and I decide when I want a fixed quality (FR-WT-05, FR-WT-06, M04.7)
+priority: Must
+preconditions:
+  - "W04-01 (starting a video) is done."
+postconditions:
+  - "The quality is automatic by default and can be fixed to one of the video's prepared qualities."
+business_rules:
+  - "FR-WT-05 Automatic: hls.js measures how fast pieces arrive and chooses the next quality. It starts at web.player.start-height (480p) for a fast first frame, then goes up or down."
+  - "Automatic never loads a quality bigger than the player on the screen (capLevelToPlayerSize), so a small player on a phone doesn't load 1080p."
+  - "FR-WT-06 Fixed: the Quality list shows 'Auto' and the qualities this video has (from the access answer, highest first). A chosen quality stays, also on a slow network, for this video until the page is refreshed or another video opens; then it is Auto again."
+  - "NFR-PE-05: after a choice, the loaded pieces of the old quality ahead of the position are thrown away, so the new quality is seen within 5 s."
+  - "The sound is a separate track with one quality; it doesn't change with the picture."
+  - "NFR-CO-06: 240p plays on 1.5 Mbit/s."
+  - "NFR-PE-03: stall time under 1 % of watch time on 5 Mbit/s or more: the player loads 30 s ahead (FD-32) and keeps 30 s behind (web.player.buffer-behind-sec)."
+  - "Where hls.js can't run (native HLS on an old iPhone, W04-08), the Quality list is hidden and the browser chooses."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  decisions: [FD-30, FD-32]
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Quality button with the current choice", "List: Auto (720p now), 720p, 480p, 360p, 240p"]
+  wide: "A menu above the button."
+  narrow: "The same, over the video."
+  states: {loading: "Button off until the qualities are known.", empty: none, filled: "Auto or the chosen quality.", working: none, error: none, offline: "Unchanged."}
+  texts:
+    - {where: "auto line", text: "Auto (480p now)"}
+    - {where: "button name", text: "Quality: Auto"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The video starts at 480p, then goes to 720p on a fast network."
+    - "2. The network slows; Auto goes down to 360p by itself."
+    - "3. The user chooses 480p; within 5 s 480p shows and stays, also when the network slows."
+    - "4. Refresh — Auto again."
+  alternative_flows: []
+  edge_cases:
+    - "A video prepared only up to 480p — the list has 480p, 360p, 240p and Auto."
+    - "Choosing the quality that already plays — nothing is thrown away."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: QualityMenu, gets: "qualities, current, auto", tells: "choose"}
+  controller:
+    - {name: useQuality, does: "auto or fixed for this video, reset on a new video"}
+  data:
+    - {name: "engine levels", does: "hls.js startLevel, capLevelToPlayerSize, currentLevel with buffer flush"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "fixed quality", kept_in: "memory", until: "refresh or another video"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: "The first piece is small (480p)."
+  inp: "The menu opens at once."
+  cls: "The menu lies over the video."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["↑ ↓ choose in the open list; Enter takes it; Esc closes."]
+  focus: ["Back to the Quality button after choosing."]
+  screen_reader: ["A menu of radio items; the chosen one is checked."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration:
+  - web.player.start-height (480)
+  - web.player.buffer-behind-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a throttled network going from 10 to 2 Mbit/s", when: "the video plays on Auto", then: "the quality goes down by itself", covers: [FR-WT-05]}
+  - {id: AC-2, given: "480p chosen", when: "the network slows and then the page is refreshed", then: "480p stays while slow, and after refresh it is Auto", covers: [FR-WT-06]}
+  - {id: AC-3, given: "a quality chosen", when: "the time to see it is measured", then: "it shows within 5 s", covers: [NFR-PE-05]}
+  - {id: AC-4, given: "test sessions on 5 Mbit/s or more", when: "stall time is added up", then: "it is under 1 % of watch time", covers: [NFR-PE-03]}
+  - {id: AC-5, given: "a 1.5 Mbit/s network", when: "a video plays", then: "240p plays without stopping", covers: [NFR-CO-06]}
+tests:
+  unit: ["useQuality: fixed, reset on a new video"]
+  component: ["QualityMenu"]
+  browser: ["AC-1 to AC-3, AC-5 with network throttling", "AC-4 from player statistics"]
+  accessibility: ["the menu with the keyboard"]
+fake_data: ["The test video in 720p, 480p, 360p, 240p"]
+storybook: ["QualityMenu: Auto, fixed"]
+out_of_scope: ["Preparing qualities (backend)"]
+done_when:
+  - All acceptance criteria pass.

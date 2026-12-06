@@ -1,0 +1,152 @@
+# CHT-15 · Edit, delete, report and remove posts
+id: CHT-15
+title: "Edit, delete, report and remove posts"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-13
+used_by:
+  - CHT-17
+  - CHT-19
+goal: "Authors edit or delete; customers report; the video's vendor removes."
+requirements:
+  functional:
+    - FR-PD-09
+    - FR-PD-10
+  non_functional: []
+  change_requests:
+    - CR-21
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Author, customer or the video's vendor"
+  i_want: "authors to edit or delete their posts, customers to report bad posts, and the vendor to remove them"
+  so_that: "mistakes can be fixed and inappropriate content leaves the video's page (FR-PD-09, FR-PD-10)"
+priority: Must
+actors: [Authors, Customers, the video's vendor, GraphQL (editPost, deletePost, reportPost, removePost), Chat, Notification (chat.doubt_deleted, chat.post_reported)]
+preconditions:
+  - "CHT-13 (answers) is done."
+postconditions:
+  - "Table reports; gRPC ChatService/EditPost, DeletePost, ReportPost and RemovePost served."
+business_rules:
+  - "A post id is a doubt id or an answer id (both UUIDv7; looked up in doubts, then answers); unknown → NOT_FOUND."
+  - "VG-12 / FR-DL-10: during the read-only week every change here is refused with READ_ONLY, for authors too."
+  - "Edit (FR-PD-09): the author only (else FORBIDDEN), not removed by the channel (else FORBIDDEN); text 1–1,000 → else TEXT_LENGTH; edited_at = now(); doubt_events doubt.updated / answer.updated; publish. A doubt made public from a room is independent: editing either copy doesn't change the other (CR-06)."
+  - "Delete a doubt (author): one transaction deletes the doubt (answers and their Helpful marks cascade), sets handled_at on its reports and its answers' reports, writes doubt_events doubt.deleted and outbox chat.doubt_deleted {doubtId} (old notices say no longer available, FR-NT-07); publish."
+  - "Delete an answer (author, the vendor included): delete it (Helpful marks cascade); if it was the Solution, the doubt goes back to OPEN in the same transaction; reports for it get handled_at; doubt_events answer.deleted (+ doubt.updated); publish."
+  - "Report (FR-PD-10): customers only; reason optional, up to chat.report.reason-max-length (500) → else FIELD_INVALID; a removed post → NOT_FOUND; unique (post_id, reporter_id) → ALREADY_REPORTED; outbox chat.post_reported {postId, postType, doubtId, videoId, vendorId} (the vendor's notice, Doubts filter; doubtId = the doubt itself or the answer's doubt, CR-21). Reporting your own post is accepted and does nothing."
+  - "Reported label (FR-PD-10, CR-21): Doubt.reported and Answer.reported are filled only when the caller is the vendor of the post's video: true while the post has a report with handled_at NULL. For everyone else they are unset. One query per page of posts (reports_post_idx), no N+1. Live events never carry them, because every viewer gets the same event."
+  - "Remove (FR-PD-10): only the vendor of the post's video (else FORBIDDEN): a doubt → status REMOVED_BY_CHANNEL and solution_answer_id NULL; an answer → removed_by_channel true, and if it was the Solution the doubt goes back to OPEN. The text stays in the database but is never returned; everyone sees \"Removed by channel\" live (doubt.updated / answer.updated). Its reports get handled_at. Removing twice → the same result."
+  - "Reports are kept 90 days after handled_at (CHT-19); unhandled reports stay while the post exists."
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  journeys: []
+  decisions: ["§5.12 diagram 2 (edit or delete, report and remove)", "VG-12"]
+behaviour:
+  main_flow:
+    - "Each action: find the post FOR UPDATE with its doubt and video_copy row; read-only check; role check; change; events and outbox; commit; publish."
+  alternative_flows: []
+  edge_cases: ["Deleting a doubt made public from a room — the room message keeps its link, which then opens \"no longer available\"."]
+user_messages:
+  - {code: TEXT_LENGTH, text: "Write between 1 and 1,000 characters."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: ALREADY_REPORTED, text: "You've already reported this."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Mutation.editPost}
+    - {contract: graphql/chat.graphqls, operation: Mutation.deletePost}
+    - {contract: graphql/chat.graphqls, operation: Mutation.reportPost}
+    - {contract: graphql/chat.graphqls, operation: Mutation.removePost}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: doubtUpdated}
+    - {contract: asyncapi/chat-websocket.yaml, message: doubtDeleted}
+    - {contract: asyncapi/chat-websocket.yaml, message: answerUpdated}
+    - {contract: asyncapi/chat-websocket.yaml, message: answerDeleted}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/EditPost}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/DeletePost}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ReportPost}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/RemovePost}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: reports
+      purpose: "Reports of doubts and answers to the video's vendor (§8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7"}
+        - {name: post_type, type: varchar(8), null: false, notes: "DOUBT | ANSWER"}
+        - {name: post_id, type: uuid, null: false}
+        - {name: reporter_id, type: uuid, null: false}
+        - {name: video_id, type: uuid, null: false}
+        - {name: vendor_id, type: uuid, null: false}
+        - {name: reason, type: varchar(500), null: true}
+        - {name: handled_at, type: timestamptz, null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [id]
+      unique: ["reports_post_reporter_uk (post_id, reporter_id)"]
+      foreign_keys: []
+      checks: ["reports_type_ck: post_type IN ('DOUBT','ANSWER')"]
+      indexes:
+        - {name: reports_post_idx, columns: "post_id", where: "", reason: "mark handled; reported label (CR-21)"}
+        - {name: reports_handled_idx, columns: "handled_at", where: "handled_at IS NOT NULL", reason: "90-day purge (CHT-19)"}
+      triggers: []
+  uses_tables:
+    - {name: doubts, owner_spec: CHT-12, access: "update, delete"}
+    - {name: answers, owner_spec: CHT-13, access: "update, delete"}
+    - {name: doubt_events, owner_spec: CHT-12, access: insert}
+    - {name: video_copy, owner_spec: CHT-01, access: read}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V10__create_reports.sql"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.doubt_deleted, when: "the author deletes a doubt", contract: asyncapi/events.yaml}
+    - {event: chat.post_reported, when: "a new report", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["edit / delete: author", "report: CUSTOMER", "remove: the video's vendor"]
+  input_validation: ["text 1–1000", "reason ≤ 500", "UUIDs"]
+  data_classes: ["reports are private to the vendor; the reporter is never shown"]
+  never_log: ["post text", "report reason"]
+  threats: [{threat: "A vendor removing posts on another channel's video", mitigation: "vendor_id of the post's doubt must be the caller"}]
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency: {transactions: ["one per action"], races: [{case: "edit vs remove", solution: "row lock"}], idempotency: "remove and report repeat safely"}
+caching: []
+performance: {targets: [{metric: "each action", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "-"}
+observability: {metrics: ["chat_posts_total{action}"], logs: [], alerts: []}
+configuration:
+  - chat.text.max-length
+  - chat.report.reason-max-length
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "my answer", when: "edited", then: "shows edited live", covers: [FR-PD-09]}
+  - {id: AC-2, given: "my doubt with 3 answers", when: "deleted", then: "the doubt and its answers vanish live; chat.doubt_deleted sent", covers: [FR-PD-09]}
+  - {id: AC-3, given: "a customer", when: "reporting a post twice", then: "the vendor gets one notice; the second ALREADY_REPORTED", covers: [FR-PD-10]}
+  - {id: AC-4, given: "the video's vendor", when: "removing a reported answer that was the Solution", then: "Removed by channel for everyone; the doubt is Open again", covers: [FR-PD-10]}
+  - {id: AC-5, given: "another vendor, or a customer", when: "removing", then: "FORBIDDEN", covers: [FR-PD-10]}
+  - {id: AC-6, given: "the read-only week", when: "an author edits or deletes", then: "READ_ONLY", covers: [VG-12]}
+  - {id: AC-7, given: "a reported answer", when: "the vendor, another customer and its author load the doubt", then: "reported is true for the vendor only; after removing the post it is false", covers: [FR-PD-10]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-7"]
+  contract: ["chat.doubt_deleted and chat.post_reported via EventContract"]
+  api: ["@ApiTest per mutation; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Report as a customer, remove as the demo vendor"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

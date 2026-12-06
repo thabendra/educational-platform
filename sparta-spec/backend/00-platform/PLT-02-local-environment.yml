@@ -1,0 +1,232 @@
+# PLT-02 · Local environment
+id: PLT-02
+title: "Local environment"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-01
+used_by:
+  - PLT-04
+  - PLT-09
+  - PLT-10
+  - PLT-13
+  - PLT-14
+goal: "A kind cluster with two zone-labelled nodes, PostgreSQL with one database per service, one Redis per service, and LocalStack created by tflocal."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-06
+    - NFR-CAP-08
+    - NFR-SE-09
+    - NFR-MA-08
+  change_requests:
+    - CR-01
+    - CR-27
+architecture:
+  - §3
+  - §9.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer
+  i_want: one command that starts the whole SPARTA environment on my laptop, the same way CI does
+  so_that: I can build and test every spec for real, with no AWS account and no cost (CR-01)
+priority: Must
+actors: [Developer, CI pipeline (PLT-09, the same scripts)]
+preconditions:
+  - "PLT-01 is done: the hello service, the Dockerfile and the Helm library chart exist."
+  - "Installed: Docker (Desktop on Windows and macOS), kind, kubectl, Helm, Terraform with tflocal, Git Bash on Windows. Exact versions are pinned in deploy/local/versions.env."
+  - "The laptop has at least 16 GB RAM; about 10–12 GB is used with everything on (§9.3)."
+postconditions:
+  - "A kind cluster sparta with 1 control-plane node and 2 worker nodes labelled zone-a and zone-b is running."
+  - "Next to the cluster, on the same Docker network: one PostgreSQL with 5 databases, 6 Redis containers (Web Redis for the web server, CR-27), LocalStack and a local image registry."
+  - "The base LocalStack resources exist (buckets, SES sender, KMS key); topics and queues come later from PLT-12 through the same Terraform."
+  - "Every service's connection settings and secrets are in Kubernetes Secrets and a local Helm values file; nothing is committed."
+business_rules:
+  - "NFR-CAP-08 / CR-01: development and testing run only locally; no AWS resource is ever created. The scripts set AWS_ACCESS_KEY_ID=test and refuse to run if a real AWS profile or the real AWS endpoint is configured."
+  - "NFR-MA-06: the same Helm charts as EKS, only with local values; images are pushed to the local registry and deployed by digest, never by tag."
+  - "§8.14: one database per service with two users each: <svc>_app reads and writes rows only; <svc>_migrator owns the schema and runs Flyway. No app user can connect to another service's database. The postgres superuser is used only by the init script."
+  - "§6.1: Account, Chat and Notification Redis use maxmemory-policy noeviction; Gateway Redis uses volatile-ttl. Video Redis (added later for the feed, §5.11) also uses noeviction because it holds the feed lock and pending markers, not only cached data. Engagement and the Worker have no Redis (A-23)."
+  - "NFR-SE-09: local passwords are generated on first start into deploy/local/.secrets.env, which git ignores; they are loaded into Kubernetes Secrets. No password is written in any committed file."
+  - "§9.3: KEDA and External Secrets are off locally (worker 1 pod, plain Kubernetes secrets); Linkerd and the Grafana stack are optional switches."
+  - "One set of bash scripts works on Linux, macOS, Git Bash on Windows and in CI; there are no separate PowerShell scripts."
+  - "Demo and load seed data are not part of this spec (PLT-13)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [CR-01, A-03, A-04, A-18 (Terraform, tflocal), A-19 (kind), A-21 (2 zones), A-22, A-23, A-24]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. scripts/local/up.sh checks the tools and their versions against deploy/local/versions.env, and Docker's memory: below 6 GB it stops; from 6 to 10 GB it warns that only some services fit at once (deploy.sh <service>); on Windows it names the .wslconfig memory setting."
+    - "2. It creates deploy/local/.secrets.env with random passwords if it does not exist yet (never overwritten)."
+    - "3. It creates the kind cluster from deploy/local/kind-config.yaml if it does not exist: control-plane (label ingress-ready=true, host port 8080 → 80), worker 1 (topology.kubernetes.io/zone=zone-a), worker 2 (zone-b)."
+    - "4. docker compose -f deploy/local/compose.yaml up -d starts on the Docker network kind: sparta-postgres, sparta-redis-account, sparta-redis-gateway, sparta-redis-video, sparta-redis-chat, sparta-redis-notification, sparta-redis-web, sparta-localstack, sparta-registry."
+    - "5. On its first start, PostgreSQL runs deploy/local/postgres/init.sh: creates the databases account, video, engagement, chat and notification, the two users per database with their grants, and CREATE EXTENSION pg_trgm in each."
+    - "6. It waits until PostgreSQL, every Redis and LocalStack report healthy (up to 120 s)."
+    - "7. tflocal apply runs infra/terraform/envs/local: buckets sparta-raw and sparta-media, the SES sender identity no-reply@sparta.test, KMS key alias/sparta-local."
+    - "8. It creates the namespaces sparta and platform, installs ingress-nginx into platform, and the Kubernetes Secrets <svc>-db and <svc>-redis in sparta from .secrets.env."
+    - "9. It connects the registry to the cluster: on every node, containerd's hosts.toml for localhost:5001 points to http://sparta-registry:5000, and a ConfigMap local-registry-hosting in kube-public documents it (the kind local-registry pattern). Pods then pull localhost:5001/<svc>@sha256:… by digest."
+    - "10. With --with linkerd and/or --with observability, it installs Linkerd and the Grafana stack (Prometheus, Loki, Tempo, Grafana) into platform."
+    - "11. It prints a summary: what runs, the URLs (gateway localhost:8080, LocalStack localhost:4566, Grafana localhost:3000 if on) and the next command."
+  alternative_flows:
+    - name: Run up.sh again
+      steps:
+        - Every step checks first and skips what already exists; nothing is deleted and data is kept.
+    - name: Stop for the day (scripts/local/down.sh)
+      steps:
+        - Stops the compose containers and the kind node containers; data volumes and the cluster are kept, so up.sh starts again in about a minute.
+    - name: Start fresh (scripts/local/reset.sh)
+      steps:
+        - Asks for confirmation (or --yes in CI), deletes the kind cluster, the containers and their volumes; .secrets.env is kept unless --secrets is given.
+    - name: Deploy one service (scripts/local/deploy.sh <service>)
+      steps:
+        - Builds the image, pushes it to localhost:5001, reads its digest, and runs helm upgrade --install with deploy/helm/values/local.yaml and the digest.
+        - The migration Job runs first with <svc>_migrator, as on EKS.
+    - name: A tool is missing or the wrong version
+      steps:
+        - up.sh stops before changing anything and prints the missing tool, the version found and the version wanted.
+  edge_cases:
+    - "Port 8080, 4566, 5001, 5432 or 6379–6384 already in use — up.sh stops and names the port and, if it can, the program using it."
+    - "Docker has less than 10 GB — see step 1: the data stores (about 2 GB) always start; services are deployed one by one as a flow needs them."
+    - "LocalStack restarted — it keeps no data (PERSISTENCE=0); up.sh runs tflocal apply again, which recreates the resources. Uploaded test files are lost; seed scripts (PLT-13) recreate them."
+    - "Windows line endings — .gitattributes forces LF for *.sh, *.sql and *.yaml so scripts run in the Linux containers."
+    - "A pod resolves sparta-postgres — kind's CoreDNS forwards to Docker's DNS, so containers on the kind network are reachable by name; the smoke test checks this. If a Docker version breaks that, up.sh creates, in namespace sparta, a selector-less Service plus Endpoints per container with the container's IP on the kind network, under the same names."
+user_messages: []        # developer tooling only; script messages are listed above
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+local_endpoints:
+  - {name: gateway (ingress-nginx), url: "http://localhost:8080", notes: "one Ingress, owned by the gateway chart (GW-01), sends everything to the gateway. Until GW-01 exists, the hello chart's local values add an Ingress for /hello only; it is removed when the gateway arrives"}
+  - {name: LocalStack, url: "http://localhost:4566", notes: "inside the cluster: http://sparta-localstack:4566"}
+  - {name: PostgreSQL, url: "localhost:5432", notes: "inside the cluster: sparta-postgres:5432"}
+  - {name: Redis, url: "localhost:6379 account, 6380 gateway, 6381 video, 6382 chat, 6383 notification, 6384 web (CR-27)", notes: "inside the cluster: sparta-redis-<svc>:6379"}
+  - {name: registry, url: "localhost:5001", notes: "pods pull from the same name"}
+  - {name: Grafana, url: "http://localhost:3000", notes: "only with --with observability"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []        # no tables; each service's migrations create its own
+  uses_tables: []
+  migrations: []
+  databases:
+    - {name: account, rds_instance_on_aws: core}
+    - {name: video, rds_instance_on_aws: core}
+    - {name: engagement, rds_instance_on_aws: social}
+    - {name: chat, rds_instance_on_aws: social}
+    - {name: notification, rds_instance_on_aws: social}
+  users_and_grants:
+    - "<svc>_migrator: owner of database <svc> and of schema public; LOGIN; used only by the migration Job."
+    - "<svc>_app: LOGIN; CONNECT on <svc> only; USAGE on schema public; SELECT, INSERT, UPDATE, DELETE on all tables and USAGE, SELECT on all sequences, given by ALTER DEFAULT PRIVILEGES FOR ROLE <svc>_migrator, so new tables need no extra grant; EXECUTE on functions; no CREATE, no TRUNCATE."
+    - "REVOKE CONNECT ON DATABASE <svc> FROM PUBLIC, so no user reaches another service's database."
+  postgres_settings: {image: "postgres 17 (version pinned in versions.env)", extensions: [pg_trgm], volume: sparta-pgdata, timezone: UTC}
+redis:
+  - {key: "(none created here)", value: "-", ttl: "-", written_by: "-", notes: "image redis 7.4 (pinned in versions.env); 6 containers: account (6379, noeviction), gateway (6380, volatile-ttl), video (6381, noeviction), chat (6382, noeviction), notification (6383, noeviction), web (6384, noeviction, CR-27); maxmemory 64mb each locally; AOF off; password from .secrets.env (requirepass)"}
+storage:
+  - {bucket: sparta-raw, key: "-", access: "created empty; versioning, CORS and lifecycle rules are added by PLT-10 in the shared module"}
+  - {bucket: sparta-media, key: "-", access: "created empty; same note"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []        # SNS topics and SQS queues are created by PLT-12 through the same Terraform
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "local only: database and Redis passwords from .secrets.env; LocalStack accepts the fake key test/test"
+  authorization: ["each service's Kubernetes Secret holds only its own database and Redis credentials"]
+  input_validation: []
+  data_classes: ["no real personal data ever (NFR-PR-05); test emails end in @example.test or @sparta.test"]
+  never_log: [contents of .secrets.env]
+  threats:
+    - {threat: "A script accidentally creates real AWS resources", mitigation: "fake credentials forced, endpoint fixed to LocalStack, and up.sh refuses to run if AWS_PROFILE is set or the endpoint is not localhost"}
+    - {threat: "Local passwords committed", mitigation: ".secrets.env in .gitignore; gitleaks in CI (PLT-09)"}
+    - {threat: "Data stores reachable from the network", mitigation: "compose publishes ports on 127.0.0.1 only"}
+rate_limits: []
+resilience: []           # local tooling; the services' own resilience is in their specs
+consistency:
+  transactions: []
+  races: []
+  idempotency: "up.sh, deploy.sh and tflocal apply are safe to run again: each step checks before it creates"
+caching: []
+performance:
+  targets:
+    - {metric: up.sh from nothing (images already downloaded), target: "≤ 10 min", source: "NFR-MA-06 (usable local environment)"}
+    - {metric: up.sh after down.sh, target: "≤ 2 min", source: "developer time"}
+    - {metric: memory with everything on, target: "≤ 12 GB", source: "§9.3"}
+  expected_load: "one developer; small-scale load tests only (CR-01)"
+observability:
+  metrics: []
+  logs: ["each script step prints one line: step name, OK / SKIPPED / FAILED and the time taken"]
+  alerts: []
+configuration: []        # no catalogue settings; environment-specific values live in the files below
+files:
+  - {path: deploy/local/versions.env, contents: "pinned versions of kind, kubectl, Helm, Terraform, PostgreSQL, Redis, LocalStack, ingress-nginx, Linkerd"}
+  - {path: deploy/local/kind-config.yaml, contents: "3 nodes, zone labels, port mapping 8080, containerdConfigPatches turning on config_path /etc/containerd/certs.d (for the registry mapping in step 9)"}
+  - {path: deploy/local/compose.yaml, contents: "postgres, 5 redis, localstack, registry; mailpit (profile observability, ports 127.0.0.1:8025 and :1025, for PLT-17's alert emails); network kind (external); ports on 127.0.0.1; healthchecks"}
+  - {path: deploy/local/postgres/init.sh, contents: "runs deploy/sql/bootstrap-databases.sql (shared with PLT-11's db-bootstrap Job) with passwords from the environment"}
+  - {path: deploy/local/.secrets.env, contents: "generated, git-ignored; database and Redis passwords; optional LOCALSTACK_AUTH_TOKEN added by the developer"}
+  - {path: deploy/helm/values/local.yaml, contents: "replicas 1, KEDA off, External Secrets off, host names of the local containers, LocalStack endpoint, region eu-west-1"}
+  - {path: infra/terraform/envs/local, contents: "tflocal root: the two buckets, SES identity, KMS key; later specs add modules here and in envs/aws"}
+  - {path: "scripts/local/{up,down,reset,deploy,status}.sh", contents: "the commands above; status.sh lists containers, nodes, pods and their health"}
+environment_variables_for_services:
+  - "SPRING_DATASOURCE_URL=jdbc:postgresql://sparta-postgres:5432/<svc> with <svc>_app and its password from the <svc>-db Secret"
+  - "Migration Job: the same URL with <svc>_migrator"
+  - "SPRING_DATA_REDIS_HOST=sparta-redis-<svc>, port 6379, password from the <svc>-redis Secret"
+  - "SPRING_CLOUD_AWS_ENDPOINT=http://sparta-localstack:4566, SPRING_CLOUD_AWS_REGION_STATIC=eu-west-1, AWS_ACCESS_KEY_ID=test, AWS_SECRET_ACCESS_KEY=test"
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "Locally, PostgreSQL, Redis and LocalStack connections have no TLS (§8.14 requires TLS on AWS). The AWS values turn TLS on; local traffic never leaves the laptop."
+  - "No CDN locally: streams come straight from LocalStack S3; CloudFront cookie signing is covered by unit tests (§9.3)."
+  - "LocalStack is not AWS: behaviour can differ in small ways; the AWS Terraform is still checked with validate and plan (PLT-10)."
+open_questions:
+  - "LocalStack may require a free account auth token for its image (check at setup). If so, the developer creates the free account themselves and puts LOCALSTACK_AUTH_TOKEN in deploy/local/.secrets.env; up.sh passes it to the container and stops with a clear message if it is needed but missing. If the free plan stops covering S3, SQS, SNS, SES or KMS, fall back to MinIO (S3) and ElasticMQ (SQS) and record a CR."
+# §9.3's Secrets Manager / KMS doubt is settled: secrets are plain Kubernetes Secrets locally, so only S3, SQS, SNS, SES and KMS are needed
+acceptance:
+  - {id: AC-1, given: "a laptop with the tools and no SPARTA containers", when: "scripts/local/up.sh runs", then: "it finishes OK within 10 min; kubectl get nodes shows 3 Ready nodes, and the 2 workers carry zone-a and zone-b", covers: [NFR-CAP-08, CR-01]}
+  - {id: AC-2, given: "up.sh has run", when: "it runs again", then: "every step says SKIPPED or OK, nothing is recreated, and data in PostgreSQL is still there", covers: []}
+  - {id: AC-3, given: "the account database", when: "account_app tries CREATE TABLE x(id int)", then: "permission denied", covers: ["§8.14"]}
+  - {id: AC-4, given: "a table created by account_migrator", when: "account_app inserts, reads, updates and deletes a row", then: "all succeed with no extra grant", covers: []}
+  - {id: AC-5, given: "user video_app", when: "it tries to connect to database account", then: "connection refused (no CONNECT right)", covers: [NFR-MA-08]}
+  - {id: AC-6, given: "the 6 Redis containers", when: "CONFIG GET maxmemory-policy is read on each", then: "noeviction for account, video, chat, notification and web, volatile-ttl for gateway", covers: [CR-27]}
+  - {id: AC-7, given: "LocalStack is up", when: "aws --endpoint-url http://localhost:4566 s3 ls and ses list-identities run", then: "sparta-raw and sparta-media exist, and no-reply@sparta.test is verified", covers: []}
+  - {id: AC-8, given: "the hello service from PLT-01", when: "scripts/local/deploy.sh hello runs", then: "the image is pulled from localhost:5001 by digest, the migration Job runs as hello's migrator user, and http://localhost:8080/hello replies 200", covers: [NFR-MA-06]}
+  - {id: AC-9, given: "a pod in namespace sparta", when: "it connects to sparta-postgres:5432, sparta-redis-account:6379 and sparta-localstack:4566", then: "all three connect", covers: []}
+  - {id: AC-10, given: "AWS_PROFILE=default is set in the shell", when: "up.sh runs", then: "it stops before doing anything and says real AWS credentials are not allowed", covers: [NFR-CAP-08]}
+  - {id: AC-11, given: "a fresh clone", when: "git status runs after up.sh", then: ".secrets.env is ignored and no other file changed", covers: [NFR-SE-09]}
+  - {id: AC-12, given: "up.sh has run", when: "reset.sh --yes runs, then up.sh", then: "everything is recreated from nothing and AC-1 holds again", covers: []}
+tests:
+  unit: []
+  integration: ["the PostgreSQL init script with Testcontainers: databases, users and grants (AC-3 to AC-5)"]
+  contract: []
+  api: []
+  security: ["AC-10 and AC-11 in CI", "compose ports bound to 127.0.0.1 only (lint check on compose.yaml)"]
+  performance: ["CI records up.sh time on a clean runner"]
+  ci: ["PLT-09 runs up.sh, deploy.sh hello and the checks AC-1 to AC-9 on every change to deploy/local, scripts/local or infra/terraform/envs/local"]
+test_data: []
+local_run:
+  - "scripts/local/up.sh"
+  - "scripts/local/deploy.sh hello && curl -i http://localhost:8080/hello"
+  - "scripts/local/status.sh"
+  - "scripts/local/down.sh (end of day) · scripts/local/reset.sh (start fresh)"
+out_of_scope:
+  - "The AWS environment and the shared Terraform modules with bucket rules (PLT-10)"
+  - "SNS topics, SQS queues and DLQs (PLT-12)"
+  - "Demo and load seed data, Super Admin bootstrap job contents (PLT-13, ACC-21)"
+  - "The observability stack's dashboards and alerts (PLT-17); traces and logs setup in services (PLT-08)"
+  - "The web server itself: next dev on localhost:3000 and its kind chart (W00-01, W00-08)"
+done_when:
+  - All acceptance criteria pass on a Windows laptop (Git Bash + Docker Desktop) and in CI on Linux.
+  - The README in deploy/local explains the commands, the ports and the memory needed.
+  - PLT-09 runs the same scripts in its kind smoke test.

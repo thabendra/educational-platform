@@ -1,0 +1,239 @@
+# SPARTA frontend specs: index and build order
+# A spec starts only when everything in depends_on is done.
+# Feature modules (step 3) never depend on each other. They meet only in step 4.
+project: SPARTA
+scope: frontend
+total_specs: 143
+ready_specs: 143
+steps:
+  0: "setup"
+  1: "base modules (M02 to M05)"
+  2: "App shell"
+  3: "feature modules, each alone with fake data"
+  4: "pages that put several modules together"
+  5: "the whole app with the real backend"
+packets:
+  - folder: 00-setup
+    prefix: W00
+    name: "Setup"
+    specs:
+      - {id: W00-01, file: W00-01-skeleton.yml, title: "Project skeleton", step: 0, status: ready, pages: [], depends_on: [], goal: "A Next.js + React + TypeScript project in web/ with the folders of the design, that starts with one command."}
+      - {id: W00-02, file: W00-02-import-rules.yml, title: "Import rules and code checks", step: 0, status: ready, pages: [], depends_on: [W00-01], goal: "A forbidden import between modules or layers, or server code in the browser, fails the build."}
+      - {id: W00-03, file: W00-03-contract-types.yml, title: "Types and texts from the contracts", step: 0, status: ready, pages: [], depends_on: [W00-01], goal: "TypeScript types for GraphQL and REST, and the error texts, are generated from contracts/, so both sides can't drift apart."}
+      - {id: W00-04, file: W00-04-fake-backend.yml, title: "Fake backend", step: 0, status: ready, pages: [], depends_on: [W00-03], goal: "The app runs and is tested without the real backend, in the browser and on the web server, with answers that follow the contracts, also slow ones, errors and live events."}
+      - {id: W00-05, file: W00-05-test-setup.yml, title: "Test setup", step: 0, status: ready, pages: [], depends_on: [W00-04], goal: "One way to test logic, pieces and pages, with an accessibility check in each page test."}
+      - {id: W00-06, file: W00-06-storybook.yml, title: "Storybook", step: 0, status: ready, pages: [], depends_on: [W00-01, W00-04], goal: "Every piece can be seen alone, in all states, dark and light, at 375 px and 1440 px."}
+      - {id: W00-07, file: W00-07-pipeline.yml, title: "Build pipeline of the web app", step: 0, status: ready, pages: [], depends_on: [W00-02, W00-05, W00-06], goal: "Every push runs checks, tests, build and a size limit, and main builds one web server image. No secret can get into the files."}
+      - {id: W00-08, file: W00-08-release.yml, title: "Rendering, headers and the web server release", step: 0, status: ready, pages: [], depends_on: [W00-01, W00-07], goal: "Each page is built as SSG, SSR or CSR as the design says, every page gets its security headers from the web server, and the web server is released with a Helm chart."}
+  - folder: 01-app-shell
+    prefix: W01
+    name: "M01 App shell"
+    specs:
+      - {id: W01-01, file: W01-01-routes.yml, title: "Addresses and page map", step: 2, status: ready, pages: [], depends_on: [W00-02, W02-11], goal: "All 36 addresses exist, and each role downloads only its own pages."}
+      - {id: W01-02, file: W01-02-page-checks.yml, title: "Checks before a page opens", step: 2, status: ready, pages: [], depends_on: [W01-01, W03-05], goal: "Everyone sees only the pages of their role, and returns to the wanted page after login."}
+      - {id: W01-03, file: W01-03-visitor-layout.yml, title: "Visitor layout", step: 2, status: ready, pages: [], depends_on: [W01-01, W02-07], goal: "The box on the wall of lesson pictures for all public pages."}
+      - {id: W01-04, file: W01-04-app-layout.yml, title: "App layout", step: 2, status: ready, pages: [], depends_on: [W01-02, W02-08, W02-09, W02-10], goal: "Side menu, top bar and account menu for each role, the one confirm frame and the bottom messages, with empty places for the modules."}
+      - {id: W01-05, file: W01-05-moving.yml, title: "Moving between pages", step: 2, status: ready, pages: [], depends_on: [W01-04], goal: "Title, focus, scroll position and Back are right after each change of page."}
+      - {id: W01-06, file: W01-06-theme-switch.yml, title: "Light and dark switch", step: 2, status: ready, pages: [], depends_on: [W01-04, W02-01], goal: "The user's choice is kept in this browser, and dark is the default."}
+      - {id: W01-07, file: W01-07-refusals.yml, title: "When the backend says no", step: 2, status: ready, pages: [X-03], depends_on: [W01-02, W03-03, W02-10], goal: "Page not found, no access, content that is gone, and one broken part never breaks the page."}
+      - {id: W01-08, file: W01-08-bars.yml, title: "Offline bar and session messages", step: 2, status: ready, pages: [], depends_on: [W01-04, W03-09], goal: "The user always knows that the connection is lost or why the session ended."}
+  - folder: 02-ui-kit
+    prefix: W02
+    name: "M02 UI kit"
+    specs:
+      - {id: W02-01, file: W02-01-tokens.yml, title: "Colours, font, sizes, light and dark", step: 1, status: ready, pages: [], depends_on: [W00-06], goal: "All shared values as CSS variables, with both themes applied before the page is drawn."}
+      - {id: W02-02, file: W02-02-buttons.yml, title: "Buttons, ⋮ menu and tabs", step: 1, status: ready, pages: [], depends_on: [W02-01], goal: "The pieces a user clicks, with all states and full keyboard use."}
+      - {id: W02-03, file: W02-03-text-fields.yml, title: "Text fields", step: 1, status: ready, pages: [], depends_on: [W02-01], goal: "Field, text box, large text box, password box and code box."}
+      - {id: W02-04, file: W02-04-choice-fields.yml, title: "Choices and file chooser", step: 1, status: ready, pages: [], depends_on: [W02-03], goal: "Dropdown, checkbox, radio buttons and file chooser."}
+      - {id: W02-05, file: W02-05-search-box.yml, title: "Search box", step: 1, status: ready, pages: [], depends_on: [W02-03], goal: "A text box with a 300 ms pause and suggestions that work with the arrow keys."}
+      - {id: W02-06, file: W02-06-forms.yml, title: "How a form works", step: 1, status: ready, pages: [], depends_on: [W02-03, W02-04], goal: "One way to check, send and show errors in every form."}
+      - {id: W02-07, file: W02-07-lists-tables.yml, title: "Boxes, lists and tables", step: 1, status: ready, pages: [], depends_on: [W02-02], goal: "Box, list, list row and a table that becomes boxes below 960 px."}
+      - {id: W02-08, file: W02-08-small-displays.yml, title: "Labels, badges, pictures, numbers and times", step: 1, status: ready, pages: [], depends_on: [W02-01], goal: "Status label, count badge, profile picture, number card and time in the user's own time zone."}
+      - {id: W02-09, file: W02-09-dialogs.yml, title: "Dialogs", step: 1, status: ready, pages: [], depends_on: [W02-02, W02-06], goal: "Dialog, confirm dialog with reason or typed name, and blocking dialog."}
+      - {id: W02-10, file: W02-10-messages.yml, title: "Messages", step: 1, status: ready, pages: [], depends_on: [W02-02], goal: "Bottom message with Undo, message in the page, empty message and error box."}
+      - {id: W02-11, file: W02-11-loading.yml, title: "Grey shapes and progress bar", step: 1, status: ready, pages: [], depends_on: [W02-01], goal: "Loading shapes with the same size as the real content, so nothing jumps."}
+      - {id: W02-12, file: W02-12-paging.yml, title: "Page buttons and Load more", step: 1, status: ready, pages: [], depends_on: [W02-02, W02-10], goal: "The two ways to move through long lists."}
+  - folder: 03-api-client
+    prefix: W03
+    name: "M03 API client"
+    specs:
+      - {id: W03-01, file: W03-01-announcements.yml, title: "Announcements", step: 1, status: ready, pages: [], depends_on: [W00-01], goal: "A small typed channel in which a module says what happened, and whoever cares reacts."}
+      - {id: W03-02, file: W03-02-calls.yml, title: "The way of one call", step: 1, status: ready, pages: [], depends_on: [W00-03, W00-04], goal: "One door for all GraphQL and REST calls, with token, request ID and time limit."}
+      - {id: W03-03, file: W03-03-errors-retries.yml, title: "Errors and trying again", step: 1, status: ready, pages: [], depends_on: [W03-02], goal: "Every error becomes a known kind with a clear text, and only safe calls are repeated."}
+      - {id: W03-04, file: W03-04-session.yml, title: "Session and renewing", step: 1, status: ready, pages: [], depends_on: [W03-02, W03-01, W03-11], goal: "The browser gets short access tokens from the web server before they end, for all its calls, and never sees the renewal token."}
+      - {id: W03-05, file: W03-05-session-end.yml, title: "Log out and end of the session", step: 1, status: ready, pages: [], depends_on: [W03-04], goal: "Every way a session can end, in all tabs and on the web server, with the right reason, and all private data is forgotten."}
+      - {id: W03-06, file: W03-06-loaded-data.yml, title: "Reusing loaded data", step: 1, status: ready, pages: [], depends_on: [W03-03], goal: "One store for loaded data: no double calls, the 30-second rule, and changes mark data as old."}
+      - {id: W03-07, file: W03-07-chat-connection.yml, title: "Chat connection", step: 1, status: ready, pages: [], depends_on: [W03-04, W03-06], goal: "One WebSocket for each tab that follows topics, catches up after a break and confirms sent messages."}
+      - {id: W03-08, file: W03-08-notice-stream.yml, title: "Notification stream", step: 1, status: ready, pages: [], depends_on: [W03-04], goal: "New notices and the bell count arrive live, with a fallback that asks every 30 seconds."}
+      - {id: W03-09, file: W03-09-connection-state.yml, title: "Connection state", step: 1, status: ready, pages: [], depends_on: [W03-07, W03-08], goal: "The app knows if it is online, offline, or online without live updates."}
+      - {id: W03-10, file: W03-10-device-storage.yml, title: "Saving on the device", step: 1, status: ready, pages: [], depends_on: [W03-05], goal: "One storage helper for everything kept on the device: unsent messages, recent searches and drafts of one tab, for each user, with time limits and deletion."}
+      - {id: W03-11, file: W03-11-web-session.yml, title: "Web server session", step: 1, status: ready, pages: [], depends_on: [W00-03, W00-04], goal: "The web server keeps the renewal token behind an HttpOnly cookie, renews one at a time for each session, and gives the browser only short access tokens."}
+  - folder: 04-player
+    prefix: W04
+    name: "M04 Player"
+    specs:
+      - {id: W04-01, file: W04-01-start.yml, title: "Starting a video", step: 1, status: ready, pages: [], depends_on: [W05-05, W03-01], goal: "The player shows the first frame within 3 seconds and starts by itself if the browser allows it."}
+      - {id: W04-02, file: W04-02-access.yml, title: "Access to the video files", step: 1, status: ready, pages: [], depends_on: [W04-01], goal: "The stream cookie is asked for, renewed every 40 seconds, and stops when access ends."}
+      - {id: W04-03, file: W04-03-controls.yml, title: "Controls and keyboard", step: 1, status: ready, pages: [], depends_on: [W04-01, W02-02], goal: "Play, seek bar, time, volume and full screen, by mouse, touch and keyboard."}
+      - {id: W04-04, file: W04-04-quality.yml, title: "Quality", step: 1, status: ready, pages: [], depends_on: [W04-01], goal: "Quality follows the network by itself, or stays at the chosen one."}
+      - {id: W04-05, file: W04-05-states-errors.yml, title: "States and errors", step: 1, status: ready, pages: [], depends_on: [W04-02, W04-04], goal: "Loading, network lost, unavailable and deleted while watching."}
+      - {id: W04-06, file: W04-06-resume.yml, title: "Resume and saved position", step: 1, status: ready, pages: [], depends_on: [W04-01, W03-06], goal: "The position is saved every 10 seconds and at the end, and the video continues from it on every device."}
+      - {id: W04-07, file: W04-07-view-count.yml, title: "Counting a view", step: 1, status: ready, pages: [], depends_on: [W04-06], goal: "The time really played is measured, and the view is counted once at three quarters."}
+      - {id: W04-08, file: W04-08-tabs-devices.yml, title: "Several tabs, browsers and phones", step: 1, status: ready, pages: [], depends_on: [W04-03, W04-05], goal: "Only one tab plays, and the player works on all supported browsers and phones."}
+  - folder: 05-video-pieces
+    prefix: W05
+    name: "M05 Video pieces"
+    specs:
+      - {id: W05-01, file: W05-01-numbers.yml, title: "Short numbers and lengths", step: 1, status: ready, pages: [], depends_on: [W00-01], goal: "1,234 becomes 1.2K, and 754 seconds become 12:34, the same everywhere."}
+      - {id: W05-02, file: W05-02-card.yml, title: "Video card and grid", step: 1, status: ready, pages: [], depends_on: [W05-01, W02-08, W02-11], goal: "The card of a video and the grid of cards, with fixed picture space."}
+      - {id: W05-03, file: W05-03-like.yml, title: "Like button", step: 1, status: ready, pages: [], depends_on: [W03-06, W02-02], goal: "Like changes at once and sends only the last choice after 500 ms."}
+      - {id: W05-04, file: W05-04-subscribe.yml, title: "Subscribe button", step: 1, status: ready, pages: [], depends_on: [W05-03], goal: "The same for Subscribe, with one state for each channel in the whole app."}
+      - {id: W05-05, file: W05-05-details.yml, title: "Video details", step: 1, status: ready, pages: [], depends_on: [W03-06], goal: "One call gives everything that the watch page, the room and the vendor's page need about a video."}
+  - folder: 06-auth
+    prefix: W06
+    name: "M06 Auth and account"
+    specs:
+      - {id: W06-01, file: W06-01-login.yml, title: "Log in", step: 3, status: ready, pages: [P-01], depends_on: [W01-03, W02-06], goal: "One login page for all roles, with Remember me, lockout and clear messages."}
+      - {id: W06-02, file: W06-02-signup-form.yml, title: "Sign up", step: 3, status: ready, pages: [P-02], depends_on: [W06-01], goal: "The sign-up form with its checks and the privacy notice."}
+      - {id: W06-03, file: W06-03-signup-code.yml, title: "Sign up: enter code", step: 3, status: ready, pages: [P-03], depends_on: [W06-02], goal: "The code creates the account and logs the customer in."}
+      - {id: W06-04, file: W06-04-forgot.yml, title: "Forgot password: email and code", step: 3, status: ready, pages: [P-04, P-05], depends_on: [W06-03], goal: "A code is asked for and checked, without showing who has an account."}
+      - {id: W06-05, file: W06-05-new-password.yml, title: "Forgot password: new password", step: 3, status: ready, pages: [P-06], depends_on: [W06-04], goal: "The new password is set within 10 minutes, and the user is logged in."}
+      - {id: W06-06, file: W06-06-invitation.yml, title: "Vendor invitation", step: 3, status: ready, pages: [P-07], depends_on: [W06-02], goal: "The link of the email sets the first password, and the token leaves the address at once."}
+      - {id: W06-07, file: W06-07-profile.yml, title: "My profile", step: 3, status: ready, pages: [C-15], depends_on: [W01-04, W02-06], goal: "The customer sees and edits names and username."}
+      - {id: W06-08, file: W06-08-password.yml, title: "Change password and My account", step: 3, status: ready, pages: [X-02], depends_on: [W06-07], goal: "Every role can change the password, and the other devices are logged out."}
+  - folder: 07-discovery
+    prefix: W07
+    name: "M07 Discovery"
+    specs:
+      - {id: W07-01, file: W07-01-long-lists.yml, title: "Long lists of videos", step: 3, status: ready, pages: [], depends_on: [W05-02, W02-12], goal: "12 more videos while scrolling, nothing twice, and Back returns to the same place."}
+      - {id: W07-02, file: W07-02-home.yml, title: "Home", step: 3, status: ready, pages: [C-01], depends_on: [W07-01, W01-05], goal: "The newest videos of the user's channels and the latest videos."}
+      - {id: W07-03, file: W07-03-feed.yml, title: "Subscriptions feed", step: 3, status: ready, pages: [C-02], depends_on: [W07-01], goal: "All newest videos of the followed channels."}
+      - {id: W07-04, file: W07-04-search-box.yml, title: "Search box with suggestions", step: 3, status: ready, pages: [], depends_on: [W02-05, W03-06], goal: "The search box of the top bar suggests videos and channels while typing."}
+      - {id: W07-05, file: W07-05-recent-searches.yml, title: "Recent searches", step: 3, status: ready, pages: [], depends_on: [W07-04, W03-10], goal: "The last 10 searches of this user on this device."}
+      - {id: W07-06, file: W07-06-results.yml, title: "Search results", step: 3, status: ready, pages: [C-03], depends_on: [W07-01, W07-04, W05-04], goal: "Channels and videos that match the text."}
+      - {id: W07-07, file: W07-07-channel.yml, title: "Channel page", step: 3, status: ready, pages: [C-04], depends_on: [W07-01, W05-04], goal: "A channel with its subscriber count, Subscribe and its videos."}
+      - {id: W07-08, file: W07-08-video-picker.yml, title: "Video picker", step: 3, status: ready, pages: [], depends_on: [W07-04, W05-02], goal: "A part in which other pages let the user choose videos."}
+  - folder: 08-watch
+    prefix: W08
+    name: "M08 Watch"
+    specs:
+      - {id: W08-01, file: W08-01-details.yml, title: "Details below the player", step: 3, status: ready, pages: [], depends_on: [W05-05, W05-03, W05-04], goal: "Title, channel, numbers and description, with places for the buttons."}
+      - {id: W08-02, file: W08-02-share.yml, title: "Share", step: 3, status: ready, pages: [], depends_on: [W08-01, W02-09], goal: "The user sends a video to up to 20 friends, one notice each, also after a double-click."}
+      - {id: W08-03, file: W08-03-chat-panel.yml, title: "Chat panel", step: 3, status: ready, pages: [], depends_on: [W02-02], goal: "The panel with tabs that can be hidden, and becomes a part below the video on phones."}
+  - folder: 09-doubts
+    prefix: W09
+    name: "M09 Doubts"
+    specs:
+      - {id: W09-01, file: W09-01-list.yml, title: "List of doubts", step: 3, status: ready, pages: [], depends_on: [W03-06, W02-12], goal: "Public doubts with their answers in the right order."}
+      - {id: W09-02, file: W09-02-live.yml, title: "Live updates of doubts", step: 3, status: ready, pages: [], depends_on: [W09-01, W03-07], goal: "New doubts and answers appear without moving what the user is reading."}
+      - {id: W09-03, file: W09-03-write.yml, title: "Asking and answering", step: 3, status: ready, pages: [], depends_on: [W09-02, W02-06], goal: "The text stays safe until it is posted, and is posted once."}
+      - {id: W09-04, file: W09-04-own-posts.yml, title: "Edit and delete", step: 3, status: ready, pages: [], depends_on: [W09-03, W02-09], goal: "Authors edit and delete their own doubts and answers."}
+      - {id: W09-05, file: W09-05-helpful-solution.yml, title: "Helpful and Solution", step: 3, status: ready, pages: [], depends_on: [W09-02], goal: "Answers can be marked as helpful, and the person who asked marks the solution."}
+      - {id: W09-06, file: W09-06-report-remove.yml, title: "Report, and what the vendor can do", step: 3, status: ready, pages: [], depends_on: [W09-04], goal: "Customers report a post, and the vendor answers and removes."}
+      - {id: W09-07, file: W09-07-deleted-video.yml, title: "Discussion of a deleted video", step: 3, status: ready, pages: [C-14], depends_on: [W09-01], goal: "The read-only discussion for one week, with links to the user's rooms."}
+      - {id: W09-08, file: W09-08-doubt-address.yml, title: "Address of one doubt", step: 3, status: ready, pages: [], depends_on: [W09-01, W01-07], goal: "/doubt/:id finds the right page for a doubt."}
+  - folder: 10-library
+    prefix: W10
+    name: "M10 Library"
+    specs:
+      - {id: W10-01, file: W10-01-list-piece.yml, title: "Library lists", step: 3, status: ready, pages: [], depends_on: [W02-12, W02-05], goal: "Search and loading that History and Liked videos share."}
+      - {id: W10-02, file: W10-02-history.yml, title: "Watch history", step: 3, status: ready, pages: [C-06], depends_on: [W10-01, W05-02], goal: "Watched videos by day, with Continue watching, Remove and Clear all."}
+      - {id: W10-03, file: W10-03-liked.yml, title: "Liked videos", step: 3, status: ready, pages: [C-07], depends_on: [W10-01, W05-03], goal: "Liked videos with Unlike and Undo."}
+      - {id: W10-04, file: W10-04-subscriptions.yml, title: "My subscriptions", step: 3, status: ready, pages: [C-08], depends_on: [W10-01, W05-04], goal: "The followed channels, with Unsubscribe in place."}
+  - folder: 11-friends
+    prefix: W11
+    name: "M11 Friends"
+    specs:
+      - {id: W11-01, file: W11-01-friends.yml, title: "Friends list", step: 3, status: ready, pages: [C-09], depends_on: [W01-05, W02-12], goal: "The page with its tabs, the list of friends, search and Remove."}
+      - {id: W11-02, file: W11-02-requests.yml, title: "Friend requests", step: 3, status: ready, pages: [], depends_on: [W11-01], goal: "Received and sent requests, with Accept, Decline and Cancel as a part for other pages too."}
+      - {id: W11-03, file: W11-03-find.yml, title: "Find people", step: 3, status: ready, pages: [], depends_on: [W11-02], goal: "People are found by name, with the right button for each person."}
+      - {id: W11-04, file: W11-04-live.yml, title: "Live changes and menu number", step: 3, status: ready, pages: [], depends_on: [W11-02, W03-08], goal: "Lists and the number of requests follow what others do."}
+      - {id: W11-05, file: W11-05-picker.yml, title: "Friend picker", step: 3, status: ready, pages: [], depends_on: [W11-01], goal: "A part in which other pages let the user choose friends."}
+  - folder: 12-groups
+    prefix: W12
+    name: "M12 Groups and rooms"
+    specs:
+      - {id: W12-01, file: W12-01-my-groups.yml, title: "My groups", step: 3, status: ready, pages: [C-10], depends_on: [W01-05, W02-12], goal: "All groups with their unread numbers, and Create group."}
+      - {id: W12-02, file: W12-02-invitations.yml, title: "Group invitations", step: 3, status: ready, pages: [], depends_on: [W12-01], goal: "My invitations, with Accept and Decline as a part for other pages too."}
+      - {id: W12-03, file: W12-03-group.yml, title: "Group and its members", step: 3, status: ready, pages: [], depends_on: [W12-01], goal: "Members, inviting, leaving and removing, with a place for the friend picker."}
+      - {id: W12-04, file: W12-04-owner.yml, title: "What the owner can do", step: 3, status: ready, pages: [], depends_on: [W12-03], goal: "Rename, delete and give the group to another member."}
+      - {id: W12-05, file: W12-05-rooms.yml, title: "Rooms", step: 3, status: ready, pages: [], depends_on: [W12-03], goal: "Create, rename and delete rooms, and add or remove their videos."}
+      - {id: W12-06, file: W12-06-chat-read.yml, title: "Room chat: reading", step: 3, status: ready, pages: [], depends_on: [W12-05, W03-07], goal: "Messages load, arrive live, and count as read at the right time."}
+      - {id: W12-07, file: W12-07-chat-send.yml, title: "Room chat: sending", step: 3, status: ready, pages: [], depends_on: [W12-06], goal: "A message appears at once and is stored exactly once."}
+      - {id: W12-08, file: W12-08-chat-offline.yml, title: "Messages without internet", step: 3, status: ready, pages: [], depends_on: [W12-07, W03-10], goal: "Unsent messages stay on the device for up to 7 days and are sent when the connection is back."}
+      - {id: W12-09, file: W12-09-chat-actions.yml, title: "Edit, delete and Make public", step: 3, status: ready, pages: [], depends_on: [W12-07], goal: "Authors change their own messages or copy one as a public doubt."}
+      - {id: W12-10, file: W12-10-access-lost.yml, title: "Losing access to a room", step: 3, status: ready, pages: [], depends_on: [W12-06], goal: "What a user sees when they are removed, or the room, group or video is gone."}
+      - {id: W12-11, file: W12-11-add-to-room.yml, title: "Add to room", step: 3, status: ready, pages: [], depends_on: [W12-05], goal: "A button and dialog for a video, and the list of my rooms for a video."}
+      - {id: W12-12, file: W12-12-numbers.yml, title: "Numbers in the menu", step: 3, status: ready, pages: [], depends_on: [W12-06, W12-08], goal: "Number of unread messages for the menu, and of unsent messages for Log out."}
+  - folder: 13-notifications
+    prefix: W13
+    name: "M13 Notifications"
+    specs:
+      - {id: W13-01, file: W13-01-list.yml, title: "List of notifications", step: 3, status: ready, pages: [], depends_on: [W01-05, W02-12], goal: "All notifications with filters for each role."}
+      - {id: W13-02, file: W13-02-open.yml, title: "What a click opens", step: 3, status: ready, pages: [], depends_on: [W13-01], goal: "Each kind opens the right page, and a gone target says so."}
+      - {id: W13-03, file: W13-03-read-delete.yml, title: "Mark as read and delete", step: 3, status: ready, pages: [], depends_on: [W13-01], goal: "One or all are marked as read, and one can be deleted."}
+      - {id: W13-04, file: W13-04-answer.yml, title: "Accept and Decline in the list", step: 3, status: ready, pages: [], depends_on: [W13-01], goal: "The list has a place for the buttons of other modules and shows the result."}
+      - {id: W13-05, file: W13-05-bell.yml, title: "Bell and live changes", step: 3, status: ready, pages: [], depends_on: [W13-01, W03-08], goal: "The unread number is right within 30 seconds in all tabs."}
+  - folder: 14-vendor-videos
+    prefix: W14
+    name: "M14 Vendor videos"
+    specs:
+      - {id: W14-01, file: W14-01-dashboard.yml, title: "Vendor dashboard", step: 3, status: ready, pages: [V-01], depends_on: [W01-05, W05-01, W02-08], goal: "Number cards, open doubts and most viewed videos."}
+      - {id: W14-02, file: W14-02-my-videos.yml, title: "My videos", step: 3, status: ready, pages: [V-03], depends_on: [W02-07, W02-12], goal: "The vendor's videos with status and numbers, which follow the backend live."}
+      - {id: W14-03, file: W14-03-search.yml, title: "Searching my videos", step: 3, status: ready, pages: [], depends_on: [W14-02, W02-05], goal: "Search by title with suggestions."}
+      - {id: W14-04, file: W14-04-delete.yml, title: "Deleting a video", step: 3, status: ready, pages: [], depends_on: [W14-02, W02-09], goal: "Delete and Delete again, with the optional reason, as a part for the video's page too."}
+  - folder: 15-upload
+    prefix: W15
+    name: "M15 Upload"
+    specs:
+      - {id: W15-01, file: W15-01-rights.yml, title: "Content-rights statement", step: 3, status: ready, pages: [], depends_on: [W01-05], goal: "A vendor accepts the statement before the first upload."}
+      - {id: W15-02, file: W15-02-form.yml, title: "Upload form and file checks", step: 3, status: ready, pages: [V-02], depends_on: [W15-01, W02-06], goal: "The form checks the file in the browser before anything is sent."}
+      - {id: W15-03, file: W15-03-parts.yml, title: "Sending the file in parts", step: 3, status: ready, pages: [], depends_on: [W15-02], goal: "The file goes straight to the storage in parts whose size follows the speed."}
+      - {id: W15-04, file: W15-04-box.yml, title: "Progress box", step: 3, status: ready, pages: [], depends_on: [W15-03, W02-11], goal: "The box shows every state of the upload on all vendor pages."}
+      - {id: W15-05, file: W15-05-pause.yml, title: "Pause, resume and network lost", step: 3, status: ready, pages: [], depends_on: [W15-04], goal: "The upload stops and continues by hand or with the network, and ends in time."}
+      - {id: W15-06, file: W15-06-cancel.yml, title: "Cancel and closing the tab", step: 3, status: ready, pages: [], depends_on: [W15-04, W02-09], goal: "Cancel asks first and deletes everything, and closing the tab warns."}
+      - {id: W15-07, file: W15-07-finish.yml, title: "Finishing", step: 3, status: ready, pages: [], depends_on: [W15-04], goal: "The end of an upload is reported once and rightly, also after a lost answer."}
+      - {id: W15-08, file: W15-08-around.yml, title: "While an upload runs", step: 3, status: ready, pages: [], depends_on: [W15-05, W15-06, W15-07], goal: "The session stays alive, log out is off, other tabs know it, and a password reset doesn't stop it."}
+  - folder: 16-admin
+    prefix: W16
+    name: "M16 Super Admin"
+    specs:
+      - {id: W16-01, file: W16-01-list-piece.yml, title: "Admin lists", step: 3, status: ready, pages: [], depends_on: [W02-07, W02-12, W02-05, W01-05], goal: "The list that all five admin pages share, with search, filters and pages."}
+      - {id: W16-02, file: W16-02-home.yml, title: "Admin home", step: 3, status: ready, pages: [A-01], depends_on: [W16-01], goal: "Four number cards and the latest actions."}
+      - {id: W16-03, file: W16-03-customers.yml, title: "Customers", step: 3, status: ready, pages: [A-02], depends_on: [W16-01], goal: "All customers with their details, and nothing private."}
+      - {id: W16-04, file: W16-04-vendors.yml, title: "Vendors", step: 3, status: ready, pages: [A-03], depends_on: [W16-01], goal: "All vendors with status, invitation state and numbers."}
+      - {id: W16-05, file: W16-05-suspend.yml, title: "Suspend and reactivate", step: 3, status: ready, pages: [], depends_on: [W16-03, W16-04, W02-09], goal: "The same two actions for customers and vendors, with a reason."}
+      - {id: W16-06, file: W16-06-create-rename.yml, title: "Create, invite and rename a vendor", step: 3, status: ready, pages: [], depends_on: [W16-04, W02-09], goal: "A vendor is created once, also if the email fails or the answer is lost."}
+      - {id: W16-07, file: W16-07-remove.yml, title: "Remove a vendor", step: 3, status: ready, pages: [], depends_on: [W16-04, W02-09], goal: "Removing works only with the exact name."}
+      - {id: W16-08, file: W16-08-reasons.yml, title: "Reported delete reasons", step: 3, status: ready, pages: [A-04], depends_on: [W16-01], goal: "Why vendors deleted a video."}
+      - {id: W16-09, file: W16-09-feedback.yml, title: "Feedback of customers", step: 3, status: ready, pages: [A-05], depends_on: [W16-01, W02-09], goal: "Feedback with filters, Mark as reviewed, and the number for the menu."}
+      - {id: W16-10, file: W16-10-log.yml, title: "Action log", step: 3, status: ready, pages: [A-06], depends_on: [W16-01], goal: "Everything the Super Admin did in the last year."}
+  - folder: 17-feedback-info
+    prefix: W17
+    name: "M17 Feedback and info"
+    specs:
+      - {id: W17-01, file: W17-01-feedback.yml, title: "Send feedback", step: 3, status: ready, pages: [C-13], depends_on: [W01-05, W02-06], goal: "The form for problems and ideas, sent once."}
+      - {id: W17-02, file: W17-02-about.yml, title: "About", step: 3, status: ready, pages: [P-08], depends_on: [W01-03, W01-04, W00-08], goal: "The final About text, ready before any JavaScript."}
+      - {id: W17-03, file: W17-03-privacy.yml, title: "Privacy", step: 3, status: ready, pages: [P-09], depends_on: [W17-02], goal: "The privacy text for everyone, logged in or not."}
+  - folder: 18-pages
+    prefix: W18
+    name: "Pages put together"
+    specs:
+      - {id: W18-01, file: W18-01-menu-bar.yml, title: "Top bar, side menu and upload box", step: 4, status: ready, pages: [], depends_on: [W01-08, W07-05, W13-05, W11-04, W12-12, W16-09, W15-08], goal: "The modules fill the places of the app layout, and Log out respects uploads and unsent messages."}
+      - {id: W18-02, file: W18-02-watch.yml, title: "Watch page", step: 4, status: ready, pages: [C-05], depends_on: [W04-08, W04-07, W08-02, W08-03, W09-06, W11-05, W12-11, W12-09], goal: "Player, details, doubts, rooms, share and add to room on one page, and each can fail alone."}
+      - {id: W18-03, file: W18-03-room.yml, title: "Room page", step: 4, status: ready, pages: [C-12], depends_on: [W04-08, W04-07, W07-08, W12-09, W12-10, W12-08], goal: "The player above the room chat, with the videos of the room."}
+      - {id: W18-04, file: W18-04-group.yml, title: "Group page", step: 4, status: ready, pages: [C-11], depends_on: [W11-05, W07-08, W12-04, W12-05], goal: "The group page with the friend picker and the video picker."}
+      - {id: W18-05, file: W18-05-vendor-video.yml, title: "My video and its doubts", step: 4, status: ready, pages: [V-04], depends_on: [W04-08, W09-06, W14-04], goal: "The vendor plays a video, reads and answers the doubts, and can delete it."}
+      - {id: W18-06, file: W18-06-notifications.yml, title: "Notifications page", step: 4, status: ready, pages: [X-01], depends_on: [W13-02, W13-03, W13-04, W11-02, W12-02, W09-08], goal: "The list with the working buttons of Friends and Groups."}
+  - folder: 19-whole-app
+    prefix: W19
+    name: "Whole app checks"
+    specs:
+      - {id: W19-01, file: W19-01-access.yml, title: "Access by role", step: 5, status: ready, pages: [], depends_on: [W18-01, W18-02, W18-03, W18-04, W18-05, W18-06], goal: "Each role tries every page and every foreign ID against the real backend."}
+      - {id: W19-02, file: W19-02-journeys.yml, title: "Main journeys with the real backend", step: 5, status: ready, pages: [], depends_on: [W19-01], goal: "The most important ways through SPARTA work on the local cluster, also when a service is down."}
+      - {id: W19-03, file: W19-03-security.yml, title: "Security check of the web app", step: 5, status: ready, pages: [], depends_on: [W18-01], goal: "Headers, storage, addresses, error reports and user text are checked in the built app."}
+      - {id: W19-04, file: W19-04-accessibility.yml, title: "Accessibility and keyboard", step: 5, status: ready, pages: [], depends_on: [W18-06], goal: "All pages work with the keyboard alone and pass WCAG 2.1 AA."}
+      - {id: W19-05, file: W19-05-browsers.yml, title: "Browsers, phones and sizes", step: 5, status: ready, pages: [], depends_on: [W18-06], goal: "The main flows work in the supported browsers, from 375 px to 2560 px."}
+      - {id: W19-06, file: W19-06-speed.yml, title: "Speed measurement", step: 5, status: ready, pages: [], depends_on: [W18-06], goal: "LCP, INP, CLS and the times of the requirements are measured at 10 Mbit/s."}
+      - {id: W19-07, file: W19-07-first-use.yml, title: "First use by new people", step: 5, status: ready, pages: [], depends_on: [W19-02], goal: "Three new people sign up and watch a video within 2 minutes without help."}
+build_order: [W00-01, W00-02, W00-03, W00-04, W00-05, W00-06, W00-07, W00-08, W02-01, W02-02, W02-03, W02-04, W02-05, W02-06, W02-07, W02-08, W02-09, W02-10, W02-11, W02-12, W03-01, W03-02, W03-03, W03-06, W03-11, W03-04, W03-05, W03-07, W03-08, W03-09, W03-10, W05-01, W05-02, W05-03, W05-04, W05-05, W04-01, W04-02, W04-03, W04-04, W04-05, W04-06, W04-07, W04-08, W01-01, W01-02, W01-03, W01-04, W01-05, W01-06, W01-07, W01-08, W06-01, W06-02, W06-03, W06-04, W06-05, W06-06, W06-07, W06-08, W07-01, W07-02, W07-03, W07-04, W07-05, W07-06, W07-07, W07-08, W08-01, W08-02, W08-03, W09-01, W09-02, W09-03, W09-04, W09-05, W09-06, W09-07, W09-08, W10-01, W10-02, W10-03, W10-04, W11-01, W11-02, W11-03, W11-04, W11-05, W12-01, W12-02, W12-03, W12-04, W12-05, W12-06, W12-07, W12-08, W12-09, W12-10, W12-11, W12-12, W13-01, W13-02, W13-03, W13-04, W13-05, W14-01, W14-02, W14-03, W14-04, W15-01, W15-02, W15-03, W15-04, W15-05, W15-06, W15-07, W15-08, W16-01, W16-02, W16-03, W16-04, W16-05, W16-06, W16-07, W16-08, W16-09, W16-10, W17-01, W17-02, W17-03, W18-01, W18-02, W18-03, W18-04, W18-05, W18-06, W19-01, W19-02, W19-03, W19-04, W19-05, W19-06, W19-07]

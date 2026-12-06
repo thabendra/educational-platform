@@ -1,0 +1,142 @@
+# W03-06 · Reusing loaded data
+id: W03-06
+title: "Reusing loaded data"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-03
+used_by:
+  - W03-07
+  - W04-06
+  - W05-03
+  - W05-05
+  - W07-04
+  - W09-01
+goal: "One store for loaded data: no double calls, the 30-second rule, and changes mark data as old."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PE-01
+    - NFR-DI-02
+  change_requests: []
+design:
+  - M03.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user moving between pages
+  i_want: pages I just saw to open at once, and data to be fresh again after a change
+  so_that: SPARTA feels fast and never shows old data after I change something (M03.9, NFR-PE-01)
+priority: Must
+preconditions:
+  - "W03-03 is done."
+postconditions:
+  - "base/api offers useRead, useChange and markOld, built on one TanStack Query store; modules never create their own store."
+business_rules:
+  - "FD-15: one QueryClient for the tab, made in base/api and given by the App shell. On SSR pages the store starts with the web server's data (W00-08 HydrationBoundary)."
+  - "M03.9 defaults: data under web.data.fresh-sec (30 s) old is shown without a call (staleTime); older data is shown at once while new data loads behind it; data not used for web.data.forget-unused-min (5 min) is forgotten (gcTime). Old data is also loaded again when the user returns to the tab (refetchOnWindowFocus) and when the connection is back (W03-09)."
+  - "Two places asking the same thing at the same time cause one call (the query key is the operation name plus its variables)."
+  - "A module may choose other times for its own reads (for example M07 keeps video lists 5 minutes and never reloads them by itself, FD-27; access to a video is always asked again, M04). The choice is made in the module's data layer, not on pages."
+  - "useRead(operation, variables, options) gives {status: loading | ready | error, data, error, isRefreshing}; error is an ApiError (W03-03). Retries are W03-03's, so TanStack Query's own retry is off."
+  - "useChange(call, {marksOld}) runs a change once per call of mutate; while it runs, isWorking is true (the button uses it, W02-02). After success, the queries named in marksOld are marked old (invalidateQueries), so they load again where they are shown. The module says what becomes old; the store doesn't guess (M03.3)."
+  - "markOld(keys) for announcements (design §4): for example M10 hears 'like changed' and marks Liked videos old; they load again the next time they are shown, so nothing disappears while the user reads."
+  - "Live events go straight into the loaded data with setQueryData (W03-07, W03-08), so no extra call is needed (M03.9)."
+  - "NFR-DI-02: a change is never run twice by the store (mutations have no retry); double clicks are stopped by isWorking and by the button (W02-02)."
+  - "6.9: the store is in memory only; it is never written to storage (no persister). When the session ends, queryClient.clear() forgets everything (W03-05)."
+  - "Optimistic changes (like M05's Like) are done by the module with setQueryData and are put back on error; the store gives helpers but no default."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-15, FD-27]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: "useRead status loading; the module shows grey shapes (W02-11).", empty: none, filled: "data", working: "useChange isWorking", error: "useRead status error; old data stays if there is some.", offline: "No new calls; old data stays."}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Friends page reads friends; the list shows."
+    - "2. The user opens another page and comes back after 10 s: the list shows at once, without a call."
+    - "3. After 40 s: the list shows at once and loads again behind it."
+  alternative_flows:
+    - name: A change
+      steps:
+        - "The user accepts a friend request; useChange runs acceptFriendRequest with marksOld [friends, friendRequests]; both load again where they are shown."
+  edge_cases:
+    - "Two parts of a page read the same video at the same time — one call."
+    - "Loading again fails — the old data stays, and the module may show a small error."
+    - "The session ends while a read runs — it is aborted and the store is cleared."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: store, does: "the QueryClient with SPARTA's defaults, useRead, useChange, markOld, clear on session end"}
+offers:
+  - {name: useRead, gets: "an operation, its variables, optional times", gives: "status, data, error, isRefreshing"}
+  - {name: useChange, gets: "a call and what it marks old", gives: "mutate, isWorking, error"}
+  - {name: markOld, gets: "query keys", gives: "nothing"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["session ended (clear)", "connection back (load old data again)"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "loaded data", kept_in: "memory (the QueryClient)", until: "5 minutes unused, refresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser; starts with SSR data on SSR pages"
+  lcp: "Pages seen in the last 30 s open without a call; SSR pages start with data."
+  inp: "Only components reading a changed key redraw."
+  cls: "Old data shows while new data loads, so nothing empties and refills."
+  size: "TanStack Query about 13 KB compressed, shared by all modules"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: ["Memory only; never written to storage (6.9)."]
+  never_log: ["Loaded data."]
+configuration:
+  - web.data.fresh-sec (30)
+  - web.data.forget-unused-min (5)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the History page seen 10 s ago", when: "the user returns to it", then: "it shows at once and no call is sent", covers: [NFR-PE-01]}
+  - {id: AC-2, given: "two parts of a page reading the same video at once", when: "they load", then: "one call is sent", covers: [NFR-PE-01]}
+  - {id: AC-3, given: "a change with marksOld [friends]", when: "it succeeds", then: "the friends list loads again where it is shown", covers: []}
+  - {id: AC-4, given: "a change whose button is clicked twice quickly", when: "it runs", then: "one call is sent", covers: [NFR-DI-02]}
+  - {id: AC-5, given: "loaded data and a session that ends", when: "the next user logs in", then: "none of the first user's data is in the store", covers: []}
+  - {id: AC-6, given: "the store", when: "the browser's storage is read", then: "no loaded data is in it", covers: []}
+tests:
+  unit: ["defaults", "marksOld", "clear on session end", "no mutation retry"]
+  component: ["AC-1 to AC-4 with a sample module"]
+  browser: []
+  accessibility: []
+fake_data: []
+storybook: []
+out_of_scope: ["Each module's own times and keys (module specs)", "SSR data (W00-08)"]
+done_when:
+  - All acceptance criteria pass.

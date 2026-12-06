@@ -1,0 +1,128 @@
+# W16-10 · Action log
+id: W16-10
+title: "Action log"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-01
+used_by: []
+goal: "Everything the Super Admin did in the last year."
+pages:
+  - A-06
+requirements:
+  functional:
+    - FR-CM-07
+    - FR-VM-10
+  non_functional: []
+  change_requests:
+    - CR-25
+design:
+  - M16.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: a log of everything I did in the last year
+  so_that: every suspend, create, rename and remove can be checked later (FR-CM-07, FR-VM-10, M16.11)
+priority: Must
+preconditions:
+  - "W16-01 (admin lists) is done."
+postconditions:
+  - "/admin/log (A-06) lists the action log; nothing can be changed."
+business_rules:
+  - "FR-CM-07 / FR-VM-10: columns when, action, account and reason. actionLog(page, pageSize: 20) through AdminList (W16-01), newest first, with pages. 'Kept for 1 year.' above the list. No buttons."
+  - "The backend sends a short code; the browser shows the text: SUSPEND → Suspended, REACTIVATE → Reactivated, CREATE_VENDOR → Vendor created, RESEND_INVITE → Invitation sent again, RENAME_VENDOR → Vendor renamed, REMOVE_VENDOR → Vendor removed. A code the browser doesn't know is shown as it is; the list never breaks."
+  - "Customers are shown by username, vendors by channel name (targetName, the name as it is now)."
+  - "CR-25: after a rename 'Was: Code Club' is below the new name (oldName)."
+  - "A repeated action on an account already in that state makes no entry (backend), so a double-click shows once."
+  - "It loads again when opened after an action (M16.8)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-13, ST-14]
+  decisions: []
+  prototype: [A-06]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["'Kept for 1 year.'", "Log list (W16-01) without search"]
+  wide: "A table."
+  narrow: "Small boxes."
+  states: {loading: "Grey rows.", empty: "No actions yet.", filled: "Rows.", working: none, error: "ErrorBox with Try again.", offline: "The loaded page stays."}
+  texts:
+    - {where: "note", text: "Kept for 1 year."}
+    - {where: "actions", text: "Suspended · Reactivated · Vendor created · Invitation sent again · Vendor renamed · Vendor removed"}
+    - {where: "old name", text: "Was: Code Club"}
+    - {where: "empty", text: "No actions yet."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin renames Code Club and opens the log."
+    - "2. The top row says Vendor renamed, the new name and 'Was: Code Club'."
+  alternative_flows: []
+  edge_cases:
+    - "A new code from the backend — shown as it is."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ActionLogPage, gets: "the list", tells: "page, try again"}
+  controller:
+    - {name: actionTexts, does: "code to text, unknown codes as they are"}
+  data:
+    - {name: actionLog, does: "through W03-06"}
+offers:
+  - {name: actionTexts, gets: "a code", gives: "its text (used by W16-02)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Query.actionLog(page, pageSize: 20) : ActionLogPage", when: "open, page, after an action", after: "rows", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "log pages", kept_in: "store (W03-06)", until: "30 s fresh, an action, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows."
+  inp: none
+  cls: "Grey rows in the final height; 'Was:' lines are inside the row."
+  size: "under 1.5 KB compressed"
+accessibility:
+  keyboard: ["Page buttons with Tab."]
+  focus: ["The table heading after a page change."]
+  screen_reader: ["The table has column headers; 'Was:' is read with the name."]
+security:
+  network: []
+  shown_text: ["Names and reasons as plain text."]
+  access: ["Super Admin only; read only (backend)."]
+  device: []
+  never_log: ["Names and reasons"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a suspend and a reactivate of a customer with a reason", when: "the log opens", then: "both show with action, username, time and reason", covers: [FR-CM-07]}
+  - {id: AC-2, given: "each vendor action, one of them double-clicked", when: "the log opens", then: "each shows exactly once", covers: [FR-VM-10]}
+  - {id: AC-3, given: "a rename from Code Club", when: "the log opens", then: "the new name shows with 'Was: Code Club'", covers: [CR-25]}
+tests:
+  unit: ["actionTexts: each code, unknown code"]
+  component: ["ActionLogPage: empty, filled, rename row"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on the page"]
+fake_data: ["Entries of every code; a rename; an unknown code"]
+storybook: ["ActionLogPage"]
+out_of_scope: ["Making the entries (backend)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,158 @@
+# ACC-13 · Customers and Vendors lists (Super Admin)
+id: ACC-13
+title: "Customers and Vendors lists (Super Admin)"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-02
+  - ACC-03
+  - CON-02
+  - CON-04
+used_by:
+  - ACC-14
+  - ACC-20
+goal: "List, search and filter customers for the Super Admin."
+requirements:
+  functional:
+    - FR-CM-01
+    - FR-CM-02
+    - FR-CM-03
+    - FR-VM-02
+  non_functional:
+    - NFR-PR-04
+    - NFR-PE-08
+  change_requests:
+    - CR-25
+architecture:
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin
+  i_want: paged, searchable lists of customers and vendors and a customer's details
+  so_that: I can find any account quickly, seeing only profile and status, never private activity (FR-CM-03, NFR-PR-04)
+priority: Must
+actors: [Super Admin, GraphQL (BFF-05 adds video and subscriber counts for vendors), Account]
+preconditions:
+  - "ACC-02 (sessions), ACC-03 (users table), CON-02, CON-04 (offset paging) are done."
+postconditions:
+  - "gRPC AccountService/ListCustomers, GetCustomer and ListVendors served; trigram search indexes added."
+business_rules:
+  - "FR-CM-01: Customers list: name, username, email, status (Active or Suspended), sign-up date, last login; paged with page numbers (page from 1, pageSize default account.admin-list.page-size 20, at most 100), newest sign-ups first (created_at DESC, id DESC)."
+  - "FR-CM-02 / FR-VM-02: search by part of the name, username or email (customers) or vendor name or email (vendors), ignoring capital letters (ILIKE '%term%' on lower() with pg_trgm GIN indexes); filter by status. Search text is trimmed; empty = all; at most 100 characters."
+  - "FR-VM-01 / FR-VM-10 (CR-25): lists show REMOVED accounts only when the vendors filter is REMOVED. Without a filter, removed vendors are left out. Customers can't be removed: status REMOVED there → FIELD_INVALID."
+  - "FR-CM-03 / NFR-PR-04: customer details = profile, status, dates, suspension reason and time; never history, groups, chats, likes (those live in other services and are never asked for)."
+  - "Vendors list rows: id, vendorName, email, status, createdAt, inviteStatus (latest invite link while INVITED, from vendor_invites, ACC-15; a SENT link past its expires_at is shown as EXPIRED, CR-25), suspensionReason and suspendedAt while SUSPENDED (CR-25); counts are added by GraphQL from Video GetVendorStats (BFF-05, CR-08)."
+  - "Only SUPER_ADMIN (FORBIDDEN otherwise, checked in GraphQL and again here, NFR-SE-04)."
+  - "NFR-PE-08: each page ≤ 2 s p95 with 10,000 customers and 500 vendors."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-31, UC-32, UC-41]
+  stories: [ST-13, ST-14]
+  journeys: [J-5]
+  decisions: ["§8.6 indexes (role, status, created_at) + trigram", "§5.15 Vendors page", "CON-04 offset paging"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "ListCustomers {search, status, page}: check role; validate; SELECT id, first_name, last_name, username, email, status, created_at, last_login_at, suspension_reason, suspended_at FROM users WHERE role = 'CUSTOMER' AND status <> 'REMOVED' [AND status = :s] [AND (lower(first_name||' '||last_name) LIKE :q OR lower(username) LIKE :q OR lower(email) LIKE :q)] ORDER BY created_at DESC, id DESC LIMIT :size OFFSET (:page-1)*:size; plus COUNT(*) with the same filter for totalItems."
+    - "GetCustomer {id}: same columns for one CUSTOMER; not a customer or REMOVED → NOT_FOUND."
+    - "ListVendors {search, status, page}: role = 'VENDOR' AND (status = :s if a filter is given, REMOVED too; else status <> 'REMOVED'), search on vendor_name or email; columns also suspension_reason and suspended_at (CR-25); left join the latest vendor_invites row: inviteStatus = null unless status is INVITED; EXPIRED if the row is SENT and expires_at <= now(); else the row's status."
+  alternative_flows:
+    - name: Page beyond the last
+      steps:
+        - "Empty items with the correct totalItems and totalPages."
+  edge_cases:
+    - "Search with % or _ — escaped, so they match literally."
+    - "Search of 1–2 characters — the trigram index helps little; at 10,000 rows a scan is still under the target."
+    - "A customer suspended between the count and the page query — the page may differ by one row from the count (accepted)."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Query.customers, Query.customer, Query.vendors"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/ListCustomers}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/GetCustomer}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/ListVendors}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: read}
+    - {name: vendor_invites, owner_spec: ACC-15, access: "read (latest status)"}
+  migrations:
+    - "V4__users_search_indexes.sql: CREATE EXTENSION IF NOT EXISTS pg_trgm (already in bootstrap); GIN indexes users_name_trgm_idx on lower(first_name || ' ' || last_name) gin_trgm_ops, users_username_trgm_idx on lower(username) gin_trgm_ops, users_email_trgm_idx on lower(email) gin_trgm_ops, users_vendor_name_trgm_idx on lower(vendor_name) gin_trgm_ops (reason: FR-CM-02, FR-VM-02, NFR-PE-06)"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → GraphQL → metadata"
+  authorization: ["SUPER_ADMIN only"]
+  input_validation: ["search ≤ 100 characters, escaped", "status ACTIVE | SUSPENDED | INVITED (vendors)", "page ≥ 1, pageSize 1–100"]
+  data_classes: ["emails: private (shown only to the Super Admin)"]
+  never_log: [search text, emails]
+  threats:
+    - {threat: "Over-exposure to the admin", mitigation: "only profile and status columns are selected (NFR-PR-04)"}
+rate_limits:
+  - {scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "statement 5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "reads"
+caching: []
+performance:
+  targets:
+    - {metric: "list page", target: "≤ 2 s p95 (aim ≤ 300 ms in the service)", source: NFR-PE-08}
+    - {metric: "search", target: "≤ 1.5 s p95", source: NFR-PE-06}
+  expected_load: "a few admin requests per minute"
+observability:
+  metrics: []
+  logs: []
+  alerts: []
+configuration:
+  - account.admin-list.page-size
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "10,000 seeded customers", when: "page 1 and page 500 are read", then: "20 rows each, newest first, totals correct, each ≤ 2 s", covers: [FR-CM-01, NFR-PE-08]}
+  - {id: AC-2, given: "a customer John", when: "searching \"joh\" and \"JOH\"", then: "John is found both times; filter SUSPENDED shows only suspended ones", covers: [FR-CM-02]}
+  - {id: AC-3, given: "a customer", when: "GetCustomer is called", then: "only profile, status and dates are returned", covers: [FR-CM-03, NFR-PR-04]}
+  - {id: AC-4, given: "a removed vendor", when: "vendors are listed without a filter and with status REMOVED", then: "it is only in the second list", covers: [CR-25]}
+  - {id: AC-5, given: "a customer token", when: "ListCustomers is called", then: "FORBIDDEN", covers: [NFR-SE-04]}
+  - {id: AC-6, given: "search \"%\"", when: "run", then: "only names containing % are found", covers: []}
+  - {id: AC-7, given: "a suspended vendor, and an invited vendor whose link was sent 49 hours ago", when: "vendors are listed", then: "the first has suspensionReason and suspendedAt; the second has inviteStatus EXPIRED", covers: [FR-VM-02, CR-25]}
+tests:
+  unit: ["search escaping"]
+  integration: ["Testcontainers with the load seed size (10,000): AC-1 to AC-7"]
+  contract: ["proto messages"]
+  api: ["@ApiTest customers, customer, vendors; @AccessTest per role"]
+  security: ["AC-5"]
+  performance: ["AC-1 timing"]
+test_data: ["PLT-13 load set"]
+local_run:
+  - "GraphQL as the Super Admin: { customers(search: \"joh\") { items { username } pageInfo { totalItems } } }"
+out_of_scope:
+  - "Vendor counts (BFF-05, VID-21), admin home counts (ACC-20)"
+done_when:
+  - All acceptance criteria pass in CI.

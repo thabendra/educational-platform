@@ -1,0 +1,158 @@
+# W12-05 · Rooms
+id: W12-05
+title: "Rooms"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-03
+used_by:
+  - W12-06
+  - W12-11
+  - W18-04
+goal: "Create, rename and delete rooms, and add or remove their videos."
+pages: []
+requirements:
+  functional:
+    - FR-GR-05
+    - FR-GR-07
+  non_functional: []
+  change_requests:
+    - CR-03
+    - CR-04
+design:
+  - M12.5
+  - M12.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member
+  i_want: rooms about one or more videos, where I watch the video and chat beside it
+  so_that: our group can study videos together (FR-GR-05, FR-GR-07, M12.5, M12.7)
+priority: Must
+preconditions:
+  - "W12-03 (group page) is done."
+postconditions:
+  - "The group page lists rooms with Create room; /room/[id] (C-12) shows the chosen video, the room's videos and the chat place; videos can be added and removed, and the room renamed or deleted."
+business_rules:
+  - "Rooms on the group page: each room's name (a link to /room/[id]), '3 videos', unread number (CountBadge, 99+), and 'Read-only' for read-only rooms."
+  - "FR-GR-05 Create room (any member): a dialog with the name (1–50 characters) and 1 to 20 videos from the VideoPicker (W07-08, only available videos). The first call createRoom {idempotencyKey, groupId, name, videoId} makes the room with the first video; the others are added after it with addVideoToRoom through sendOneByOne (W12-03). If the first call fails, nothing was made. Then the new room opens."
+  - "Room page (M12.7): the player at the top (W04 Player with the video's details, W05-05), 'Videos in this room (2 of 20)' beside it, and the chat below (RoomChat, W12-06). The chosen video is in the address (?v=, W01-01); without it, or if that video isn't in the room, the first one is shown. The first video waits for Play; a click on another video starts it (the position of the old one is saved first, W04-06), and ?v= changes with replace."
+  - "Add videos (any member): the VideoPicker with the room's videos not choosable ('Already in this room') and at most 20 − videoCount; sent with sendOneByOne. ALREADY_IN_ROOM counts as done; ROOM_FULL stops the rest (CR-04)."
+  - "Remove a video, Rename, Delete room: only when canManage is true (the room's creator or the group's owner, FR-GR-07). Remove asks first ('Remove ‘Title’ from this room?'). The only video: Remove isn't offered, and LAST_VIDEO shows 'A room needs at least one video. Delete the room instead.' Rename uses RenameDialog (W12-04). Delete asks first ('Delete Exam prep? Its messages are deleted.'), then the group page."
+  - "Another member removes the video that is playing: it plays on, and it is gone from the list (live room.updated, W12-06)."
+  - "All actions wait for the backend. FORBIDDEN → the room loads again without the actions."
+  - "CR-03 / CR-04 limits: sendOneByOne stops when the room (20 videos) or the group (20 places) is full, because the rest would fail too, and names what wasn't done."
+  - "Errors: VIDEO_UNAVAILABLE ('This video is unavailable.') and ROOM_FULL ('This room already has 20 videos.') named at the video; VIDEO_CHECK_UNAVAILABLE 'We couldn't check the video. Try again in a moment.'; READ_ONLY 'This discussion is read-only.'; room(id) null → Page not found (FR-GR-12)."
+  - "CSR page in the app layout, customers only."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: [FD-42]
+  prototype: [C-11, C-12]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Rooms list with Create room (group page)", "Room page: player, videos list with Add videos, chat place", "Room ⋮ menu: Rename, Delete room (canManage)"]
+  wide: "Player on the left, videos list on the right, chat below the player."
+  narrow: "Player, then the videos list, then the chat."
+  states: {loading: "Grey player box, list and chat.", empty: "No rooms yet. Create one for a video.", filled: "Rooms; the room page.", working: "'Adding 2 of 5' in the dialog.", error: "ErrorBox with Try again; dialog errors named per video.", offline: "The loaded room stays; actions show the no-network text."}
+  texts:
+    - {where: "rooms empty", text: "No rooms yet. Create one for a video."}
+    - {where: "videos heading", text: "Videos in this room (2 of 20)"}
+    - {where: "buttons", text: "Create room · Add videos · Remove"}
+    - {where: "last video", text: "A room needs at least one video. Delete the room instead."}
+    - {where: "delete confirm", text: "Delete Exam prep? Its messages are deleted."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A member creates 'Exam prep' with 3 videos; 'Adding 2 of 3', then the room opens."
+    - "2. The first video waits for Play; they click the second; it starts and the address has ?v= of it."
+    - "3. The group owner removes the third video after the question."
+  alternative_flows:
+    - name: Reload
+      steps:
+        - "Reload with ?v= of the second video — the second video, waiting for Play."
+  edge_cases:
+    - "One of 5 chosen videos was just deleted — a room with 4; the failed one is named."
+    - "A member without canManage — no Remove, Rename or Delete."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: RoomsPart, gets: "rooms of the group", tells: "create room"}
+    - {component: CreateRoomDialog, gets: "group ID", tells: "created"}
+    - {component: RoomPage, gets: "the room, chosen video", tells: "choose video, add, remove, rename, delete"}
+  controller:
+    - {name: useRoom, does: "room(id), the chosen video from ?v=, rights from canManage, actions"}
+  data:
+    - {name: "room, createRoom, addVideoToRoom, removeVideoFromRoom, renameRoom, deleteRoom", does: "through W03-06"}
+offers: []
+places:
+  - "The chat below the player (W12-06 RoomChat)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.room(id) : Room", when: "the room page opens (with the messages, W12-06)", after: "player, list, chat; null → Page not found", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.createRoom(input: CreateRoomInput) : RoomPayload", when: "Create room, with the first video", after: "the room exists; the other videos are added", repeat: "yes with the same idempotencyKey (one room)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.addVideoToRoom(input: RoomVideoInput) : RoomPayload", when: "each further video in order", after: "the list grows", repeat: "yes (ALREADY_IN_ROOM counts as done)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.removeVideoFromRoom(input: RoomVideoInput) : RoomPayload", when: "Remove confirmed", after: "the video goes", repeat: "yes (same result)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.renameRoom / deleteRoom", when: "Save in Rename / Delete confirmed", after: "the new name / the group page", repeat: "yes (same result)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: ROOM_FULL, user_sees: "This room already has 20 videos. (stops the rest)"}
+  - {code: ALREADY_IN_ROOM, user_sees: "counts as done"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable. (named at the video)"}
+  - {code: VIDEO_CHECK_UNAVAILABLE, user_sees: "We couldn't check the video. Try again in a moment."}
+  - {code: LAST_VIDEO, user_sees: "A room needs at least one video. Delete the room instead."}
+  - {code: READ_ONLY, user_sees: "This discussion is read-only."}
+  - {code: FIELD_INVALID, user_sees: "Write between 1 and 50 characters."}
+  - {code: FORBIDDEN, user_sees: "the room loads again without the actions"}
+  - {code: NOT_FOUND, user_sees: "Page not found"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "chosen video", kept_in: "address ?v=", until: "leaving the page"}
+  - {what: "the room", kept_in: "store (W03-06)", until: "5 minutes unused, lost access or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "One call for name, videos and messages; the video's details at the same time when ?v= is known."
+  inp: "Choosing a video redraws the player and one list row."
+  cls: "The player box has its size from the start; the chat has a fixed height."
+  size: "under 5 KB compressed besides the player and chat"
+accessibility:
+  keyboard: ["The videos list, Add videos and the ⋮ menu reachable with Tab."]
+  focus: ["The room name (h1) on open; the player after choosing a video."]
+  screen_reader: ["The chosen video is marked aria-current in the list."]
+security:
+  network: []
+  shown_text: ["Room names and titles as plain text."]
+  access: ["Members only; canManage decides the buttons; the backend checks."]
+  device: []
+  never_log: ["Room names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a member", when: "they create a room with 1 video, another with 3, and try a 21st video and a 51-character name", then: "both rooms exist, the 21st video and the name are refused, and a private video can't be chosen", covers: [FR-GR-05, CR-04]}
+  - {id: AC-2, given: "a normal member and the group owner", when: "each opens a room with 2 videos", then: "the member can add but not remove; the owner removes one, and the last one can't be removed", covers: [FR-GR-07]}
+  - {id: AC-3, given: "a room at 18 videos with 5 chosen, and a group with 1 free place and 3 friends chosen", when: "each is sent", then: "2 videos are added and the rest stop with the full text, and 1 invitation is sent and the rest stop with 'This group is full'", covers: [CR-04, CR-03]}
+  - {id: AC-4, given: "the second video chosen", when: "the page is reloaded", then: "the second video shows, waiting for Play", covers: [FR-GR-05]}
+tests:
+  unit: ["useRoom: ?v= rules, rights", "create room: first call then the rest"]
+  component: ["RoomsPart, CreateRoomDialog, RoomPage for member and manager"]
+  browser: ["AC-1 to AC-4 with the fake backend"]
+  accessibility: ["axe on the room page"]
+fake_data: ["A group with rooms of 1, 3 and 18 videos; a deleted and a private video"]
+storybook: ["RoomPage: member, manager", "CreateRoomDialog: adding, some failed"]
+out_of_scope: ["The chat (W12-06 to W12-09)", "The player (W04)"]
+done_when:
+  - All acceptance criteria pass.

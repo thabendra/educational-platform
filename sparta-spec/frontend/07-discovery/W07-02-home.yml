@@ -1,0 +1,152 @@
+# W07-02 · Home
+id: W07-02
+title: "Home"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W07-01
+  - W01-05
+used_by: []
+goal: "The newest videos of the user's channels and the latest videos."
+pages:
+  - C-01
+requirements:
+  functional:
+    - FR-HF-01
+    - FR-HF-02
+    - FR-HF-06
+    - FR-HF-09
+    - FR-PR-02
+  non_functional:
+    - NFR-PE-01
+    - NFR-RE-05
+  change_requests: []
+design:
+  - M07.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: my home page to show the newest videos of the channels I follow, then the latest videos of SPARTA
+  so_that: I see what is new as soon as I log in (FR-HF-01, FR-HF-02, M07.3)
+priority: Must
+preconditions:
+  - "W07-01 (long lists) and W01-05 (moving between pages) are done."
+postconditions:
+  - "/home (C-01) shows 'From your subscriptions' and 'Latest videos' from one call, drawn on the server on the first load."
+business_rules:
+  - "One call (M07.3): homeFeed(first: 12) gives subscriptions (up to 12), hasMoreSubscriptions and the first 12 latest videos. Both parts come together, so the subscriptions never push Latest videos down later (CLS)."
+  - "FR-HF-02: 'From your subscriptions' shows the cards in VideoGrid (one or two rows), with 'See all' (to /feed, W07-03) when hasMoreSubscriptions is true. Then 'Latest videos' with useVideoList (W07-01), continued by latestVideos(first: 12, after)."
+  - "CR-05: when the customer follows nobody, or the subscriptions couldn't be loaded (the answer is quietly empty), the subscriptions part is hidden without an error and Latest videos is at the top."
+  - "FR-HF-08: no videos at all shows 'No videos yet'."
+  - "FR-HF-01: cards are VideoCard (W05-02); a click opens the watch page."
+  - "FR-HF-06 / FR-PR-02: Home shows only what the backend sends; it never adds videos from notifications or other pages, so videos being prepared or deleted never appear here."
+  - "FR-HF-09: Home doesn't update live. A video published while Home is open appears after a refresh or a click on Home in the menu, which scrolls to the top and loads Home again (reloadList, W07-01)."
+  - "SSR (CR-27): on the first load the web server reads homeFeed with getServerSession and hands it to the store, so the first HTML has the cards. In the browser, the home call starts together with the first session renewal and 'who am I', not after them (M07.10)."
+  - "NFR-RE-05: if homeFeed fails, the page area shows the ErrorBox 'Home couldn't load.' with Try again; the menu, the search box and the bell keep working."
+  - "After Unsubscribe elsewhere, the channel's videos stay until Home is loaded again (M07.2)."
+  - "NFR-PE-01: usable within 2 s p95."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-19]
+  decisions: [FD-27]
+  prototype: [C-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["h1 'Home' (for screen readers)", "From your subscriptions with See all", "Latest videos with Load more and the end message"]
+  wide: "Both parts in the page area, one under the other."
+  narrow: "The same, one column of cards."
+  states: {loading: "Grey cards for both parts (W02-11).", empty: "No videos yet", filled: "Both parts, or Latest videos only.", working: none, error: "Home couldn't load. Try again", offline: "The loaded Home stays; a first load shows the ErrorBox with the no-network text."}
+  texts:
+    - {where: "first part", text: "From your subscriptions"}
+    - {where: "link", text: "See all"}
+    - {where: "second part", text: "Latest videos"}
+    - {where: "no videos", text: "No videos yet"}
+    - {where: "error", text: "Home couldn't load."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer logs in; the first HTML of /home has both parts."
+    - "2. They scroll; latest videos load 12 at a time."
+    - "3. They click See all; /feed opens."
+  alternative_flows:
+    - name: Subscriptions down
+      steps:
+        - "Engagement is stopped — Home opens with Latest videos only and no error."
+    - name: Home again
+      steps:
+        - "A click on Home while on Home — scrolls to the top and loads the newest videos."
+  edge_cases:
+    - "A customer following nobody — Latest videos only."
+    - "12 or fewer subscription videos — no See all."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: HomePage, gets: "the home feed", tells: "try again"}
+  controller:
+    - {name: useHome, does: "reads homeFeed, hides the subscriptions part, continues Latest with useVideoList"}
+  data:
+    - {name: "homeFeed, latestVideos", does: "the two queries through W03-06"}
+    - {name: loadHomeOnServer, does: "homeFeed on the web server for SSR"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.homeFeed(first: 12) : HomeFeed", when: "Home opens without a kept list, or Home is clicked while on Home", after: "both parts show", repeat: "yes (a read)"}
+  - {contract: "graphql/video.graphqls", operation: "Query.latestVideos(first: 12, after) : VideoCardConnection", when: "the end of Latest videos comes near", after: "12 more cards", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Home couldn't load. (ErrorBox with Try again)"}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (W07-01)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the home feed and its latest pages", kept_in: "store, kept 5 minutes (FD-27)", until: "5 minutes unused, a Home click, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load, CSR after"
+  lcp: "The first card's picture, in the first HTML."
+  inp: "A card click is a link."
+  cls: "Both parts arrive together; grey cards have the final size."
+  size: "under 3 KB compressed for the page's own code"
+accessibility:
+  keyboard: ["See all is a link after the subscriptions heading."]
+  focus: ["Focus to the h1 on open (W01-05)."]
+  screen_reader: ["Each part is a section with its heading."]
+security:
+  network: []
+  shown_text: ["Titles and names as text."]
+  access: ["Customers only (W01-02)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer following channels with 20 new videos", when: "Home opens", then: "12 subscription cards with See all, then Latest videos, each card with its fields", covers: [FR-HF-01, FR-HF-02]}
+  - {id: AC-2, given: "Engagement stopped", when: "Home opens", then: "Latest videos only, no error, and menu, search and bell work", covers: [FR-HF-02, NFR-RE-05]}
+  - {id: AC-3, given: "a video being prepared and a deleted one", when: "Home opens", then: "neither appears", covers: [FR-HF-06, FR-PR-02]}
+  - {id: AC-4, given: "Home open", when: "a video is published", then: "it doesn't appear until a refresh or a Home click", covers: [FR-HF-09]}
+  - {id: AC-5, given: "homeFeed failing", when: "Home opens", then: "'Home couldn't load.' with Try again, and the rest of the app works", covers: [NFR-RE-05]}
+  - {id: AC-6, given: "Home on 10 Mbit/s at capacity", when: "it opens after login", then: "usable within 2 s p95 and the layout shift is under 0.1", covers: [NFR-PE-01]}
+tests:
+  unit: ["useHome: hidden subscriptions, empty"]
+  component: ["HomePage: loading, both parts, latest only, empty, error"]
+  browser: ["AC-1 to AC-5 with the fake backend", "AC-6 in the speed test"]
+  accessibility: ["axe on Home"]
+fake_data: ["Customers following 0 and 5 channels; prepared and deleted videos; Engagement stopped"]
+storybook: ["HomePage: both parts, latest only, empty, error"]
+out_of_scope: ["The feed page (W07-03)", "Long list rules (W07-01)"]
+done_when:
+  - All acceptance criteria pass.

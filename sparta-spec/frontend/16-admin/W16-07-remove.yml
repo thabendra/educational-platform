@@ -1,0 +1,136 @@
+# W16-07 · Remove a vendor
+id: W16-07
+title: "Remove a vendor"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-04
+  - W02-09
+used_by: []
+goal: "Removing works only with the exact name."
+pages: []
+requirements:
+  functional:
+    - FR-VM-07
+  non_functional:
+    - NFR-US-04
+  change_requests:
+    - CR-10
+design:
+  - M16.8
+  - M16.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: to remove a vendor for good only after typing their exact name
+  so_that: I never remove the wrong channel by a slip (FR-VM-07, M16.8)
+priority: Must
+preconditions:
+  - "W16-04 (vendors) and W02-09 (dialogs) are done."
+postconditions:
+  - "Remove works from Invited, Active and Suspended rows."
+business_rules:
+  - "FR-VM-07 / NFR-US-04: Remove opens the confirm with 'type the name' (W02-09): 'All their videos and subscriptions are deleted. This can't be undone. The name and email can't be used again.' and 'Type Code Club to confirm'. 'Remove for good' is off until the typed text equals the name exactly; spaces at both ends don't count; capital letters do."
+  - "removeVendor {accountId, typedName} through W03-06. FD-56: the button works and the dialog stays until the answer. Done: 'Vendor removed.' and the list loads again (the row goes away; with the filter Removed it shows without buttons)."
+  - "NAME_CONFIRMATION_MISMATCH (renamed in between): 'Type the vendor's name exactly to confirm.'; the list loads again and the dialog shows the new name with an empty box."
+  - "changed false (already removed): the dialog closes and the list loads again."
+  - "No answer: asked once more; if the first had worked, it counts as done."
+  - "NOT_FOUND → 'This item doesn't exist or is no longer available.'; the dialog closes and the list loads again."
+  - "CR-10 / CR-12: the name and email stay reserved (backend); the dialog says so."
+  - "The backend hides the videos at once and deletes them later (ST-04 rules); a running upload stops (FR-VM-08)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-14]
+  decisions: [FD-56]
+  prototype: [A-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Remove confirm with the type-the-name box"]
+  wide: "Medium dialog."
+  narrow: "The dialog fills the screen."
+  states: {loading: none, empty: "Empty box; Remove for good off.", filled: "The exact name; the button on.", working: "Remove for good works.", error: "The error inside.", offline: "The no-network text inside."}
+  texts:
+    - {where: "warning", text: "All their videos and subscriptions are deleted. This can't be undone. The name and email can't be used again."}
+    - {where: "label", text: "Type Code Club to confirm"}
+    - {where: "button", text: "Remove for good"}
+    - {where: "done", text: "Vendor removed."}
+    - {where: "mismatch", text: "Type the vendor's name exactly to confirm."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin presses Remove on Code Club and types 'Code Club'."
+    - "2. They press Remove for good; 'Vendor removed.' and the row is gone."
+  alternative_flows:
+    - name: Wrong capital letter
+      steps:
+        - "They type 'code club' — Remove for good stays off."
+  edge_cases:
+    - "Renamed in between — the dialog shows the new name with an empty box."
+    - "' Code Club ' with spaces — the button works."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: "confirm with type-the-name (W02-09)", gets: "the vendor's name and texts", tells: "confirm, cancel"}
+  controller:
+    - {name: useRemoveVendor, does: "the call, mismatch with the new name, one repeat, list reload"}
+  data:
+    - {name: removeVendor, does: "through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Mutation.removeVendor(input: RemoveVendorInput)", when: "Remove for good", after: "'Vendor removed.'; the list loads again", repeat: "yes (already removed changes nothing)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NAME_CONFIRMATION_MISMATCH, user_sees: "Type the vendor's name exactly to confirm. (the dialog shows the new name)"}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available. (the list loads again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment. (in the dialog)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "typed name", kept_in: "the dialog", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The button's state follows each key at once."
+  cls: "The dialog lies over the page."
+  size: "under 1.5 KB compressed"
+accessibility:
+  keyboard: ["Focus starts in the box; Esc cancels."]
+  focus: ["The page title after removing (the row is gone)."]
+  screen_reader: ["The label says what to type; the warning is the dialog's description."]
+security:
+  network: ["The token is in the header, not a cookie, so another site can't remove anyone (6.10)."]
+  shown_text: ["The name as plain text."]
+  access: ["Super Admin only (backend checks the typed name too)."]
+  device: []
+  never_log: ["The typed name"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor with videos and subscribers", when: "Remove is tried without the name, with a wrong capital letter, then with the exact name", then: "nothing happens until the exact name; then customers can't find any video and the subscriptions are gone", covers: [FR-VM-07, NFR-US-04]}
+  - {id: AC-2, given: "a removed vendor's email", when: "a sign-up or a new vendor uses it", then: "both are refused", covers: [CR-10]}
+tests:
+  unit: ["useRemoveVendor: mismatch, repeat"]
+  component: ["Remove confirm: off, on, working, mismatch"]
+  browser: ["AC-1, AC-2 with the fake backend"]
+  accessibility: ["axe on the dialog", "keyboard only"]
+fake_data: ["A vendor with videos; a rename in between"]
+storybook: ["Remove vendor confirm"]
+out_of_scope: ["Deleting the files (backend)"]
+done_when:
+  - All acceptance criteria pass.

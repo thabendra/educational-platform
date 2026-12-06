@@ -1,0 +1,152 @@
+# W10-01 · Library lists
+id: W10-01
+title: "Library lists"
+module: "M10 Library"
+step: 3
+status: "ready"
+depends_on:
+  - W02-12
+  - W02-05
+used_by:
+  - W10-02
+  - W10-03
+  - W10-04
+goal: "Search and loading that History and Liked videos share."
+pages: []
+requirements:
+  functional:
+    - FR-HI-04
+    - FR-HI-08
+    - FR-LK-03
+  non_functional:
+    - NFR-PR-03
+  change_requests: []
+design:
+  - M10.4
+  - M10.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer looking through their own lists
+  i_want: to search my history, liked videos and subscriptions, and keep scrolling for more
+  so_that: I find a video or channel quickly, and Back brings me to the same place (FR-HI-04, FR-LK-03, M10.4)
+priority: Must
+preconditions:
+  - "W02-12 (Load more) and W02-05 (search box) are done."
+postconditions:
+  - "useLibraryList and ListSearch give the three Library pages (W10-02 to W10-04) the same search, filter, loading and keeping rules."
+business_rules:
+  - "Search (M10.4): a SearchBox (W02-05) above the list; the search starts after web.ui.search-pause-ms (300 ms) without typing (usePause), with at most 50 characters (more can't be typed). Spaces at both ends are removed; an empty box shows the whole list."
+  - "The backend searches the whole list (title or channel name, partial, capital letters ignored), not only the loaded part; the page sends the text as the query's search argument."
+  - "An older answer that arrives after a newer one is thrown away (each search has a number; only the latest is shown)."
+  - "The text and the filter are in the address (?q=, and ?show=continue for History, W01-01), so Back and reload keep them. As in W01-05, a search is pushed once after the pause (not one entry per letter) and the filter is written with replace."
+  - "These searches are never saved as recent searches (FR-HF-10 is only for the top bar box, W07-05)."
+  - "Nothing found: 'Nothing matches ‘java’' with the text in quotes, and the box keeps the text."
+  - "Loading (FR-HI-08): the first part comes with the page; more loads while scrolling (W02-12 useLoadMore, started web.ui.load-more-margin-px before the end): 15 for History, 12 for Liked videos, 20 for My subscriptions. Nothing is shown twice: entries are kept by ID."
+  - "Keeping (FD-27, M10.8): a loaded list (for each search and filter) is kept web.data.video-list-keep-min (5 minutes) after its last use and is never loaded again by itself: not when the user returns to the tab, not when the connection is back, not on Back. So Back from a video shows the same place."
+  - "Marked old: the announcements 'position saved' (History), 'like changed' (Liked videos) and 'subscription changed' (My subscriptions) mark the list as old (W03-01). An old list is loaded again from the first page when it is opened from the menu, but not with Back (useArrivedBy, W01-05). The page's own menu item while on it also loads it again (reloadList, as W07-01)."
+  - "Errors (M10.9): the first part fails → ErrorBox with Try again; more can't load → the list stays with Try again at its end; INVALID_CURSOR → 'The list changed.' with Load again (from the first page)."
+  - "NFR-PR-03: the lists are private. They are read only with the user's own session; on the first load the web server draws them with the user's session and sends the page with Cache-Control private, no-store (W00-08); the store forgets them when the session ends (W03-05). Nothing is saved on the device."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-20, ST-21, ST-17]
+  decisions: [FD-27]
+  prototype: [C-06, C-07, C-08]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Search box above the list", "Nothing found text", "Try again at the end", "The list changed with Load again"]
+  wide: "The search box on the right of the page title."
+  narrow: "The search box full width below the title."
+  states: {loading: "Grey rows or cards in the final size.", empty: "The page's own empty text (W10-02 to W10-04).", filled: "The list.", working: "Grey rows at the end while more loads.", error: "ErrorBox with Try again; Try again at the end for more.", offline: "The loaded list stays; a first load shows the ErrorBox with the no-network text."}
+  texts:
+    - {where: "nothing found", text: "Nothing matches ‘java’"}
+    - {where: "list changed", text: "The list changed. (Load again)"}
+    - {where: "more failed", text: "Try again"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer types 'java' on History; 300 ms after the last letter the address becomes /history?q=java and the matching entries show."
+    - "2. They scroll; 15 more matching entries load."
+    - "3. They open a video and press Back; the same list shows at the same place, without loading again."
+  alternative_flows:
+    - name: Opened from the menu after watching
+      steps:
+        - "A position was saved, so History is old; the menu opens it from the first page, with the video at the top."
+  edge_cases:
+    - "'ja' answers after 'java' — the 'ja' answer is thrown away."
+    - "Reload on /liked?q=java — the search box and the list keep 'java'."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ListSearch, gets: "text from the address, placeholder", tells: "new text"}
+    - {component: LibraryList, gets: "the useLibraryList result, empty and nothing-found texts, how to draw a row", tells: "load more, try again"}
+  controller:
+    - {name: "useLibraryList(key, loadPage)", does: "search and filter from the address, pages, keeping, marked old, late answers"}
+  data:
+    - {name: "watchHistory, likedVideos, mySubscriptions", does: "the three queries through W03-06, with search"}
+offers:
+  - {name: "useLibraryList(key, loadPage)", gets: "a list key and a page loader (search, filter, after)", gives: "entries, hasMore, loadMore, reloadList, error, nothingFound"}
+  - {name: ListSearch, gets: "placeholder", gives: "the search box tied to ?q="}
+  - {name: LibraryList, gets: "the useLibraryList result, texts, row drawer", gives: "the list"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["position saved (History old)", "like changed (Liked videos old)", "subscription changed (My subscriptions old)", "session ended (forget the lists)"]}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "search text and filter", kept_in: "address ?q= and ?show=", until: "changed or leaving"}
+  - {what: "loaded lists for each search and filter", kept_in: "store (W03-06)", until: "5 minutes unused or the session ends"}
+  - {what: "list is old", kept_in: "memory", until: "loaded again"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load, CSR after (the pages, W10-02 to W10-04)"
+  lcp: "The page's first rows."
+  inp: "Typing redraws only the box; the list changes after the pause."
+  cls: "Grey rows in the final size; more rows come below."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["The search box, Try again and Load again reachable with Tab."]
+  focus: ["Focus stays in the box while results change."]
+  screen_reader: ["The number of results or 'Nothing matches' is read politely after each search."]
+security:
+  network: ["First-load HTML sent private, no-store."]
+  shown_text: ["Titles and names as text."]
+  access: ["Customers only (W01-01); the backend reads only the user's own lists."]
+  device: ["Nothing saved on the device."]
+  never_log: ["Search texts"]
+configuration:
+  - web.ui.search-pause-ms (300)
+  - web.ui.load-more-margin-px (600)
+  - web.data.video-list-keep-min (5)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a history of 40 entries where 'java' matches the 3rd and the 38th", when: "the customer searches 'JAV'", then: "both show, also the one that wasn't loaded yet", covers: [FR-HI-04]}
+  - {id: AC-2, given: "a history of 40 entries", when: "the customer scrolls to the end", then: "they load 15, 15 and 10, with nothing twice", covers: [FR-HI-08]}
+  - {id: AC-3, given: "liked videos with one 'Spring' title", when: "the customer searches 'spring'", then: "only that video shows; 'zzz' shows 'Nothing matches ‘zzz’'", covers: [FR-LK-03]}
+  - {id: AC-4, given: "customer A's History drawn on the server", when: "the response and customer B's session are checked", then: "the HTML is sent private, no-store, and B's History never shows A's entries", covers: [NFR-PR-03]}
+  - {id: AC-5, given: "History at the 30th entry", when: "the customer opens a video and presses Back", then: "the same list shows at the same place without a new call", covers: [FR-HI-08]}
+tests:
+  unit: ["useLibraryList: pause, late answers, keeping, marked old, menu vs Back"]
+  component: ["ListSearch with the address", "LibraryList: loading, nothing found, more failed, list changed"]
+  browser: ["AC-1 to AC-5 with the fake backend"]
+  accessibility: ["the result count with a screen reader"]
+fake_data: ["40 history entries, 30 liked videos, 45 subscriptions; a slow answer; INVALID_CURSOR"]
+storybook: ["LibraryList: grey, filled, nothing found, more failed"]
+out_of_scope: ["The rows and buttons of each page (W10-02 to W10-04)"]
+done_when:
+  - All acceptance criteria pass.

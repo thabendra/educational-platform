@@ -1,0 +1,93 @@
+# VID-23 · Reported delete reasons page
+id: VID-23
+title: "Reported delete reasons page"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-16
+  - VID-01
+used_by: []
+goal: "List reported delete reasons for the Super Admin."
+requirements:
+  functional:
+    - FR-VM-09
+    - FR-DL-03
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin
+  i_want: a page of the delete reasons vendors chose to report to me
+  so_that: I see why vendors deleted videos when they wanted me to know (FR-VM-09, FR-DL-03)
+priority: Should
+actors: [Super Admin, Video]
+preconditions:
+  - "VID-16 (delete_reported, delete_reason) is done."
+postconditions:
+  - "gRPC VideoService/ListReportedDeleteReasons served."
+business_rules:
+  - "FR-VM-09: vendor (channel name from vendor_copy, also for a removed vendor), video title, reason and date, newest first; page numbers (default 20, at most 100)."
+  - "Only videos with delete_reported = true; unreported reasons are never shown (only the vendor saw them)."
+  - "Only SUPER_ADMIN."
+traceability:
+  use_cases: [UC-50]
+  stories: [ST-14]
+  journeys: []
+  decisions: ["§8.8 index videos_reported_idx"]
+behaviour:
+  main_flow: ["SELECT v.id, v.title, v.delete_reason, v.deleted_at, c.channel_name FROM videos v LEFT JOIN vendor_copy c ON c.vendor_id = v.vendor_id WHERE v.delete_reported ORDER BY v.deleted_at DESC, v.id DESC LIMIT/OFFSET; count."]
+  alternative_flows: []
+  edge_cases: ["Removed vendor — channel name from the DELETED copy row."]
+user_messages:
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Query.reportedDeleteReasons"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/ListReportedDeleteReasons}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: read}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "metadata"
+  authorization: ["SUPER_ADMIN"]
+  input_validation: ["paging"]
+  data_classes: ["reported reasons: visible to the Super Admin"]
+  never_log: [reasons]
+  threats: []
+rate_limits: []
+resilience: [{dependency: Video DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}]
+consistency: {transactions: [], races: [], idempotency: "read"}
+caching: []
+performance: {targets: [{metric: "page", target: "≤ 2 s p95", source: NFR-PE-08}], expected_load: "rare"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "one reported and one unreported delete", when: "the page is read", then: "only the reported one with vendor, title, reason, date", covers: [FR-VM-09, FR-DL-03]}
+  - {id: AC-2, given: "a vendor token", when: "called", then: "FORBIDDEN", covers: [NFR-SE-04]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1, AC-2"]
+  contract: ["proto"]
+  api: ["@ApiTest reportedDeleteReasons; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL as the Super Admin: { reportedDeleteReasons { items { title reason } } }"]
+out_of_scope: ["The Super Admin notice (NTF-07)"]
+done_when: ["All acceptance criteria pass in CI."]

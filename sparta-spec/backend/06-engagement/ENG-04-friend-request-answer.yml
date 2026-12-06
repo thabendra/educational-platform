@@ -1,0 +1,144 @@
+# ENG-04 · Accept, decline or cancel a request
+id: ENG-04
+title: "Accept, decline or cancel a request"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-03
+used_by:
+  - ENG-05
+  - ENG-06
+  - ENG-14
+goal: "Accept with a fixed lock order, decline, cancel, and handle crossed requests."
+requirements:
+  functional:
+    - FR-FR-04
+    - FR-FR-05
+    - FR-FR-08
+    - FR-NT-05
+  non_functional:
+    - NFR-DI-04
+  change_requests:
+    - CR-07
+    - CR-23
+architecture:
+  - §5.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to accept or decline a request (also from inside the notice) and to cancel one I sent
+  so_that: we become friends, or the request goes away quietly, and two clicks never give two answers (FR-FR-04, FR-FR-05, FR-NT-05)
+priority: Must
+actors: [Customer, GraphQL (accept / decline / cancel mutations), Engagement, Notification (friend_accepted, friend_request_declined, friend_request_cancelled)]
+preconditions:
+  - "ENG-03 (friend_pairs, user_counters, send) is done."
+postconditions:
+  - "gRPC EngagementService/AcceptFriendRequest, DeclineFriendRequest and CancelFriendRequest served; the accept steps also used by ENG-03's crossed case."
+business_rules:
+  - "personId is the other person. Accept and decline need a PENDING row whose requester is that person (I am the recipient); cancel needs a PENDING row whose requester is me."
+  - "§5.14 accept steps, one transaction: (1) SELECT the pair FOR UPDATE; (2) lock both user_counters rows in a fixed order, the smaller user id first (SELECT … WHERE user_id IN (lo, hi) ORDER BY user_id FOR UPDATE), so two accepts touching the same people from opposite sides wait instead of deadlocking; (3) UPDATE friends = friends + 1 WHERE friends < engagement.friends.max (500) for both, either 0 rows → FRIEND_LIMIT and roll back; (4) requester's pending_sent − 1 (WHERE pending_sent > 0); (5) UPDATE friend_pairs SET status = 'FRIENDS', friends_since = now() WHERE status = 'PENDING'; (6) outbox engagement.friend_accepted {from = requester, to = me, toUsername}."
+  - "CR-07: accept doesn't look at the requester's status: a suspended customer's request can be accepted."
+  - "Accept when the pair is already FRIENDS → return FRIENDS without error (a second click or second device; set-state)."
+  - "Decline: status DECLINED, declined_at = now(), requester's pending_sent − 1, outbox engagement.friend_request_declined {from = requester, to = me}. Only Notification gets it, and only to finish my own notice; the sender isn't told (FR-FR-04, CR-23). The row serves the 7-day rule (ENG-03) and is purged after 7 days (ENG-14). Decline when already DECLINED by me → return NONE without error and without an event."
+  - "Cancel (FR-FR-05): DELETE the row, my pending_sent − 1, outbox engagement.friend_request_cancelled {from = me, to}; the notice then says it's no longer available (FR-NT-07)."
+  - "FR-NT-05: any other case (the request was cancelled, declined by the other side, accepted elsewhere for cancel, or never existed) → ALREADY_HANDLED, which the notice shows as \"Already handled\"."
+  - "Crossed requests (FR-FR-08, NFR-DI-04): ENG-03 calls the accept steps in its own transaction when it finds the other person's PENDING row: one friendship, no pending request."
+  - "Caller: x-user-role CUSTOMER only (else FORBIDDEN). ≤ 1 s p95 (NFR-PE-07)."
+traceability:
+  use_cases: []
+  stories: [ST-16, ST-18]
+  journeys: []
+  decisions: ["§5.14 Flow 14 (fixed lock order, PENDING → FRIENDS WHERE PENDING, crossed requests, decline keeps the row)", "CR-07"]
+behaviour:
+  main_flow:
+    - "Accept: find the pair FOR UPDATE; check PENDING and requester = person; accept steps; return FRIENDS."
+    - "Decline: find FOR UPDATE; check; set DECLINED; counter; outbox; return NONE."
+    - "Cancel: find FOR UPDATE; check PENDING and requester = me; delete; counter; outbox; return NONE."
+  alternative_flows:
+    - name: Accept and cancel at the same moment
+      steps: ["The row lock orders them: the first wins; the second sees FRIENDS (cancel → ALREADY_HANDLED) or no row (accept → ALREADY_HANDLED)."]
+    - name: The recipient or the requester has 500 friends
+      steps: ["FRIEND_LIMIT; the request stays PENDING so it can be accepted after removing a friend."]
+  edge_cases:
+    - "Accept from the notice after accepting on the Friends page — FRIENDS, no error; the notice is marked done by friend_accepted."
+user_messages:
+  - {code: ALREADY_HANDLED, text: "Already handled"}
+  - {code: FRIEND_LIMIT, text: "You or they already have 500 friends."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Mutation.acceptFriendRequest}
+    - {contract: graphql/engagement.graphqls, operation: Mutation.declineFriendRequest}
+    - {contract: graphql/engagement.graphqls, operation: Mutation.cancelFriendRequest}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/AcceptFriendRequest}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/DeclineFriendRequest}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/CancelFriendRequest}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: friend_pairs, owner_spec: ENG-03, access: "read, update, delete"}
+    - {name: user_counters, owner_spec: ENG-03, access: update}
+    - {name: user_copy, owner_spec: ENG-01, access: "read (usernames for events and PersonCard)"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: engagement.friend_accepted, when: "accept (also a crossed request)", contract: asyncapi/events.yaml}
+    - {event: engagement.friend_request_declined, when: "decline", contract: asyncapi/events.yaml}
+    - {event: engagement.friend_request_cancelled, when: "cancel", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER", "only the recipient accepts or declines; only the requester cancels"]
+  input_validation: ["personId a UUID"]
+  data_classes: ["relationships"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency:
+  transactions: ["pair + both counters + outbox in one transaction"]
+  races:
+    - {case: "two accepts across shared people", solution: "counter rows locked smallest id first"}
+    - {case: "accept vs cancel vs second device", solution: "row lock + WHERE status = 'PENDING'"}
+    - {case: "501st friend from two accepts at once", solution: "conditional UPDATE WHERE friends < 500"}
+  idempotency: "set-state for accept and decline; ALREADY_HANDLED for answers to a request that is gone"
+caching: []
+performance:
+  targets: [{metric: "accept", target: "≤ 1 s p95 (aim ≤ 100 ms)", source: NFR-PE-07}]
+  expected_load: "-"
+observability:
+  metrics: ["engagement_friend_answers_total{action=accept|decline|cancel, result=ok|already_handled|limit}", "engagement_db_deadlocks_total (expected 0)"]
+  logs: []
+  alerts: []
+configuration:
+  - engagement.friends.max
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "A's request to B", when: "B accepts", then: "FRIENDS on both sides, both friends counters +1, A's pending_sent −1, friend_accepted sent", covers: [FR-FR-04]}
+  - {id: AC-2, given: "A's request to B", when: "B declines", then: "the request is gone for both, the row DECLINED, friend_request_declined sent once; nothing reaches A", covers: [FR-FR-04]}
+  - {id: AC-3, given: "A's request to B", when: "A cancels, then B clicks Accept in the notice", then: "ALREADY_HANDLED; friend_request_cancelled was sent", covers: [FR-FR-05, FR-NT-05]}
+  - {id: AC-4, given: "A and B send to each other at the same moment (100 runs)", when: "both run", then: "always exactly one FRIENDS row and no PENDING", covers: [FR-FR-08, NFR-DI-04]}
+  - {id: AC-5, given: "B with 500 friends", when: "B accepts", then: "FRIEND_LIMIT; still PENDING", covers: [FR-FR-10, NFR-DI-06]}
+  - {id: AC-6, given: "A suspended after sending", when: "B accepts", then: "FRIENDS (CR-07)", covers: [CR-07]}
+  - {id: AC-7, given: "three customers A, B, C with crossing requests (A–B, B–C, C–A) accepted in parallel", when: "repeated 1,000 times", then: "no deadlock", covers: [NFR-DI-04]}
+tests:
+  unit: ["answer state table"]
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-7 with parallel threads for AC-4, AC-5, AC-7"]
+  contract: ["friend_accepted, friend_request_declined and friend_request_cancelled via EventContract"]
+  api: ["@ApiTest accept / decline / cancel; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Send from customer A, accept as customer B in GraphQL"]
+out_of_scope: ["Notice texts (NTF specs)"]
+done_when: ["All acceptance criteria pass in CI."]

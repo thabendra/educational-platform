@@ -1,0 +1,104 @@
+# BFF-03 · Watch page query
+id: BFF-03
+title: "Watch page query"
+service: "GraphQL layer (BFF)"
+layer: 2
+status: "ready"
+depends_on:
+  - BFF-01
+used_by: []
+goal: "One query for the watch page: video, like and subscribe state, doubts and rooms."
+requirements:
+  functional:
+    - FR-WT-11
+    - FR-WT-16
+  non_functional: []
+  change_requests:
+    - CR-24
+architecture:
+  - §5.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer (or the video's vendor)"
+  i_want: "the whole watch page in one request: the video, its like and subscribe state, my resume point, the public doubts and my rooms for it"
+  so_that: "the page opens fast, and if one part is down the video still plays (FR-WT-11, FR-WT-16)"
+priority: Must
+actors: [Customer, Vendor, GraphQL, Video, Engagement, Chat]
+preconditions:
+  - "BFF-01 is done; VID-10/VID-11 (watch video), ENG-07, ENG-09, CHT-07 and CHT-12 serve their calls."
+postconditions:
+  - "Resolvers for Query.video and the WatchVideo fields likeCount, likedByMe, resumePositionSec, playedSec, doubts, myRooms and channel.subscribedByMe."
+business_rules:
+  - "video(id) → VideoService/GetWatchVideo (@timeout NULL: an unavailable or unknown video → null; the web app shows \"This video is unavailable\", FR-WT-10)."
+  - "§5.13: likeCount and likedByMe come from Engagement GetLikeStates([id]) in parallel with the other calls, 1,000 ms. On failure likeCount falls back to Video's copy (WatchVideo.like_count) and likedByMe is null (neutral button); an errors[] entry names likedByMe."
+  - "thumbnailUrl comes in GetWatchVideo's reply (thumbnail_url), for the player's picture (M04.4)."
+  - "resumePositionSec and playedSec (CR-20) come in GetWatchVideo's reply (Video owns history, FR-RS-01); NULL when absent."
+  - "channel.subscribedByMe → GetSubscriptionStates (BFF-02 loader), NULL on failure; subscriberCount from Video's copy."
+  - "doubts(filter, first, after) → Chat ListVideoDoubts, 1,000 ms, EMPTY on failure (the Public tab shows its error state; the video plays)."
+  - "myRooms → Chat ListMyRoomsForVideo, 1,000 ms, EMPTY on failure; only the customer's rooms that include this video (FR-WT-16)."
+  - "uploadedAt (CR-24) comes in GetWatchVideo's reply: only for the video's vendor, null for customers (FR-UP-03)."
+  - "For a VENDOR viewing their own video page: likedByMe and myRooms are not asked (null and []), doubts are asked (FR-VL-11)."
+  - "All cross-service calls start together after GetWatchVideo returns the channel id; the page waits at most about 1 s for them."
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  journeys: [J-1]
+  decisions: ["§5.13 counts from Engagement on the watch page, fail open", "client-policies.yaml crossServiceFields", "A-10"]
+behaviour:
+  main_flow:
+    - "1. GetWatchVideo(id)."
+    - "2. In parallel: GetLikeStates([id]), GetSubscriptionStates([channelId]), ListVideoDoubts(id, filter), ListMyRoomsForVideo(id)."
+    - "3. Assemble; failed parts per their @timeout."
+  alternative_flows:
+    - name: Engagement and Chat down
+      steps: ["The video, its description and Video's like count show; buttons neutral; doubts and rooms empty with errors[]."]
+  edge_cases: ["A deleted video during its read-only week — video is null; the discussion is reached from the notice (CHT-17)."]
+user_messages:
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: Query.video}
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetWatchVideo, policy: "queries (2 s)"}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: "EngagementService/GetLikeStates, GetSubscriptionStates", policy: "crossServiceFields (1 s, fail open)"}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: "ChatService/ListVideoDoubts, ListMyRoomsForVideo", policy: "crossServiceFields (1 s, fail open)"}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "gateway JWT", authorization: ["CUSTOMER, VENDOR (own video)"], input_validation: ["UUID"], data_classes: ["public video; per-user states"], never_log: [], threats: []}
+rate_limits: []
+resilience:
+  - {dependency: "Video", timeout: "2 s", retry: 1, breaker: yes, on_failure: "video null", cap: AVAILABILITY}
+  - {dependency: "Engagement", timeout: "1 s", retry: 1, breaker: yes, on_failure: "Video's like count, neutral buttons", cap: AVAILABILITY}
+  - {dependency: "Chat", timeout: "1 s", retry: 1, breaker: yes, on_failure: "doubts and rooms []", cap: AVAILABILITY}
+consistency: {transactions: [], races: [], idempotency: "reads"}
+caching: []
+performance:
+  targets: [{metric: "watch page query", target: "≤ 500 ms p95 (playback start ≤ 3 s, NFR-PE-02)", source: "NFR-PE-02"}]
+  expected_load: "1,000 viewers at peak"
+observability: {metrics: ["graphql_request_seconds{operation=WatchPage}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an available video", when: "the WatchPage query runs", then: "one call each to GetWatchVideo, GetLikeStates, GetSubscriptionStates, ListVideoDoubts and ListMyRoomsForVideo", covers: [FR-WT-11]}
+  - {id: AC-2, given: "Engagement stopped", when: "run", then: "likeCount from Video's copy, likedByMe null, errors[] names it", covers: [NFR-RE-05]}
+  - {id: AC-3, given: "Chat stopped", when: "run", then: "doubts and myRooms empty; the rest answers", covers: [FR-WT-16]}
+  - {id: AC-4, given: "the vendor on their own video", when: "run", then: "doubts listed; no like-state or rooms call", covers: [FR-VL-11]}
+  - {id: AC-5, given: "a deleted video id", when: "run", then: "video null", covers: [FR-WT-10]}
+tests:
+  unit: []
+  integration: ["GraphQL with GrpcStub services: AC-1 to AC-5 (call counts asserted)"]
+  contract: ["stubs from contracts-test"]
+  api: ["@ApiTest video(id); @AccessTest per role"]
+  security: []
+  performance: ["PLT-15 watch scenario"]
+test_data: []
+local_run: ["GraphQL: query WatchPage($id: UUID!) { video(id: $id) { title likeCount likedByMe doubts { edges { node { text } } } myRooms { name } } }"]
+out_of_scope: ["Stream access and playback (VID-10, frontend)"]
+done_when: ["All acceptance criteria pass in CI."]

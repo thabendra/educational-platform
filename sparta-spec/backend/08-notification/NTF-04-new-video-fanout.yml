@@ -1,0 +1,107 @@
+# NTF-04 · New video fan-out
+id: NTF-04
+title: "New video fan-out"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+  - NTF-08
+  - CON-02
+used_by:
+  - INT-01
+goal: "Notify every subscriber, 500 at a time, safe to resume."
+requirements:
+  functional:
+    - FR-PR-08
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Subscriber of a channel"
+  i_want: "a notice when the channel publishes a new video, showing its title, description and channel name"
+  so_that: "I don't miss new videos from channels I follow, and nobody gets the notice twice (FR-PR-08)"
+priority: Must
+actors: [Notification, Engagement (SubscriptionLookupService/ListSubscribers), Video (video.published)]
+preconditions:
+  - "NTF-01 (notices) and CON-02 (ListSubscribers contract) are done."
+postconditions:
+  - "The video.published handler's fan-out of NEW_VIDEO notices."
+business_rules:
+  - "§8.7 fan-out on write: on video.published, page through ListSubscribers(channelId = vendorId, after, page_size = notification.fan-out.page-size 500) and write one NEW_VIDEO notice per subscriber with NoticeWriter, one transaction per page."
+  - "Text (FR-PR-08): \"{channelName} published “{title}”: {description, first 200 characters}\"; target VIDEO / videoId; category VIDEOS; no popup. Names are a snapshot."
+  - "Safe to resume: the unique (recipient_id, source_event_id, type) turns rows written before a crash into 0-row inserts, so a redelivered event simply runs again and nobody gets a second notice. The handler uses dedupe false for this event (processed_events is written only at the end), extends the message's visibility between pages (PLT-05 Visibility.extend), and leaves the event unacknowledged on failure (client-policies.yaml RETRY_LATER; SQS redelivers)."
+  - "Delete race (FR-DL-09): after each page commits, the handler checks gone_targets for the video; if it is gone it stops the fan-out and re-runs NTF-08's unavailable update for the video, so no notice written by the fan-out stays available (NTF-08)."
+  - "Suspended subscribers get the notice too; it is shown after reactivation (FR-CM-08)."
+  - "Live: after each page, the recipients with a stream get notification.created and their bell (NTF-02, NTF-03; one EXISTS check per recipient, pipelined)."
+  - "The vendor's own VIDEO_AVAILABLE notice is NTF-07."
+traceability:
+  use_cases: []
+  stories: [ST-02]
+  journeys: [J-2]
+  decisions: ["§8.7 fan-out on write, 500 at a time, unique key makes resume safe", "client-policies.yaml notification → ListSubscribers"]
+behaviour:
+  main_flow:
+    - "1. video.published arrives; cursor = empty."
+    - "2. ListSubscribers page; NoticeWriter for the page in one transaction; commit; gone check; push; extend visibility."
+    - "3. Repeat until next_cursor is empty; write processed_events; acknowledge."
+  alternative_flows:
+    - name: Engagement down
+      steps: ["The call fails after its retries; the event stays unacknowledged and comes back; pages already written are skipped by the unique key."]
+  edge_cases: ["A channel with no subscribers — nothing written."]
+user_messages: []
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: SubscriptionLookupService/ListSubscribers, policy: "client-policies.yaml (2 s, 3 attempts, RETRY_LATER)"}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: insert}
+    - {name: gone_targets, owner_spec: NTF-01, access: read}
+    - {name: processed_events, owner_spec: PLT-05, access: "insert at the end"}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: video.published, queue: sparta-notification--video-events, idempotency: "unique (recipient_id, source_event_id, type); processed_events at the end"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: ["event schema"], data_classes: ["who follows whom stays inside Notification"], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Engagement ListSubscribers", timeout: "2 s", retry: "3 (reads)", breaker: no, on_failure: "event redelivered; resume is safe", cap: AVAILABILITY}]
+consistency:
+  transactions: ["one per page of 500"]
+  races: [{case: "crash mid fan-out", solution: "unique key"}, {case: "video deleted mid fan-out", solution: "gone check after each page"}]
+  idempotency: "unique key"
+caching: []
+performance:
+  targets: [{metric: "10,000 subscribers notified", target: "≤ 30 s", source: "NFR-PE-11"}]
+  expected_load: "5–6 new videos a day; the largest channel about 10,000 subscribers"
+observability: {metrics: ["notification_fanout_recipients_total", "notification_fanout_seconds"], logs: [{event: fanout.done, level: INFO, fields: "videoId, recipients, pages"}], alerts: []}
+configuration: [notification.fan-out.page-size]
+accepted_risks: ["A customer who subscribes during the fan-out may miss this one notice (ENG-08)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a channel with 1,234 subscribers", when: "video.published is handled", then: "1,234 NEW_VIDEO notices with title, description and channel name", covers: [FR-PR-08]}
+  - {id: AC-2, given: "a non-subscriber", when: "the fan-out runs", then: "no notice", covers: [FR-PR-08]}
+  - {id: AC-3, given: "the pod killed after 2 pages", when: "the event comes back", then: "still 1,234 notices, none doubled", covers: [FR-NT-10]}
+  - {id: AC-4, given: "the video deleted during the fan-out", when: "it ends", then: "every NEW_VIDEO notice for it is unavailable", covers: [FR-DL-08, FR-DL-09]}
+tests:
+  unit: ["text building"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS + GrpcStub ListSubscribers: AC-1 to AC-4"]
+  contract: ["video.published via EventContract; ListSubscribers GrpcStub matches the proto"]
+  api: []
+  security: []
+  performance: ["AC-1 timing with 10,000 subscribers"]
+test_data: []
+local_run: ["Publish a demo video of a channel with seed subscribers"]
+out_of_scope: ["Vendor's available notice (NTF-07)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,166 @@
+# W02-09 · Dialogs
+id: W02-09
+title: "Dialogs"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-02
+  - W02-06
+used_by:
+  - W01-04
+  - W08-02
+  - W09-04
+  - W14-04
+  - W15-06
+  - W16-05
+  - W16-06
+  - W16-07
+  - W16-09
+goal: "Dialog, confirm dialog with reason or typed name, and blocking dialog."
+pages: []
+requirements:
+  functional:
+    - FR-UP-14
+  non_functional:
+    - NFR-US-04
+    - NFR-US-06
+  change_requests: []
+design:
+  - "M02.4 Feedback"
+  - M02.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user, and the admin who cancels an upload
+  i_want: dialogs that keep my focus, ask before anything is destroyed, and block the page only when that is really needed
+  so_that: I never delete something by mistake and always know what a dialog is waiting for (NFR-US-04, FR-UP-14)
+priority: Must
+preconditions:
+  - "W02-02 and W02-06 are done (dialogs have buttons and may hold a form)."
+postconditions:
+  - "@base/ui offers Dialog and useDialog (for dialogs with forms), and the one confirm frame: ConfirmHost (placed once by the App shell, W01-04) with the useConfirm helper (confirm and block)."
+business_rules:
+  - "One frame, many uses: confirm and blocking dialogs look and work the same everywhere, so there is only one of them. ConfirmHost is placed once in the app layout and is always there (empty and closed). A module never puts a confirm or blocking dialog on its own page; it calls confirm({title, text, actionName, action, reason, nameToType}) from useConfirm and waits for the answer: done (the action ran without error) or cancelled. Its code is part of the app layout, so nothing loads when it opens."
+  - "Only one request at a time: if confirm is called while the frame is open, the new call gets cancelled at once (a second confirm on top is never needed; the first one must finish)."
+  - "Dialog (with forms) stays a piece that each module places itself, because its content is different every time. A confirm asked from inside such a dialog opens on top of it, and closing the confirm returns focus inside that dialog."
+  - "FD-11: Dialog and the confirm frame use the browser's own <dialog> element opened with showModal(), not Radix, because Radix's dialog adds a style block that the CSP blocks (M02.10). showModal makes the page behind inert, keeps focus inside, and shows the ::backdrop."
+  - "Dialog (M02.4): title (the dialog's name through aria-labelledby), content, buttons from the module. On open, focus goes to the first field, or else to the least dangerous button. On close, focus goes back to the button that opened it; if that button is gone (for example its row was deleted), focus goes to the page's main heading."
+  - "Closing (M02.2): Esc and the close button (×) close every dialog except a block. A click on the backdrop closes it too, except when the user has typed something in it (the form isDirty, W02-06) or it is a confirm."
+  - "On phones (below 60rem) a dialog fills the screen width with a small margin and scrolls inside; the title and buttons stay visible (sticky)."
+  - "While a dialog is open the page behind doesn't scroll (overflow hidden on the root, set through the style object, not a style attribute)."
+  - "confirm (NFR-US-04, M02.8): a title, a sentence saying what will happen ('The room and its messages will be deleted for everyone.'), a danger button that names the action ('Delete room') and Cancel. Focus starts on Cancel. While the action runs the danger button is working (W02-02) and the dialog can't be closed. If the action fails, the frame stays open and shows the error inside it (W02-10 message in the page), and the user can try again or Cancel; if it succeeds, it closes, the promise gives done, and the module shows a bottom message. Focus goes back to the button that opened it (useConfirm remembers the focused element when confirm is called)."
+  - "confirm options (FR-CM-04, FR-VM-07): a reason box (LargeTextBox, required or optional, with a limit from the module), or 'type the name to confirm', where the danger button is off until the typed text equals the name exactly (spaces at both ends ignored, capital letters count)."
+  - "Which actions must be confirmed is the list in M02.8; the modules follow it. The UI kit doesn't decide."
+  - "block (FR-UP-14): the same frame with a text and a spinner, no buttons, no ×, Esc does nothing, the backdrop does nothing. block(text) gives back an end function; the module calls it when the work ends (also after an error). It is a role alertdialog with aria-busy, and its text is read when it opens. Only FR-UP-14 ('Deleting the video…') uses it."
+  - "The browser's own alert, confirm and prompt are never used (NFR-US-02, lint W00-02)."
+  - "Dialog content is not drawn until the dialog opens (so its data and code load only then), but the dialog opens at once with grey shapes if its data isn't ready (M02.9)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-11]
+  prototype: [V-02, A-02, C-12]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Backdrop", "Title and ×", "Content (text, form, reason box or type-the-name box)", "Error message inside (on failure)", "Buttons: Cancel and the action"]
+  wide: "Centred, at most 560px wide (720px for large forms)."
+  narrow: "Full width with a 16px margin; title and buttons stay; the content scrolls."
+  states: {loading: "Grey shapes inside the open dialog.", empty: none, filled: "Content.", working: "Action button working; the dialog can't be closed.", error: "Error message inside; the dialog stays open.", offline: "The action fails as no network; the error says so."}
+  texts:
+    - {where: "close button", text: "Close"}
+    - {where: "confirm cancel", text: "Cancel"}
+    - {where: "type-the-name label", text: "Type {name} to confirm"}
+    - {where: "blocking dialog example (FR-UP-14)", text: "Deleting the video…"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user presses Delete on a row; the module calls confirm({title: 'Delete room?', actionName: 'Delete room', action})."
+    - "2. Focus is on Cancel; the user presses the danger button."
+    - "3. The button is working; the module's action runs."
+    - "4. Success: the frame closes, focus goes back (or to the heading), confirm gives done, and the module shows a bottom message."
+  alternative_flows:
+    - name: The action fails
+      steps:
+        - "The dialog stays open with the error inside and the danger button usable again."
+    - name: Blocking work
+      steps:
+        - "The module calls block('Deleting the video…'); Esc, clicks and Tab out do nothing; the module calls the end function when done."
+  edge_cases:
+    - "Esc while the confirm action runs — nothing happens."
+    - "The page changes while a dialog is open (back button) — the dialog closes without running anything."
+    - "A click on the backdrop after typing a reason — the dialog stays open."
+    - "confirm is called while another confirm is open — the new call gets cancelled at once."
+    - "The module that asked is gone when the action ends (the user went Back) — the answer is ignored; the action itself was already sent."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Dialog, gets: "title, content, buttons, size", tells: "closed"}
+    - {component: ConfirmHost, gets: "the current request from useConfirm (placed once in the app layout)", tells: "done, cancelled"}
+  controller:
+    - {name: useDialog, does: "opens and closes with showModal, remembers the opener, returns focus, locks page scroll, closes on page change"}
+    - {name: useConfirm, does: "keeps the one current request (confirm or block) in a small shared store read by ConfirmHost; confirm returns a promise of done or cancelled; block returns an end function; a page change cancels an open confirm"}
+  data: []
+offers:
+  - {name: "Dialog, useDialog", gets: "see layers", gives: "the piece and open, close, isOpen"}
+  - {name: "useConfirm().confirm", gets: "title, text, action name, action, reason box or name to type", gives: "a promise: done or cancelled"}
+  - {name: "useConfirm().block", gets: "text", gives: "an end function"}
+  - {name: ConfirmHost, gets: "nothing", gives: "the one frame, for the App shell only"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "is it open, who opened it, is the action running, typed reason", kept_in: "memory of the dialog", until: "it closes"}
+  - {what: "the one current confirm or block request", kept_in: "the useConfirm store, read by ConfirmHost", until: "it ends, or a page change cancels a confirm"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR (dialogs open only after a click)"
+  lcp: none
+  inp: "The dialog opens in the same frame as the click; its data comes after."
+  cls: "The dialog lies over the page."
+  size: "under 4 KB compressed (the browser's own dialog)"
+accessibility:
+  keyboard: ["Tab stays inside; Esc closes (not the blocking one); Enter in the reason box adds a line."]
+  focus: ["Focus in on open, back to the opener on close, or to the main heading if the opener is gone."]
+  screen_reader: ["The title names the dialog; the confirm sentence is its description; the block text is read at once."]
+security:
+  network: []
+  shown_text: ["Titles, sentences and names are plain text."]
+  access: ["The confirm only protects from mistakes; the backend checks the right to do the action."]
+  device: []
+  never_log: ["Typed reasons."]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a module calling confirm for 'Delete room'", when: "it opens and only the keyboard is used", then: "focus is on Cancel, Tab stays inside, Esc closes it and focus is back on the Delete button", covers: [NFR-US-04, NFR-US-06]}
+  - {id: AC-2, given: "the same dialog with an action that fails", when: "Delete room is pressed", then: "the error shows inside, the dialog stays open, and the button works again", covers: [NFR-US-04]}
+  - {id: AC-3, given: "a confirm that needs the name 'React Basics' typed", when: "'react basics' is typed, then 'React Basics '", then: "the button is off, then on", covers: [NFR-US-04]}
+  - {id: AC-4, given: "block('Deleting the video…')", when: "Esc, a click outside and Tab are tried", then: "it stays open, nothing behind it can be used, and its text was read when it opened", covers: [FR-UP-14]}
+  - {id: AC-5, given: "a dialog with a typed reason", when: "the backdrop is clicked", then: "it stays open", covers: []}
+  - {id: AC-6, given: "a dialog at 375px with long content", when: "it is shown", then: "it fits the width, the content scrolls, title and buttons stay visible, and the page behind doesn't scroll", covers: [NFR-US-06]}
+  - {id: AC-7, given: "two modules (Groups and Vendor videos) that ask for confirms", when: "their code is read and the page is drawn", then: "neither puts a confirm or blocking dialog on its page, there is one ConfirmHost in the app layout, and a lint rule fails any import of ConfirmHost outside the App shell", covers: [NFR-US-04]}
+  - {id: AC-8, given: "the page with an open dialog", when: "the CSP report is read", then: "there is no blocked style", covers: []}
+tests:
+  unit: ["useDialog focus return and fallback", "useConfirm: promise answers, one at a time, page change cancels, block end function", "AC-7 lint rule (no-restricted-imports of ConfirmHost outside src/modules/shell)"]
+  component: ["AC-1 to AC-5 through useConfirm and ConfirmHost"]
+  browser: ["AC-6 at 375px", "AC-8 with the real CSP headers"]
+  accessibility: ["axe on every open dialog"]
+fake_data: []
+storybook: ["Dialog: form, long content, narrow", "Confirm frame: plain, reason, type the name, working, failed", "Block frame"]
+out_of_scope: ["What each dialog asks and does (module specs)", "Leave without saving (W01-05)", "Placing ConfirmHost in the app layout (W01-04)"]
+done_when:
+  - All acceptance criteria pass.

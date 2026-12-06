@@ -1,0 +1,91 @@
+# CHT-11 · Reconnect catch-up
+id: CHT-11
+title: "Reconnect catch-up"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-09
+used_by: []
+goal: "After a reconnect, send the messages missed since the last id."
+requirements:
+  functional:
+    - FR-GR-09
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Member whose connection dropped"
+  i_want: "the messages I missed to arrive when I reconnect, and my unsent messages to go through once"
+  so_that: "a network blip or a pod restart never leaves gaps or doubles in the room (FR-GR-09, §5.4)"
+priority: Must
+actors: [Browser, Chat (WebSocket)]
+preconditions:
+  - "CHT-09 (messages) is done."
+postconditions:
+  - "Catch-up for subscribe room:{id} with since."
+business_rules:
+  - "Reconnect (chat-websocket.yaml): back off 1 s, 2 s, 4 s … up to 30 s with random jitter; new socket; auth; then subscribe each room topic with since {lastEventId = the last message id seen, lastSeenAt}; unacked sends are resent with the same clientMsgId (CHT-09 returns the original ack)."
+  - "Live first, then catch-up: the topic is joined before the catch-up query runs, so a message sent in between arrives live or in the catch-up (or both); the browser drops duplicates by message id."
+  - "Catch-up: messages of the room with id > lastEventId, oldest first, at most chat.ws.catch-up-max (200), each sent as room.message.created; plus messages edited or deleted after lastSeenAt among the room's newest 1,000, sent as room.message.edited / room.message.deleted. ack {topic, missedCount}."
+  - "More than 200 missed, or lastEventId not a message of this room → resync.required {topic}; the page reloads the room with GraphQL (newest 50, older by scrolling)."
+  - "Access is checked as for any subscribe (members only, CHT-09)."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.4 diagram 2 (reconnect, 200 missed messages, resend with the same clientMsgId)"]
+behaviour:
+  main_flow:
+    - "1. subscribe with since; access check; join the topic."
+    - "2. Query missed messages (LIMIT 201) and changed ones; send them; ack."
+  alternative_flows:
+    - name: Too many missed
+      steps: ["resync.required; nothing else sent for that topic."]
+  edge_cases: ["since missing — no catch-up (a fresh page loads by GraphQL)."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: subscribe}
+    - {contract: asyncapi/chat-websocket.yaml, message: resyncRequired}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: messages, owner_spec: CHT-09, access: "read (messages_room_id_idx)"}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "authenticated socket", authorization: ["members only"], input_validation: ["since ids and times parsed"], data_classes: ["private messages"], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "resync.required", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [{case: "message during catch-up", solution: "join first, then query; dedupe by id"}], idempotency: "dedupe by message id in the browser"}
+caching: []
+performance: {targets: [{metric: "catch-up of 200 messages", target: "≤ 500 ms", source: "-"}], expected_load: "a rolling restart reconnects all sockets of a pod (≤ 400) within a minute"}
+observability: {metrics: ["chat_catchup_total{result=ok|resync}", "chat_catchup_messages (histogram)"], logs: [], alerts: []}
+configuration: [chat.ws.catch-up-max]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "B offline while A sends 5 messages and edits an older one", when: "B reconnects with since", then: "5 created and 1 edited event, missedCount 6", covers: [FR-GR-09]}
+  - {id: AC-2, given: "250 missed", when: "B reconnects", then: "resync.required", covers: []}
+  - {id: AC-3, given: "A's send unacked when the socket dropped", when: "A resends after reconnect", then: "one message in the room", covers: [NFR-DI-02]}
+  - {id: AC-4, given: "a Chat pod restarted (1012)", when: "its users reconnect to another pod", then: "nothing missed", covers: [FR-GR-09]}
+tests:
+  unit: []
+  integration: ["two Chat instances + Testcontainers: AC-1 to AC-4"]
+  contract: ["frames validated against chat-websocket.yaml"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Kill a Chat pod while two tabs chat; both recover"]
+out_of_scope: ["Doubt topic catch-up (CHT-12)"]
+done_when: ["All acceptance criteria pass in CI."]

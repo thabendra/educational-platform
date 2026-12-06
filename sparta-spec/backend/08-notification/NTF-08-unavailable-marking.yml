@@ -1,0 +1,102 @@
+# NTF-08 · No longer available marking
+id: NTF-08
+title: "No longer available marking"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+used_by:
+  - NTF-04
+  - NTF-09
+  - INT-02
+goal: "Mark notices whose target is gone."
+requirements:
+  functional:
+    - FR-NT-07
+    - FR-DL-08
+    - FR-DL-09
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Anyone with an old notice"
+  i_want: "notices about things that are gone to stay but say they're no longer available"
+  so_that: "I'm not sent to a deleted video or doubt, and no new notices go out about a deleted video (FR-NT-07, FR-DL-08, FR-DL-09)"
+priority: Must
+actors: [Notification, Video (video.deleted), Chat (chat.doubt_deleted)]
+preconditions:
+  - "NTF-01 (notices, gone_targets) is done."
+postconditions:
+  - "The mark-unavailable step, used by the video.deleted and chat.doubt_deleted handlers and by NTF-04's gone check."
+business_rules:
+  - "markGone(targetType, targetId), one transaction: INSERT gone_targets ON CONFLICT DO NOTHING; then UPDATE notifications SET unavailable = true, action_state = CASE WHEN action_state = 'PENDING' THEN 'HANDLED' ELSE action_state END WHERE target_type = ? AND target_id = ? AND NOT unavailable (index notifications_target_idx). After commit, notification.updated {id, unavailable true} to each recipient with a stream."
+  - "video.deleted → markGone(VIDEO, videoId) (FR-DL-08): every NEW_VIDEO, VIDEO_SHARED, UPLOAD_DONE, VIDEO_AVAILABLE and UPLOAD_REJECTED notice of it says \"This video is no longer available\". DISCUSSION_READONLY notices of it are not touched here (their link stays valid for the read-only week; NTF-06 marks them at discussion_deleted)."
+  - "chat.doubt_deleted → markGone(DOUBT, doubtId) (FR-NT-07)."
+  - "FR-DL-09: no new notice goes to subscribers, likers or viewers about a delete; the only new notice is NTF-07's DELETE_REPORTED when reported."
+  - "Born unavailable: NoticeWriter sets unavailable at insert when gone_targets has the target, so a late event (an answer to a deleted doubt, a share of a deleted video) never makes an available notice."
+  - "NTF-04's fan-out calls the same UPDATE after each page when gone_targets has the video (the race in NTF-04)."
+  - "The web app shows unavailable notices greyed out; clicking shows the message and opens nothing (FR-NT-07)."
+traceability:
+  use_cases: []
+  stories: [ST-04, ST-18]
+  journeys: []
+  decisions: ["§8.7 target index", "§5.7 Notification marks old notices"]
+behaviour:
+  main_flow:
+    - "Event → markGone; commit; push updates."
+  alternative_flows:
+    - name: A notice written after the mark
+      steps: ["Born unavailable through gone_targets."]
+  edge_cases: ["10,000 notices of one video — one UPDATE on the index (about a second)."]
+user_messages: []
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: notificationUpdated}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: "update (notifications_target_idx)"}
+    - {name: gone_targets, owner_spec: NTF-01, access: insert}
+    - {name: processed_events, owner_spec: PLT-05, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: video.deleted, queue: sparta-notification--video-events, idempotency: "processed_events; markGone is repeatable"}
+    - {event: chat.doubt_deleted, queue: sparta-notification--chat-events, idempotency: "processed_events; markGone is repeatable"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: ["event schemas"], data_classes: [], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Notification DB", timeout: "listener timeout (PLT-05)", retry: "SQS redelivery", breaker: no, on_failure: "event comes back", cap: CONSISTENCY}]
+consistency: {transactions: ["gone row + update"], races: [{case: "notice written during the mark", solution: "gone row committed first; NoticeWriter and NTF-04 check it"}], idempotency: "repeatable"}
+caching: []
+performance: {targets: [{metric: "video.deleted with 10,000 notices", target: "≤ 5 s", source: "-"}], expected_load: "a few deletes a week"}
+observability: {metrics: ["notification_marked_unavailable_total{target_type}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "subscribers' NEW_VIDEO notices", when: "the video is deleted", then: "they say no longer available; no new notice to subscribers", covers: [FR-DL-08, FR-DL-09]}
+  - {id: AC-2, given: "a doubt deleted", when: "handled", then: "its DOUBT_ASKED and DOUBT_ANSWERED notices are unavailable", covers: [FR-NT-07]}
+  - {id: AC-3, given: "a late VIDEO_SHARED event for a deleted video", when: "handled", then: "the notice is born unavailable", covers: [FR-NT-07]}
+  - {id: AC-4, given: "an open page", when: "its notice is marked", then: "notification.updated arrives", covers: [FR-NT-08]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-4"]
+  contract: ["video.deleted and chat.doubt_deleted via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Delete a demo video and open a subscriber's bell"]
+out_of_scope: ["The cross-service check (INT-02)"]
+done_when: ["All acceptance criteria pass in CI."]

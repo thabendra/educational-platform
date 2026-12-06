@@ -1,0 +1,133 @@
+# ACC-18 · Action log
+id: ACC-18
+title: "Action log"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-14
+used_by: []
+goal: "Show the append-only log of admin actions, kept 1 year."
+requirements:
+  functional:
+    - FR-CM-07
+    - FR-VM-10
+  non_functional:
+    - NFR-PR-02
+  change_requests:
+    - CR-25
+architecture:
+  - §8.6
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin
+  i_want: to see the log of every suspend, reactivate and vendor action, for everyone or for one account
+  so_that: I know who did what, when and why (FR-CM-07, FR-VM-10)
+priority: Must
+actors: [Super Admin, Account]
+preconditions:
+  - "ACC-14 (action_log table and its writers) is done."
+postconditions:
+  - "gRPC AccountService/ListActionLog served (GraphQL actionLog)."
+business_rules:
+  - "FR-CM-07: each entry shows action, account (target name), date and time, reason; newest first; paged (page numbers, default 20, at most 100)."
+  - "targetName: the customer's username or the vendor's name as it is now (renames show the current name); oldName: details.oldName for RENAME_VENDOR, null for every other action (CR-25); actorName: \"Super Admin\" (one Super Admin)."
+  - "Filter by target id (the account's own log on its details page) or all."
+  - "Kept 1 year (account.retention.action-log-days), deleted by ACC-23."
+  - "Only SUPER_ADMIN."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-33, UC-41]
+  stories: [ST-13, ST-14]
+  journeys: [J-5]
+  decisions: ["§8.6 action_log and its indexes", "NFR-PR-02 retention 1 year"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "ListActionLog {target_id?, page}: SELECT l.id, l.action, l.target_id, coalesce(u.username, u.vendor_name) AS target_name, CASE WHEN l.action = 'RENAME_VENDOR' THEN l.details->>'oldName' END AS old_name, l.reason, l.created_at FROM action_log l JOIN users u ON u.id = l.target_id [WHERE l.target_id = ?] ORDER BY l.created_at DESC, l.id DESC LIMIT/OFFSET; plus the count."
+  alternative_flows: []
+  edge_cases:
+    - "A removed vendor's entries — still listed with their reserved name."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Query.actionLog"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/ListActionLog}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: action_log, owner_spec: ACC-14, access: read}
+    - {name: users, owner_spec: ACC-03, access: read}
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["SUPER_ADMIN only"]
+  input_validation: ["page ≥ 1, pageSize 1–100", "target_id UUID"]
+  data_classes: ["reasons: private (Super Admin only)"]
+  never_log: [reasons]
+  threats: []
+rate_limits:
+  - {scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "read"
+caching: []
+performance:
+  targets:
+    - {metric: "log page", target: "≤ 2 s p95", source: NFR-PE-08}
+  expected_load: "rare"
+observability:
+  metrics: []
+  logs: []
+  alerts: []
+configuration:
+  - account.admin-list.page-size
+  - account.retention.action-log-days
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a suspend and a reactivate of one customer", when: "the log is read for that customer", then: "two entries, newest first, with reason and time", covers: [FR-CM-07]}
+  - {id: AC-2, given: "vendor actions", when: "the whole log is read", then: "CREATE_VENDOR, RENAME_VENDOR, SUSPEND, REMOVE_VENDOR entries appear with the current names; only RENAME_VENDOR has oldName", covers: [FR-VM-10, CR-25]}
+  - {id: AC-3, given: "a customer token", when: "actionLog is called", then: "FORBIDDEN", covers: [NFR-SE-04]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-3"]
+  contract: ["proto messages"]
+  api: ["@ApiTest actionLog; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "GraphQL: { actionLog(targetId: \"…\") { items { action reason at } } }"
+out_of_scope:
+  - "Writing entries (ACC-14 to ACC-17); the 1-year purge (ACC-23)"
+done_when:
+  - All acceptance criteria pass in CI.

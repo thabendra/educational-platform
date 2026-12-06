@@ -1,0 +1,166 @@
+# CHT-02 · Create, rename and delete groups
+id: CHT-02
+title: "Create, rename and delete groups"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-01
+  - PLT-04
+used_by:
+  - CHT-03
+  - CHT-06
+goal: "Groups with an owner; deleting removes rooms and messages."
+requirements:
+  functional:
+    - FR-GR-01
+    - FR-GR-04
+    - FR-GR-12
+  non_functional: []
+  change_requests:
+    - CR-23
+architecture:
+  - §8.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer"
+  i_want: "to create a study group, rename it, and delete it when it's done"
+  so_that: "I can discuss videos privately with friends (FR-GR-01, FR-GR-04)"
+priority: Must
+actors: [Customer (owner), Members, GraphQL (myGroups, group, createGroup, renameGroup, deleteGroup), Chat, Notification (chat.group_deleted)]
+preconditions:
+  - "CHT-01 (user_copy) and PLT-04 (outbox) are done."
+postconditions:
+  - "Tables groups and group_members; gRPC ChatService/ListMyGroups, GetGroup, CreateGroup, RenameGroup and DeleteGroup served."
+business_rules:
+  - "FR-GR-01: any customer creates a group; name trimmed, 1–chat.group.name-max-length (50) characters → else FIELD_INVALID (field name). The creator is the OWNER and the first member (members = 1). Names need not be unique."
+  - "Idempotency: idempotencyKey stored as client_request_id, unique (owner_id, client_request_id); a repeat returns the same group."
+  - "Counters on groups: members and pending_invites; members + pending_invites ≤ chat.group.max-places (20) is enforced by one conditional update where they change (CHT-03, CHT-04), CHECK keeps both ≥ 0."
+  - "FR-GR-12 / NFR-PR-03: only CUSTOMER can call (vendors and the Super Admin get FORBIDDEN from the role check); a customer who isn't a member gets NOT_FOUND for any group id."
+  - "GetGroup: name, owner, members (PersonCards from user_copy, suspended members included, FR-CM-08), my role, rooms (RoomCards, CHT-06), pending invites for the owner only (empty for members), placesUsed = members + pending_invites."
+  - "ListMyGroups: my memberships newest first (joined_at DESC, then group id), page default chat.list.page-size (20), at most chat.list.max-page-size (50), signed cursor; unreadCount from CHT-10 (sum of room unread, capped at chat.unread.cap 100); roomCount = all rooms of the group, READ_ONLY ones included (CR-23), counted for the whole page in one query (rooms_group_idx), no N+1."
+  - "FR-GR-04 rename: owner only (a member → FORBIDDEN); same name rule; publish room.updated RENAMED is not needed (group names are reloaded with GraphQL)."
+  - "FR-GR-04 delete: owner only; one transaction: read the member ids, DELETE the group (ON DELETE CASCADE removes group_members, group_invites, rooms, room_videos, messages, room_reads), outbox chat.group_deleted {groupId, groupName, members = every member except the owner}. After commit, room.access.removed {reason GROUP_DELETED} is published on each member's user:{id} channel so open pages close the group at once."
+  - "A pending invitee of a deleted group isn't sent a notice; clicking Accept on their old notice gets NOT_FOUND, which the notice shows as no longer available (FR-NT-07)."
+  - "A suspended owner's group goes on for the members; owner-only actions wait until reactivation (FR-CM-08)."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§8.10 groups (counters members and pending_invites)", "§8.12 group deleted together"]
+behaviour:
+  main_flow:
+    - "Create: validate; INSERT groups (owner_id, name, members 1, client_request_id) ON CONFLICT (owner_id, client_request_id) DO NOTHING; inserted → INSERT group_members (owner); return the group."
+    - "Rename: SELECT … FOR UPDATE; owner?; UPDATE name."
+    - "Delete: SELECT … FOR UPDATE; owner?; collect members; DELETE; outbox; commit; publish access removed."
+  alternative_flows:
+    - name: Delete while members are chatting
+      steps: ["Their next send gets NOT_FOUND; the access-removed push has already closed the room on screen."]
+  edge_cases: ["A group with 5,000 messages — the cascade delete runs in one transaction (well under a second)."]
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Query.myGroups}
+    - {contract: graphql/chat.graphqls, operation: Query.group}
+    - {contract: graphql/chat.graphqls, operation: Mutation.createGroup}
+    - {contract: graphql/chat.graphqls, operation: Mutation.renameGroup}
+    - {contract: graphql/chat.graphqls, operation: Mutation.deleteGroup}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: roomAccessRemoved}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListMyGroups}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/GetGroup}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/CreateGroup}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/RenameGroup}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/DeleteGroup}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: groups
+      purpose: "Study groups with their place counters (§8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7"}
+        - {name: name, type: varchar(50), null: false}
+        - {name: owner_id, type: uuid, null: false}
+        - {name: members, type: integer, null: false, default: "1"}
+        - {name: pending_invites, type: integer, null: false, default: "0"}
+        - {name: client_request_id, type: uuid, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["groups_request_uk (owner_id, client_request_id)"]
+      foreign_keys: []
+      checks: ["groups_counts_ck: members >= 0 AND pending_invites >= 0 (the 20-place limit is the setting, checked by the conditional updates)"]
+      indexes:
+        - {name: groups_owner_idx, columns: "owner_id", where: "", reason: "groups I own"}
+      triggers: ["groups_set_updated_at (sparta_set_updated_at, PLT-03)"]
+    - name: group_members
+      purpose: "Who is in which group."
+      columns:
+        - {name: group_id, type: uuid, null: false}
+        - {name: user_id, type: uuid, null: false}
+        - {name: joined_at, type: timestamptz, null: false, default: now()}
+      primary_key: [group_id, user_id]
+      unique: []
+      foreign_keys: ["group_members_group_fk: group_id → groups(id) ON DELETE CASCADE"]
+      checks: []
+      indexes:
+        - {name: group_members_user_idx, columns: "user_id, joined_at DESC", where: "", reason: "my groups (§8.10)"}
+      triggers: []
+  uses_tables:
+    - {name: user_copy, owner_spec: CHT-01, access: read}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V2__create_groups.sql"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.group_deleted, when: "group deleted", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER", "members see; owner renames and deletes"]
+  input_validation: ["name 1–50 after trim", "first 1–50", "cursor signature"]
+  data_classes: ["private group content (FR-GR-12)"]
+  never_log: ["group names"]
+  threats: [{threat: "Guessing group ids", mitigation: "NOT_FOUND for non-members"}]
+rate_limits: [{scope: per user, limit: "general 100 / min (gateway)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency: {transactions: ["create: group + owner membership", "delete: cascade + outbox"], races: [{case: "double click on create", solution: "unique (owner_id, client_request_id)"}], idempotency: "idempotencyKey"}
+caching: []
+performance: {targets: [{metric: "GetGroup", target: "≤ 200 ms p95", source: "NFR-PE-01"}], expected_load: "-"}
+observability: {metrics: ["chat_groups_total{action}"], logs: [], alerts: []}
+configuration:
+  - chat.group.name-max-length
+  - chat.group.max-places
+  - chat.list.page-size
+  - chat.list.max-page-size
+  - chat.unread.cap
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer", when: "createGroup \"Java study\"", then: "a group with them as OWNER, members 1", covers: [FR-GR-01]}
+  - {id: AC-2, given: "an empty or 51-character name", when: "created", then: "FIELD_INVALID", covers: [FR-GR-01]}
+  - {id: AC-3, given: "a member who isn't owner", when: "rename or delete", then: "FORBIDDEN; a non-member gets NOT_FOUND", covers: [FR-GR-04, FR-GR-12]}
+  - {id: AC-4, given: "a group with 3 members, 2 rooms and messages", when: "the owner deletes it", then: "nothing of it remains; chat.group_deleted lists the 2 other members", covers: [FR-GR-04]}
+  - {id: AC-5, given: "a vendor and the Super Admin", when: "they call myGroups or group", then: "FORBIDDEN", covers: [FR-GR-12]}
+  - {id: AC-6, given: "a group with 2 rooms and one without rooms", when: "myGroups runs", then: "roomCount 2 and 0, with one count query for the page", covers: [FR-GR-01]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-4, AC-6"]
+  contract: ["chat.group_deleted via EventContract"]
+  api: ["@ApiTest per mutation; @AccessTest per role (AC-5)"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: mutation { createGroup(input: {idempotencyKey: \"…\", name: \"Java study\"}) { group { id myRole } } }"]
+out_of_scope: ["Invites (CHT-03, CHT-04); members (CHT-05); rooms (CHT-06)"]
+done_when: ["All acceptance criteria pass in CI."]

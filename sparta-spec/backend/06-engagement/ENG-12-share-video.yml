@@ -1,0 +1,142 @@
+# ENG-12 · Share a video
+id: ENG-12
+title: "Share a video"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-05
+used_by:
+  - ENG-13
+  - ENG-14
+goal: "Share a video with a friend, once per click."
+requirements:
+  functional:
+    - FR-WT-15
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to share a video with one or more of my friends
+  so_that: they get a notice with the link, and a double click never sends it twice (FR-WT-15, FR-NT-10)
+priority: Must
+actors: [Customer, GraphQL (Mutation.shareVideo), Engagement, Notification (engagement.video_shared)]
+preconditions:
+  - "ENG-05 (friends) and ENG-01 (video_copy) are done."
+postconditions:
+  - "Table shares; gRPC EngagementService/ShareVideo served; one engagement.video_shared per friend."
+business_rules:
+  - "friendIds: 1 to engagement.share.max-friends (20) distinct ids, not the sharer → else FIELD_INVALID (field friendIds). Duplicates in the list are refused, not merged, so the count the web app shows is exact."
+  - "FR-WT-15: every id must be a friend right now (FRIENDS row) → else NOT_FRIENDS and nothing is shared (all or nothing; the web app only lists friends, so this happens only after a removal in another tab)."
+  - "The video must be AVAILABLE in video_copy (read FOR SHARE, as ENG-09) → else VIDEO_UNAVAILABLE."
+  - "NFR-DI-02 once per click: idempotencyKey from the web app is stored as client_request_id; unique (from_user, client_request_id, to_user). A repeat with the same key inserts nothing, sends nothing and returns the same sharedWithCount. (§8.9 named the key (from_user, client_request_id); to_user is added because one click makes one row per friend.)"
+  - "Each new row writes outbox engagement.video_shared {from, fromUsername, to, videoId, videoTitle} in the same transaction; Notification shows \"X shared a video with you\" (FR-NT-10)."
+  - "The recipient must be logged in to watch: the link opens the watch page, which needs a session (VID / frontend)."
+  - "Sharing the same video with the same friend again with a new click is allowed (a new notice)."
+  - "Shares are kept engagement.retention.shares-days (90) like the notice they created (ENG-14) and deleted with the video (ENG-13)."
+  - "Caller: x-user-role CUSTOMER only (else FORBIDDEN); GraphQL allows 20 shares a minute."
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.9 shares with client_request_id", "§8.12 shares 90 days"]
+behaviour:
+  main_flow:
+    - "1. Validate the list; lock the video_copy row FOR SHARE (AVAILABLE?)."
+    - "2. One query: all ids FRIENDS with me? Any not → NOT_FRIENDS."
+    - "3. INSERT one row per friend ON CONFLICT DO NOTHING RETURNING to_user; one outbox row per returned id; commit."
+    - "4. sharedWithCount = the number of rows for (me, idempotencyKey)."
+  alternative_flows:
+    - name: Retry after a timeout
+      steps: ["Same key → no new rows, the same count."]
+  edge_cases: ["A friend who is suspended — still a friend; the notice waits for them (CR-07)."]
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: NOT_FRIENDS, text: "You can only do this with friends."}
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Mutation.shareVideo}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/ShareVideo}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: shares
+      purpose: "Videos shared with friends (§8.9)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7"}
+        - {name: from_user, type: uuid, null: false}
+        - {name: to_user, type: uuid, null: false}
+        - {name: video_id, type: uuid, null: false}
+        - {name: client_request_id, type: uuid, null: false, notes: "the idempotencyKey"}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [id]
+      unique: ["shares_request_uk (from_user, client_request_id, to_user)"]
+      foreign_keys: []
+      checks: ["shares_not_self_ck: from_user <> to_user"]
+      indexes:
+        - {name: shares_video_idx, columns: "video_id", where: "", reason: "clean-up on video.deleted (ENG-13)"}
+        - {name: shares_created_idx, columns: "created_at", where: "", reason: "90-day purge (ENG-14)"}
+      triggers: []
+  uses_tables:
+    - {name: friend_pairs, owner_spec: ENG-03, access: read}
+    - {name: video_copy, owner_spec: ENG-01, access: "read FOR SHARE"}
+    - {name: user_copy, owner_spec: ENG-01, access: "read (fromUsername)"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V5__create_shares.sql"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: engagement.video_shared, when: "one per new share row", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER", "friends only"]
+  input_validation: ["1–20 distinct UUIDs, not self", "videoId and idempotencyKey UUIDs"]
+  data_classes: ["private (who shared what with whom)"]
+  never_log: []
+  threats:
+    - {threat: "Spamming notices to friends", mitigation: "friends only, 20 per click, 20 clicks a minute"}
+rate_limits: [{scope: per user, limit: "shareVideo 20 / min (GraphQL)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency:
+  transactions: ["share rows + outbox rows"]
+  races: [{case: "double click", solution: "unique (from_user, client_request_id, to_user)"}, {case: "video deleted at the same moment", solution: "copy row FOR SHARE vs ENG-13's lock"}]
+  idempotency: "idempotencyKey"
+caching: []
+performance:
+  targets: [{metric: "ShareVideo with 20 friends", target: "≤ 1 s p95", source: NFR-PE-07}]
+  expected_load: "-"
+observability: {metrics: ["engagement_shares_total{result=shared|repeat|not_friends|unavailable}"], logs: [], alerts: []}
+configuration:
+  - engagement.share.max-friends
+  - engagement.retention.shares-days
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "3 friends selected", when: "shared", then: "3 rows, 3 video_shared events, sharedWithCount 3", covers: [FR-WT-15, FR-NT-10]}
+  - {id: AC-2, given: "the same idempotencyKey sent twice", when: "both run", then: "3 rows and 3 events in total", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "one id that is not a friend", when: "shared", then: "NOT_FRIENDS, nothing shared", covers: [FR-WT-15]}
+  - {id: AC-4, given: "21 ids, an empty list, my own id, a repeated id", when: "shared", then: "FIELD_INVALID each", covers: []}
+  - {id: AC-5, given: "a deleted video", when: "shared", then: "VIDEO_UNAVAILABLE", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-5"]
+  contract: ["engagement.video_shared via EventContract"]
+  api: ["@ApiTest shareVideo; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: mutation { shareVideo(input: {idempotencyKey: \"…\", videoId: \"…\", friendIds: [\"…\"]}) { sharedWithCount } }"]
+out_of_scope: ["The notice (NTF specs); the share dialog (frontend)"]
+done_when: ["All acceptance criteria pass in CI."]

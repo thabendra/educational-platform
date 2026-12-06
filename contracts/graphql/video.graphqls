@@ -1,0 +1,321 @@
+# Fields answered by the Video service: home, search, channel page, watch page data, positions and views,
+# history, the vendor's videos and dashboard, and reported delete reasons.
+# Uploads, delete, delete again and stream access are REST (contracts/openapi/video-api.yaml).
+
+
+enum VideoStatus {
+  UPLOADING
+  PREPARING
+  AVAILABLE
+  REJECTED
+  DELETING
+  DELETE_FAILED
+  DELETED
+  UPLOAD_ENDED
+}
+
+"A video as a card in lists (FR-HF-01). No progress bar (FR-RS-08)."
+type VideoCard {
+  id: UUID!
+  title: String!
+  thumbnailUrl: String!
+  channel: ChannelRef!
+  durationSec: Int!
+  viewCount: Int!
+  "When it became available (VG-14)."
+  publishedAt: DateTime!
+}
+
+type ChannelRef {
+  id: UUID!
+  name: String!
+}
+
+type VideoCardEdge {
+  cursor: String!
+  node: VideoCard!
+}
+
+type VideoCardConnection {
+  edges: [VideoCardEdge!]!
+  pageInfo: PageInfo!
+}
+
+type HomeFeed {
+  "Newest from subscribed channels, up to 12. Empty if none, or quietly empty when the subscriptions can't be loaded (CR-05)."
+  subscriptions: [VideoCard!]!
+  "True when “See all” has more."
+  hasMoreSubscriptions: Boolean!
+  "Latest videos, newest first; scroll with latestVideos(after: pageInfo.endCursor)."
+  latest: VideoCardConnection!
+}
+
+type Channel {
+  id: UUID!
+  name: String!
+  subscriberCount: Int!
+  "Customers only; null for others."
+  subscribedByMe: Boolean
+    @timeout(ms: 1000, onTimeout: NULL)
+  "Available videos, newest first, 12 at a time (FR-HF-05)."
+  videos(first: Int = 12, after: String): VideoCardConnection!
+    @cost(weight: 1, multipliers: ["first"])
+}
+
+type SearchResult {
+  "Up to 3 matching channels."
+  channels: [Channel!]!
+  "Matching videos, newest first."
+  videos: VideoCardConnection!
+}
+
+"Everything the watch page needs, in one query (FR-WT-11, FR-WT-16)."
+type WatchVideo {
+  id: UUID!
+  title: String!
+  "The video's picture, shown by the player before the first frame (M04.4); the same unsigned media address as VideoCard.thumbnailUrl."
+  thumbnailUrl: String!
+  description: String!
+  channel: Channel!
+  "When it became available (VG-14)."
+  publishedAt: DateTime!
+  "Only for the video's vendor, null for customers (FR-UP-03, CR-24)."
+  uploadedAt: DateTime
+  durationSec: Int!
+  viewCount: Int!
+  "Prepared heights, for the quality picker (FR-WT-06)."
+  qualities: [Int!]!
+  "From Engagement."
+  likeCount: Int!
+  "Customers only; null for the vendor."
+  likedByMe: Boolean
+    @timeout(ms: 1000, onTimeout: NULL)
+  "Saved position (FR-RS-05); null when none or older than 1 week."
+  resumePositionSec: Int
+    @timeout(ms: 1000, onTimeout: NULL)
+  "Seconds really played since the last counted view, over earlier visits (FR-RS-07, CR-20); 0 after 1 week without watching. Null for the vendor."
+  playedSec: Int
+    @timeout(ms: 1000, onTimeout: NULL)
+  "Public doubts, first page (Chat)."
+  doubts(filter: DoubtFilter = ALL, first: Int = 20, after: String): DoubtConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 1000, onTimeout: EMPTY)
+  "The viewer's group rooms that include this video (Chat, FR-WT-16). Empty for the vendor."
+  myRooms: [RoomCard!]!
+    @timeout(ms: 1000, onTimeout: EMPTY)
+}
+
+type HistoryEntry {
+  video: VideoCard!
+  lastWatchedAt: DateTime!
+  "The “Watched” label (FR-HI-02)."
+  finished: Boolean!
+  "Set when it can be resumed (within 1 week, FR-RS-04)."
+  resumePositionSec: Int
+}
+
+type HistoryEdge {
+  cursor: String!
+  node: HistoryEntry!
+}
+
+type HistoryConnection {
+  edges: [HistoryEdge!]!
+  pageInfo: PageInfo!
+}
+
+"A video in the vendor's own list (FR-VL-03)."
+type MyVideo {
+  id: UUID!
+  title: String!
+  "For the delete dialog (FR-DL-02, CR-24)."
+  description: String!
+  thumbnailUrl: String
+  uploadedAt: DateTime!
+  publishedAt: DateTime
+  status: VideoStatus!
+  "For REJECTED videos (CR-09)."
+  rejectedReason: String
+  likeCount: Int!
+  "From Chat; null if Chat can't answer."
+  openDoubtCount: Int
+    @timeout(ms: 1000, onTimeout: NULL)
+  "From Chat; null if Chat can't answer."
+  solvedDoubtCount: Int
+    @timeout(ms: 1000, onTimeout: NULL)
+  viewCount: Int!
+}
+
+type MyVideoPage {
+  items: [MyVideo!]!
+  pageInfo: OffsetPageInfo!
+}
+
+type VendorDashboard {
+  subscriberCount: Int!
+  availableCount: Int!
+  preparingCount: Int!
+  deleteFailedCount: Int!
+  "Available videos only (FR-VD-05)."
+  totalViews: Int!
+  totalLikes: Int!
+  "From Chat; null if Chat can't answer."
+  openDoubtCount: Int
+    @timeout(ms: 1000, onTimeout: NULL)
+  "Top 5 by views (FR-VD-03)."
+  topVideos: [MyVideo!]!
+  "5 newest open doubts across the vendor's videos (FR-VD-02); empty if Chat can't answer."
+  newestOpenDoubts: [Doubt!]!
+    @timeout(ms: 1000, onTimeout: EMPTY)
+}
+
+type ReportedDeleteReason {
+  vendorName: String!
+  videoTitle: String!
+  reason: String!
+  deletedAt: DateTime!
+}
+
+type ReportedDeleteReasonPage {
+  items: [ReportedDeleteReason!]!
+  pageInfo: OffsetPageInfo!
+}
+
+extend type Query {
+  "Home: From your subscriptions + Latest (FR-HF-02). ≤ 2 s p95 (NFR-PE-01)."
+  homeFeed(first: Int = 12): HomeFeed!
+    @cost(weight: 5, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HF-01", "FR-HF-02", "FR-HF-06", "FR-HF-08", "FR-HF-09", "CR-05", "NFR-PE-01"])
+
+  "Latest videos, next pages (FR-HF-03, FR-HF-07)."
+  latestVideos(first: Int = 12, after: String): VideoCardConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HF-03", "FR-HF-07"])
+    @errors(codes: ["INVALID_CURSOR"])
+
+  "“See all” for subscriptions (CR-05)."
+  subscriptionFeed(first: Int = 12, after: String): VideoCardConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HF-02", "CR-05"])
+    @errors(codes: ["INVALID_CURSOR", "SERVICE_UNAVAILABLE"])
+
+  "Up to 10 titles while typing; an empty text returns nothing (FR-HF-04, FR-HF-08). ≤ 0.5 s p95 (NFR-PE-06)."
+  searchSuggestions(text: String!): [String!]!
+    @cost(weight: 5) @timeout(ms: 2000, onTimeout: FAIL) @rateLimit(max: 120, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HF-04", "NFR-PE-06"])
+
+  "Search results: up to 3 channels, then videos (FR-HF-04). ≤ 1.5 s p95."
+  search(text: String!, first: Int = 12, after: String): SearchResult!
+    @cost(weight: 5, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL) @rateLimit(max: 60, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HF-04", "FR-HF-08", "NFR-PE-06"])
+    @errors(codes: ["FIELD_INVALID", "INVALID_CURSOR"])
+
+  "Channel page (FR-HF-05). A removed vendor's channel is NOT_FOUND."
+  channel(id: UUID!): Channel
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HF-05", "FR-HF-06", "FR-HF-08"])
+
+  "Watch page data. Customers: any AVAILABLE video. Vendors: their own videos only (FR-VL-10). Unavailable → VIDEO_UNAVAILABLE (FR-WT-10)."
+  video(id: UUID!): WatchVideo
+    @cost(weight: 5) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [CUSTOMER, VENDOR])
+    @req(ids: ["FR-WT-10", "FR-WT-11", "FR-WT-13", "FR-WT-14", "FR-WT-16", "FR-VL-10", "FR-VL-11", "FR-RS-05"])
+    @errors(codes: ["VIDEO_UNAVAILABLE", "NOT_FOUND"])
+
+  "History, most recent first, 15 at a time; filter Continue watching; search title or channel (FR-HI-01 to FR-HI-08)."
+  watchHistory(search: String, continueWatching: Boolean = false, first: Int = 15, after: String): HistoryConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HI-01", "FR-HI-02", "FR-HI-03", "FR-HI-04", "FR-HI-06", "FR-HI-07", "FR-HI-08"])
+    @errors(codes: ["INVALID_CURSOR"])
+
+  "The vendor's own videos, newest upload first, with search, 20 per page (FR-VL-02 to FR-VL-09; page size decided 2026-11-22)."
+  myVideos(search: String, page: Int = 1, pageSize: Int = 20): MyVideoPage!
+    @cost(weight: 1, multipliers: ["pageSize"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [VENDOR])
+    @req(ids: ["FR-VL-02", "FR-VL-03", "FR-VL-04", "FR-VL-05", "FR-VL-07", "FR-VL-08", "FR-VL-09", "FR-PR-03", "CR-09"])
+
+  "Up to 10 of the vendor's own titles while typing (FR-VL-06)."
+  myVideoSuggestions(text: String!): [String!]!
+    @cost(weight: 5) @timeout(ms: 2000, onTimeout: FAIL) @rateLimit(max: 120, windowSec: 60)
+    @auth(roles: [VENDOR])
+    @req(ids: ["FR-VL-06"])
+
+  "Vendor dashboard (FR-VD-01 to FR-VD-05, FR-VL-01)."
+  vendorDashboard: VendorDashboard!
+    @cost(weight: 5) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [VENDOR])
+    @req(ids: ["FR-VL-01", "FR-VD-01", "FR-VD-02", "FR-VD-03", "FR-VD-05"])
+
+  "Reported delete reasons, newest first (FR-VM-09)."
+  reportedDeleteReasons(page: Int = 1, pageSize: Int = 20): ReportedDeleteReasonPage!
+    @cost(weight: 1, multipliers: ["pageSize"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-09", "FR-DL-03"])
+}
+
+extend type Mutation {
+  "Save the position every 10 s, on pause and on leaving (keepalive). Only after 10 s of watching (FR-RS-01 to FR-RS-03). Last save wins (FR-RS-02)."
+  savePosition(input: SavePositionInput!): SavePositionPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 20, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-RS-01", "FR-RS-02", "FR-RS-03", "FR-RS-06", "FR-HI-01"])
+    @errors(codes: ["FIELD_INVALID", "VIDEO_UNAVAILABLE"])
+
+  "Report ¾ of real playback, added up over visits (CR-20); counted once per customer per video per 24 h (FR-RS-07)."
+  recordView(input: RecordViewInput!): RecordViewPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 10, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-RS-07", "NFR-DI-03"])
+    @errors(codes: ["FIELD_INVALID", "VIDEO_UNAVAILABLE"])
+
+  "Remove one history entry and its saved position (FR-HI-05). Views and likes stay."
+  removeHistoryEntry(input: VideoIdInput!): RemoveHistoryPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HI-05"])
+
+  "Clear all history and saved positions (FR-HI-05). The web app asks for confirmation first."
+  clearHistory: RemoveHistoryPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-HI-05"])
+}
+
+input SavePositionInput {
+  videoId: UUID!
+  "0 … duration."
+  positionSec: Int!
+  "Seconds really played in total: WatchVideo.playedSec + what was played since (seeking doesn't count, CR-20)."
+  playedSec: Int!
+  "True when the player's ended event fired (fully watched, FR-RS-06)."
+  ended: Boolean = false
+}
+
+type SavePositionPayload {
+  saved: Boolean!
+}
+
+input RecordViewInput {
+  videoId: UUID!
+  "Real playback seconds in total, over earlier visits too (CR-20); must be ≥ ¾ of the duration and fit the time that has passed."
+  playedSec: Int!
+}
+
+type RecordViewPayload {
+  "False when already counted in the last 24 h."
+  counted: Boolean!
+}
+
+input VideoIdInput {
+  videoId: UUID!
+}
+
+type RemoveHistoryPayload {
+  removed: Int!
+}

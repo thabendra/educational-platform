@@ -1,0 +1,114 @@
+# CHT-05 · Leave, remove members and ownership
+id: CHT-05
+title: "Leave, remove members and ownership"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-04
+used_by: []
+goal: "Leave a group, remove a member, hand over ownership."
+requirements:
+  functional:
+    - FR-GR-03
+    - FR-GR-13
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Group member or owner"
+  i_want: "to leave a group, remove a member (owner), and hand ownership to another member"
+  so_that: "groups can change over time without ever being left without an owner (FR-GR-03)"
+priority: Must
+actors: [Members, Owner, GraphQL (leaveGroup, removeMember, transferOwnership), Chat, Notification (chat.member_removed)]
+preconditions:
+  - "CHT-04 (members join) is done."
+postconditions:
+  - "gRPC ChatService/LeaveGroup, RemoveMember and TransferOwnership served."
+business_rules:
+  - "Leave (FR-GR-03): any member except the owner → DELETE the membership, members − 1 (CHT-10 adds: their read markers for the group's rooms are deleted in the same transaction); no notice (leaving is the person's own act). The owner gets OWNER_MUST_TRANSFER; an owner who is the only member deletes the group instead (CHT-02)."
+  - "Remove (owner only, else FORBIDDEN): memberId must be a member other than the owner (else NOT_FOUND); same delete as leave plus outbox chat.member_removed {groupId, groupName, userId} (removals create a notice, FR-GR-10)."
+  - "Transfer (owner only, else FORBIDDEN): memberId must be another member (else NOT_FOUND); groups.owner_id = memberId; the old owner stays a MEMBER. A suspended member can receive ownership; owner actions then wait until reactivation (FR-CM-08)."
+  - "After commit of leave or remove, room.access.removed {groupId, reason REMOVED_FROM_GROUP} is published on the person's user:{id} channel: their sockets leave the group's room topics at once (§5.4); an old tab that still sends is refused by the per-message membership check (CHT-09)."
+  - "The person's messages stay in the rooms (others' history doesn't change); rooms they created stay, managed by the group owner (FR-GR-07)."
+  - "FR-GR-13: removing a friend in Engagement never touches membership."
+  - "Every change locks the groups row first (FOR UPDATE)."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.4 diagram 2 (member removed)", "§8.10 groups"]
+behaviour:
+  main_flow:
+    - "Leave / Remove: lock group; checks; DELETE group_members; members − 1; outbox (remove only); commit; publish."
+    - "Transfer: lock group; checks; UPDATE owner_id; return the Group."
+  alternative_flows:
+    - name: Removed member still has the room open
+      steps: ["The push closes it; a send from an old tab gets NOT_FOUND."]
+  edge_cases: ["Leave twice — the second gets NOT_FOUND (no longer a member)."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: OWNER_MUST_TRANSFER, text: "Hand the group to another member before you leave."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Mutation.leaveGroup}
+    - {contract: graphql/chat.graphqls, operation: Mutation.removeMember}
+    - {contract: graphql/chat.graphqls, operation: Mutation.transferOwnership}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: roomAccessRemoved}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/LeaveGroup}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/RemoveMember}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/TransferOwnership}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: groups, owner_spec: CHT-02, access: update}
+    - {name: group_members, owner_spec: CHT-02, access: delete}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.member_removed, when: "owner removes a member", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER; owner for remove and transfer"]
+  input_validation: ["UUIDs"]
+  data_classes: ["private group content"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency: {transactions: ["one per action, group row locked"], races: [{case: "remove and transfer at the same moment", solution: "group row lock orders them"}], idempotency: "repeats answer NOT_FOUND"}
+caching: []
+performance: {targets: [{metric: "each action", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "-"}
+observability: {metrics: ["chat_membership_changes_total{action}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a member", when: "they leave", then: "no longer a member, members −1, their messages stay, no notice", covers: [FR-GR-03]}
+  - {id: AC-2, given: "the owner", when: "they leave", then: "OWNER_MUST_TRANSFER", covers: [FR-GR-03]}
+  - {id: AC-3, given: "the owner", when: "they remove B", then: "B is out, chat.member_removed sent, B's open room closes", covers: [FR-GR-03, FR-GR-10]}
+  - {id: AC-4, given: "the owner", when: "they transfer to C, then leave", then: "C is OWNER; the old owner leaves fine", covers: [FR-GR-03]}
+  - {id: AC-5, given: "a member who isn't owner", when: "remove or transfer", then: "FORBIDDEN", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-5"]
+  contract: ["chat.member_removed via EventContract"]
+  api: ["@ApiTest per mutation; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: mutation { removeMember(input: {groupId: \"…\", memberId: \"…\"}) { group { members { username } } } }"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,131 @@
+# W01-03 · Visitor layout
+id: W01-03
+title: "Visitor layout"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W01-01
+  - W02-07
+used_by:
+  - W06-01
+  - W17-02
+goal: "The box on the wall of lesson pictures for all public pages."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-01
+    - NFR-US-09
+    - NFR-CO-03
+  change_requests: []
+design:
+  - M01.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A visitor (not logged in)
+  i_want: "every visitor page to look the same, one clear box on a wall of lesson pictures, also on my phone"
+  so_that: SPARTA looks trustworthy and the form is easy to fill anywhere (M01.7, NFR-US-01)
+priority: Must
+preconditions:
+  - "W01-01 (page list) and W02-07 (Box) are done."
+postconditions:
+  - "src/app/(visitor)/layout.tsx draws the visitor layout for every P page: the wall, the logo, one box with the page inside, and small links under it."
+business_rules:
+  - "M01.7: one layout for P-01 to P-09. A page never draws its own background, logo or box."
+  - "The wall (prototype): a background in --brand with a grid of small lesson pictures, turned by a few degrees, behind the box. It is decorative: aria-hidden, empty alt, no links, no focus."
+  - "Wall pictures are our own small files (AVIF, with WebP as fallback, together under 60 KB), served from /_next/static with fixed sizes, loaded lazily after the box; they never delay the box (M06.12 LCP). With reduced data (Save-Data or prefers-reduced-data) the wall is plain --brand."
+  - "The box: the Box of W02-07 at most 480px wide (720px for About and Privacy, which are long texts), centred, with the SPARTA logo above the page's heading. Inside: the page's own content (M06 forms, M17 texts)."
+  - "Under the box: About and Privacy links (FR-AB-01, FR-SU-16), and the contact email from /config.js (W00-01). Visitor pages have no menu, no top bar and no light/dark switch; they still follow the saved theme (W01-06)."
+  - "NFR-US-09 / NFR-CO-03: from 375px wide the box fills the width with a 16px margin; the wall shows above it as a band; nothing scrolls sideways. Text boxes stay 16px or bigger (W02-03)."
+  - "SSG (design §5): the layout is plain HTML and CSS without data, so the five SSG pages are complete in their first answer. It uses no client code of its own."
+  - "Each visitor page has exactly one h1 (the page heading inside the box), so W01-05 can move focus to it."
+  - "CSP: the wall is drawn with CSS classes and <img> elements, no style attributes (M02.10)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-07, FD-12]
+  prototype: [P-01, P-02, P-04, P-08]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Wall of lesson pictures (decorative)", "Logo", "Box with the page", "Links: About, Privacy, contact"]
+  wide: "The box centred on the wall; the wall fills the screen."
+  narrow: "A band of wall at the top, the box full width below it with a 16px margin."
+  states: {loading: "The box and text are in the first HTML; the wall pictures fade in after.", empty: none, filled: "The page in the box.", working: none, error: "Plain --brand wall if pictures can't load.", offline: none}
+  texts:
+    - {where: "links under the box", text: "About · Privacy · Contact"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A visitor opens /login; the static HTML has the wall, the logo and the box with the form."
+    - "2. The wall pictures load after the box."
+  alternative_flows:
+    - name: Moving between visitor pages
+      steps:
+        - "From Login to Sign up, the wall and the box stay; only the box's content changes."
+  edge_cases:
+    - "A very tall form on a small phone — the page scrolls; the wall stays behind."
+    - "Zoom to 200% — the box reflows; nothing is cut."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VisitorLayout, gets: "the page", tells: "nothing"}
+    - {component: Wall, gets: "nothing", tells: "nothing"}
+  controller: []
+  data: []
+offers: []
+places:
+  - "The box's content: filled by each P page (M06, M17)."
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSG with the P pages (P-03, P-05, P-06, P-07 are CSR inside the same layout)"
+  lcp: "The box's heading or form is the LCP element; the wall never is."
+  inp: none
+  cls: "Wall pictures have fixed sizes; the box doesn't move when they load."
+  size: "no JavaScript of its own; wall pictures under 60 KB together"
+accessibility:
+  keyboard: ["Tab goes from the box's first field to the links under it; the wall has no stops."]
+  focus: []
+  screen_reader: ["The wall is hidden; the page has one h1 and a main landmark around the box."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "every P page", when: "it is shown at 1440px and at 375px", then: "each has the same wall, logo, box and links; at 375px nothing scrolls sideways", covers: [NFR-US-01, NFR-US-09, NFR-CO-03]}
+  - {id: AC-2, given: "/login with JavaScript off", when: "it loads", then: "the wall, the box and the form show", covers: [NFR-US-01]}
+  - {id: AC-3, given: "/login on a slow 3G profile", when: "it loads", then: "the LCP element is in the box and the layout shift is under 0.1", covers: [NFR-US-09]}
+  - {id: AC-4, given: "a screen reader", when: "it reads /signup", then: "it reads nothing of the wall, then one h1 and the form", covers: []}
+tests:
+  unit: []
+  component: []
+  browser: ["AC-1 to AC-3 in Playwright", "screenshots at 375px and 1440px in both themes"]
+  accessibility: ["axe on every P page", "AC-4"]
+fake_data: []
+storybook: ["Visitor layout with a sample box, wide and narrow, light and dark"]
+out_of_scope: ["The forms and texts inside the box (W06, W17)"]
+done_when:
+  - All acceptance criteria pass.

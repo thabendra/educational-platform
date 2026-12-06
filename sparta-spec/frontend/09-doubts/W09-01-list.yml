@@ -1,0 +1,164 @@
+# W09-01 · List of doubts
+id: W09-01
+title: "List of doubts"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W03-06
+  - W02-12
+used_by:
+  - W09-02
+  - W09-07
+  - W09-08
+goal: "Public doubts with their answers in the right order."
+pages: []
+requirements:
+  functional:
+    - FR-PD-02
+    - FR-PD-04
+    - FR-PD-08
+    - FR-WT-18
+  non_functional:
+    - NFR-PE-07
+  change_requests:
+    - CR-06
+design:
+  - M09.4
+  - M09.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer or the video's vendor
+  i_want: the video's public doubts, newest first, with a filter and the answers in a useful order
+  so_that: I find answered questions quickly and see what is still open (FR-PD-02, FR-PD-08, M09.5)
+priority: Must
+preconditions:
+  - "W03-06 (data store) and W02-12 (Load more) are done."
+postconditions:
+  - "DoubtsPanel (M09) shows the public doubts of one video; the watch page puts it in the Chat panel's first tab (W08-03), V-04 at the side (W14)."
+business_rules:
+  - "What it gets (M09.3): the video ID, the user's role and ID, and one doubt ID if the address has ?doubt= (W01-01)."
+  - "FR-PD-02 / FR-WT-18: every logged-in customer and the video's vendor see the same public doubts; a doubt asked here (outside any room) is public."
+  - "The list: videoDoubts(videoId, filter, first: 20) through W03-06, newest first, 20 at a time with Show more (W02-12 LoadMore). Filter: All, Open, Solved (Tabs-like chips); changing it loads the list for that filter. The filter is kept in memory, not in the address."
+  - "Each doubt: author's ProfilePicture and username (never email), age, 'edited' if editedAt, the text, the status label (Open or Solved), and '3 answers' which opens the answers. A doubt removed by the channel shows 'Removed by channel', without text and buttons."
+  - "Answers (FR-PD-08): closed at first; '3 answers' opens them, 20 at a time (Doubt.answers with after), in the backend's order: the Solution first, then the vendor's answers, then most Helpful, then newest. The browser never sorts them itself."
+  - "FR-PD-04: a vendor's answer has no author; it shows the channel name with the 'Channel' badge."
+  - "A doubt that becomes Solved while the filter is Open stays until the list is loaded again; only its label changes (M09.5)."
+  - "Empty texts: 'No doubts yet.', 'No open doubts.', 'No solved doubts.'"
+  - "One doubt from a link (M09.2): with ?doubt=, that doubt is read with doubt(id) and shown at the top, open, with 'Show all doubts', which removes ?doubt from the address (replace) and shows the list. A missing doubt shows 'This item doesn't exist or is no longer available.' above the list."
+  - "Who can do what (M09.4) decides which buttons are drawn; buttons that aren't allowed are not shown. The backend checks every action again."
+  - "CR-06: a doubt made public from a room (Make public, W12) is an ordinary doubt here."
+  - "Errors: the list fails → the ErrorBox with Try again in the panel; the video plays on. INVALID_CURSOR → 'The list changed.' with Load again. VIDEO_UNAVAILABLE → the page's unavailable screen (W01-07)."
+  - "NFR-PE-07: the user's own new doubt or answer is in the list within 1 s p95 of pressing the button (W09-03 puts it in from the answer)."
+  - "Posts are plain text with line breaks; no HTML, no links (M09.15)."
+  - "The panel's code loads after the player's code and never holds back the video (M09.14)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  decisions: []
+  prototype: [C-05, V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Filter: All, Open, Solved", "Ask box (W09-03)", "Doubts with label, answers count", "Open answers with Channel badges and Solution label", "Show more", "One doubt at the top with Show all doubts"]
+  wide: "Inside the Chat panel's first tab, scrolling inside the panel."
+  narrow: "Below the details, full width."
+  states: {loading: "Grey doubts.", empty: "No doubts yet. / No open doubts. / No solved doubts.", filled: "Doubts.", working: none, error: "ErrorBox with Try again in the panel.", offline: "The loaded doubts stay; a first load shows the ErrorBox."}
+  texts:
+    - {where: "filter", text: "All · Open · Solved"}
+    - {where: "answers button", text: "3 answers"}
+    - {where: "labels", text: "Open · Solved · Solution · Channel · edited"}
+    - {where: "removed", text: "Removed by channel"}
+    - {where: "empty", text: "No doubts yet."}
+    - {where: "one doubt", text: "Show all doubts"}
+    - {where: "missing doubt", text: "This item doesn't exist or is no longer available."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The watch page opens; the panel shows the newest 20 doubts."
+    - "2. The customer chooses Open; only open doubts show."
+    - "3. They press '3 answers'; the Solution comes first, then the Channel answer, then the others."
+  alternative_flows:
+    - name: From a notification
+      steps:
+        - "/watch/v1?doubt=d9 — d9 shows at the top with its answers; 'Show all doubts' shows the list."
+  edge_cases:
+    - "A doubt solved while the filter is Open — it stays with the Solved label."
+    - "A removed doubt — 'Removed by channel' without text."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: DoubtsPanel, gets: "video ID, role, user ID, doubt ID", tells: "filter, show more, try again"}
+    - {component: DoubtItem, gets: "a doubt, allowed actions", tells: "open answers and the actions"}
+    - {component: AnswerItem, gets: "an answer, allowed actions", tells: "the actions"}
+  controller:
+    - {name: useDoubts, does: "the list with filter and paging, open doubts, the linked doubt"}
+    - {name: doubtRights, does: "who may do what (M09.4) from role, user ID and post"}
+  data:
+    - {name: "videoDoubts, doubt", does: "the two queries through W03-06"}
+offers:
+  - {name: DoubtsPanel, gets: "video ID, role, user ID, optional doubt ID, visible", gives: "the doubts part"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.videoDoubts(videoId, filter, first: 20, after) : DoubtConnection", when: "the panel opens or the filter changes, and Show more", after: "doubts show", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Doubt.answers(first: 20, after) inside Query.doubt(id)", when: "'3 answers' and Show more answers", after: "answers show in order", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Query.doubt(id) : Doubt", when: "the address has ?doubt=", after: "the doubt shows at the top", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable (page)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment. (in the panel)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "doubts and answers", kept_in: "store (W03-06)", until: "5 minutes unused or the session ends"}
+  - {what: "filter, open doubts", kept_in: "memory", until: "the panel closes"}
+  - {what: "the linked doubt", kept_in: "address ?doubt=", until: "Show all doubts or leaving"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser, after the player's code"
+  lcp: "Never holds back the video."
+  inp: "Opening answers redraws one doubt."
+  cls: "Grey doubts while loading; answers open below their doubt."
+  size: "under 8 KB compressed for the list"
+accessibility:
+  keyboard: ["Filter, '3 answers', Show more and every action reachable with Tab."]
+  focus: ["Opening answers keeps focus on the button; 'Show all doubts' moves focus to the list heading."]
+  screen_reader: ["The list is a feed; each doubt an article with its author and label; '3 answers' has aria-expanded."]
+security:
+  network: []
+  shown_text: ["Plain text only, line breaks kept, no links; usernames only (M09.15)."]
+  access: ["Buttons follow M09.4; the backend checks again."]
+  device: []
+  never_log: ["Post texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a doubt asked by customer A", when: "customer B and the vendor open the video", then: "both see it, newest first, and the filter shows it under All and Open", covers: [FR-PD-02, FR-WT-18]}
+  - {id: AC-2, given: "a doubt with a Solution, a vendor answer and two customer answers with 5 and 1 Helpful", when: "its answers open", then: "they show in that order and the vendor's answer has the Channel badge", covers: [FR-PD-08, FR-PD-04]}
+  - {id: AC-3, given: "a doubt made public from a room", when: "the list loads", then: "it shows as an ordinary doubt", covers: [CR-06]}
+  - {id: AC-4, given: "a customer pressing Ask", when: "the time until the doubt is in their list is measured at capacity", then: "it is within 1 s p95", covers: [NFR-PE-07]}
+  - {id: AC-5, given: "/watch/v1?doubt=d9 where d9 is on the third page", when: "it opens", then: "d9 shows at the top with 'Show all doubts'", covers: [FR-PD-02]}
+  - {id: AC-6, given: "a doubt with <img onerror=…>", when: "it shows", then: "the text shows and nothing runs", covers: [FR-PD-02]}
+tests:
+  unit: ["doubtRights for each role and post", "useDoubts filter and paging"]
+  component: ["DoubtItem and AnswerItem in every state", "DoubtsPanel: loading, empty texts, error"]
+  browser: ["AC-1 to AC-3, AC-5, AC-6 with the fake backend", "AC-4 in the speed test"]
+  accessibility: ["axe on the panel", "keyboard only"]
+fake_data: ["A video with 45 doubts, solved and open, a removed one, vendor answers, Helpful counts"]
+storybook: ["DoubtsPanel: list, empty, error, linked doubt", "DoubtItem: open, solved, removed, edited"]
+out_of_scope: ["Live updates (W09-02)", "Writing (W09-03)", "Actions (W09-04 to W09-06)"]
+done_when:
+  - All acceptance criteria pass.

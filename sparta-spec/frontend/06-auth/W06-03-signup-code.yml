@@ -1,0 +1,183 @@
+# W06-03 · Sign up: enter code
+id: W06-03
+title: "Sign up: enter code"
+module: "M06 Auth and account"
+step: 3
+status: "ready"
+depends_on:
+  - W06-02
+used_by:
+  - W06-04
+goal: "The code creates the account and logs the customer in."
+pages:
+  - P-03
+requirements:
+  functional:
+    - FR-SU-06
+    - FR-SU-07
+    - FR-SU-08
+    - FR-SU-09
+    - FR-SU-10
+    - FR-SU-12
+    - FR-SU-13
+    - FR-SU-14
+    - FR-SU-15
+  non_functional: []
+  change_requests: []
+design:
+  - M06.6
+  - M06.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A new visitor who has just signed up
+  i_want: to type the code from my email, even after my phone reloaded the tab, and land logged in on my home
+  so_that: creating my account doesn't fail because I switched to my mail app (FR-SU-06, M06.6, FD-21)
+priority: Must
+preconditions:
+  - "W06-02 (sign-up form) is done."
+postconditions:
+  - "/signup/code (P-03) verifies the code through the web server, starts the session and opens /home. Its code piece (CodeStep) is reused by W06-04 (FD-23)."
+business_rules:
+  - "Opening (M06.3): the page reads the started sign-up from deviceStore.draft('signup'). Without one it opens /signup with replace. After a reload it still works (FD-21)."
+  - "CodeStep (FD-23): one piece for sign-up and reset; only texts and calls differ, given by the page. It has: 'We sent a 6-digit code to n***@example.com', the CodeBox (W02-03: one box, number keyboard, autocomplete one-time-code, spaces in a pasted code removed), Continue, Resend with its countdown, and a link that goes back (here 'Use another email')."
+  - "FR-SU-06: the code works for 10 minutes; the page shows 'The code works for 10 minutes.' Continue sends it; it is not sent by itself after the 6th digit (M06.2)."
+  - "Sending the code: sessionCalls.signupVerify (W03-04) posts signupId and code to the web server's /session/signup-verify, which calls verifySignup and starts the session (W03-11)."
+  - "FR-SU-09: on success the started sign-up is deleted from this tab, the session starts and /home opens with replace; Back doesn't return to the code page."
+  - "FR-SU-08: CODE_INVALID shows 'That code isn't right. 3 tries left.' (details.triesLeft); the box is emptied and keeps focus. After 5 wrong codes the backend answers CODE_EXPIRED: 'This code has expired. Request a new one.'; only a new code works."
+  - "FR-SU-07: Resend is off with 'Resend code in 45 s' until resendAt, counted from the clock so it is right after the phone was locked; at most 5 resends (resendsLeft), then Resend stays off with 'No more codes for this sign-up.'. resendSignupCode answers a new CodeSent; the stored sign-up is updated and the old code stops working."
+  - "FR-SU-15: USERNAME_TAKEN on a resend (the username was free only while the code was valid) opens /signup with the error at the username and the other fields filled from memory (empty after a reload); the password must be typed again."
+  - "FR-SU-14: CODE_LIMIT shows 'Too many codes requested. Try again in an hour.'; a code that still works can still be used."
+  - "RESEND_TOO_SOON: Resend counts down details.retryAfterSec."
+  - "FR-SU-12: SIGNUP_REPLACED shows 'A newer sign-up was started for this email.' with a link to start again (/signup)."
+  - "FR-SU-10: SIGNUP_NOT_FOUND (also after 24 hours unverified) shows 'This sign-up has expired. Please start again.' with a link; the stored sign-up is deleted."
+  - "FR-SU-13: EMAIL_ALREADY_REGISTERED shows 'This email is already registered. Log in or reset your password.' with links to Log in and Forgot password; nothing is created."
+  - "EMAIL_UNAVAILABLE on Resend shows 'We couldn't send the email. Try again in a few minutes.'"
+  - "Lost answer after Continue (M06.6): 'Your account may be ready. Try logging in.' with a Log in link, and a flag maybeDone is added to the stored sign-up. If Continue is pressed again and the backend answers SIGNUP_NOT_FOUND, the same text is shown instead of 'expired'. The code is never sent again by itself."
+  - "'Use another email' deletes the stored sign-up and opens /signup with names, username and email from memory."
+  - "The code is never stored, logged or put in the address (NFR-SE-10)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-09]
+  decisions: [FD-21, FD-23]
+  prototype: [P-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading 'Check your email'", "Where the code was sent", "Message place", "CodeBox", "Continue", "Resend with countdown", "Use another email"]
+  wide: "In the visitor box."
+  narrow: "The same; the number keyboard opens."
+  states: {loading: "CSR: the visitor layout's box with grey lines until the stored sign-up is read.", empty: "Empty code box.", filled: none, working: "Continue working; the box read-only.", error: "Message above the box.", offline: "Can't reach SPARTA. Try again."}
+  texts:
+    - {where: "heading", text: "Check your email"}
+    - {where: "sent to", text: "We sent a 6-digit code to n***@example.com. The code works for 10 minutes."}
+    - {where: "button", text: "Continue"}
+    - {where: "resend waiting", text: "Resend code in 45 s"}
+    - {where: "resend", text: "Resend code"}
+    - {where: "no more resends", text: "No more codes for this sign-up."}
+    - {where: "link", text: "Use another email"}
+    - {where: "wrong code", text: "That code isn't right. 3 tries left."}
+    - {where: "lost answer", text: "Your account may be ready. Try logging in."}
+    - {where: "registered meanwhile", text: "This email is already registered. Log in or reset your password."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The page shows where the code went; Resend counts down from 60 s."
+    - "2. The visitor opens the mail app; the phone reloads the tab; the page reads the stored sign-up and shows the same step."
+    - "3. They paste '123 456' and press Continue."
+    - "4. The web server verifies, starts the session, and /home opens."
+  alternative_flows:
+    - name: Two wrong codes
+      steps:
+        - "'That code isn't right. 3 tries left.'"
+    - name: Username taken while waiting
+      steps:
+        - "Resend answers USERNAME_TAKEN; /signup opens with the error at the username."
+  edge_cases:
+    - "/signup/code opened directly — /signup."
+    - "The phone locked for 2 minutes — Resend is active when it wakes."
+    - "Continue with 5 digits — 'Enter the 6-digit code.' at the box; nothing is sent."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: CodeStep, gets: "texts, hidden email, code end, resend time, resends left", tells: "continue, resend, go back"}
+  controller:
+    - {name: useSignupCode, does: "reads the stored sign-up, sends the code, resends, maps errors, keeps maybeDone"}
+    - {name: useClockCountdown, does: "seconds left until a clock time, right after sleep (also used by W06-01, W06-04)"}
+  data:
+    - {name: "sessionCalls.signupVerify (W03-04)", does: "POST /session/signup-verify"}
+    - {name: resendSignupCode, does: "POST /v1/signups/{id}/resend through W03-02"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "web server (W03-11) → openapi/account-api.yaml", operation: "POST /session/signup-verify → POST /v1/signups/{signupId}/verify (verifySignup)", when: "Continue with 6 digits", after: "the session starts; /home opens", repeat: "no; a lost answer shows 'Your account may be ready'"}
+  - {contract: "openapi/account-api.yaml", operation: "POST /v1/signups/{signupId}/resend (resendSignupCode)", when: "Resend", after: "the stored sign-up gets the new times", repeat: "no"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: CODE_INVALID, user_sees: "That code isn't right. N tries left."}
+  - {code: CODE_EXPIRED, user_sees: "This code has expired. Request a new one."}
+  - {code: SIGNUP_REPLACED, user_sees: "A newer sign-up was started for this email. (start again)"}
+  - {code: SIGNUP_NOT_FOUND, user_sees: "This sign-up has expired. Please start again. (or 'Your account may be ready' after a lost answer)"}
+  - {code: EMAIL_ALREADY_REGISTERED, user_sees: "This email is already registered. Log in or reset your password."}
+  - {code: USERNAME_TAKEN, user_sees: "the sign-up form with the error at the username"}
+  - {code: RESEND_TOO_SOON, user_sees: "Resend counts down"}
+  - {code: CODE_LIMIT, user_sees: "Too many codes requested. Try again in an hour."}
+  - {code: EMAIL_UNAVAILABLE, user_sees: "We couldn't send the email. Try again in a few minutes."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the started sign-up and maybeDone", kept_in: "sessionStorage through deviceStore.draft('signup')", until: "done, started again, or the tab closes"}
+  - {what: "the code", kept_in: "the box only", until: "sent successfully or the page closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The box appears as soon as the stored sign-up is read (no call)."
+  inp: "The countdown redraws only its text once a second."
+  cls: "The message place is kept above the box."
+  size: "under 5 KB compressed with CodeStep"
+accessibility:
+  keyboard: ["Enter in the box presses Continue."]
+  focus: ["The code box on open and after a wrong code."]
+  screen_reader: ["Refusals are read at once; the countdown is read only when Resend becomes active."]
+security:
+  network: ["The code goes only to the web server in a POST body."]
+  shown_text: ["Only the hidden email from the backend."]
+  access: ["A logged-in user is sent away (W01-02)."]
+  device: ["No code or password stored."]
+  never_log: ["Code"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a started sign-up", when: "the page opens", then: "it says where the 6-digit code was sent and that it works for 10 minutes; a pasted '123 456' fills the box", covers: [FR-SU-06]}
+  - {id: AC-2, given: "the page just opened", when: "the phone is locked for 70 s", then: "Resend is active when it wakes; after 5 resends it stays off; the old code fails after a resend", covers: [FR-SU-07]}
+  - {id: AC-3, given: "2 wrong codes, then 3 more", when: "the right code is sent", then: "'3 tries left' showed after the second, and after the fifth only a new code works", covers: [FR-SU-08]}
+  - {id: AC-4, given: "the right code", when: "Continue is pressed", then: "the user is a logged-in customer on /home and the stored sign-up is gone", covers: [FR-SU-09]}
+  - {id: AC-5, given: "a sign-up older than 24 hours", when: "its code is sent", then: "'This sign-up has expired. Please start again.'", covers: [FR-SU-10]}
+  - {id: AC-6, given: "a newer sign-up with the same email in another tab", when: "the older code is sent", then: "'A newer sign-up was started for this email.' with a link to start again", covers: [FR-SU-12]}
+  - {id: AC-7, given: "the email registered by someone else meanwhile", when: "the right code is sent", then: "'This email is already registered. Log in or reset your password.' and nothing is created", covers: [FR-SU-13]}
+  - {id: AC-8, given: "5 codes this hour for the email", when: "Resend is pressed", then: "'Too many codes requested. Try again in an hour.'", covers: [FR-SU-14]}
+  - {id: AC-9, given: "another person took the username after the code expired", when: "Resend is pressed", then: "the form opens with the error at the username and the other fields filled", covers: [FR-SU-15]}
+  - {id: AC-10, given: "the right code is sent and its answer is lost", when: "the page reacts and Continue is pressed again", then: "both times 'Your account may be ready. Try logging in.', and login works", covers: [FR-SU-09]}
+  - {id: AC-11, given: "a sign-up on a phone", when: "the tab reloads after the mail app was open", then: "the code page is still there and the code works", covers: [FR-SU-06]}
+tests:
+  unit: ["useClockCountdown with a jumping clock", "error mapping"]
+  component: ["CodeStep with sign-up texts in every state"]
+  browser: ["AC-1 to AC-11 with the fake backend"]
+  accessibility: ["axe on each message", "keyboard only"]
+fake_data: ["A started sign-up; wrong codes; replaced, expired, registered meanwhile, username taken on resend, code limit"]
+storybook: ["CodeStep: waiting, resend active, wrong code, expired, lost answer"]
+out_of_scope: ["The form (W06-02)", "The reset texts of CodeStep (W06-04)"]
+done_when:
+  - All acceptance criteria pass.

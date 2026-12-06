@@ -1,0 +1,394 @@
+// Discussion and chat service (no public API except the WebSocket). ChatService is called by GraphQL (chat.graphqls).
+// Room messages are sent over the WebSocket (asyncapi/chat-websocket.yaml); history and read markers are here.
+// Groups and rooms are members only; for anyone else they are NOT_FOUND (FR-GR-12, NFR-PR-03).
+syntax = "proto3";
+
+package sparta.chat.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sparta.contracts.chat.v1";
+
+import "google/protobuf/timestamp.proto";
+import "sparta/common/v1/common.proto";
+
+service ChatService {
+  // Groups.
+  rpc ListMyGroups(sparta.common.v1.PageRequest) returns (GroupCardPage);
+  rpc GetGroup(sparta.common.v1.IdRequest) returns (Group);
+  // The caller's own open invites, newest first, at most 50 (CR-23).
+  rpc ListMyInvitations(sparta.common.v1.Empty) returns (InvitationList);
+  // Errors: FIELD_INVALID.
+  rpc CreateGroup(CreateGroupRequest) returns (Group);
+  // Owner only. Errors: FIELD_INVALID, NOT_FOUND, FORBIDDEN.
+  rpc RenameGroup(RenameRequest) returns (Group);
+  rpc DeleteGroup(sparta.common.v1.IdRequest) returns (Ok);
+  // Owner only; calls Engagement AreFriends (fail closed). Errors: NOT_FOUND, FORBIDDEN, GROUP_FULL,
+  // NOT_FRIENDS, ALREADY_MEMBER, ALREADY_INVITED, FRIEND_CHECK_UNAVAILABLE.
+  rpc InviteToGroup(InviteRequest) returns (GroupInvite);
+  // Checks friendship again. Errors: NOT_FOUND, INVITE_NO_LONGER_VALID, INVITE_EXPIRED, ALREADY_HANDLED,
+  // FRIEND_CHECK_UNAVAILABLE.
+  rpc AcceptInvite(sparta.common.v1.IdRequest) returns (Group);
+  rpc DeclineInvite(sparta.common.v1.IdRequest) returns (Ok);
+  // Errors: NOT_FOUND, OWNER_MUST_TRANSFER.
+  rpc LeaveGroup(sparta.common.v1.IdRequest) returns (Ok);
+  rpc RemoveMember(GroupMemberRequest) returns (Group);
+  rpc TransferOwnership(GroupMemberRequest) returns (Group);
+
+  // Rooms. CreateRoom and AddVideoToRoom call Video GetVideoSummary (fail closed).
+  // Errors: FIELD_INVALID, NOT_FOUND, VIDEO_UNAVAILABLE, VIDEO_CHECK_UNAVAILABLE.
+  rpc CreateRoom(CreateRoomRequest) returns (Room);
+  rpc RenameRoom(RenameRequest) returns (Room);
+  rpc DeleteRoom(sparta.common.v1.IdRequest) returns (Ok);
+  rpc GetRoom(GetRoomRequest) returns (Room);
+  // Older messages. Errors: NOT_FOUND, INVALID_CURSOR.
+  rpc ListRoomMessages(RoomMessagesRequest) returns (MessagePage);
+  // Errors: NOT_FOUND, ROOM_FULL, ALREADY_IN_ROOM, VIDEO_UNAVAILABLE, VIDEO_CHECK_UNAVAILABLE, READ_ONLY.
+  rpc AddVideoToRoom(RoomVideoRequest) returns (Room);
+  // Errors: NOT_FOUND, FORBIDDEN, LAST_VIDEO.
+  rpc RemoveVideoFromRoom(RoomVideoRequest) returns (Room);
+  rpc MarkRoomRead(MarkRoomReadRequest) returns (Ok);
+  rpc GetRoomPicker(sparta.common.v1.IdRequest) returns (RoomPicker);
+  // My rooms that include this video (watch page, FR-WT-16).
+  rpc ListMyRoomsForVideo(sparta.common.v1.IdRequest) returns (RoomCards);
+  // Errors: NOT_FOUND, FORBIDDEN, ALREADY_PUBLIC, VIDEO_UNAVAILABLE.
+  rpc MakePublic(MakePublicRequest) returns (Doubt);
+
+  // Public doubts.
+  rpc ListVideoDoubts(VideoDoubtsRequest) returns (DoubtPage);
+  rpc GetDoubt(sparta.common.v1.IdRequest) returns (Doubt);
+  // A deleted video's discussion during its read-only week, participants only (CR-21). id = video id. Errors: NOT_FOUND.
+  rpc GetDiscussion(sparta.common.v1.IdRequest) returns (Discussion);
+  rpc ListAnswers(AnswersRequest) returns (AnswerPage);
+  // Errors: TEXT_LENGTH, VIDEO_UNAVAILABLE, READ_ONLY.
+  rpc AskDoubt(AskDoubtRequest) returns (Doubt);
+  // Customers and the video's vendor. Errors: TEXT_LENGTH, NOT_FOUND, READ_ONLY, FORBIDDEN.
+  rpc AnswerDoubt(AnswerDoubtRequest) returns (Answer);
+  rpc MarkSolution(sparta.common.v1.IdRequest) returns (Doubt);     // answer id
+  rpc UnmarkSolution(sparta.common.v1.IdRequest) returns (Doubt);   // doubt id
+  rpc MarkHelpful(sparta.common.v1.IdRequest) returns (Answer);
+  rpc UnmarkHelpful(sparta.common.v1.IdRequest) returns (Answer);
+  // Errors: TEXT_LENGTH, NOT_FOUND, FORBIDDEN, READ_ONLY.
+  rpc EditPost(EditPostRequest) returns (Post);
+  rpc DeletePost(sparta.common.v1.IdRequest) returns (Ok);
+  // Errors: FIELD_INVALID, NOT_FOUND, ALREADY_REPORTED.
+  rpc ReportPost(ReportPostRequest) returns (Ok);
+  // Vendors, on their own videos. Errors: NOT_FOUND, FORBIDDEN.
+  rpc RemovePost(sparta.common.v1.IdRequest) returns (Post);
+
+  // Vendor pages: open/solved counts for a batch of videos, and the 5 newest open doubts.
+  rpc GetDoubtCounts(sparta.common.v1.IdsRequest) returns (DoubtCountsResponse);
+  rpc ListNewestOpenDoubts(NewestOpenDoubtsRequest) returns (DoubtList);
+}
+
+enum GroupRole {
+  GROUP_ROLE_UNSPECIFIED = 0;
+  OWNER = 1;
+  MEMBER = 2;
+}
+
+enum RoomStatus {
+  ROOM_STATUS_UNSPECIFIED = 0;
+  ACTIVE = 1;
+  READ_ONLY = 2;
+}
+
+enum InviteState {
+  INVITE_STATE_UNSPECIFIED = 0;
+  PENDING = 1;
+  ACCEPTED = 2;
+  DECLINED = 3;
+  EXPIRED = 4;
+  INVALID = 5;
+}
+
+enum DoubtFilter {
+  DOUBT_FILTER_UNSPECIFIED = 0;   // = ALL
+  ALL = 1;
+  OPEN = 2;
+  SOLVED = 3;
+}
+
+enum DoubtStatus {
+  DOUBT_STATUS_UNSPECIFIED = 0;
+  DOUBT_OPEN = 1;
+  DOUBT_SOLVED = 2;
+  REMOVED_BY_CHANNEL = 3;
+  DOUBT_READ_ONLY = 4;
+}
+
+message Ok {
+  bool ok = 1;
+}
+
+message GroupCard {
+  string id = 1;
+  string name = 2;
+  GroupRole my_role = 3;
+  int32 member_count = 4;
+  int32 unread_count = 5;           // capped at 100
+  int32 room_count = 6;             // CR-23
+}
+
+message GroupCardPage {
+  repeated GroupCard items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message GroupInvite {
+  string id = 1;
+  sparta.common.v1.PersonCard invitee = 2;
+  InviteState state = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+// What the invitee sees; nothing else of the group (FR-GR-12, CR-23).
+message Invitation {
+  string id = 1;
+  string group_name = 2;
+  sparta.common.v1.PersonCard invited_by = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message InvitationList {
+  repeated Invitation items = 1;
+}
+
+message RoomCard {
+  string id = 1;
+  string group_id = 2;
+  string group_name = 3;
+  string name = 4;
+  int32 video_count = 5;
+  int32 unread_count = 6;           // capped at 100
+  RoomStatus status = 7;
+  optional google.protobuf.Timestamp last_message_at = 8;
+}
+
+message RoomCards {
+  repeated RoomCard items = 1;
+}
+
+message Group {
+  string id = 1;
+  string name = 2;
+  sparta.common.v1.PersonCard owner = 3;
+  GroupRole my_role = 4;
+  repeated sparta.common.v1.PersonCard members = 5;
+  repeated GroupInvite pending_invites = 6;   // owner only
+  repeated RoomCard rooms = 7;
+  int32 places_used = 8;            // members + pending, at most 20 (CR-03)
+}
+
+message CreateGroupRequest {
+  string idempotency_key = 1;
+  string name = 2;                  // 1-50
+}
+
+message RenameRequest {
+  string id = 1;
+  string name = 2;                  // 1-50
+}
+
+message InviteRequest {
+  string group_id = 1;
+  string friend_id = 2;
+}
+
+message GroupMemberRequest {
+  string group_id = 1;
+  string member_id = 2;
+}
+
+message RoomVideo {
+  string video_id = 1;
+  string title = 2;
+  string thumbnail_url = 3;
+  bool available = 4;
+  sparta.common.v1.PersonCard added_by = 5;
+  google.protobuf.Timestamp added_at = 6;
+}
+
+message Message {
+  string id = 1;
+  string room_id = 2;
+  sparta.common.v1.PersonCard sender = 3;
+  string text = 4;                  // empty when deleted
+  google.protobuf.Timestamp sent_at = 5;
+  optional google.protobuf.Timestamp edited_at = 6;
+  bool deleted = 7;
+  optional string made_public_doubt_id = 8;
+}
+
+message MessagePage {
+  repeated Message items = 1;       // oldest first
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message Room {
+  string id = 1;
+  GroupCard group = 2;
+  string name = 3;
+  sparta.common.v1.PersonCard creator = 4;
+  RoomStatus status = 5;
+  optional google.protobuf.Timestamp read_only_until = 6;
+  repeated RoomVideo videos = 7;
+  MessagePage messages = 8;         // newest page
+  bool can_manage = 9;
+}
+
+message CreateRoomRequest {
+  string idempotency_key = 1;
+  string group_id = 2;
+  string name = 3;                  // 1-50
+  string video_id = 4;
+}
+
+message GetRoomRequest {
+  string room_id = 1;
+  int32 last = 2;                   // default 50, at most 100
+}
+
+message RoomMessagesRequest {
+  string room_id = 1;
+  string before = 2;
+  int32 last = 3;
+}
+
+message RoomVideoRequest {
+  string room_id = 1;
+  string video_id = 2;
+}
+
+message MarkRoomReadRequest {
+  string room_id = 1;
+  string last_message_id = 2;
+}
+
+message RoomPickerRoom {
+  string room_id = 1;
+  string name = 2;
+  bool has_video = 3;
+  bool full = 4;
+}
+
+message RoomPickerGroup {
+  string group_id = 1;
+  string group_name = 2;
+  repeated RoomPickerRoom rooms = 3;
+}
+
+message RoomPicker {
+  repeated RoomPickerGroup groups = 1;
+}
+
+message MakePublicRequest {
+  string message_id = 1;
+  string video_id = 2;
+}
+
+message Doubt {
+  string id = 1;
+  string video_id = 2;
+  sparta.common.v1.PersonCard author = 3;
+  string text = 4;
+  DoubtStatus status = 5;
+  google.protobuf.Timestamp created_at = 6;
+  optional google.protobuf.Timestamp edited_at = 7;
+  int32 answer_count = 8;
+  optional Answer solution = 9;
+  bool mine = 10;
+  optional bool reported = 11;      // only for the video's vendor (CR-21)
+  optional string video_title = 12; // only in ListNewestOpenDoubts (FR-VD-02, CR-24)
+}
+
+message Discussion {
+  string video_id = 1;
+  string video_title = 2;
+  google.protobuf.Timestamp read_only_until = 3;
+}
+
+message DoubtPage {
+  repeated Doubt items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message DoubtList {
+  repeated Doubt items = 1;
+  int32 open_count = 2;             // ListNewestOpenDoubts: all OPEN doubts of the vendor, not in a read-only week (dashboard, FR-VD-01)
+}
+
+message Answer {
+  string id = 1;
+  string doubt_id = 2;
+  optional sparta.common.v1.PersonCard author = 3;   // unset for the vendor
+  optional string channel_name = 4;                  // Channel badge
+  string text = 5;
+  int32 helpful_count = 6;
+  bool helpful_by_me = 7;
+  bool is_solution = 8;
+  bool removed_by_channel = 9;
+  google.protobuf.Timestamp created_at = 10;
+  optional google.protobuf.Timestamp edited_at = 11;
+  bool mine = 12;
+  optional bool reported = 13;      // only for the video's vendor (CR-21)
+}
+
+message AnswerPage {
+  repeated Answer items = 1;        // Solution, vendor answers, most Helpful, newest (FR-PD-08)
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message Post {
+  oneof post {
+    Doubt doubt = 1;
+    Answer answer = 2;
+  }
+}
+
+message VideoDoubtsRequest {
+  string video_id = 1;
+  DoubtFilter filter = 2;
+  sparta.common.v1.PageRequest page = 3;   // default 20
+}
+
+message AnswersRequest {
+  string doubt_id = 1;
+  sparta.common.v1.PageRequest page = 2;
+}
+
+message AskDoubtRequest {
+  string idempotency_key = 1;
+  string video_id = 2;
+  string text = 3;                  // 1-1000
+}
+
+message AnswerDoubtRequest {
+  string idempotency_key = 1;
+  string doubt_id = 2;
+  string text = 3;                  // 1-1000
+}
+
+message EditPostRequest {
+  string id = 1;
+  string text = 2;                  // 1-1000
+}
+
+message ReportPostRequest {
+  string id = 1;
+  string reason = 2;                // optional, up to 500
+}
+
+message DoubtCounts {
+  string video_id = 1;
+  int32 open = 2;
+  int32 solved = 3;
+}
+
+message DoubtCountsResponse {
+  repeated DoubtCounts items = 1;
+}
+
+message NewestOpenDoubtsRequest {
+  string vendor_id = 1;
+  int32 limit = 2;                  // 5
+}

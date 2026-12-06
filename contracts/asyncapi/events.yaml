@@ -1,0 +1,1904 @@
+asyncapi: 3.0.0
+info:
+  title: SPARTA events and queues
+  version: 1.0.0
+  description: "Every event between SPARTA services (§7) and the queue design behind them (AWS SNS + SQS; LocalStack locally).\nRules (§7.1, §8.3):\n\
+    - One SNS topic per sender (standard, not FIFO). Every listening service has its own SQS queue per topic, subscribed\n  with a filter on the\
+    \ `type` message attribute, so it only receives the events it handles.\n- Sent through the sender's outbox, polled every 200 ms (A-15): at\
+    \ least once. Listeners ignore duplicates with\n  processed_events or the version check, and apply events only WHERE version < new (order\
+    \ isn't guaranteed).\n- Every message is the envelope below; message attributes repeat type, schemaVersion and eventId for filters and tracing.\n\
+    - Payloads carry only what listeners need, never private data such as email (NFR-PR-01, NFR-PR-03); at most 64 KB.\n- Schema changes only\
+    \ add fields; a breaking change is a new type `….v2`, sent alongside the old until every listener moved.\n- Delete the SQS message only after\
+    \ the listener's transaction commits.\nQueue settings are in components.x-queue-defaults and on each queue below."
+defaultContentType: application/json
+servers:
+  aws:
+    host: sns.eu-west-1.amazonaws.com
+    protocol: sns
+    description: AWS SNS + SQS (scripted, not deployed, CR-01); region set in Terraform
+  local:
+    host: localhost:4566
+    protocol: sns
+    description: LocalStack (§9.3)
+channels:
+  accountEvents:
+    address: sparta-account-events
+    title: Account events (topic)
+    messages:
+      account_created:
+        $ref: '#/components/messages/account_created'
+      account_renamed:
+        $ref: '#/components/messages/account_renamed'
+      account_suspended:
+        $ref: '#/components/messages/account_suspended'
+      account_reactivated:
+        $ref: '#/components/messages/account_reactivated'
+      account_removed:
+        $ref: '#/components/messages/account_removed'
+      account_content_rights_accepted:
+        $ref: '#/components/messages/account_content_rights_accepted'
+    bindings:
+      sns:
+        name: sparta-account-events
+        type: standard
+  videoEvents:
+    address: sparta-video-events
+    title: Video events (topic)
+    messages:
+      video_published:
+        $ref: '#/components/messages/video_published'
+      video_upload_completed:
+        $ref: '#/components/messages/video_upload_completed'
+      video_updated:
+        $ref: '#/components/messages/video_updated'
+      video_rejected:
+        $ref: '#/components/messages/video_rejected'
+      video_upload_auto_deleted:
+        $ref: '#/components/messages/video_upload_auto_deleted'
+      video_deleted:
+        $ref: '#/components/messages/video_deleted'
+    bindings:
+      sns:
+        name: sparta-video-events
+        type: standard
+  engagementEvents:
+    address: sparta-engagement-events
+    title: Engagement events (topic)
+    messages:
+      engagement_counts:
+        $ref: '#/components/messages/engagement_counts'
+      engagement_friend_requested:
+        $ref: '#/components/messages/engagement_friend_requested'
+      engagement_friend_accepted:
+        $ref: '#/components/messages/engagement_friend_accepted'
+      engagement_friend_request_declined:
+        $ref: '#/components/messages/engagement_friend_request_declined'
+      engagement_friend_request_cancelled:
+        $ref: '#/components/messages/engagement_friend_request_cancelled'
+      engagement_video_shared:
+        $ref: '#/components/messages/engagement_video_shared'
+    bindings:
+      sns:
+        name: sparta-engagement-events
+        type: standard
+  chatEvents:
+    address: sparta-chat-events
+    title: Chat events (topic)
+    messages:
+      chat_invite_created:
+        $ref: '#/components/messages/chat_invite_created'
+      chat_invite_declined:
+        $ref: '#/components/messages/chat_invite_declined'
+      chat_invite_expired:
+        $ref: '#/components/messages/chat_invite_expired'
+      chat_member_joined:
+        $ref: '#/components/messages/chat_member_joined'
+      chat_member_removed:
+        $ref: '#/components/messages/chat_member_removed'
+      chat_group_deleted:
+        $ref: '#/components/messages/chat_group_deleted'
+      chat_doubt_created:
+        $ref: '#/components/messages/chat_doubt_created'
+      chat_answer_created:
+        $ref: '#/components/messages/chat_answer_created'
+      chat_doubt_deleted:
+        $ref: '#/components/messages/chat_doubt_deleted'
+      chat_post_reported:
+        $ref: '#/components/messages/chat_post_reported'
+      chat_discussion_readonly:
+        $ref: '#/components/messages/chat_discussion_readonly'
+      chat_discussion_deleted:
+        $ref: '#/components/messages/chat_discussion_deleted'
+    bindings:
+      sns:
+        name: sparta-chat-events
+        type: standard
+  chat_account_queue:
+    address: sparta-chat--account-events
+    title: Chat listens to Account events
+    description: 'SQS queue subscribed to sparta-account-events with a filter on type. Dead-letter queue: sparta-chat--account-events-dlq.'
+    messages:
+      account_created:
+        $ref: '#/components/messages/account_created'
+      account_renamed:
+        $ref: '#/components/messages/account_renamed'
+      account_suspended:
+        $ref: '#/components/messages/account_suspended'
+      account_reactivated:
+        $ref: '#/components/messages/account_reactivated'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-chat--account-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-chat--account-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-chat--account-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-account-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - account.created
+        - account.renamed
+        - account.suspended
+        - account.reactivated
+    x-consumer:
+      service: chat
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  engagement_account_queue:
+    address: sparta-engagement--account-events
+    title: Engagement listens to Account events
+    description: 'SQS queue subscribed to sparta-account-events with a filter on type. Dead-letter queue: sparta-engagement--account-events-dlq.'
+    messages:
+      account_created:
+        $ref: '#/components/messages/account_created'
+      account_renamed:
+        $ref: '#/components/messages/account_renamed'
+      account_suspended:
+        $ref: '#/components/messages/account_suspended'
+      account_reactivated:
+        $ref: '#/components/messages/account_reactivated'
+      account_removed:
+        $ref: '#/components/messages/account_removed'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-engagement--account-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-engagement--account-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-engagement--account-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-account-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - account.created
+        - account.renamed
+        - account.suspended
+        - account.reactivated
+        - account.removed
+    x-consumer:
+      service: engagement
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  notification_account_queue:
+    address: sparta-notification--account-events
+    title: Notification listens to Account events
+    description: 'SQS queue subscribed to sparta-account-events with a filter on type. Dead-letter queue: sparta-notification--account-events-dlq.'
+    messages:
+      account_created:
+        $ref: '#/components/messages/account_created'
+      account_suspended:
+        $ref: '#/components/messages/account_suspended'
+      account_reactivated:
+        $ref: '#/components/messages/account_reactivated'
+      account_removed:
+        $ref: '#/components/messages/account_removed'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-notification--account-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-notification--account-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-notification--account-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-account-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - account.created
+        - account.suspended
+        - account.reactivated
+        - account.removed
+    x-consumer:
+      service: notification
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  video_account_queue:
+    address: sparta-video--account-events
+    title: Video listens to Account events
+    description: 'SQS queue subscribed to sparta-account-events with a filter on type. Dead-letter queue: sparta-video--account-events-dlq.'
+    messages:
+      account_created:
+        $ref: '#/components/messages/account_created'
+      account_renamed:
+        $ref: '#/components/messages/account_renamed'
+      account_suspended:
+        $ref: '#/components/messages/account_suspended'
+      account_reactivated:
+        $ref: '#/components/messages/account_reactivated'
+      account_removed:
+        $ref: '#/components/messages/account_removed'
+      account_content_rights_accepted:
+        $ref: '#/components/messages/account_content_rights_accepted'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-video--account-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-video--account-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-video--account-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-account-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - account.created
+        - account.renamed
+        - account.suspended
+        - account.reactivated
+        - account.removed
+        - account.content_rights_accepted
+    x-consumer:
+      service: video
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  engagement_video_queue:
+    address: sparta-engagement--video-events
+    title: Engagement listens to Video events
+    description: 'SQS queue subscribed to sparta-video-events with a filter on type. Dead-letter queue: sparta-engagement--video-events-dlq.'
+    messages:
+      video_published:
+        $ref: '#/components/messages/video_published'
+      video_updated:
+        $ref: '#/components/messages/video_updated'
+      video_deleted:
+        $ref: '#/components/messages/video_deleted'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-engagement--video-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-engagement--video-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-engagement--video-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-video-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - video.published
+        - video.updated
+        - video.deleted
+    x-consumer:
+      service: engagement
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  chat_video_queue:
+    address: sparta-chat--video-events
+    title: Chat listens to Video events
+    description: 'SQS queue subscribed to sparta-video-events with a filter on type. Dead-letter queue: sparta-chat--video-events-dlq.'
+    messages:
+      video_published:
+        $ref: '#/components/messages/video_published'
+      video_updated:
+        $ref: '#/components/messages/video_updated'
+      video_deleted:
+        $ref: '#/components/messages/video_deleted'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-chat--video-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-chat--video-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-chat--video-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-video-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - video.published
+        - video.updated
+        - video.deleted
+    x-consumer:
+      service: chat
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  notification_video_queue:
+    address: sparta-notification--video-events
+    title: Notification listens to Video events
+    description: 'SQS queue subscribed to sparta-video-events with a filter on type. Dead-letter queue: sparta-notification--video-events-dlq.'
+    messages:
+      video_published:
+        $ref: '#/components/messages/video_published'
+      video_upload_completed:
+        $ref: '#/components/messages/video_upload_completed'
+      video_rejected:
+        $ref: '#/components/messages/video_rejected'
+      video_upload_auto_deleted:
+        $ref: '#/components/messages/video_upload_auto_deleted'
+      video_deleted:
+        $ref: '#/components/messages/video_deleted'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-notification--video-events
+          fifoQueue: false
+          visibilityTimeout: 300
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-notification--video-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-notification--video-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-video-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - video.published
+        - video.upload_completed
+        - video.rejected
+        - video.upload_auto_deleted
+        - video.deleted
+    x-consumer:
+      service: notification
+      batchSize: 10
+      concurrency: 5
+      notes: Visibility 300 s for the new-video fan-out (pages of 500, extended while working).
+  video_engagement_queue:
+    address: sparta-video--engagement-events
+    title: Video listens to Engagement events
+    description: 'SQS queue subscribed to sparta-engagement-events with a filter on type. Dead-letter queue: sparta-video--engagement-events-dlq.'
+    messages:
+      engagement_counts:
+        $ref: '#/components/messages/engagement_counts'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-video--engagement-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-video--engagement-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-video--engagement-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-engagement-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - engagement.counts
+    x-consumer:
+      service: video
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  notification_engagement_queue:
+    address: sparta-notification--engagement-events
+    title: Notification listens to Engagement events
+    description: 'SQS queue subscribed to sparta-engagement-events with a filter on type. Dead-letter queue: sparta-notification--engagement-events-dlq.'
+    messages:
+      engagement_friend_requested:
+        $ref: '#/components/messages/engagement_friend_requested'
+      engagement_friend_accepted:
+        $ref: '#/components/messages/engagement_friend_accepted'
+      engagement_friend_request_declined:
+        $ref: '#/components/messages/engagement_friend_request_declined'
+      engagement_friend_request_cancelled:
+        $ref: '#/components/messages/engagement_friend_request_cancelled'
+      engagement_video_shared:
+        $ref: '#/components/messages/engagement_video_shared'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-notification--engagement-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-notification--engagement-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-notification--engagement-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-engagement-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - engagement.friend_requested
+        - engagement.friend_accepted
+        - engagement.friend_request_declined
+        - engagement.friend_request_cancelled
+        - engagement.video_shared
+    x-consumer:
+      service: notification
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  notification_chat_queue:
+    address: sparta-notification--chat-events
+    title: Notification listens to Chat events
+    description: 'SQS queue subscribed to sparta-chat-events with a filter on type. Dead-letter queue: sparta-notification--chat-events-dlq.'
+    messages:
+      chat_invite_created:
+        $ref: '#/components/messages/chat_invite_created'
+      chat_invite_declined:
+        $ref: '#/components/messages/chat_invite_declined'
+      chat_invite_expired:
+        $ref: '#/components/messages/chat_invite_expired'
+      chat_member_joined:
+        $ref: '#/components/messages/chat_member_joined'
+      chat_member_removed:
+        $ref: '#/components/messages/chat_member_removed'
+      chat_group_deleted:
+        $ref: '#/components/messages/chat_group_deleted'
+      chat_doubt_created:
+        $ref: '#/components/messages/chat_doubt_created'
+      chat_answer_created:
+        $ref: '#/components/messages/chat_answer_created'
+      chat_doubt_deleted:
+        $ref: '#/components/messages/chat_doubt_deleted'
+      chat_post_reported:
+        $ref: '#/components/messages/chat_post_reported'
+      chat_discussion_readonly:
+        $ref: '#/components/messages/chat_discussion_readonly'
+      chat_discussion_deleted:
+        $ref: '#/components/messages/chat_discussion_deleted'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-notification--chat-events
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-notification--chat-events-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-notification--chat-events-dlq
+          messageRetentionPeriod: 1209600
+    x-subscription:
+      topic: sparta-chat-events
+      rawMessageDelivery: true
+      filterPolicy:
+        type:
+        - chat.invite_created
+        - chat.invite_declined
+        - chat.invite_expired
+        - chat.member_joined
+        - chat.member_removed
+        - chat.group_deleted
+        - chat.doubt_created
+        - chat.answer_created
+        - chat.doubt_deleted
+        - chat.post_reported
+        - chat.discussion_readonly
+        - chat.discussion_deleted
+    x-consumer:
+      service: notification
+      batchSize: 10
+      concurrency: 5
+      notes: Handlers finish well within 60 s.
+  jobsQueue:
+    address: sparta-jobs
+    title: Processing jobs (Video → Worker)
+    messages:
+      processVideo:
+        $ref: '#/components/messages/processVideo'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-jobs
+          fifoQueue: false
+          visibilityTimeout: 900
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-jobs-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-jobs-dlq
+          messageRetentionPeriod: 1209600
+    x-consumer:
+      service: worker
+      batchSize: 1
+      concurrency: 1
+      notes: 'One job per Worker pod at a time; the Worker extends visibility every 5 min while encoding (heartbeat). KEDA scales Worker pods
+        0–10 on the queue length (§9.2). Retries (FR-PR-05) are the same message coming back: the Worker sets visibility 0 on an error and sends
+        FAILED on receive 3 (worker.max-attempts); the DLQ limit of 5 only catches messages the Worker cannot even parse (WRK-06).'
+  resultsQueue:
+    address: sparta-results
+    title: Processing results (Worker → Video)
+    messages:
+      processingResult:
+        $ref: '#/components/messages/processingResult'
+    bindings:
+      sqs:
+        queue:
+          name: sparta-results
+          fifoQueue: false
+          visibilityTimeout: 60
+          receiveMessageWaitTime: 20
+          messageRetentionPeriod: 345600
+          redrivePolicy:
+            deadLetterQueue:
+              name: sparta-results-dlq
+            maxReceiveCount: 5
+        deadLetterQueue:
+          name: sparta-results-dlq
+          messageRetentionPeriod: 1209600
+    x-consumer:
+      service: video
+      batchSize: 10
+      concurrency: 2
+      notes: Video applies a result with a conditional update WHERE PREPARING (§5.2), so a repeated result is harmless.
+operations:
+  publish_account:
+    action: send
+    channel:
+      $ref: '#/channels/accountEvents'
+    summary: Account publishes through its outbox relay.
+  publish_video:
+    action: send
+    channel:
+      $ref: '#/channels/videoEvents'
+    summary: Video publishes through its outbox relay.
+  publish_engagement:
+    action: send
+    channel:
+      $ref: '#/channels/engagementEvents'
+    summary: Engagement publishes through its outbox relay.
+  publish_chat:
+    action: send
+    channel:
+      $ref: '#/channels/chatEvents'
+    summary: Chat publishes through its outbox relay.
+  consume_chat_account:
+    action: receive
+    channel:
+      $ref: '#/channels/chat_account_queue'
+    summary: 'Chat handles: account.created, account.renamed, account.suspended, account.reactivated'
+  consume_engagement_account:
+    action: receive
+    channel:
+      $ref: '#/channels/engagement_account_queue'
+    summary: 'Engagement handles: account.created, account.renamed, account.suspended, account.reactivated, account.removed'
+  consume_notification_account:
+    action: receive
+    channel:
+      $ref: '#/channels/notification_account_queue'
+    summary: 'Notification handles: account.created, account.suspended, account.reactivated, account.removed'
+  consume_video_account:
+    action: receive
+    channel:
+      $ref: '#/channels/video_account_queue'
+    summary: 'Video handles: account.created, account.renamed, account.suspended, account.reactivated, account.removed, account.content_rights_accepted'
+  consume_engagement_video:
+    action: receive
+    channel:
+      $ref: '#/channels/engagement_video_queue'
+    summary: 'Engagement handles: video.published, video.updated, video.deleted'
+  consume_chat_video:
+    action: receive
+    channel:
+      $ref: '#/channels/chat_video_queue'
+    summary: 'Chat handles: video.published, video.updated, video.deleted'
+  consume_notification_video:
+    action: receive
+    channel:
+      $ref: '#/channels/notification_video_queue'
+    summary: 'Notification handles: video.published, video.upload_completed, video.rejected, video.upload_auto_deleted, video.deleted'
+  consume_video_engagement:
+    action: receive
+    channel:
+      $ref: '#/channels/video_engagement_queue'
+    summary: 'Video handles: engagement.counts'
+  consume_notification_engagement:
+    action: receive
+    channel:
+      $ref: '#/channels/notification_engagement_queue'
+    summary: 'Notification handles: engagement.friend_requested, engagement.friend_accepted, engagement.friend_request_declined, engagement.friend_request_cancelled,
+      engagement.video_shared'
+  consume_notification_chat:
+    action: receive
+    channel:
+      $ref: '#/channels/notification_chat_queue'
+    summary: 'Notification handles: chat.invite_created, chat.invite_declined, chat.invite_expired, chat.member_joined, chat.member_removed, chat.group_deleted,
+      chat.doubt_created, chat.answer_created, chat.doubt_deleted, chat.post_reported, chat.discussion_readonly, chat.discussion_deleted'
+  sendJob:
+    action: send
+    channel:
+      $ref: '#/channels/jobsQueue'
+    summary: Video queues a job (outbox) after an upload completes or a retry is due.
+  receiveJob:
+    action: receive
+    channel:
+      $ref: '#/channels/jobsQueue'
+    summary: The Worker processes one job; safe to repeat (master manifest written last).
+  sendResult:
+    action: send
+    channel:
+      $ref: '#/channels/resultsQueue'
+    summary: The Worker reports DONE, REJECTED or FAILED.
+  receiveResult:
+    action: receive
+    channel:
+      $ref: '#/channels/resultsQueue'
+    summary: Video publishes, rejects, or retries (attempt ≤ 3).
+components:
+  schemas:
+    Envelope:
+      type: object
+      required:
+      - eventId
+      - type
+      - schemaVersion
+      - occurredAt
+      - aggregateId
+      - aggregateVersion
+      - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: UUIDv7; the processed_events key (§8.3).
+        type: &id004
+          type: string
+        schemaVersion:
+          type: integer
+          minimum: 1
+        occurredAt: &id005
+          type: string
+          format: date-time
+        aggregateId: &id001
+          type: string
+          format: uuid
+        aggregateVersion:
+          type: integer
+          description: The sender row's version; listeners apply only newer ones.
+        requestId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: The request that caused it (NFR-MA-01).
+        payload:
+          type: object
+  messages:
+    account_created:
+      name: account.created
+      title: account.created
+      summary: 'A customer, vendor or Super Admin account exists. Sender: Account. Listeners: chat, engagement, notification, video.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: account.created
+          schemaVersion: &id002
+            type: integer
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: account.created
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - userId
+              - username
+              - firstName
+              - lastName
+              - vendorName
+              - role
+              properties:
+                userId: *id001
+                username:
+                  type:
+                  - string
+                  - 'null'
+                firstName:
+                  type:
+                  - string
+                  - 'null'
+                lastName:
+                  type:
+                  - string
+                  - 'null'
+                vendorName:
+                  type:
+                  - string
+                  - 'null'
+                role: &id003
+                  type: string
+                  enum:
+                  - CUSTOMER
+                  - VENDOR
+                  - SUPER_ADMIN
+    account_renamed:
+      name: account.renamed
+      title: account.renamed
+      summary: 'Username, names or vendor (channel) name changed. Sender: Account. Listeners: video, chat, engagement.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: account.renamed
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: account.renamed
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - userId
+              - username
+              - firstName
+              - lastName
+              - vendorName
+              - role
+              properties:
+                userId: *id001
+                username:
+                  type:
+                  - string
+                  - 'null'
+                firstName:
+                  type:
+                  - string
+                  - 'null'
+                lastName:
+                  type:
+                  - string
+                  - 'null'
+                vendorName:
+                  type:
+                  - string
+                  - 'null'
+                role: *id003
+    account_suspended:
+      name: account.suspended
+      title: account.suspended
+      summary: 'Suspended: close sockets and streams, stop uploads, hide from Find people. Sender: Account. Listeners: video, chat, engagement,
+        notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: account.suspended
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: account.suspended
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - userId
+              - role
+              properties:
+                userId: *id001
+                role: *id003
+    account_reactivated:
+      name: account.reactivated
+      title: account.reactivated
+      summary: 'Reactivated: undo the hide. Sender: Account. Listeners: video, chat, engagement, notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: account.reactivated
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: account.reactivated
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - userId
+              - role
+              properties:
+                userId: *id001
+                role: *id003
+    account_removed:
+      name: account.removed
+      title: account.removed
+      summary: 'A vendor removed for good: delete their videos and subscriptions, clean up notices. Sender: Account. Listeners: video, engagement,
+        notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: account.removed
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: account.removed
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - userId
+              - role
+              properties:
+                userId: *id001
+                role:
+                  type: string
+                  const: VENDOR
+    account_content_rights_accepted:
+      name: account.content_rights_accepted
+      title: account.content_rights_accepted
+      summary: 'A vendor accepted the content-rights statement (FR-VM-11): uploads allowed. Sender: Account. Listeners: video.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: account.content_rights_accepted
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: account.content_rights_accepted
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - userId
+              properties:
+                userId: *id001
+    video_published:
+      name: video.published
+      title: video.published
+      summary: 'A video became AVAILABLE: video copies, subscribers'' new-video notices (title, description, channel name, FR-PR-08), the vendor''s
+        available notice. Sender: Video. Listeners: engagement, chat, notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: video.published
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: video.published
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - videoId
+              - vendorId
+              - channelName
+              - channelNameVersion
+              - title
+              - description
+              - thumbKey
+              - durationSec
+              - publishedAt
+              properties:
+                videoId: *id001
+                vendorId: *id001
+                channelName: *id004
+                channelNameVersion: *id002
+                title: *id004
+                description: *id004
+                thumbKey: *id004
+                durationSec: *id002
+                publishedAt: *id005
+    video_upload_completed:
+      name: video.upload_completed
+      title: video.upload_completed
+      summary: 'An upload finished and processing starts: the vendor''s "Uploaded successfully" notice (FR-UP-16). Sender: Video. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: video.upload_completed
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: video.upload_completed
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - videoId
+              - vendorId
+              - title
+              properties:
+                videoId: *id001
+                vendorId: *id001
+                title: *id004
+    video_updated:
+      name: video.updated
+      title: video.updated
+      summary: 'Title or thumbnail changed: copies refresh. No v1 feature changes them after publishing (editing is UC-38, not in v1), so nothing
+        sends it yet; listeners already handle it. Sender: Video. Listeners: chat, engagement.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: video.updated
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: video.updated
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - videoId
+              - title
+              - thumbKey
+              properties:
+                videoId: *id001
+                title: *id004
+                thumbKey: *id004
+    video_rejected:
+      name: video.rejected
+      title: video.rejected
+      summary: 'Processing rejected the video: tell the vendor why. Sender: Video. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: video.rejected
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: video.rejected
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - videoId
+              - vendorId
+              - title
+              - reason
+              properties:
+                videoId: *id001
+                vendorId: *id001
+                title: *id004
+                reason: *id004
+    video_upload_auto_deleted:
+      name: video.upload_auto_deleted
+      title: video.upload_auto_deleted
+      summary: 'A paused or silent upload was deleted (FR-UP-11, FR-UP-12). Sender: Video. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: video.upload_auto_deleted
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: video.upload_auto_deleted
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - uploadId
+              - vendorId
+              - fileName
+              - rule
+              properties:
+                uploadId: *id001
+                vendorId: *id001
+                fileName: *id004
+                rule:
+                  type: string
+                  enum:
+                  - MANUAL_PAUSE_20_MIN
+                  - NETWORK_10_MIN
+    video_deleted:
+      name: video.deleted
+      title: video.deleted
+      summary: 'Hidden at once; every service cleans up its own data (§5.7). Sender: Video. Listeners: engagement, chat, notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: video.deleted
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: video.deleted
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - videoId
+              - vendorId
+              - title
+              - reason
+              - reported
+              properties:
+                videoId: *id001
+                vendorId: *id001
+                title: *id004
+                reason: *id004
+                reported:
+                  type: boolean
+    engagement_counts:
+      name: engagement.counts
+      title: engagement.counts
+      summary: 'Totals with a version, at most every 5 s per item (§5.13). Sender: Engagement. Listeners: video.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: engagement.counts
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: engagement.counts
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - itemType
+              - itemId
+              - likes
+              - subscribers
+              properties:
+                itemType:
+                  type: string
+                  enum:
+                  - VIDEO
+                  - CHANNEL
+                itemId: *id001
+                likes: *id002
+                subscribers: *id002
+    engagement_friend_requested:
+      name: engagement.friend_requested
+      title: engagement.friend_requested
+      summary: 'Notice with Accept / Decline. Sender: Engagement. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: engagement.friend_requested
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: engagement.friend_requested
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - from
+              - to
+              - fromUsername
+              properties:
+                from: *id001
+                to: *id001
+                fromUsername: *id004
+    engagement_friend_accepted:
+      name: engagement.friend_accepted
+      title: engagement.friend_accepted
+      summary: 'The sender is told; the recipient''s notice is done. Sender: Engagement. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: engagement.friend_accepted
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: engagement.friend_accepted
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - from
+              - to
+              - toUsername
+              properties:
+                from: *id001
+                to: *id001
+                toUsername: *id004
+    engagement_friend_request_declined:
+      name: engagement.friend_request_declined
+      title: engagement.friend_request_declined
+      summary: 'The recipient''s own notice is done; the sender isn''t told (CR-23). Sender: Engagement. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: engagement.friend_request_declined
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: engagement.friend_request_declined
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - from
+              - to
+              properties:
+                from: *id001
+                to: *id001
+    engagement_friend_request_cancelled:
+      name: engagement.friend_request_cancelled
+      title: engagement.friend_request_cancelled
+      summary: 'The old notice says no longer available. Sender: Engagement. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: engagement.friend_request_cancelled
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: engagement.friend_request_cancelled
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - from
+              - to
+              properties:
+                from: *id001
+                to: *id001
+    engagement_video_shared:
+      name: engagement.video_shared
+      title: engagement.video_shared
+      summary: 'X shared a video with you. Sender: Engagement. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: engagement.video_shared
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: engagement.video_shared
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - from
+              - fromUsername
+              - to
+              - videoId
+              - videoTitle
+              properties:
+                from: *id001
+                fromUsername: *id004
+                to: *id001
+                videoId: *id001
+                videoTitle: *id004
+    chat_invite_created:
+      name: chat.invite_created
+      title: chat.invite_created
+      summary: 'Invite notice with Accept / Decline. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.invite_created
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.invite_created
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - inviteId
+              - groupId
+              - groupName
+              - ownerUsername
+              - invitee
+              properties:
+                inviteId: *id001
+                groupId: *id001
+                groupName: *id004
+                ownerUsername: *id004
+                invitee: *id001
+    chat_invite_declined:
+      name: chat.invite_declined
+      title: chat.invite_declined
+      summary: 'The invitee''s notice is done; the owner isn''t told. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.invite_declined
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.invite_declined
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - inviteId
+              - invitee
+              properties:
+                inviteId: *id001
+                invitee: *id001
+    chat_invite_expired:
+      name: chat.invite_expired
+      title: chat.invite_expired
+      summary: 'The notice says invitation expired. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.invite_expired
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.invite_expired
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - inviteId
+              - invitee
+              properties:
+                inviteId: *id001
+                invitee: *id001
+    chat_member_joined:
+      name: chat.member_joined
+      title: chat.member_joined
+      summary: 'The invite notice is marked done. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.member_joined
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.member_joined
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - groupId
+              - userId
+              - inviteId
+              properties:
+                groupId: *id001
+                userId: *id001
+                inviteId: *id001
+    chat_member_removed:
+      name: chat.member_removed
+      title: chat.member_removed
+      summary: 'You were removed from a group. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.member_removed
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.member_removed
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - groupId
+              - groupName
+              - userId
+              properties:
+                groupId: *id001
+                groupName: *id004
+                userId: *id001
+    chat_group_deleted:
+      name: chat.group_deleted
+      title: chat.group_deleted
+      summary: 'Members are told. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.group_deleted
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.group_deleted
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - groupId
+              - groupName
+              - members
+              properties:
+                groupId: *id001
+                groupName: *id004
+                members:
+                  type: array
+                  items: *id001
+    chat_doubt_created:
+      name: chat.doubt_created
+      title: chat.doubt_created
+      summary: 'The video''s vendor is told. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.doubt_created
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.doubt_created
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - doubtId
+              - videoId
+              - videoTitle
+              - vendorId
+              - asker
+              properties:
+                doubtId: *id001
+                videoId: *id001
+                videoTitle: *id004
+                vendorId: *id001
+                asker: *id001
+    chat_answer_created:
+      name: chat.answer_created
+      title: chat.answer_created
+      summary: 'The asker is told. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.answer_created
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.answer_created
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - answerId
+              - doubtId
+              - videoId
+              - asker
+              - authorName
+              properties:
+                answerId: *id001
+                doubtId: *id001
+                videoId: *id001
+                asker: *id001
+                authorName: *id004
+    chat_doubt_deleted:
+      name: chat.doubt_deleted
+      title: chat.doubt_deleted
+      summary: 'Old notices say no longer available. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.doubt_deleted
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.doubt_deleted
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - doubtId
+              properties:
+                doubtId: *id001
+    chat_post_reported:
+      name: chat.post_reported
+      title: chat.post_reported
+      summary: 'Report notice to the video''s vendor. Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.post_reported
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.post_reported
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - postId
+              - postType
+              - doubtId
+              - videoId
+              - vendorId
+              properties:
+                postId: *id001
+                postType:
+                  type: string
+                  enum:
+                  - DOUBT
+                  - ANSWER
+                doubtId: *id001
+                videoId: *id001
+                vendorId: *id001
+    chat_discussion_readonly:
+      name: chat.discussion_readonly
+      title: chat.discussion_readonly
+      summary: 'Participants get a read-only link (FR-DL-11). Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.discussion_readonly
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.discussion_readonly
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - videoId
+              - videoTitle
+              - participants
+              - readOnlyUntil
+              properties:
+                videoId: *id001
+                videoTitle: *id004
+                participants:
+                  type: array
+                  items: *id001
+                readOnlyUntil: *id005
+    chat_discussion_deleted:
+      name: chat.discussion_deleted
+      title: chat.discussion_deleted
+      summary: 'The discussion is gone after 1 week (FR-DL-12). Sender: Chat. Listeners: notification.'
+      headers:
+        type: object
+        properties:
+          type:
+            type: string
+            const: chat.discussion_deleted
+          schemaVersion: *id002
+          eventId: *id001
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            type:
+              const: chat.discussion_deleted
+            schemaVersion:
+              const: 1
+            payload:
+              type: object
+              additionalProperties: false
+              required:
+              - videoId
+              - videoTitle
+              - participants
+              properties:
+                videoId: *id001
+                videoTitle: *id004
+                participants:
+                  type: array
+                  items: *id001
+    processVideo:
+      name: process.video
+      title: Process a video
+      payload:
+        type: object
+        required:
+        - jobId
+        - videoId
+        - attempt
+        - rawKey
+        - thumbnailKey
+        properties:
+          jobId: *id001
+          videoId: *id001
+          attempt:
+            type: integer
+            minimum: 1
+            maximum: 3
+          rawKey:
+            type: string
+            description: s3://sparta-raw/raw/{videoId}/source.mp4
+          thumbnailKey:
+            type: string
+            description: raw/{videoId}/thumbnail.jpg|png
+          requestId:
+            type:
+            - string
+            - 'null'
+            format: uuid
+    processingResult:
+      name: processing.result
+      title: Processing result
+      payload:
+        type: object
+        required:
+        - jobId
+        - videoId
+        - attempt
+        - outcome
+        properties:
+          jobId: *id001
+          videoId: *id001
+          attempt: *id002
+          outcome:
+            type: string
+            enum:
+            - DONE
+            - REJECTED
+            - FAILED
+          reason:
+            type:
+            - string
+            - 'null'
+            enum:
+            - NOT_MP4
+            - NO_VIDEO
+            - NO_AUDIO
+            - NOT_LANDSCAPE
+            - RESOLUTION_NOT_ACCEPTED
+            - THUMBNAIL_INVALID
+            - THUMBNAIL_MISSING
+            - INTERNAL
+            - null
+            description: Reason code for REJECTED or FAILED (INTERNAL), null for DONE; Video turns it into plain text (VID-07).
+          durationSec:
+            type:
+            - integer
+            - 'null'
+          width:
+            type:
+            - integer
+            - 'null'
+          height:
+            type:
+            - integer
+            - 'null'
+          qualities:
+            type: array
+            items: *id002
+          hlsManifestKey:
+            type:
+            - string
+            - 'null'
+          dashManifestKey:
+            type:
+            - string
+            - 'null'
+          thumbnailKey:
+            type:
+            - string
+            - 'null'
+            description: thumbnails/{videoId}/{version}.jpg
+  x-queue-defaults:
+    type: SQS standard (not FIFO, §7.1)
+    longPollingSec: 20
+    visibilityTimeoutSec: 60
+    maxReceiveCount: 5
+    retentionSec: 345600
+    dlqRetentionSec: 1209600
+    encryption: SSE-KMS
+    maxMessageBytes: 65536
+    accessPolicy: a consumer queue accepts messages only from its topic (SourceArn); each service's IAM role may only receive from its own queues
+      and publish to its own topic (§8.5)
+    alarms:
+    - any message in a DLQ
+    - oldest message older than 5 min in a consumer queue
+    - jobs queue older than 30 min
+    dlqHandling: inspect, fix, then redrive to the source queue (handlers are idempotent)
+    processedEventsRetention: 15 days, longer than the 14-day maximum any message can live (§8.3)

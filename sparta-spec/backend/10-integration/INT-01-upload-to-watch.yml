@@ -1,0 +1,121 @@
+# INT-01 · Upload to watch
+id: INT-01
+title: "Upload to watch"
+service: "Integration (cross-service flows)"
+layer: 3
+status: "ready"
+depends_on:
+  - VID-10
+  - WRK-06
+  - NTF-04
+used_by:
+  - INT-02
+  - INT-03
+  - INT-04
+  - INT-05
+  - INT-06
+  - INT-07
+  - PLT-15
+goal: "Upload, process, publish, notify subscribers and watch, end to end."
+requirements:
+  functional:
+    - FR-UP-16
+    - FR-PR-08
+    - FR-WT-01
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.1
+  - §5.2
+  - §5.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Client (product owner)"
+  i_want: "proof that a vendor can upload a video and a subscriber is told and can watch it, through the real system"
+  so_that: "the main promise of SPARTA works end to end, not only service by service (FR-UP-16, FR-PR-08, FR-WT-01)"
+priority: Must
+actors: [System test (tests/system), Gateway, Account, Video, Worker, Engagement, Notification, LocalStack (S3, SQS, SNS, SES), the kind stack]
+preconditions:
+  - "VID-10 (stream access), WRK-06 (results) and NTF-04 (fan-out) are done; the whole stack runs on kind (PLT-02, PLT-09)."
+postconditions:
+  - "The system test module tests/system with its client and fixtures (used by INT-02 to INT-07), the workflow system.yml, and the upload-to-watch test."
+business_rules:
+  - "Where: tests/system, a Gradle module with JUnit 5 that talks only to the public edge, http://localhost:8080 (the gateway on kind), like a browser would: REST, GraphQL, the chat WebSocket and the SSE stream (Java HttpClient). It never calls a service directly, except the management port for job triggers (kubectl port-forward) and read-only database checks."
+  - "SystemClient helpers: newCustomer() signs up through the real flow (start sign-up, read the code from LocalStack SES's sent-email API, verify, complete) with a unique username and an @example.test email; newVendor() is created by the seeded Super Admin (demo set, PLT-13) and finishes its invite from the email link; login(); graphql(operationName, query, variables); ws() and sse() clients with event waits; upload(file) following §5.1 (start, part URLs, PUT parts to LocalStack S3, complete)."
+  - "Isolation: every test makes its own accounts and data, so tests can run in any order and in parallel; nothing depends on another test. The demo seed (PLT-13) is only used for the Super Admin login (test values from deploy/seed/demo.yaml)."
+  - "Waits: every 'within N s' check polls or waits on the live channel with that timeout, never a fixed sleep; a timeout fails with what was last seen."
+  - "Runs: .github/workflows/system.yml nightly at 01:00 UTC, on demand, and before a release (PLT-09): up.sh on a fresh kind, deploy every service at its main-green digest, seed.sh demo, then ./gradlew :tests:system:test; results and service logs are uploaded as artifacts. Not part of the per-merge pipeline (it stays within its 25-minute target)."
+  - "Upload to watch (this test): a vendor uploads tests/fixtures/clip-720p-20s.mp4 (made with FFmpeg at build) with a thumbnail; the vendor's SSE gets the popup Uploaded successfully (FR-UP-16); a customer subscribed to the channel beforehand gets a NEW_VIDEO notice on its SSE (FR-PR-08); the video is in latestVideos; stream-access returns the manifest URL and sets the cookies; master.m3u8 and the first segment of the lowest quality download from LocalStack S3 (FR-WT-01); the vendor gets VIDEO_AVAILABLE."
+  - "Timing marks recorded in the report: complete → popup, complete → AVAILABLE, AVAILABLE → subscriber notice."
+traceability:
+  use_cases: [UC-10, UC-11, UC-08]
+  stories: [ST-01, ST-02, ST-05]
+  journeys: [J-1, J-2]
+  decisions: ["§5.1 Flow 1", "§5.2 Flow 2", "§5.3 Flow 3", "§8.7 fan-out"]
+behaviour:
+  main_flow:
+    - "1. vendor = newVendor(); customer = newCustomer(); customer subscribes to the vendor's channel."
+    - "2. Open the vendor's and the customer's SSE streams."
+    - "3. vendor uploads the clip; wait for the popup (≤ 30 s after complete)."
+    - "4. Wait for VIDEO_AVAILABLE on the vendor's stream (≤ 5 min on kind) and NEW_VIDEO on the customer's (≤ 30 s after)."
+    - "5. customer: latestVideos contains it; video(id) shows it; stream-access; download master.m3u8 and one segment."
+  alternative_flows: []
+  edge_cases: ["A slow kind node — the 5-minute processing wait is the only long one; everything else uses the product's own targets."]
+user_messages: []
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: "uploads and stream-access"}
+    - {contract: openapi/account-api.yaml, operation: "sign-up and login"}
+    - {contract: graphql/video.graphqls, operation: "Query.latestVideos, Query.video"}
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: popup}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+  grpc_serves: []
+  grpc_calls: []
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage:
+  - {bucket: sparta-media, key: "streams/{videoId}/master.m3u8 and one segment", access: "read (as the browser does)"}
+messaging: {produces: [], consumes: [], work_queues: []}
+files:
+  - {path: tests/system/build.gradle.kts, contents: "JUnit 5, Jackson, the contracts' GraphQL and event schemas for checking replies"}
+  - {path: tests/system/src/test/java/…/SystemClient.java, contents: "the helpers above"}
+  - {path: tests/fixtures/make-clips.sh, contents: "FFmpeg testsrc clips (720p 20 s, vertical, no audio) and thumbnails"}
+  - {path: .github/workflows/system.yml, contents: "schedule 01:00 UTC + workflow_dispatch + release; kind, deploy, seed demo, run, upload artifacts"}
+security:
+  authentication: "real sign-up and login; Super Admin with the demo seed's test password"
+  authorization: []
+  input_validation: []
+  data_classes: ["test data only (@example.test, NFR-PR-05)"]
+  never_log: ["tokens", "passwords"]
+  threats: []
+rate_limits: []
+resilience: []
+consistency: {transactions: [], races: [], idempotency: "-"}
+caching: []
+performance:
+  targets:
+    - {metric: "AVAILABLE → subscriber notice", target: "≤ 30 s", source: "NFR-PE-11"}
+    - {metric: "whole system suite on kind", target: "≤ 30 min", source: "-"}
+  expected_load: "-"
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: ["Processing time on kind depends on the machine; the 5-minute wait is a test limit, not a product target (BR-PR-04 has none)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor, a subscribed customer, both streams open", when: "the vendor uploads the clip", then: "popup for the vendor, then VIDEO_AVAILABLE, then NEW_VIDEO for the customer within 30 s of AVAILABLE", covers: [FR-UP-16, FR-PR-07, FR-PR-08]}
+  - {id: AC-2, given: "the video AVAILABLE", when: "the customer opens it", then: "stream-access works and the manifest and a segment download", covers: [FR-WT-01]}
+  - {id: AC-3, given: "the suite", when: "run twice in parallel workers", then: "no test depends on another (own accounts per test)", covers: []}
+tests:
+  unit: []
+  integration: []
+  contract: ["replies validated against the contracts' schemas"]
+  api: []
+  security: []
+  performance: []
+  e2e: ["this spec's test on kind (system.yml)"]
+test_data: ["tests/fixtures clips; demo seed Super Admin"]
+local_run: ["scripts/local/up.sh && scripts/local/deploy.sh all && scripts/local/seed.sh demo && ./gradlew :tests:system:test --tests *UploadToWatch*"]
+out_of_scope: ["Load (PLT-15); the frontend"]
+done_when: ["All acceptance criteria pass in system.yml on kind."]

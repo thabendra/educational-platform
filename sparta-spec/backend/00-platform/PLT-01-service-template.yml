@@ -1,0 +1,264 @@
+# PLT-01 · Service template
+id: PLT-01
+title: "Service template"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on: []
+used_by:
+  - PLT-02
+  - PLT-03
+  - PLT-08
+  - PLT-09
+  - CON-02
+  - GW-01
+  - ACC-01
+  - WRK-01
+  - BFF-01
+  - PLT-11
+goal: "A Spring Boot service skeleton every service starts from: health checks, config, error handling, Dockerfile and Helm chart."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-02
+    - NFR-MA-06
+    - NFR-MA-09
+    - NFR-MA-12
+    - NFR-RE-04
+    - NFR-SE-09
+  change_requests: []
+architecture:
+  - §9.2
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of any SPARTA service
+  i_want: one ready skeleton that already starts, reports its health, reads its settings, answers errors in the shared format and deploys to Kubernetes
+  so_that: every service behaves the same way and each new service only adds its own feature code
+priority: Must
+actors: [Developer, Kubernetes (probes and shutdown), CI pipeline (PLT-09)]
+preconditions:
+  - "The monorepo exists with services/, libs/, contracts/, web/, infra/, deploy/ (A-27)."
+  - "JDK 25 and Docker are installed; one Gradle version catalog gradle/libs.versions.toml holds every version (§10)."
+postconditions:
+  - "Four reusable pieces exist and are used by a sample service services/hello:"
+  - "  1. build-logic/ — Gradle convention plugin sparta.java-service (Java 25, Spring Boot 4, test setup)."
+  - "  2. libs/platform-starter — Spring Boot auto-configuration: request id, error replies, health, JSON, virtual threads, JPA rules, gRPC server."
+  - "  3. deploy/docker/Dockerfile.service — one image recipe for every Java service."
+  - "  4. deploy/helm/sparta-service — a Helm library chart; each service has a small chart that includes it."
+  - "services/_template/ — a copy-me folder (build file, application.yml, README, chart values, empty db/migration)."
+business_rules:
+  - "A-27/A-28: Java 25, Spring Boot 4, Gradle Kotlin DSL; Spring MVC on virtual threads (spring.threads.virtual.enabled=true) for every service except the gateway."
+  - "The gateway (GW-01) uses the convention plugin, Dockerfile and chart, but not the MVC parts of the starter (it is Spring Cloud Gateway)."
+  - "NFR-MA-09: no tunable number is written in code. Each service reads settings with @ConfigurationProperties under sparta.<service>.<key>; defaults come from contracts/config/config-catalogue.yaml; environment variables override them."
+  - "NFR-SE-09: secrets are never in application.yml, the image or the chart. They arrive as environment variables from a Kubernetes Secret (local) or External Secrets (AWS)."
+  - "A-29: JPA only maps. spring.jpa.hibernate.ddl-auto=validate, spring.jpa.open-in-view=false, hibernate.default_batch_fetch_size=50. A mapping mismatch stops start-up."
+  - "Flyway never runs inside the app: the app user cannot change the schema (§8.14). Migrations run in a separate Kubernetes Job with the migration user, before the new pods start."
+  - "Liveness checks only that the process works, never another system, so a database outage never restarts pods."
+  - "Readiness checks only that the service has started and is not shutting down; never PostgreSQL, Redis or other services. A dependency outage is handled per request, as each feature decides (§8.3: content fails open, checks fail closed)."
+  - "Every reply carries X-Request-Id and Cache-Control: no-store (common.yaml)."
+  - "Every error reply uses the Error schema of contracts/openapi/common.yaml with a code from the error catalogue; no stack traces or internal messages reach the client."
+  - "NFR-MA-06: one image per commit, tagged with the commit id, never latest; the same digest goes to every environment."
+  - "NFR-MA-12: every service has a README made from the template."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [A-17 (Linkerd mesh TLS), A-19 (kind), A-21 (2 zones), A-24 (OpenTelemetry), A-27, A-28, A-29, A-30]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Start-up: the JVM starts with the OpenTelemetry agent and -XX:MaxRAMPercentage=75 (from JAVA_TOOL_OPTIONS in the image)."
+    - "2. Spring loads application.yml, then environment variables; a missing required setting or secret stops start-up with a clear log line naming it."
+    - "3. Hibernate validates the entity mapping against the tables; a mismatch stops start-up."
+    - "4. HTTP starts on shared.service.http-port, gRPC on shared.service.grpc-port, Actuator on shared.service.management-port."
+    - "5. The startup probe passes once start-up is complete (the mapping check in step 3 already needed the database); readiness reports UP and Kubernetes sends traffic."
+    - "6. Each HTTP request: the request-id filter takes X-Request-Id if it is a valid UUID, otherwise creates a UUIDv7; puts it in the log context (MDC) and the trace; adds it and Cache-Control: no-store to the reply."
+    - "7. Each gRPC call: the same id is read from metadata key x-request-id, or created."
+    - "8. Shutdown (SIGTERM): preStop waits shared.service.prestop-sleep-sec so the pod leaves the load balancing; readiness turns DOWN; running requests finish within shared.service.shutdown-grace-sec; then the process exits 0."
+  alternative_flows:
+    - name: Database goes down while running
+      steps:
+        - Liveness and readiness stay UP; pods keep getting traffic and are not restarted.
+        - A request that needs the database gets 503 SERVICE_UNAVAILABLE after the connect timeout, unless its feature serves a fallback (for example a cached feed, VID-13).
+        - When the database is back, requests work again with no restart.
+    - name: Database down at start-up
+      steps:
+        - Start-up fails (mapping cannot be checked); the pod exits non-zero.
+        - Kubernetes restarts it with back-off until the database is reachable (NFR-RE-04).
+    - name: Unhandled exception in a handler
+      steps:
+        - The global handler logs it at ERROR with the stack trace and requestId.
+        - Reply 500 INTERNAL_ERROR in the Error schema; the message is the catalogue text only.
+  edge_cases:
+    - "X-Request-Id is not a UUID (e.g. \"abc\") — it is replaced with a new id, never copied into logs as is."
+    - "Unknown path — 404 NOT_FOUND."
+    - "Known path, wrong HTTP method — 405 METHOD_NOT_ALLOWED with an Allow header listing the methods."
+    - "Body is not valid JSON, a field has the wrong type, or a field is unknown — 400 FIELD_INVALID; field names the JSON path when known, else null."
+    - "An event with a field this service doesn't know — the field is ignored and the event is processed normally."
+    - "Body above shared.service.max-request-bytes — 413 PAYLOAD_TOO_LARGE, checked before the body is read in full."
+    - "A request still running when the grace time ends — it is cut off; clients retry with their Idempotency-Key (NFR-DI-02)."
+    - "Two pods on the same node — allowed only if a zone has no other node; the chart prefers spreading over zones and nodes."
+user_messages:
+  - {code: INTERNAL_ERROR, text: "Something went wrong. Try again; if it keeps happening, quote this code."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: METHOD_NOT_ALLOWED, text: "This action isn't allowed here."}
+  - {code: PAYLOAD_TOO_LARGE, text: "The request is too large."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/, never copies) ──────────────────────────
+api:
+  external: []           # no business endpoints; the management endpoints below are inside the cluster only
+  realtime: []
+  grpc_serves:
+    - {contract: "grpc.health.v1 (standard)", method: Health/Check, notes: "SERVING when readiness is UP, NOT_SERVING while shutting down"}
+  grpc_calls: []
+management_endpoints:     # on shared.service.management-port, never routed by the gateway
+  - {path: /actuator/health/liveness, use: liveness probe, reply: "200 UP / 503 DOWN"}
+  - {path: /actuator/health/readiness, use: "readiness probe (started and not shutting down only)", reply: "200 UP / 503 DOWN"}
+  - {path: /actuator/info, use: "build info: service name, version, commit id"}
+  - {path: /v3/api-docs, use: "OpenAPI generated by springdoc; the contract test (PLT-09) compares it with contracts/openapi"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []         # services/<name>/src/main/resources/db/migration stays empty in the template
+  settings:
+    - "HikariCP pool size shared.service.db-pool-size, connect timeout shared.service.db-connect-timeout-ms."
+    - "PostgreSQL statement_timeout shared.service.db-statement-timeout-ms, set on each connection. Scheduled jobs (purge, resync, recount) run SET LOCAL statement_timeout = shared.service.job-statement-timeout-ms inside their own transaction."
+    - "Two users per database (§8.14): the app user (read and write rows only) for the service, the migration user for the Flyway Job."
+redis: []                # the Lettuce client is configured (command timeout shared.service.redis-command-timeout-ms); keys belong to feature specs
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []        # outbox and listener bases are PLT-04 and PLT-05
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "none in the template; the JWT check is added per service by GW-02 / ACC-01 (Spring Security resource server)"
+  authorization: []
+  input_validation:
+    - "REST request bodies: unknown fields refused (additionalProperties false) with 400 FIELD_INVALID naming the field."
+    - "Events and every other JSON the service reads (SQS messages, Redis values, AWS replies): unknown fields ignored, because events only ever add fields (NFR-CO-08). Two Jackson mappers: restRequestMapper (strict, used only for REST bodies) and lenientMapper (the default for everything else)."
+    - "Times in ISO-8601 UTC ending in Z."
+    - "Body size limit shared.service.max-request-bytes."
+  data_classes: []
+  never_log: [Authorization header, X-Upload-Token, cookies, request bodies, secrets from the environment]
+  container:
+    - "Runs as user 10001, never root; read-only root file system; /tmp is an emptyDir."
+    - "All Linux capabilities dropped; allowPrivilegeEscalation false; seccomp RuntimeDefault."
+    - "Its own Kubernetes service account per service (tied to its own IAM role on AWS, §8.5); no token mounted unless needed."
+    - "Linkerd sidecar injected (A-17), so traffic between pods is mutual TLS; the proxy waits for the app to finish before it exits (see kubernetes_defaults)."
+  threats:
+    - {threat: "Internal details leaked in error replies", mitigation: "global handler returns catalogue messages only"}
+    - {threat: "Management endpoints reachable from outside", mitigation: "separate port, not in the Service the gateway uses; only health, info and api-docs exposed"}
+    - {threat: "Log injection through X-Request-Id", mitigation: "only a valid UUID is accepted"}
+rate_limits: []          # done at the gateway (GW-03)
+resilience:
+  - {dependency: own PostgreSQL, timeout: "connect 2 s, statement 5 s (60 s for scheduled jobs)", retry: none, breaker: no, on_failure: "503 SERVICE_UNAVAILABLE, or the feature's fallback; readiness is not affected", cap: "per feature"}
+  - {dependency: own Redis, timeout: 200 ms per command, retry: none, breaker: no, on_failure: "decided per feature (fail open or fail closed)", cap: "per feature"}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "not in the template; Idempotency-Key handling is CON-04"
+caching: []
+performance:
+  targets:
+    - {metric: start-up to ready on kind, target: "≤ 30 s", source: "NFR-RE-04 (restart quickly)"}
+    - {metric: crashed pod back to ready, target: "≤ 5 min", source: NFR-RE-04}
+    - {metric: idle memory of the hello service, target: "≤ 512 MiB", source: "§8.13"}
+  expected_load: "the template adds no load; resources are set per service in its values file"
+  kubernetes_defaults:
+    replicas: 2
+    resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: "1", memory: 768Mi}}
+    probes:
+      startup: {path: /actuator/health/liveness, period_sec: 5, failure_threshold: 24}
+      liveness: {path: /actuator/health/liveness, period_sec: 10, failure_threshold: 3}
+      readiness: {path: /actuator/health/readiness, period_sec: 5, failure_threshold: 2}
+    termination_grace_period_sec: 30
+    linkerd: "annotation config.alpha.linkerd.io/proxy-wait-before-exit-seconds = prestop-sleep-sec + shutdown-grace-sec (25 s), so the mesh proxy stops after the app"
+    pod_disruption_budget: {maxUnavailable: 1}
+    topology_spread: "maxSkew 1 over topology.kubernetes.io/zone, then kubernetes.io/hostname (A-21)"
+observability:
+  metrics: ["http.server.requests and JVM metrics from the OpenTelemetry agent (details PLT-08)"]
+  logs:
+    - {event: service.started, level: INFO, fields: "service, version, commitId, startupMs"}
+    - {event: request.failed, level: ERROR, fields: "requestId, path, method, exception (stack trace)"}
+    - {event: service.stopping, level: INFO, fields: "service, inFlightRequests"}
+    - {format: "one JSON object per line on stdout: time, level, service, requestId, traceId, message"}
+  alerts: []             # service-down and error-rate alerts are PLT-17
+configuration:
+  - shared.service.http-port
+  - shared.service.grpc-port
+  - shared.service.management-port
+  - shared.service.shutdown-grace-sec
+  - shared.service.prestop-sleep-sec
+  - shared.service.max-request-bytes
+  - shared.service.db-pool-size
+  - shared.service.db-connect-timeout-ms
+  - shared.service.db-statement-timeout-ms
+  - shared.service.job-statement-timeout-ms
+  - shared.service.redis-command-timeout-ms
+build_and_image:
+  gradle:
+    - "Plugin id sparta.java-service: Java toolchain 25, Spring Boot 4 plugin, JUnit 5 + Testcontainers, -Werror on compile warnings, layered boot jar."
+    - "Versions only from gradle/libs.versions.toml; no version written in a service build file."
+  dockerfile:
+    - "Stage 1: eclipse-temurin 25 JDK, run the Gradle build, extract the jar layers."
+    - "Stage 2: eclipse-temurin 25 JRE, copy layers and the OpenTelemetry Java agent, USER 10001, EXPOSE 8080 9090 8081."
+    - "No shell scripts as entrypoint: ENTRYPOINT java org.springframework.boot.loader.launch.JarLauncher."
+    - "Labels: org.opencontainers.image.revision = commit id, source = repository URL."
+    - "The Worker uses the same Dockerfile with build argument EXTRA_PACKAGES=ffmpeg, which installs FFmpeg in stage 2 (WRK-01, A-16); no other service installs extra packages."
+  helm_library_chart:
+    templates: [Deployment, Service (http, grpc), Service (management, cluster-internal), ConfigMap, ServiceAccount, PodDisruptionBudget, ExternalSecret (aws) or Secret (local), "Flyway migration Job (pre-install and pre-upgrade hook)"]
+    values_a_service_sets: [name, image.digest, resources, replicas, env (settings), secretKeys, database.name]
+readme_sections: [What the service does, Its specs, How to run it locally, Settings it reads, Contracts it serves and calls, Owner]
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: the hello service deployed on kind, when: the pods start, then: "liveness and readiness reply 200 within 30 s, and the 2 pods sit on different zone-labelled nodes", covers: [NFR-MA-02, NFR-RE-04]}
+  - {id: AC-2, given: a running hello service, when: its PostgreSQL is stopped, then: "liveness and readiness stay 200, the pod is not restarted, a database endpoint replies 503 SERVICE_UNAVAILABLE within 3 s, and it works again after PostgreSQL returns with no restart", covers: [NFR-MA-02, NFR-RE-04]}
+  - {id: AC-3, given: "a request with X-Request-Id 0190f5c2-...", when: "GET /no-such-path", then: "404 in the Error schema with code NOT_FOUND and the same requestId; the reply header X-Request-Id is the same", covers: [NFR-MA-01]}
+  - {id: AC-4, given: a test endpoint that throws, when: it is called, then: "500 INTERNAL_ERROR with the catalogue message, no stack trace in the body, and an ERROR log with the stack trace and requestId", covers: [NFR-MA-02]}
+  - {id: AC-5, given: "a 2 MB JSON body", when: it is posted, then: "413 PAYLOAD_TOO_LARGE", covers: []}
+  - {id: AC-12, given: "GET /hello exists", when: "DELETE /hello is sent", then: "405 METHOD_NOT_ALLOWED in the Error schema with Allow: GET", covers: []}
+  - {id: AC-13, given: "an event with an extra field newField", when: "the lenient mapper reads it", then: "it is read without error and newField is ignored", covers: [NFR-CO-08]}
+  - {id: AC-6, given: "X-Request-Id \"abc\"", when: a request is made, then: "the reply carries a new valid UUID instead", covers: [NFR-MA-01]}
+  - {id: AC-7, given: "SPARTA_SERVICE_DB_POOL_SIZE=4 in the pod", when: the pod starts, then: "the pool has 4 connections, with no rebuild", covers: [NFR-MA-09]}
+  - {id: AC-8, given: a 3-second request in flight, when: the pod gets SIGTERM, then: "the request completes with 200 through the Linkerd proxy and the process exits 0 within the grace time", covers: [NFR-RE-04]}
+  - {id: AC-9, given: an entity field with no matching column, when: the service starts, then: "start-up fails with a log naming the column", covers: [A-29]}
+  - {id: AC-10, given: the built image, when: it is inspected and scanned, then: "it runs as user 10001, is tagged with the commit id, and Trivy finds no HIGH or CRITICAL issue", covers: [NFR-MA-06, NFR-SE-09]}
+  - {id: AC-11, given: the repository, when: gitleaks runs, then: "no secret is found; application.yml holds no password or key", covers: [NFR-SE-09]}
+tests:
+  unit: ["request-id filter: valid, missing and invalid ids", "error handler: each framework error maps to the right catalogue code", "restRequestMapper refuses unknown fields; lenientMapper ignores them"]
+  integration: ["hello service with Testcontainers PostgreSQL: health groups, ddl validate failure, settings override", "graceful shutdown with a slow test endpoint"]
+  contract: ["every Error reply validates against contracts/openapi/common.yaml#/components/schemas/Error", "every code used exists in the error catalogue"]
+  api: ["REST Assured: 404, 405, 400, 413, 500 replies and headers X-Request-Id and Cache-Control"]
+  security: ["image runs as non-root with read-only file system", "management port not reachable through the gateway", "Trivy and gitleaks in CI"]
+  performance: ["start-up time measured in the kind smoke test (≤ 30 s)"]
+test_data: ["no data; the hello service has one test table hello_ping created by a test-only migration"]
+local_run:
+  - "./gradlew :services:hello:bootRun with a local PostgreSQL (docker compose in PLT-02) — then curl localhost:8081/actuator/health/readiness"
+  - "On kind: helm upgrade --install hello deploy/helm/hello --set image.digest=<digest>, then kubectl get pods -o wide (2 pods, 2 nodes)"
+  - "kubectl delete pod <one> and watch a new pod become ready"
+out_of_scope:
+  - "The local cluster, databases and LocalStack (PLT-02)"
+  - "UUIDv7 ids, common columns and the typed error codes for business errors (PLT-03)"
+  - "Traces, metrics pipeline and log masking rules in detail (PLT-08)"
+  - "The CI pipeline itself (PLT-09); dashboards and alerts (PLT-17)"
+  - "JWT checks (GW-02, ACC-01), Idempotency-Key handling (CON-04)"
+done_when:
+  - All acceptance criteria pass in CI and on kind.
+  - services/_template copied to a new folder builds and deploys with only its name changed.
+  - helm lint and helm template pass for the library chart and the hello chart.
+  - The README template exists and the hello service's README is filled in.

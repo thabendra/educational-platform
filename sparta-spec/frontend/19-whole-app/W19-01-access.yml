@@ -1,0 +1,134 @@
+# W19-01 · Access by role
+id: W19-01
+title: "Access by role"
+module: "Whole app checks"
+step: 5
+status: "ready"
+depends_on:
+  - W18-01
+  - W18-02
+  - W18-03
+  - W18-04
+  - W18-05
+  - W18-06
+used_by:
+  - W19-02
+goal: "Each role tries every page and every foreign ID against the real backend."
+pages: []
+requirements:
+  functional:
+    - FR-LI-09
+    - FR-GR-12
+  non_functional:
+    - NFR-SE-04
+    - NFR-PR-03
+    - NFR-PR-04
+  change_requests: []
+design:
+  - 6.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The team
+  i_want: every role to try every page and every foreign ID against the real backend
+  so_that: nobody sees a page or data of another role or another person (NFR-SE-04, FR-LI-09, design 6.11)
+priority: Must
+preconditions:
+  - "W18-01 to W18-06 are done and the app runs on the local cluster."
+postconditions:
+  - "An access test suite runs in CI against the local cluster and fails on any wrong access."
+business_rules:
+  - "The page list (FD-02, W01-01) drives the test: each page is opened once by a visitor, a customer, a vendor and the Super Admin. Only the allowed ones open."
+  - "FR-LI-09: another role's page → own home with 'You don't have access to that page'; a visitor-only page when logged in → own home; an unknown address → 'Page not found' (visitors go to login)."
+  - "Foreign IDs: customer B opens A's group, room and doubt draft; vendor B opens vendor A's /vendor/video/[id]; a customer opens /admin/customers and calls customers by hand. Each gets 'Page not found', 'This video is unavailable' or FORBIDDEN, and the data call is refused by the backend."
+  - "FR-GR-12: a non-member's room or group link and a made-up one give exactly the same page and the same answer (status, text, time within normal noise)."
+  - "NFR-PR-03 / NFR-PR-04: for each data kind the test checks who gets it: email, history, likes, friends and subscription lists never reach another customer; vendors get counts only; the Super Admin gets profile and status only."
+  - "The test also edits the page (shows hidden admin buttons) and presses them: the backend refuses (6.10)."
+  - "No test uses fake data here; it uses the real services with test accounts made by the seed script."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; a test report"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "The report names the page, role and ID that got through.", offline: none}
+  texts:
+    - {where: "other role", text: "You don't have access to that page"}
+    - {where: "unknown", text: "Page not found"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The seed script makes two customers, two vendors and the Super Admin with groups, rooms and videos."
+    - "2. The suite opens every page with every role and every foreign ID."
+    - "3. The report lists zero wrong accesses."
+  alternative_flows: []
+  edge_cases:
+    - "A new page added to the list without its roles — the suite fails until the roles are set."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: "access suite (Playwright + direct calls)", does: "pages × roles × foreign IDs, against the local cluster"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: NOT_FOUND, user_sees: "Page not found"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: none
+  inp: none
+  cls: none
+  size: none
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["The real protection is the backend; this suite proves it from the browser's side."]
+  device: []
+  never_log: ["Test passwords"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "every operation and every role", when: "each is called directly and through the pages", then: "every unauthorised access is refused", covers: [NFR-SE-04]}
+  - {id: AC-2, given: "a customer, a logged-in vendor and a visitor", when: "they open an admin page, /login and an unknown address", then: "home with the message, own home, and 'Page not found' or login", covers: [FR-LI-09]}
+  - {id: AC-3, given: "a non-member's link and a made-up link", when: "both are opened", then: "the pages and answers look exactly the same", covers: [FR-GR-12]}
+  - {id: AC-4, given: "each data kind of NFR-PR-03", when: "every role asks for it", then: "private data reaches nobody else", covers: [NFR-PR-03]}
+  - {id: AC-5, given: "a vendor and the Super Admin", when: "they ask for likers, subscribers, history or chats", then: "they get counts or profile and status only", covers: [NFR-PR-04]}
+tests:
+  unit: []
+  component: []
+  browser: ["The access suite against the local cluster, AC-1 to AC-5"]
+  accessibility: []
+fake_data: ["None: seeded test accounts on the real services"]
+storybook: []
+out_of_scope: ["Backend access tests of each service (backend specs)"]
+done_when:
+  - All acceptance criteria pass.
+  - The suite runs in CI on every merge.

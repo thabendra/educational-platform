@@ -1,0 +1,145 @@
+# W15-06 · Cancel and closing the tab
+id: W15-06
+title: "Cancel and closing the tab"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W15-04
+  - W02-09
+used_by:
+  - W15-08
+goal: "Cancel asks first and deletes everything, and closing the tab warns."
+pages: []
+requirements:
+  functional:
+    - FR-UP-13
+    - FR-UP-14
+    - FR-UP-19
+  non_functional:
+    - NFR-US-04
+  change_requests:
+    - CR-24
+design:
+  - M15.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor uploading
+  i_want: Cancel to ask first and delete everything, and a warning before I close the tab
+  so_that: nothing half-uploaded stays behind and I never lose an upload by mistake (FR-UP-13, FR-UP-19, M15.11)
+priority: Must
+preconditions:
+  - "W15-04 (the box) and W02-09 (dialogs) are done."
+postconditions:
+  - "Cancel and closing the tab both end the upload and delete what was sent."
+business_rules:
+  - "FR-UP-13 / NFR-US-04: Cancel opens a confirm dialog (W02-09): 'Are you sure? What was uploaded so far is deleted.' No keeps the upload running."
+  - "FR-UP-14: on Yes the parts stop at once and cancelUpload (DELETE /v1/uploads/{uploadId}, X-Upload-Token) is called. The blocking dialog 'Deleting the video…' (W02-09) covers the whole page until the answer, normally within 3 s. Then: 'The upload was cancelled and deleted.' (bottom message) and the box goes away."
+  - "CR-24: no answer to Cancel — it is asked again and gets the same answer (the credential can still read it for 10 minutes). After web.upload.cancel-wait-sec (30 s) without a connection the dialog closes with 'We'll delete the upload within 10 minutes.'"
+  - "INVALID_STATE on Cancel (the upload already completed): getUpload decides; COMPLETED → as finished (W15-07)."
+  - "UPLOAD_ENDED, UPLOAD_NOT_FOUND or UPLOAD_CREDENTIAL_INVALID on Cancel: it is already gone; same text as a working cancel."
+  - "FR-UP-19: while an upload runs (also paused), the tab has a beforeunload handler, so the browser shows its own warning on close or refresh. If the vendor leaves anyway, pagehide sends one last cancelUpload with fetch keepalive. If it doesn't arrive, the backend deletes the upload within about 10 minutes."
+  - "The same Cancel is used when the file was changed or moved (W15-03), without the question, and ends with 'The file was changed or moved. Upload it again.'"
+  - "Moving between pages of the app never warns (FD-49)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01]
+  decisions: []
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Confirm dialog", "Blocking dialog 'Deleting the video…'", "Bottom message", "The browser's own leave warning"]
+  wide: "Medium dialog; the blocking dialog covers the page."
+  narrow: "The dialogs fill the screen."
+  states: {loading: none, empty: none, filled: "The confirm dialog.", working: "Deleting the video…", error: "We'll delete the upload within 10 minutes.", offline: "Deleting the video… until 30 s, then the 10-minute text."}
+  texts:
+    - {where: "confirm", text: "Are you sure? What was uploaded so far is deleted."}
+    - {where: "blocking", text: "Deleting the video…"}
+    - {where: "done", text: "The upload was cancelled and deleted."}
+    - {where: "no answer", text: "We'll delete the upload within 10 minutes."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The vendor presses Cancel; the dialog asks."
+    - "2. Yes — 'Deleting the video…' blocks the page, then 'The upload was cancelled and deleted.'"
+  alternative_flows:
+    - name: No
+      steps:
+        - "No — the dialog closes and the upload goes on."
+    - name: Close the tab
+      steps:
+        - "The vendor closes the tab — the browser warns; they leave anyway — nothing of the upload remains."
+  edge_cases:
+    - "No answer to Cancel for 30 s — the dialog closes with the 10-minute text."
+    - "Cancel exactly when the upload completed — it is shown as finished."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: "ConfirmDialog, BlockingDialog (W02-09)", gets: "the texts", tells: "yes, no"}
+  controller:
+    - {name: uploadCancel, does: "confirm, stop parts, cancel call with repeat and 30 s limit, leave warning, last cancel on pagehide"}
+  data:
+    - {name: "cancelUpload (REST)", does: "through W03-02 with X-Upload-Token; keepalive on pagehide"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/video-api.yaml", operation: "DELETE /v1/uploads/{uploadId} (cancelUpload)", when: "Yes in the confirm, a changed file, or pagehide (keepalive)", after: "the box goes away", repeat: "yes (same answer for 10 minutes)"}
+  - {contract: "openapi/video-api.yaml", operation: "GET /v1/uploads/{uploadId} (getUpload)", when: "Cancel got INVALID_STATE", after: "finished or ended", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: INVALID_STATE, user_sees: "getUpload decides; finished → shown as finished"}
+  - {code: UPLOAD_ENDED, user_sees: "The upload was cancelled and deleted."}
+  - {code: UPLOAD_NOT_FOUND, user_sees: "The upload was cancelled and deleted."}
+  - {code: UPLOAD_CREDENTIAL_INVALID, user_sees: "The upload was cancelled and deleted."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "leave warning on", kept_in: "the tab", until: "the upload ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The confirm opens without a call."
+  cls: "Dialogs lie over the page."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["The confirm traps focus; Esc is No. The blocking dialog has no buttons and can't be closed."]
+  focus: ["Back to the page's main heading after deleting."]
+  screen_reader: ["The blocking dialog is read as busy; the done message politely."]
+security:
+  network: ["The keepalive cancel carries the upload token in the header, never in the address."]
+  shown_text: []
+  access: []
+  device: []
+  never_log: ["The upload token"]
+configuration:
+  - web.upload.cancel-wait-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an upload running", when: "Cancel → No, then Cancel → Yes", then: "No keeps it going; Yes stops it and nothing remains on the server", covers: [FR-UP-13, NFR-US-04]}
+  - {id: AC-2, given: "Cancel → Yes with a slow backend", when: "the vendor tries to click anything", then: "'Deleting the video…' blocks every action until the answer", covers: [FR-UP-14]}
+  - {id: AC-3, given: "the cancel answer is lost once", when: "the cancel is checked", then: "the repeat gets the same answer and the vendor sees 'The upload was cancelled and deleted.'", covers: [CR-24]}
+  - {id: AC-4, given: "an upload running", when: "the tab is closed, warned, and closed anyway", then: "the warning showed and nothing of the upload remains on the server", covers: [FR-UP-19]}
+tests:
+  unit: ["uploadCancel: repeat, 30 s limit, INVALID_STATE, keepalive"]
+  component: ["Confirm and blocking dialogs with the upload texts"]
+  browser: ["AC-1 to AC-4 with the fake backend"]
+  accessibility: ["axe on the dialogs", "keyboard only"]
+fake_data: ["A slow cancel; a lost cancel answer; a cancel that never arrives"]
+storybook: ["Upload cancel confirm", "Deleting the video…"]
+out_of_scope: ["Pause and network loss (W15-05)"]
+done_when:
+  - All acceptance criteria pass.

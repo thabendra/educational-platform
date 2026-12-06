@@ -1,0 +1,151 @@
+# VID-05 · Pause, resume and cancel upload
+id: VID-05
+title: "Pause, resume and cancel upload"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-03
+used_by:
+  - VID-06
+goal: "Pause, resume and cancel an upload; cancel deletes the partial upload."
+requirements:
+  functional:
+    - FR-UP-09
+    - FR-UP-10
+    - FR-UP-13
+    - FR-UP-14
+    - FR-UP-19
+    - FR-UP-20
+  non_functional: []
+  change_requests:
+    - CR-24
+architecture:
+  - §5.1
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor
+  i_want: to pause, resume or cancel my upload
+  so_that: I control my upload, a resume sends only what's missing, and a cancel leaves nothing behind
+priority: Must
+actors: [Vendor's browser, Video, S3]
+preconditions:
+  - "VID-03 (credential checks, state) is done."
+postconditions:
+  - "POST /v1/uploads/{uploadId}/pause, /resume and DELETE /v1/uploads/{uploadId} served."
+business_rules:
+  - "FR-UP-09: pause (manual) sets pause_kind MANUAL and paused_at; repeating pause changes nothing (200 with the same state). It starts the 20-minute rule (FR-UP-11, VID-06)."
+  - "Resume serves both a manual pause and a network loss (§5.1): clears the pause, sets last_activity_at = now(), and returns the state from S3 ListParts so the browser sends only the missing parts (FR-UP-09, FR-UP-10)."
+  - "FR-UP-10: a network pause makes no server call; the server only sees silence (VID-06's 10-minute rule)."
+  - "FR-UP-13 / FR-UP-14 / FR-UP-19: cancel is synchronous (the page shows \"Deleting the video…\" and blocks until it ends): AbortMultipartUpload (3 tries), delete the raw thumbnail, then one transaction: videos UPLOADING → UPLOAD_ENDED, delete the uploads row; mark the credential as ended CANCELLED (credential_end, VID-03, CR-24); reply 202 UploadState {status CANCELLED}. The browser never has to ask again: one call does it all. No notification (§5.1)."
+  - "If S3 abort fails 3 times, the upload still ends; S3's lifecycle rule aborts unfinished multipart uploads after 1 day (§8.11) as the safety net; logged WARN."
+  - "Tab closed: the browser sends the same DELETE with keepalive; if it never arrives, VID-06 removes the upload within 10 minutes."
+  - "After the end: pause / resume → 410 UPLOAD_ENDED; cancel → 202 again with CANCELLED or ENDED, or 409 INVALID_STATE if the upload completed (CR-24); cancel on a paused upload is allowed."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-10]
+  stories: [ST-01]
+  journeys: []
+  decisions: ["§5.1 Flow 1 diagram 2", "§8.11 lifecycle rule"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "Pause: credential check; uploads row (else 404 / 410); UPDATE uploads SET pause_kind = 'MANUAL', paused_at = coalesce(paused_at, now()), version + 1; 200 state (autoDeleteAt = paused_at + 20 min)."
+    - "Resume: credential check (extends the credential like a part-URL request); UPDATE uploads SET pause_kind = NULL, paused_at = NULL, last_activity_at = now(); ListParts; 200 state."
+    - "Cancel: credential check; S3 abort (3 tries) and thumbnail delete; transaction (conditional UPLOADING → UPLOAD_ENDED; delete uploads); credential_end(CANCELLED); 202 state CANCELLED."
+  alternative_flows:
+    - name: Resume after the sweeper ended it
+      steps:
+        - "410 UPLOAD_ENDED (shown as \"Upload expired\")."
+  edge_cases:
+    - "Cancel arriving twice (keepalive + click) — the second finds the ended credential → 202 CANCELLED (safe to repeat, CR-24)."
+user_messages:
+  - {code: UPLOAD_CREDENTIAL_INVALID, text: "This upload has expired. Start it again."}
+  - {code: UPLOAD_NOT_FOUND, text: "This upload no longer exists."}
+  - {code: UPLOAD_ENDED, text: "This upload was stopped. Start it again."}
+  - {code: INVALID_STATE, text: "This can't be done right now."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: pauseUpload, path: "POST /v1/uploads/{uploadId}/pause"}
+    - {contract: openapi/video-api.yaml, operation: resumeUpload, path: "POST /v1/uploads/{uploadId}/resume"}
+    - {contract: openapi/video-api.yaml, operation: cancelUpload, path: "DELETE /v1/uploads/{uploadId}"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: uploads, owner_spec: VID-02, access: "update; delete"}
+    - {name: videos, owner_spec: VID-02, access: "update status"}
+  migrations: []
+redis:
+  - {key: "upcred:{hash}", value: "-", ttl: "-", written_by: "extended on resume, marked ended CANCELLED on cancel"}
+storage:
+  - {bucket: sparta-raw, key: "raw/{videoId}/…", access: "AbortMultipartUpload, DeleteObject, ListParts"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "upload credential"
+  authorization: ["bound to the upload"]
+  input_validation: []
+  data_classes: []
+  never_log: [X-Upload-Token]
+  threats: []
+rate_limits:
+  - {scope: general, limit: "GW-03", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: S3, timeout: 2 s, retry: "3 for abort", breaker: no, on_failure: "end anyway; lifecycle rule cleans in 1 day", cap: AVAILABILITY}
+consistency:
+  transactions: ["status + uploads delete"]
+  races:
+    - {case: "cancel vs sweeper vs complete", solution: "conditional updates; the first wins"}
+  idempotency: "pause and cancel safe to repeat"
+caching: []
+performance:
+  targets:
+    - {metric: "cancel (blocks the admin)", target: "≤ 3 s p95", source: FR-UP-14}
+  expected_load: "low"
+observability:
+  metrics: ["video_upload_ended_total{reason=cancel}"]
+  logs: [{event: upload.cancelled, level: INFO, fields: "videoId, uploadId, requestId"}]
+  alerts: []
+configuration:
+  - video.upload.ended-credential-ttl-sec
+  - video.upload.manual-pause-delete-min
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A failed S3 abort leaves parts for at most 1 day (lifecycle rule)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an upload at 40 %", when: "paused then resumed", then: "resume reports the stored parts; the browser continues from about 40 %", covers: [FR-UP-09]}
+  - {id: AC-2, given: "a network loss of 3 minutes", when: "resume is called", then: "the stored parts are returned and the upload continues", covers: [FR-UP-10]}
+  - {id: AC-3, given: "an upload", when: "cancelled", then: "202 CANCELLED; S3 parts and thumbnail gone; the credential gives no part URL any more; no notice", covers: [FR-UP-13, FR-UP-14]}
+  - {id: AC-4, given: "a cancelled upload", when: "resume is called", then: "410 UPLOAD_ENDED", covers: []}
+  - {id: AC-5, given: "cancel sent twice", when: "both arrive", then: "both 202 CANCELLED", covers: [FR-UP-19]}
+tests:
+  unit: []
+  integration: ["LocalStack S3 + Redis + Testcontainers: AC-1 to AC-5"]
+  contract: ["shapes"]
+  api: ["REST Assured for the three operations"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "curl -X POST localhost:8080/v1/uploads/<id>/pause -H 'X-Upload-Token: …'"
+out_of_scope:
+  - "Auto-delete rules (VID-06)"
+done_when:
+  - All acceptance criteria pass in CI.

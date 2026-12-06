@@ -1,0 +1,141 @@
+# W08-01 · Details below the player
+id: W08-01
+title: "Details below the player"
+module: "M08 Watch"
+step: 3
+status: "ready"
+depends_on:
+  - W05-05
+  - W05-03
+  - W05-04
+used_by:
+  - W08-02
+goal: "Title, channel, numbers and description, with places for the buttons."
+pages: []
+requirements:
+  functional:
+    - FR-WT-11
+    - FR-WT-12
+  non_functional:
+    - NFR-RE-05
+  change_requests: []
+design:
+  - M08.3
+  - M08.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer watching a video
+  i_want: the title, channel, numbers, description and buttons right below the video
+  so_that: I know what I'm watching and can like, share, chat or follow the channel (FR-WT-11, FR-WT-12, M08.3)
+priority: Must
+preconditions:
+  - "W05-05 (video details), W05-03 (Like) and W05-04 (Subscribe) are done."
+postconditions:
+  - "VideoDetails (M08) draws the details below the player and has places for the buttons; the page puts the buttons in (design §4)."
+business_rules:
+  - "FR-WT-11: from useVideoDetails (W05-05): the title (h1), the channel's round picture (letters, W02-08) and name as a link to /channel/[id] with SubscriberCount ('12K subscribers'), the views and published date ('1.2K views · 3 days ago', W05-01), and the description."
+  - "The published date is shown as its age (formatAge with the time the data was read), inside a time element with the exact date and time, so the server and the browser draw the same text; the full date shows as a tip after the page has loaded."
+  - "FR-WT-12: one row under the title: on the left Like (with count), Share, Add to room and Chat; on the right Subscribe. M08 doesn't import them; it offers places, filled by the page: Like and Subscribe (W05-03, W05-04), Share (W08-02), Add to room (W12), Chat (W08-03)."
+  - "Description (M08.2): plain text with its line breaks; web addresses stay plain text and are not clickable; nothing is read as HTML. A long description shows 3 lines and 'Show more'; 'Show less' closes it. Short ones have no button."
+  - "Shown early (M08.8): if the user came from a card, the store already has its title and picture (W05-02 data); the title shows at once and the rest fills in when the details arrive. On the first load the details are in the SSR HTML."
+  - "M08.4 / FD-34: the details don't wait for the player, doubts or rooms; they show as soon as W05-05 answers."
+  - "NFR-RE-05: when doubts, rooms or notifications fail, the details and the player keep working. If the details themselves fail, their place shows the ErrorBox with Try again (W05-05)."
+  - "A deleted or unknown video shows only 'This video is unavailable' with Back to home (W01-07); no details, Share or Chat."
+  - "Vendor variant (V-04, M14.7): title, upload date, published date, views, likes as text, description; no button places except the page's own (W14)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  decisions: [FD-34]
+  prototype: [C-05, V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title (h1)", "Buttons row: Like, Share, Add to room, Chat | Subscribe", "Channel picture, name and subscribers", "Views · age", "Description with Show more"]
+  wide: "Below the player, in the page's main column; the Chat panel is beside it (W08-03)."
+  narrow: "Below the player, full width; the buttons row wraps, Subscribe stays at the right end of the channel line."
+  states: {loading: "Grey lines for the title and 3 lines of description (W02-11).", empty: none, filled: "All details.", working: none, error: "ErrorBox with Try again in the details' place.", offline: "The loaded details stay."}
+  texts:
+    - {where: "numbers line", text: "1.2K views · 3 days ago"}
+    - {where: "channel line", text: "12K subscribers"}
+    - {where: "description", text: "Show more · Show less"}
+    - {where: "vendor variant", text: "Uploaded 5 days ago · Published 3 days ago"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer clicks a card; the title shows at once from the card's data."
+    - "2. The details arrive; the channel, numbers and description fill in; the buttons are placed."
+    - "3. They press Show more; the whole description opens."
+  alternative_flows:
+    - name: Chat down
+      steps:
+        - "The Chat service is stopped — the details and player work; only the panel shows Try again."
+  edge_cases:
+    - "A description with https://example.com and <b>bold</b> — shown as written, not clickable, not bold."
+    - "A one-line description — no Show more."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VideoDetails, gets: "the details, the role, the button places", tells: "try again"}
+    - {component: Description, gets: "text", tells: "nothing"}
+  controller:
+    - {name: useDetailsView, does: "early title from the card, long or short description"}
+  data: []
+offers:
+  - {name: VideoDetails, gets: "a video ID, the role, and the elements for its places", gives: "the details part"}
+places:
+  - "Like (W05-03), Share (W08-02), Add to room (W12), Chat (W08-03) on the left; Subscribe (W05-04) on the right."
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment. (in the details' place)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "description open or not", kept_in: "memory", until: "the page closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load of C-05 (with W05-05), CSR after"
+  lcp: "The video's picture (W04-01); the title is in the first HTML."
+  inp: "Show more redraws only the description."
+  cls: "Grey lines keep the space of the title and 3 lines of description; the row has a fixed height."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Tab order: Like, Share, Add to room, Chat, channel name, Subscribe, Show more."]
+  focus: ["The h1 on open (W01-05)."]
+  screen_reader: ["Show more is a button with aria-expanded; the age has the full date."]
+security:
+  network: []
+  shown_text: ["Title, channel name and description as text only; nothing in the description is clickable (6.7)."]
+  access: []
+  device: []
+  never_log: ["Description"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a video with a title, description, channel with 12,000 subscribers, 1,234 views, published 3 days ago", when: "the watch page opens", then: "all five are shown and correct", covers: [FR-WT-11]}
+  - {id: AC-2, given: "the watch page for a customer", when: "the row is read", then: "Like with its count, Share and Chat are on the left and Subscribe on the right", covers: [FR-WT-12]}
+  - {id: AC-3, given: "the Chat service stopped", when: "the watch page opens", then: "the details show and the video plays", covers: [NFR-RE-05]}
+  - {id: AC-4, given: "a description with https://… and <b>", when: "it shows", then: "it is shown as written, not clickable and not bold", covers: [FR-WT-11]}
+  - {id: AC-5, given: "a click on a card on a slow network", when: "the watch page opens", then: "the title shows before the details call answers and nothing moves when it does", covers: []}
+tests:
+  unit: ["useDetailsView: early title, long description"]
+  component: ["VideoDetails: loading, filled, long description, error, vendor variant"]
+  browser: ["AC-1 to AC-5 with the fake backend"]
+  accessibility: ["axe on the details", "Tab order"]
+fake_data: ["A video with a long description containing an address and HTML; Chat stopped"]
+storybook: ["VideoDetails: customer, vendor, loading, error"]
+out_of_scope: ["The buttons (W05-03, W05-04, W08-02, W08-03, W12)", "The unavailable page (W01-07)"]
+done_when:
+  - All acceptance criteria pass.

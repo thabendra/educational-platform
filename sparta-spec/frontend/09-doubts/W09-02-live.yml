@@ -1,0 +1,150 @@
+# W09-02 · Live updates of doubts
+id: W09-02
+title: "Live updates of doubts"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W09-01
+  - W03-07
+used_by:
+  - W09-03
+  - W09-05
+goal: "New doubts and answers appear without moving what the user is reading."
+pages: []
+requirements:
+  functional:
+    - FR-PD-02
+    - FR-PF-08
+  non_functional:
+    - NFR-DI-02
+  change_requests:
+    - CR-21
+design:
+  - M09.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer reading doubts while others write
+  i_want: new doubts and answers to appear without the list jumping under my eyes
+  so_that: I see the discussion live and can keep reading (FR-PD-02, CR-06, M09.6)
+priority: Must
+preconditions:
+  - "W09-01 (list) and W03-07 (chat connection) are done."
+postconditions:
+  - "The panel follows video:{id}:doubts and puts every event into the loaded list without moving what the user reads."
+business_rules:
+  - "Order (M09.6): the panel follows the topic first (useTopic, W03-07) and then loads the list, so nothing is lost in between. Events that arrive before the list are kept and applied after it."
+  - "Only while seen (§5.12, W08-03): the panel follows the topic only while the Public doubts tab is open and the Chat panel is shown. When it is hidden it leaves the topic; when shown again it follows with since (the last eventId, W03-07), and the missed events come, or resync.required, which loads the list again."
+  - "New doubt (doubt.created): '1 new doubt. Show' (2 new doubts …) above the list; the list doesn't move. Show puts them at the top and scrolls there. The user's own new doubt goes to the top at once (W09-03)."
+  - "New answer (answer.created): the doubt's number goes up; in an open doubt it is added at the end of the loaded answers (not resorted, so nothing jumps)."
+  - "Edited, Solution marked or unmarked, removed by the channel (doubt.updated, answer.updated): the post changes in its place; the doubt's label follows."
+  - "Deleted (doubt.deleted, answer.deleted): it disappears. If the user is writing an answer to that doubt: 'This doubt was deleted.' and their text stays to copy (W09-03)."
+  - "Helpful counts (helpful.counts): the new numbers; the user's own 'marked helpful' is kept by the browser, because events are the same for everyone."
+  - "discussion.readonly: all inputs and buttons go off, with 'This discussion is read-only.'"
+  - "NFR-DI-02: the user's own post comes twice, as the call's answer and as an event; it is shown once, by its ID. 'Is this mine?' is worked out from the author's ID and the user's ID."
+  - "CR-21: the vendor's 'Reported' label is not live (events go to everyone). When a report notification arrives for this video (W03-08 'notification arrived'), the panel loads that doubt again, so the label appears."
+  - "FR-PF-08: the user's own posts show their current username at once after 'profile changed'; other people's new usernames appear with the next event or load."
+  - "No live connection (W03-09 liveOff or offline): the panel still works; when the user comes back to the tab, the list loads again."
+  - "FR-PD-02 / CR-06: changes appear within 5 s on every open page."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  decisions: []
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["'1 new doubt. Show' above the list", "Read-only notice"]
+  wide: "The notice lies at the top of the panel's list."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "The list with live changes.", working: none, error: "Loads again after resync.required.", offline: "No live changes; loads again on return to the tab."}
+  texts:
+    - {where: "new doubts", text: "1 new doubt. Show"}
+    - {where: "deleted while answering", text: "This doubt was deleted."}
+    - {where: "read-only", text: "This discussion is read-only."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Browsers A and B show the same video."
+    - "2. A asks a doubt; within 5 s B shows '1 new doubt. Show' and B's list doesn't move."
+    - "3. B presses Show; the doubt is at the top."
+  alternative_flows:
+    - name: Offline 2 minutes
+      steps:
+        - "B is offline; when back, the topic catches up from the last event and the missed changes appear."
+  edge_cases:
+    - "A's own doubt arrives as an event after the answer — shown once."
+    - "Too much missed — resync.required — the list loads again."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NewDoubtsNotice, gets: "count", tells: "show"}
+  controller:
+    - {name: doubtEvents, does: "applies each event to the loaded list by ID, keeps new doubts waiting, keeps own Helpful, read-only"}
+  data:
+    - {name: "useTopic video:{id}:doubts (W03-07)", does: "follows and leaves the topic, since and resync"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live:
+  - {topic: "video:{videoId}:doubts", event: doubt.created, does: "adds to the waiting new doubts (own doubt: already at the top)"}
+  - {topic: "video:{videoId}:doubts", event: doubt.updated, does: "changes the doubt in its place"}
+  - {topic: "video:{videoId}:doubts", event: doubt.deleted, does: "removes it; tells a writer 'This doubt was deleted.'"}
+  - {topic: "video:{videoId}:doubts", event: answer.created, does: "raises the count; adds at the end of open answers"}
+  - {topic: "video:{videoId}:doubts", event: answer.updated, does: "changes the answer in its place"}
+  - {topic: "video:{videoId}:doubts", event: answer.deleted, does: "removes it and lowers the count"}
+  - {topic: "video:{videoId}:doubts", event: helpful.counts, does: "sets the counts; keeps the user's own mark"}
+  - {topic: "video:{videoId}:doubts", event: discussion.readonly, does: "turns every input and button off"}
+  - {topic: "video:{videoId}:doubts", event: resync.required, does: "loads the list again"}
+announcements: {sends: [], reacts_to: ["notification arrived (report on this video: load that doubt again)", "profile changed (own username)", "connection back"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "waiting new doubts, last eventId", kept_in: "memory", until: "the panel closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "An event redraws one doubt."
+  cls: "New doubts wait for a click; new answers come at the end."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Show is a button at the top of the list."]
+  focus: ["Show moves focus to the first new doubt."]
+  screen_reader: ["'1 new doubt' is read politely, at most once every 10 s."]
+security:
+  network: ["The server checks who may follow the topic."]
+  shown_text: ["Event texts as plain text."]
+  access: []
+  device: []
+  never_log: ["Post texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "two browsers on one video", when: "A asks a doubt, answers, marks a solution and edits", then: "B shows '1 new doubt' within 5 s without moving, and the other changes in place within 5 s", covers: [FR-PD-02]}
+  - {id: AC-2, given: "A's own doubt", when: "the answer and the event both arrive", then: "it shows once", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "a customer reports an answer", when: "the vendor's report notification arrives with the panel open", then: "the answer shows 'Reported' for the vendor only", covers: [CR-21]}
+  - {id: AC-4, given: "a customer who changes their username", when: "they return to the watch page", then: "their doubts show the new username at once", covers: [FR-PF-08]}
+  - {id: AC-5, given: "B offline for 2 minutes", when: "the connection is back", then: "the missed changes appear", covers: [FR-PD-02]}
+tests:
+  unit: ["doubtEvents: each event, own post once, waiting doubts, own Helpful kept"]
+  component: ["NewDoubtsNotice"]
+  browser: ["AC-1 to AC-5 with two pages and the fake chat server"]
+  accessibility: ["the notice with a screen reader"]
+fake_data: ["A fake chat server sending each event; resync.required"]
+storybook: ["NewDoubtsNotice: 1 and 5 new"]
+out_of_scope: ["The WebSocket itself (W03-07)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,132 @@
+# W02-04 · Choices and file chooser
+id: W02-04
+title: "Choices and file chooser"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-03
+used_by:
+  - W02-06
+goal: "Dropdown, checkbox, radio buttons and file chooser."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-05
+    - NFR-US-06
+    - NFR-CO-01
+  change_requests: []
+design:
+  - "M02.4 Forms"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user who chooses something
+  i_want: dropdowns, checkboxes, radio buttons and a file chooser that work the same in every browser, on phones and with the keyboard
+  so_that: choosing is easy and never surprising (NFR-US-06, NFR-CO-01)
+priority: Must
+preconditions:
+  - "W02-03 is done (they sit inside a Field)."
+postconditions:
+  - "@base/ui offers Dropdown, Checkbox, RadioGroup and FileChooser, with stories of all states."
+business_rules:
+  - "Dropdown (M02.4): the browser's own <select>, styled with the shared values. Its list is the browser's own, which works well on phones and with the keyboard in the four supported browsers (NFR-CO-01). It sits inside a Field (label, hint, error)."
+  - "Checkbox: the browser's own checkbox, drawn in our style with CSS (appearance none, a check mark from CSS). Its text is a <label>, so a click on the text works too. The click area is at least 44px high (--hit)."
+  - "RadioGroup: radio buttons inside a <fieldset> with the question as its <legend>. Arrow keys move between choices, as browsers do by themselves. A click on the text works too."
+  - "FileChooser: the browser's own file input, hidden behind a normal Button ('Choose file') and joined to a label, so it works with the keyboard and screen readers. accept comes from the module (for example video/mp4). After choosing, it shows the file name and its size ('lesson-1.mp4 · 1.2 GB'), with a Remove button. The UI kit doesn't check size or type; the module does and puts the error in the Field (M02.4)."
+  - "The file size is shown in KB, MB or GB with one decimal, base 1024, as most operating systems show it."
+  - "States for all four: normal, focus, chosen, off, error (in the Field)."
+  - "All are client components and work with the form helper (W02-06)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-12, FD-13]
+  prototype: [V-03, P-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Dropdown with label", "Checkbox with text", "RadioGroup with question and choices", "FileChooser: button, then file name, size and Remove"]
+  wide: "Choices of a RadioGroup stand under each other."
+  narrow: "The same; the file name wraps, it never pushes the page wider."
+  states: {loading: none, empty: "FileChooser shows only the button and the allowed types as hint.", filled: "FileChooser shows the file name and size.", working: none, error: "The Field shows the error below.", offline: none}
+  texts:
+    - {where: "file chooser button", text: "Choose file"}
+    - {where: "after choosing", text: "lesson-1.mp4 · 1.2 GB"}
+    - {where: "remove the chosen file", text: "Remove"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The module gives the choices and the chosen value."
+    - "2. The user chooses; the piece tells the new value."
+    - "3. For a file, the piece tells the File object; the module checks it."
+  alternative_flows:
+    - name: The user chooses another file
+      steps:
+        - "The new file replaces the old one; the module checks it again."
+  edge_cases:
+    - "The user cancels the browser's file window — nothing changes."
+    - "A file name of 200 characters — it wraps inside the box."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Dropdown, gets: "choices, chosen value, off", tells: "new value"}
+    - {component: Checkbox, gets: "text, checked, off", tells: "checked or not"}
+    - {component: RadioGroup, gets: "question, choices, chosen value", tells: "new value"}
+    - {component: FileChooser, gets: "accept, label, chosen file", tells: "the File, or removed"}
+  controller: []
+  data: []
+offers:
+  - {name: "Dropdown, Checkbox, RadioGroup, FileChooser, formatFileSize", gets: "see layers", gives: "the pieces"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of the pages with forms"
+  lcp: none
+  inp: "Choosing redraws only the piece."
+  cls: "Choosing a file adds one line under the button inside the space of the Field."
+  size: "under 3 KB compressed (browser controls, no library)"
+accessibility:
+  keyboard: ["Dropdown and checkbox with Space and arrows, radio buttons with arrows, the file button with Enter and Space."]
+  focus: ["After Remove, focus goes back to Choose file."]
+  screen_reader: ["The RadioGroup question is read before the choices. The chosen file name and size are read after choosing."]
+security:
+  network: []
+  shown_text: ["File names are shown as plain text."]
+  access: ["accept only helps the user; the module and the backend check the real type (FR-UP-05)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a RadioGroup with three choices", when: "only the keyboard is used", then: "Tab reaches the group, arrows change the choice, and the question is read first", covers: [NFR-US-06, NFR-US-05]}
+  - {id: AC-2, given: "a Checkbox", when: "its text is clicked", then: "it changes", covers: []}
+  - {id: AC-3, given: "a FileChooser with accept video/mp4", when: "a 1.2 GB file is chosen with the keyboard", then: "'lesson-1.mp4 · 1.2 GB' and Remove are shown, and Remove brings focus back to Choose file", covers: [NFR-US-06]}
+  - {id: AC-4, given: "the four pieces", when: "they are used in Chrome, Edge, Firefox and WebKit", then: "they look and work the same", covers: [NFR-CO-01]}
+tests:
+  unit: ["formatFileSize: 1023 B, 1.0 KB, 1.2 GB"]
+  component: ["all states", "AC-1 to AC-3"]
+  browser: ["AC-4 in the three Playwright browsers (Edge uses the Chromium engine)"]
+  accessibility: ["axe on every story"]
+fake_data: []
+storybook: ["Dropdown: normal, error, off", "Checkbox: off, on, off-state", "RadioGroup: normal, error", "FileChooser: empty, chosen, error"]
+out_of_scope: ["Checking the file's size, type and resolution (W15)"]
+done_when:
+  - All acceptance criteria pass.

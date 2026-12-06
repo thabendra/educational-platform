@@ -1,0 +1,154 @@
+# W03-03 · Errors and trying again
+id: W03-03
+title: "Errors and trying again"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-02
+used_by:
+  - W03-06
+  - W01-07
+goal: "Every error becomes a known kind with a clear text, and only safe calls are repeated."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-02
+    - NFR-US-03
+    - NFR-SE-06
+    - NFR-DI-02
+  change_requests: []
+design:
+  - M03.5
+  - 6.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user, and the developer of every module
+  i_want: every error to become a known kind with a clear text, and calls to be repeated only when that is safe
+  so_that: I always know what happened and what to do, and nothing is ever done twice by mistake (M03.5, 6.5, NFR-DI-02)
+priority: Must
+preconditions:
+  - "W03-02 is done."
+postconditions:
+  - "base/api turns every failure into an ApiError {kind, code, text, requestId, details, field?}, repeats only what is safe, and offers report() for errors."
+business_rules:
+  - "FD-16: the error texts and the retry value of each code come from contracts/errors/error-catalogue.yaml, made into code during the build (W00-03). Texts are written in one place; a module never writes its own text for a catalogue code, but may choose another text for its own context (for example M06's login texts)."
+  - "Kinds: no-network (the browser is offline or the request never left), no-answer (time limit or the connection broke after sending), rate-limited, session-over (SESSION_EXPIRED, REFRESH_TOKEN_REUSED, ACCOUNT_SUSPENDED), server-error (INTERNAL_ERROR, 5xx, an answer that isn't JSON), refused (any other known code, given to the module with its field if the contract names one), unknown (a code not in the catalogue)."
+  - "Reading calls (M03.5, 6.5): after no-network, no-answer, 502, 503 or 504 they are tried again up to web.api.read-retries (2) times, after about 1 s and 2 s (with a small random extra time). Then the error goes to the module, which shows old data if it has some, or an ErrorBox with Try again (W02-10)."
+  - "Changes: never repeated, unless the call is marked safe to repeat in the call list (base/api/calls.ts). Marked safe: calls with an Idempotency-Key in the contract (the same key is reused for each repeat) and calls that give the same result twice (like, unlike, subscribe, unsubscribe, updateProfile). The default is not safe. A safe change is repeated up to web.api.change-retries (2) times after no-network or no-answer."
+  - "A change that isn't safe and gets no answer (M03.5): nothing is repeated; the module gets kind no-answer with the text 'We couldn't confirm this. Check before trying again.'"
+  - "RATE_LIMITED: a reading call waits details.retryAfterSec (at most 60 s; longer counts as an error) and tries once; a change is not repeated. Text: 'Too many requests. Try again in a moment.' Never a loop (6.5)."
+  - "session-over: the error goes to the session (W03-05), which ends it with the right reason. The module gets the kind, but its screen is replaced by login anyway."
+  - "INTERNAL_ERROR and other server errors: 'Something went wrong. Try again.' plus 'Error ID: {requestId}' so the user can quote it (M03.5)."
+  - "unknown: 'Something went wrong. Try again.', and the code is reported."
+  - "GraphQL: each errors[] item becomes an ApiError; the data that came is kept (W03-02). A field from the contract (extensions.field) is passed on, so the form (W02-06) shows it at that field."
+  - "NFR-US-02: every change has a result; the module turns done into a bottom message and errors into the right place. A failure is never silent."
+  - "report(error): sends {code, kind, requestId, operation name, page address without its query} to the error reports of W00-01 (console.error in development, the report endpoint later); never values, texts, tokens or the error details (NFR-SE-10, NFR-PR-07). At most 10 reports a minute per tab, then they are dropped."
+  - "console.warn and console.error are wrapped so that what they print goes through the same cleaning (W00-02)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-15, FD-16]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "Texts below; the module chooses where they appear.", offline: "kind no-network"}
+  texts:
+    - {where: "change without answer", text: "We couldn't confirm this. Check before trying again."}
+    - {where: "rate limited", text: "Too many requests. Try again in a moment."}
+    - {where: "server error", text: "Something went wrong. Try again. Error ID: {requestId}"}
+    - {where: "unknown code", text: "Something went wrong. Try again."}
+    - {where: "no network", text: "You're offline. Check your connection and try again."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. W03-02 gets a failure and hands it here."
+    - "2. It becomes an ApiError of one kind with the catalogue text."
+    - "3. If the call is a reading call or a safe change and the kind allows it, it is repeated after a short wait."
+    - "4. Otherwise the ApiError goes to the module."
+  alternative_flows:
+    - name: Feedback sent, answer lost
+      steps:
+        - "sendFeedback has an Idempotency-Key, so it is sent again with the same key; the backend saves it once (NFR-DI-02)."
+  edge_cases:
+    - "retryAfterSec of 3600 on a reading call — not waited for; the module gets rate-limited."
+    - "The user leaves the page during the wait before a repeat — no repeat."
+    - "The session ends during the wait — no repeat."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: errors, does: "the kinds, the catalogue texts, the decision to repeat, report()"}
+    - {name: calls list, does: "marks each call as reading, change, or safe change"}
+offers:
+  - {name: ApiError, gets: "—", gives: "kind, code, text, requestId, details, field"}
+  - {name: report, gets: "an error", gives: "nothing (a cleaned report)"}
+  - {name: errorText, gets: "a code and details", gives: "the catalogue text with {name} filled"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: INTERNAL_ERROR, user_sees: "Something went wrong. Try again. Error ID: {requestId}"}
+  - {code: "SESSION_EXPIRED, REFRESH_TOKEN_REUSED, ACCOUNT_SUSPENDED", user_sees: "login with the reason (W03-05)"}
+  - {code: "no answer (change not safe to repeat)", user_sees: "We couldn't confirm this. Check before trying again."}
+  - {code: "unknown code", user_sees: "Something went wrong. Try again."}
+state:
+  - {what: "number of reports this minute", kept_in: "memory of the tab", until: "the minute ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: "The catalogue texts are one small generated file."
+  inp: none
+  cls: none
+  size: "under 4 KB compressed with the texts"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["Repeats only for reading calls and safe changes; never in a loop (6.5)."]
+  shown_text: ["Only catalogue or module texts; never raw server text (NFR-US-03)."]
+  access: []
+  device: []
+  never_log: ["Values, texts, tokens, error details (NFR-SE-10)."]
+configuration:
+  - web.api.read-retries (2)
+  - web.api.change-retries (2)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a reading call that gets 503 twice, then data", when: "it runs", then: "it is sent 3 times with about 1 s and 2 s between, each with a new request ID, and the module gets the data", covers: [NFR-US-02]}
+  - {id: AC-2, given: "sendFeedback whose answer is lost once", when: "it runs", then: "it is sent again with the same Idempotency-Key, and the fake backend has one feedback", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "createRoom (not safe) whose answer is lost", when: "it runs", then: "it is sent once and the module gets 'We couldn't confirm this. Check before trying again.'", covers: [NFR-DI-02, NFR-US-03]}
+  - {id: AC-4, given: "RATE_LIMITED with retryAfterSec 2 on a reading call and on a change", when: "each runs", then: "the reading call waits 2 s and tries once; the change is not repeated and shows the rate-limited text", covers: [NFR-SE-06]}
+  - {id: AC-5, given: "INTERNAL_ERROR with request ID r-123", when: "it reaches the module", then: "the text ends with 'Error ID: r-123' and has no technical code", covers: [NFR-US-03]}
+  - {id: AC-6, given: "an error whose details contain an email", when: "it is reported", then: "the report has code, kind, request ID and operation name only", covers: []}
+  - {id: AC-7, given: "every code in the error catalogue", when: "the build makes the texts", then: "each code has a text and a retry value, and a code missing from the catalogue fails the build test", covers: [NFR-US-03]}
+tests:
+  unit: ["kinds for each failure", "repeat decisions with fake timers", "report cleaning and limit", "every catalogue code"]
+  component: []
+  browser: ["AC-2 and AC-3 with the fake backend dropping answers"]
+  accessibility: []
+fake_data: ["Fake answers: 503, 429 with retryAfterSec, lost answers, INTERNAL_ERROR, an unknown code"]
+storybook: []
+out_of_scope: ["Ending the session (W03-05)", "Where each module shows its errors (module specs)"]
+done_when:
+  - All acceptance criteria pass.

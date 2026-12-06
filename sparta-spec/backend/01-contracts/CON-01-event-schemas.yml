@@ -1,0 +1,174 @@
+# CON-01 · Event envelope and schemas
+id: CON-01
+title: "Event envelope and schemas"
+service: "Contracts between services"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-03
+used_by:
+  - ACC-03
+  - VID-01
+  - VID-04
+  - VID-07
+  - VID-19
+  - WRK-01
+  - ENG-01
+  - CHT-01
+  - PLT-12
+  - PLT-18
+goal: "The shared event envelope, the 30 events and 2 work-queue messages, generated Java classes, validators and examples, add-only changes."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-CO-08
+    - NFR-PR-03
+  change_requests: []
+architecture:
+  - §7
+  - §7.1
+  - §8.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of a service that sends or receives events
+  i_want: one contract for every event and work-queue message, with generated Java classes, validators and example messages
+  so_that: a sender and its listeners can never disagree about a field, and a change that would break a listener is caught before merge (NFR-CO-08)
+priority: Must
+actors: [Every sending service (Account, Video, Engagement, Chat), every listener (Video, Engagement, Chat, Notification), the Worker (jobs and results), CI]
+preconditions:
+  - "PLT-03 is done (ids, lenient JSON mapper)."
+postconditions:
+  - "contracts/asyncapi/events.yaml is the only definition of: the Envelope, the 30 event types, the 2 work-queue messages (process.video, processing.result), topics, queues, filters and queue settings."
+  - "libs/contracts-events (Gradle module) generates from it: one Java record per payload, the Envelope record, EventTypes (type names with their schemaVersion), Channels (topic and queue names), and a JSON-schema validator."
+  - "libs/contracts-test provides EventContract.assertValid(type, json) and one generated example message per type (EventExamples.of(type))."
+business_rules:
+  - "§7.1: every event message is the Envelope {eventId (UUIDv7), type, schemaVersion, occurredAt, aggregateId, aggregateVersion, requestId, payload}; message attributes repeat type, schemaVersion and eventId (PLT-04)."
+  - "Work-queue messages (sparta-jobs, sparta-results) are their own message bodies without the envelope; they carry type and eventId attributes (PLT-04)."
+  - "Type names: <sender>.<thing>_<past tense> in lower case (account.created, video.upload_auto_deleted); the first part names the sender's topic."
+  - "Payloads carry only what listeners need and never private or secret data (NFR-PR-01, NFR-PR-03); PLT-18's check enforces it. At most 64 KB."
+  - "Every event that feeds a copy carries every field of that copy's group plus the version the copy needs (§8.3, PLT-06): for example video.published carries channelName and channelNameVersion."
+  - "Changes are add-only (NFR-CO-08): a new field is added as optional (not in required) and stays optional for at least one release after every sender sends it, because messages written before can still be in queues (up to 4 days, 14 in DLQs). schemaVersion goes up by 1 with each added field."
+  - "Breaking changes (remove, rename, change type or meaning) never happen in place: a new type <name>.v2 is added, the sender sends both until every listener has moved, then the old type is retired (listed in events.yaml x-retired with the date)."
+  - "Listeners read with the lenient mapper (unknown fields ignored) and must accept every schemaVersion of their type (PLT-05)."
+  - "Generated code is never edited; it is rebuilt by Gradle from events.yaml on every build."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§7 event catalogue", "§7.1 rules for every event", "A-15 outbox", "§8.3 copies carry all copied fields"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A spec that needs a new event or field changes events.yaml first (its own pull request or the same one)."
+    - "2. CI (PLT-09 contracts job): AsyncAPI validation, the AsyncAPI diff against main (fails on breaking changes), gen-messaging.py (PLT-12) up to date, privacy check (PLT-18)."
+    - "3. Gradle task :libs:contracts-events:generateEvents reads events.yaml and writes Java records into build/generated (package com.sparta.contracts.events): VideoPublished(UUID videoId, UUID vendorId, String channelName, long channelNameVersion, …), Envelope<T>, EventTypes, Channels."
+    - "4. Senders build the payload record and call Outbox.add(EventTypes.VIDEO_PUBLISHED, aggregateId, aggregateVersion, payload): the typed overload of PLT-04's writer, which takes the destination and schemaVersion from the EventType, so a type can only go to its own topic or queue."
+    - "5. Listeners declare @SpartaListener(queue = Channels.NOTIFICATION_VIDEO_EVENTS, type = EventTypes.VIDEO_PUBLISHED) and receive Envelope<VideoPublished> (PLT-05)."
+    - "6. Tests: the sender's test asserts EventContract.assertValid on what reached the outbox; the listener's test feeds EventExamples.of(type) (and an example with an extra unknown field) into its handler."
+  alternative_flows:
+    - name: A field is added
+      steps:
+        - "Add it to the payload schema without required; schemaVersion + 1; the generated record gets a nullable field; listeners that need it handle null until it becomes required."
+    - name: A listener needs data an event doesn't carry
+      steps:
+        - "Add the field to the event (add-only) rather than calling the sender; if it is private data, the design must change instead (copies hold public data only)."
+  edge_cases:
+    - "Two specs add fields to the same event at once — the second pull request rebases; schemaVersion goes up once per merged change."
+    - "A nullable field vs a missing field — the schema allows null only where the meaning is \"there is none\" (for example vendorName for customers); a missing optional field means the sender is older."
+    - "Large payload (a list) — events never carry unbounded lists; a fan-out needs paging by the listener (NTF-04 asks Engagement for subscribers)."
+user_messages: []
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  contract: "contracts/asyncapi/events.yaml"
+  message_list:
+    account: [account.created, account.renamed, account.suspended, account.reactivated, account.removed, account.content_rights_accepted]
+    video: [video.upload_completed, video.published, video.updated (no sender in v1), video.rejected, video.upload_auto_deleted, video.deleted]
+    engagement: [engagement.counts, engagement.friend_requested, engagement.friend_accepted, engagement.friend_request_declined, engagement.friend_request_cancelled, engagement.video_shared]
+    chat: [chat.invite_created, chat.invite_declined, chat.invite_expired, chat.member_joined, chat.member_removed, chat.group_deleted, chat.doubt_created, chat.answer_created, chat.doubt_deleted, chat.post_reported, chat.discussion_readonly, chat.discussion_deleted]
+    work_queues: [process.video (sparta-jobs), processing.result (sparta-results)]
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []             # the senders' feature specs list what they send
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "Envelope<T>(UUID eventId, String type, int schemaVersion, Instant occurredAt, UUID aggregateId, long aggregateVersion, UUID requestId, T payload)"
+  - "EventTypes.<NAME> — {type, schemaVersion, payloadClass, channel}"
+  - "Channels.<TOPIC> and Channels.<QUEUE> — names from events.yaml"
+  - "EventContract.assertValid(String type, String json) — JSON-schema check (networknt json-schema-validator, pinned)"
+  - "EventExamples.of(String type) and EventExamples.withUnknownField(String type)"
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["generated records use the schema's types and formats (uuid, date-time, integer bounds)"]
+  data_classes: ["public data and ids only in payloads (PLT-18 check)"]
+  never_log: [payloads]
+  threats:
+    - {threat: "Private data leaks through an event", mitigation: "PLT-18 privacy check on events.yaml; additionalProperties false on payloads"}
+rate_limits: []
+resilience: []
+consistency:
+  transactions: []
+  races: []
+  idempotency: "eventId is the de-duplication key (PLT-05)"
+caching: []
+performance:
+  targets: []
+  expected_load: "-"
+observability:
+  metrics: []
+  logs: []
+  alerts: []
+configuration: []
+files:
+  - {path: contracts/asyncapi/events.yaml, contents: "the contract (generated today by tools/generators/gen_events.py; after this spec it is edited by hand or by that generator, never both: the generator stays the source)"}
+  - {path: libs/contracts-events/build.gradle.kts, contents: "generateEvents task (reads events.yaml, writes records), compile depends on it"}
+  - {path: libs/contracts-test/, contents: "EventContract, EventExamples"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "events.yaml", when: "the AsyncAPI validator runs", then: "no errors; 30 event messages and 2 work-queue messages", covers: [NFR-CO-08]}
+  - {id: AC-2, given: "the generated classes", when: "the module compiles", then: "one record per message, EventTypes and Channels match events.yaml exactly (a test compares names and counts)", covers: []}
+  - {id: AC-3, given: "EventExamples.of(type) for every type", when: "EventContract.assertValid runs", then: "every example is valid", covers: []}
+  - {id: AC-4, given: "a pull request removing a payload field", when: "the AsyncAPI diff runs", then: "it fails as breaking", covers: [NFR-CO-08]}
+  - {id: AC-5, given: "a pull request adding an optional field", when: "CI runs", then: "it passes, schemaVersion is one higher, and the old example (without the field) is still valid", covers: [NFR-CO-08]}
+  - {id: AC-6, given: "a payload with an extra unknown field", when: "a generated record reads it with the lenient mapper", then: "it is read and the field is ignored", covers: [NFR-CO-08]}
+  - {id: AC-7, given: "every payload schema", when: "the privacy check runs (PLT-18)", then: "no private or secret field", covers: [NFR-PR-03]}
+tests:
+  unit: ["generator: a small sample AsyncAPI file → expected records"]
+  integration: []
+  contract: ["AC-1 to AC-7"]
+  api: []
+  security: ["AC-7"]
+  performance: []
+test_data: ["EventExamples"]
+local_run:
+  - "./gradlew :libs:contracts-events:build :libs:contracts-test:test"
+out_of_scope:
+  - "The WebSocket and SSE message contracts (chat-websocket.yaml, notification-sse.yaml): owned by CHT-08 and NTF-02; they use the same generator for their message classes"
+  - "Queues and subscriptions (PLT-12); outbox and listener libraries (PLT-04, PLT-05)"
+done_when:
+  - All acceptance criteria pass in CI.
+  - PLT-04's and PLT-05's tests use EventTypes and EventExamples instead of their test.ping type where a real type fits.

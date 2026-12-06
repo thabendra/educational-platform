@@ -1,0 +1,134 @@
+# W14-03 · Searching my videos
+id: W14-03
+title: "Searching my videos"
+module: "M14 Vendor videos"
+step: 3
+status: "ready"
+depends_on:
+  - W14-02
+  - W02-05
+used_by: []
+goal: "Search by title with suggestions."
+pages: []
+requirements:
+  functional:
+    - FR-VL-05
+    - FR-VL-06
+    - FR-VL-07
+  non_functional:
+    - NFR-PE-06
+  change_requests: []
+design:
+  - M14.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor with many videos
+  i_want: to search my videos by title with suggestions while I type
+  so_that: I find one video quickly (FR-VL-05, FR-VL-06, FR-VL-07, M14.6)
+priority: Must
+preconditions:
+  - "W14-02 (My videos) and W02-05 (search box) are done."
+postconditions:
+  - "A SearchBox above My videos suggests titles and searches the vendor's list."
+business_rules:
+  - "FR-VL-06: from 2 letters, after web.ui.search-pause-ms (300 ms), myVideoSuggestions(text) shows up to 10 titles under the box (W02-05 SearchBox with suggestions). A late older answer is thrown away. A click on a title makes it the search and shows its results."
+  - "FR-VL-07: Enter or the Search button searches for the typed text."
+  - "FR-VL-05: the search matches all or part of the title, capital letters ignored (backend). The list starts again at page 1; the address becomes ?q=…&page=1 (push, W01-05). The number at the top is the number of found videos ('12 videos')."
+  - "Nothing found: 'No videos match ‘intro’.' with 'Show all videos', which clears ?q."
+  - "Suggestions fail: no titles and no error (as W07-04). These searches aren't saved as recent searches."
+  - "Back from a video keeps the search and page (they are in the address)."
+  - "NFR-PE-06: suggestions within 0.5 s and results within 1.5 s p95."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-03]
+  decisions: []
+  prototype: [V-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Search box with Search button", "Up to 10 suggested titles", "Found count", "Nothing found with Show all videos"]
+  wide: "The box on the right of the title."
+  narrow: "Full width below the title."
+  states: {loading: "Grey rows after Search.", empty: "No videos match ‘intro’.", filled: "Found rows with the count.", working: none, error: "ErrorBox with Try again.", offline: "The no-network text."}
+  texts:
+    - {where: "placeholder", text: "Search my videos"}
+    - {where: "count", text: "12 videos"}
+    - {where: "nothing", text: "No videos match ‘intro’."}
+    - {where: "button", text: "Show all videos"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The vendor types 'int'; up to 10 titles appear."
+    - "2. They click 'Intro to C Sharp'; the list shows its results on page 1."
+  alternative_flows:
+    - name: Search button
+      steps:
+        - "They type 'intro' and press Search; 'Intro to C Sharp' and 'Java INTRO' show."
+  edge_cases:
+    - "Open a found video and go back — the same search and page."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: MyVideosSearch, gets: "text from the address", tells: "search"}
+  controller:
+    - {name: useMyVideoSearch, does: "2-letter rule, pause, late answers, address"}
+  data:
+    - {name: myVideoSuggestions, does: "through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.myVideoSuggestions(text) : [String]", when: "2 or more letters, after the pause", after: "up to 10 titles", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: RATE_LIMITED, user_sees: "no titles, no error"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "search text", kept_in: "address ?q=", until: "changed or Show all videos"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: none
+  inp: "Typing redraws only the box."
+  cls: "Suggestions lie over the page."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Arrow keys move through suggestions; Enter searches."]
+  focus: ["Focus stays in the box."]
+  screen_reader: ["The box is a combobox; the count is read politely."]
+security:
+  network: []
+  shown_text: ["Titles as plain text."]
+  access: ["Own titles only (token)."]
+  device: ["Searches aren't saved."]
+  never_log: []
+configuration:
+  - web.ui.search-pause-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "videos 'Intro to C Sharp' and 'Java INTRO'", when: "the vendor searches 'intro'", then: "both show on page 1 with the count", covers: [FR-VL-05]}
+  - {id: AC-2, given: "15 titles with 'int'", when: "the vendor types 'int' and clicks a suggestion", then: "at most 10 show and the click shows its results", covers: [FR-VL-06]}
+  - {id: AC-3, given: "a typed text", when: "Search is pressed", then: "only matching videos show", covers: [FR-VL-07]}
+  - {id: AC-4, given: "capacity load", when: "suggestions and results are timed", then: "within 0.5 s and 1.5 s p95", covers: [NFR-PE-06]}
+tests:
+  unit: ["useMyVideoSearch"]
+  component: ["MyVideosSearch: suggestions, nothing found"]
+  browser: ["AC-1 to AC-3 with the fake backend", "AC-4 in the load test"]
+  accessibility: ["the combobox with a screen reader"]
+fake_data: ["40 titles, 15 with 'int'"]
+storybook: ["MyVideosSearch"]
+out_of_scope: ["The list (W14-02)"]
+done_when:
+  - All acceptance criteria pass.

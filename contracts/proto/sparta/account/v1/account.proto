@@ -1,0 +1,309 @@
+// Account service, called by GraphQL only (account.graphqls). Login, sign-up, sessions and reset are REST.
+// Other services learn about accounts from account.* events (§7). The only service-to-service call is AccountSyncService,
+// used by resync jobs to fill or repair their user and vendor copies (PLT-06, §7.1).
+syntax = "proto3";
+
+package sparta.account.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sparta.contracts.account.v1";
+
+import "google/protobuf/timestamp.proto";
+import "sparta/common/v1/common.proto";
+
+service AccountService {
+  // me / myProfile. Any role.
+  rpc GetMe(sparta.common.v1.Empty) returns (Me);
+  // updateProfile (customers). Errors: FIELD_INVALID, USERNAME_TAKEN.
+  rpc UpdateProfile(UpdateProfileRequest) returns (Me);
+  // changePassword. Errors: FIELD_INVALID, PASSWORD_MISMATCH, INVALID_CURRENT_PASSWORD, ACCOUNT_LOCKED,
+  // PASSWORD_SAME_AS_CURRENT, UPLOAD_IN_PROGRESS.
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse);
+  // acceptContentRights (vendors, FR-VM-11). Safe to repeat.
+  rpc AcceptContentRights(sparta.common.v1.Empty) returns (Me);
+  // submitFeedback (customers). Errors: FIELD_INVALID, FEEDBACK_LIMIT. Repeat with the same key = same reply.
+  rpc SubmitFeedback(SubmitFeedbackRequest) returns (SubmitFeedbackResponse);
+
+  // Super Admin only from here on (PERMISSION_DENIED otherwise).
+  rpc GetAdminHome(sparta.common.v1.Empty) returns (AdminHome);
+  rpc ListCustomers(ListAccountsRequest) returns (ListCustomersResponse);
+  // Errors: NOT_FOUND.
+  rpc GetCustomer(sparta.common.v1.IdRequest) returns (Customer);
+  // suspendCustomer / suspendVendor. Errors: FIELD_INVALID, NOT_FOUND. Repeat = no change.
+  rpc SuspendAccount(SuspendAccountRequest) returns (AccountChanged);
+  // reactivateCustomer / reactivateVendor. Errors: NOT_FOUND. Repeat = no change.
+  rpc ReactivateAccount(ReactivateAccountRequest) returns (AccountChanged);
+  // Vendors page rows only; counts come from Video GetVendorStats (§5.15).
+  rpc ListVendors(ListAccountsRequest) returns (ListVendorsResponse);
+  // Errors: FIELD_INVALID, VENDOR_NAME_TAKEN, EMAIL_ALREADY_REGISTERED, EMAIL_UNAVAILABLE.
+  rpc CreateVendor(CreateVendorRequest) returns (Vendor);
+  // Errors: NOT_FOUND, INVALID_STATE (already set a password), EMAIL_UNAVAILABLE.
+  rpc ResendVendorInvite(sparta.common.v1.IdRequest) returns (Vendor);
+  // Errors: FIELD_INVALID, NOT_FOUND, VENDOR_NAME_TAKEN.
+  rpc RenameVendor(RenameVendorRequest) returns (Vendor);
+  // Errors: NOT_FOUND, NAME_CONFIRMATION_MISMATCH.
+  rpc RemoveVendor(RemoveVendorRequest) returns (Vendor);
+  rpc ListFeedback(ListFeedbackRequest) returns (ListFeedbackResponse);
+  // Errors: NOT_FOUND.
+  rpc GetFeedback(sparta.common.v1.IdRequest) returns (FeedbackItem);
+  // Errors: NOT_FOUND. Safe to repeat.
+  rpc MarkFeedbackReviewed(sparta.common.v1.IdRequest) returns (FeedbackItem);
+  rpc ListActionLog(ListActionLogRequest) returns (ListActionLogResponse);
+}
+
+// Called only by resync jobs (Video, Engagement, Chat). Deadline 5 s, retried later on failure. Never returns email (NFR-PR-01).
+service AccountSyncService {
+  rpc ListAccountsForSync(sparta.common.v1.SyncPageRequest) returns (AccountSyncPage);
+}
+
+message AccountSyncItem {
+  string user_id = 1;
+  sparta.common.v1.Role role = 2;
+  AccountStatus status = 3;          // REMOVED rows are included, so copies mark them DELETED
+  optional string username = 4;      // customers
+  optional string first_name = 5;
+  optional string last_name = 6;
+  optional string vendor_name = 7;   // vendors (channel name)
+  int64 version = 8;                 // the users row version, the same as aggregateVersion in account.* events
+  bool content_rights_accepted = 9;  // vendors: rights_accepted_at is set (FR-VM-11, ACC-22)
+}
+
+message AccountSyncPage {
+  repeated AccountSyncItem items = 1;
+  string next_after_id = 2;          // empty = last page
+}
+
+enum AccountStatus {
+  ACCOUNT_STATUS_UNSPECIFIED = 0;
+  INVITED = 1;
+  ACTIVE = 2;
+  SUSPENDED = 3;
+  REMOVED = 4;
+}
+
+message Me {
+  string id = 1;
+  sparta.common.v1.Role role = 2;
+  optional string username = 3;      // customers
+  optional string first_name = 4;    // customers
+  optional string last_name = 5;     // customers
+  optional string vendor_name = 6;   // vendors
+  string email = 7;
+  bool must_accept_content_rights = 8;
+}
+
+message UpdateProfileRequest {
+  string first_name = 1;   // 1-50
+  string last_name = 2;    // 1-50
+  string username = 3;     // ^[A-Za-z0-9_]{3,30}$
+}
+
+message ChangePasswordRequest {
+  string current_password = 1;
+  string new_password = 2;          // FR-SU-04 rules, 8-128
+  string new_password_confirm = 3;
+  string refresh_token = 4;         // this device's session stays
+}
+
+message ChangePasswordResponse {
+  google.protobuf.Timestamp changed_at = 1;
+  string access_token = 2;
+  string refresh_token = 3;
+}
+
+enum FeedbackType {
+  FEEDBACK_TYPE_UNSPECIFIED = 0;
+  PROBLEM = 1;
+  IMPROVEMENT = 2;
+}
+
+enum FeedbackCategory {
+  FEEDBACK_CATEGORY_UNSPECIFIED = 0;
+  CATEGORY_VIDEO_PLAYBACK = 1;
+  CATEGORY_UPLOAD = 2;
+  CATEGORY_ACCOUNT_LOGIN = 3;
+  CATEGORY_CHAT_GROUPS = 4;
+  CATEGORY_DOUBTS_ANSWERS = 5;
+  CATEGORY_NOTIFICATIONS = 6;
+  CATEGORY_SEARCH_HOME = 7;
+  CATEGORY_PERFORMANCE = 8;
+  CATEGORY_OTHER = 9;
+  CATEGORY_NEW_FEATURE = 10;
+  CATEGORY_VIDEOS_LEARNING = 11;
+  CATEGORY_SOCIAL = 12;
+  CATEGORY_DESIGN_USABILITY = 13;
+}
+
+enum FeedbackSeverity {
+  FEEDBACK_SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_LOW = 1;
+  SEVERITY_MEDIUM = 2;
+  SEVERITY_HIGH = 3;
+  SEVERITY_CRITICAL = 4;
+}
+
+enum FeedbackPriority {
+  FEEDBACK_PRIORITY_UNSPECIFIED = 0;
+  PRIORITY_NICE_TO_HAVE = 1;
+  PRIORITY_IMPORTANT = 2;
+  PRIORITY_ESSENTIAL = 3;
+}
+
+enum FeedbackStatus {
+  FEEDBACK_STATUS_UNSPECIFIED = 0;
+  NEW = 1;
+  REVIEWED = 2;
+}
+
+message SubmitFeedbackRequest {
+  string idempotency_key = 1;
+  FeedbackType type = 2;
+  FeedbackCategory category = 3;    // must belong to the type (CR-15)
+  FeedbackSeverity severity = 4;    // problems; UNSPECIFIED for improvements
+  FeedbackPriority priority = 5;    // improvements; UNSPECIFIED for problems
+  string title = 6;                 // 5-100
+  string description = 7;           // 20-2000
+  optional int32 rating = 8;        // 1-5
+}
+
+message SubmitFeedbackResponse {
+  string feedback_id = 1;
+}
+
+message AdminHome {
+  int32 customer_count = 1;
+  int32 vendor_count = 2;
+  int32 new_feedback_count = 3;
+}
+
+message ListAccountsRequest {
+  string search = 1;                // partial, ignoring capital letters; empty = all
+  AccountStatus status = 2;         // UNSPECIFIED = any except REMOVED; REMOVED is allowed for ListVendors only (CR-25)
+  sparta.common.v1.OffsetPageRequest page = 3;
+}
+
+message Customer {
+  string id = 1;
+  string first_name = 2;
+  string last_name = 3;
+  string username = 4;
+  string email = 5;
+  AccountStatus status = 6;
+  google.protobuf.Timestamp signed_up_at = 7;
+  optional google.protobuf.Timestamp last_login_at = 8;
+  optional string suspension_reason = 9;
+  optional google.protobuf.Timestamp suspended_at = 10;
+}
+
+message ListCustomersResponse {
+  repeated Customer items = 1;
+  sparta.common.v1.OffsetPageInfo page_info = 2;
+}
+
+message SuspendAccountRequest {
+  string account_id = 1;
+  string reason = 2;                // 1-500
+  sparta.common.v1.Role expected_role = 3;  // CUSTOMER (suspendCustomer) or VENDOR (suspendVendor); another role → NOT_FOUND
+}
+
+message ReactivateAccountRequest {
+  string account_id = 1;
+  sparta.common.v1.Role expected_role = 2;  // CUSTOMER or VENDOR
+}
+
+message AccountChanged {
+  string account_id = 1;
+  sparta.common.v1.Role role = 2;
+  AccountStatus status = 3;
+  optional Customer customer = 4;   // set for customers
+  optional Vendor vendor = 5;       // set for vendors
+  bool changed = 6;                 // false when the account was already in that state (FR-CM-09, FR-VM-10)
+}
+
+enum InviteStatus {
+  INVITE_STATUS_UNSPECIFIED = 0;
+  SENT = 1;
+  USED = 2;
+  EXPIRED = 3;
+}
+
+message Vendor {
+  string id = 1;
+  string vendor_name = 2;
+  string email = 3;
+  AccountStatus status = 4;
+  google.protobuf.Timestamp created_at = 5;
+  InviteStatus invite_status = 6;   // only while INVITED; a SENT link past its 48 hours is EXPIRED (CR-25)
+  optional string suspension_reason = 7;                   // while SUSPENDED (CR-25)
+  optional google.protobuf.Timestamp suspended_at = 8;     // while SUSPENDED (CR-25)
+}
+
+message ListVendorsResponse {
+  repeated Vendor items = 1;
+  sparta.common.v1.OffsetPageInfo page_info = 2;
+}
+
+message CreateVendorRequest {
+  string idempotency_key = 1;
+  string vendor_name = 2;           // 2-50, unique incl. removed (CR-12)
+  string email = 3;
+}
+
+message RenameVendorRequest {
+  string account_id = 1;
+  string new_name = 2;
+}
+
+message RemoveVendorRequest {
+  string account_id = 1;
+  string typed_name = 2;            // must equal the current name
+}
+
+message ListFeedbackRequest {
+  FeedbackType type = 1;
+  FeedbackCategory category = 2;    // UNSPECIFIED = any
+  FeedbackSeverity severity = 3;
+  FeedbackPriority priority = 4;
+  FeedbackStatus status = 5;
+  sparta.common.v1.OffsetPageRequest page = 6;
+}
+
+message FeedbackItem {
+  string id = 1;
+  string customer_username = 2;
+  FeedbackType type = 3;
+  FeedbackCategory category = 4;
+  FeedbackSeverity severity = 5;
+  FeedbackPriority priority = 6;
+  string title = 7;
+  string description = 8;
+  optional int32 rating = 9;
+  FeedbackStatus status = 10;
+  google.protobuf.Timestamp created_at = 11;
+}
+
+message ListFeedbackResponse {
+  repeated FeedbackItem items = 1;
+  sparta.common.v1.OffsetPageInfo page_info = 2;
+}
+
+message ListActionLogRequest {
+  string target_id = 1;             // empty = all accounts
+  sparta.common.v1.OffsetPageRequest page = 2;
+}
+
+message ActionLogEntry {
+  string id = 1;
+  string action = 2;
+  string actor_name = 3;
+  string target_id = 4;
+  string target_name = 5;
+  optional string reason = 6;
+  google.protobuf.Timestamp at = 7;
+  optional string old_name = 8;     // RENAME_VENDOR only (CR-25)
+}
+
+message ListActionLogResponse {
+  repeated ActionLogEntry items = 1;
+  sparta.common.v1.OffsetPageInfo page_info = 2;
+}

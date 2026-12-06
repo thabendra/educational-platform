@@ -1,0 +1,101 @@
+# Spec template: copy this file to start a new spec
+id: XXX-00
+title: ""
+service: ""
+layer: 0            # 0 foundation · 1 inside one service · 2 GraphQL pages · 3 integration
+status: draft       # draft · ready · in-progress · done
+depends_on: []      # specs that must be done first
+used_by: []         # specs that depend on this one
+goal: ""            # one sentence
+requirements:
+  functional: []
+  non_functional: []
+  change_requests: []
+architecture: []    # sections of sparta-architecture.html
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: ""                 # role (Customer, Vendor, Super Admin, Visitor, a service)
+  i_want: ""
+  so_that: ""
+priority: ""             # Must · Should · Could (from the requirement)
+actors: []
+preconditions: []        # what must be true before
+postconditions: []       # what is true after success
+business_rules: []       # the rules written out in words, each with its id
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []          # UC-xx
+  stories: []            # ST-xx
+  journeys: []           # J-x
+  decisions: []          # A-xx, D-xx, C-xx, E-x that this spec must respect
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow: []          # numbered steps, server side
+  alternative_flows: []  # {name, steps}
+  edge_cases: []         # races, repeats, limits, partial failures
+user_messages: []        # {code, text} — exact texts, from contracts/errors/error-catalogue.yaml
+
+# ── 4. API (pointers into contracts/, never copies) ──────────────────────────
+api:
+  external: []           # {contract: openapi/…yaml | graphql/…graphqls, operation: operationId or field}
+  realtime: []           # {contract: asyncapi/…yaml, message: …}
+  grpc_serves: []        # {contract: proto/…proto, method: Service/Method}
+  grpc_calls: []         # {method, policy: client-policies.yaml entry, on_failure: FAIL_CLOSED | FAIL_OPEN | RETRY_LATER}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []        # tables this spec creates: {name, purpose, columns: [{name, type, null, default, notes}],
+                         #   primary_key, unique: [], foreign_keys: [], checks: [], indexes: [{columns, where, reason}], triggers: []}
+  uses_tables: []        # tables created by other specs: {name, owner_spec, access: read | write}
+  migrations: []         # Flyway files this spec adds, e.g. V3__create_users.sql
+redis: []                # {key, value, ttl, written_by, notes}
+storage: []              # S3: {bucket, key, access}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []           # {event, when, contract: asyncapi/events.yaml}
+  consumes: []           # {event, queue, idempotency: processed_events | version check}
+  work_queues: []        # {queue, role: send | receive}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: ""     # public · access JWT · upload credential · refresh token · service metadata
+  authorization: []      # role and ownership checks done in this service (NFR-SE-04)
+  input_validation: []
+  data_classes: []       # public · private · secret (§8.14)
+  never_log: []
+  threats: []            # {threat, mitigation}
+rate_limits: []          # {scope, limit, reply}
+resilience: []           # {dependency, timeout, retry, breaker, on_failure, cap: AVAILABILITY | CONSISTENCY}
+consistency:
+  transactions: []       # what is saved together
+  races: []              # {case, solution}
+  idempotency: ""
+caching: []              # {what, where, ttl, invalidation}
+performance:
+  targets: []            # {metric, target, source}
+  expected_load: ""      # from §8.13
+observability:
+  metrics: []
+  logs: []               # {event, level, fields}
+  alerts: []
+configuration: []        # keys from contracts/config/config-catalogue.yaml
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance: []           # {id, given, when, then, covers}
+tests:
+  unit: []
+  integration: []        # Testcontainers: PostgreSQL, Redis, LocalStack
+  contract: []           # against contracts/ (schema, proto, events)
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: []            # how to run and see it work on the kind cluster
+out_of_scope: []
+done_when: []

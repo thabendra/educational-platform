@@ -1,0 +1,103 @@
+# BFF-05 · Admin page queries
+id: BFF-05
+title: "Admin page queries"
+service: "GraphQL layer (BFF)"
+layer: 2
+status: "ready"
+depends_on:
+  - BFF-01
+used_by: []
+goal: "Customers and Vendors pages with batched counts."
+requirements:
+  functional:
+    - FR-CM-01
+    - FR-VM-01
+  non_functional:
+    - NFR-PE-08
+  change_requests:
+    - CR-25
+architecture:
+  - §5.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Super Admin"
+  i_want: "the admin home, Customers, Vendors, feedback, action log and reported delete reasons pages, each in one request"
+  so_that: "I can manage the platform even when one service is slow (FR-CM-01, FR-VM-01, FR-VM-09)"
+priority: Must
+actors: [Super Admin, GraphQL, Account (admin lists), Video (vendor counts, reported reasons)]
+preconditions:
+  - "BFF-01 is done; ACC-13 to ACC-20 (admin lists, action log, feedback), VID-21 (GetVendorStats) and VID-23 serve their calls."
+postconditions:
+  - "Resolvers for Query.adminHome, customers, customer, vendors, feedbackItems, feedbackItem, actionLog, reportedDeleteReasons and the fields Vendor.videoCount and Vendor.subscriberCount."
+business_rules:
+  - "SUPER_ADMIN only (@auth); every call also checked by Account and Video (NFR-SE-04)."
+  - "customers / vendors (FR-CM-01, FR-VM-01) → Account ListCustomers / ListVendors with search, status filter, sort and page numbers (Account owns these lists, §5.15). Vendor.suspensionReason, Vendor.suspendedAt, inviteStatus and ActionLogEntry.oldName are passed on as Account sends them; status REMOVED is allowed for vendors only (CR-25)."
+  - "§5.15 one batched call, no N+1: Vendor.videoCount and subscriberCount → one Video GetVendorStats for the 20 vendor ids on the page (DataLoader), 1,000 ms, NULL on failure (the page shows \"–\" and errors[] names only the counts, A-10). Zero rows → no Video call. videoCount = AVAILABLE + PREPARING (CR-08)."
+  - "Sorting by a count is not offered (the counts live in Video, §5.15)."
+  - "adminHome, customer, feedbackItems, feedbackItem, actionLog → the matching Account calls; reportedDeleteReasons → Video ListReportedDeleteReasons (FR-VM-09)."
+  - "Customer emails are shown only here (SUPER_ADMIN, NFR-PR-03); they are never logged."
+traceability:
+  use_cases: []
+  stories: [ST-13, ST-14]
+  journeys: []
+  decisions: ["§5.15 Flow 18 (Account owns the list, Video counts in one batched call)", "A-10"]
+behaviour:
+  main_flow:
+    - "vendors(page, …): ListVendors; then one GetVendorStats for the page's ids."
+    - "Others: one call each."
+  alternative_flows:
+    - name: Video down
+      steps: ["The vendor rows still show; counts null; search and actions keep working."]
+  edge_cases: ["A search with no matches — no Video call."]
+user_messages:
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: Query.adminHome}
+    - {contract: graphql/account.graphqls, operation: Query.customers}
+    - {contract: graphql/account.graphqls, operation: Query.customer}
+    - {contract: graphql/account.graphqls, operation: Query.vendors}
+    - {contract: graphql/account.graphqls, operation: Query.feedbackItems}
+    - {contract: graphql/account.graphqls, operation: Query.feedbackItem}
+    - {contract: graphql/account.graphqls, operation: Query.actionLog}
+    - {contract: graphql/video.graphqls, operation: Query.reportedDeleteReasons}
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/account/v1/account.proto, method: "AccountService/GetAdminHome, ListCustomers, GetCustomer, ListVendors, ListFeedback, GetFeedback, ListActionLog", policy: "queries (2 s)"}
+    - {contract: proto/sparta/video/v1/video.proto, method: "VideoService/GetVendorStats (crossServiceFields, 1 s, fail open), ListReportedDeleteReasons (queries)", policy: "graphql-to-services"}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "gateway JWT", authorization: ["SUPER_ADMIN"], input_validation: ["schema types"], data_classes: ["emails (admin only)"], never_log: ["emails", "search text"], threats: []}
+rate_limits: []
+resilience:
+  - {dependency: "Account", timeout: "2 s", retry: 1, breaker: yes, on_failure: "page fails", cap: AVAILABILITY}
+  - {dependency: "Video", timeout: "1 s", retry: 1, breaker: yes, on_failure: "counts null", cap: AVAILABILITY}
+consistency: {transactions: [], races: [], idempotency: "reads"}
+caching: []
+performance: {targets: [{metric: "Vendors page of 20", target: "≤ 1 s p95", source: "NFR-PE-08"}], expected_load: "one Super Admin"}
+observability: {metrics: ["graphql_request_seconds{operation=AdminVendors}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: ["Vendor counts can be about 5 s old (Video's copy of subscribers, §5.15)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a Vendors page of 20", when: "run", then: "one ListVendors and one GetVendorStats with 20 ids", covers: [FR-VM-01, NFR-PE-08]}
+  - {id: AC-2, given: "Video stopped", when: "the Vendors page runs", then: "rows show, counts null, errors[] names the counts", covers: [FR-VM-01]}
+  - {id: AC-3, given: "a customer token", when: "any admin query", then: "FORBIDDEN", covers: [FR-LI-09]}
+  - {id: AC-4, given: "a reported delete", when: "reportedDeleteReasons runs", then: "vendor, title, reason and date listed", covers: [FR-VM-09]}
+tests:
+  unit: []
+  integration: ["GraphQL with GrpcStub Account and Video: AC-1 to AC-4 (call counts asserted)"]
+  contract: ["stubs from contracts-test"]
+  api: ["@ApiTest per query; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL as the seed Super Admin: query Vendors { vendors(page: 1, pageSize: 20) { items { vendorName videoCount } } }"]
+out_of_scope: ["Admin mutations (simple one-call resolvers, BFF-01)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,99 @@
+# CHT-18 · gRPC doubt counts
+id: CHT-18
+title: "gRPC doubt counts"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-14
+  - CON-02
+used_by: []
+goal: "Return Open and Solved counts for a batch of videos."
+requirements:
+  functional:
+    - FR-VL-03
+    - FR-VD-02
+  non_functional: []
+  change_requests:
+    - CR-24
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Vendor"
+  i_want: "the number of open and solved doubts on each of my videos and my 5 newest open doubts"
+  so_that: "my video list and dashboard show where viewers need answers (FR-VL-03, FR-VD-02)"
+priority: Must
+actors: [GraphQL (vendor video list and dashboard, DataLoader), Chat]
+preconditions:
+  - "CHT-14 (Solution status) and CON-02 are done."
+postconditions:
+  - "gRPC ChatService/GetDoubtCounts and ListNewestOpenDoubts served."
+business_rules:
+  - "GetDoubtCounts(ids, at most 100): per video, open = doubts with status OPEN, solved = status SOLVED; removed doubts and doubts in their read-only week are not counted; a video with none → 0 and 0. One query with GROUP BY on doubts_video_status_idx (one batched call per list, §6.4)."
+  - "Caller: x-user-role VENDOR (from GraphQL); only the caller's own videos are counted (WHERE vendor_id = x-user-id), so ids of other vendors' videos just return 0."
+  - "ListNewestOpenDoubts(vendor_id, limit): vendor_id must equal x-user-id (else FORBIDDEN); limit default and maximum chat.doubts.newest-open-limit (5); OPEN doubts not in a read-only week, newest first (doubts_vendor_open_idx); each links to that video's page and carries video_title from video_copy (CR-24), one join, no extra call (FR-VD-02). The reply's open_count is the number of all such doubts (one count on the same index), shown as the dashboard's open doubts (FR-VD-01)."
+  - "Chat down → GraphQL shows the counts as \"–\" and names them in errors[] (§5.12, A-10)."
+traceability:
+  use_cases: []
+  stories: [ST-15]
+  journeys: []
+  decisions: ["§5.12 vendor list counts (one batched gRPC call)", "§8.10 indexes"]
+behaviour:
+  main_flow:
+    - "GetDoubtCounts: SELECT video_id, status, count(*) FROM doubts WHERE video_id = ANY(?) AND vendor_id = ? AND read_only_until IS NULL AND status IN ('OPEN','SOLVED') GROUP BY 1, 2."
+    - "ListNewestOpenDoubts: SELECT … FROM doubts LEFT JOIN video_copy … WHERE vendor_id = ? AND status = 'OPEN' AND read_only_until IS NULL ORDER BY id DESC LIMIT 5."
+  alternative_flows: []
+  edge_cases: ["101 ids — FIELD_INVALID (GraphQL batches 100)."]
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external: []
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/GetDoubtCounts}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListNewestOpenDoubts}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: doubts, owner_spec: CHT-12, access: read}
+    - {name: video_copy, owner_spec: CHT-01, access: "read (title)"}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["VENDOR, own videos"]
+  input_validation: ["ids ≤ 100", "limit 1–5"]
+  data_classes: ["public counts"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "1 s", retry: none, breaker: no, on_failure: "UNAVAILABLE; GraphQL shows –", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [], idempotency: "read"}
+caching: []
+performance: {targets: [{metric: "GetDoubtCounts for 20 videos", target: "≤ 50 ms p95", source: "NFR-PE-08"}], expected_load: "-"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: [chat.doubts.newest-open-limit]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a video with 3 open, 5 solved and 1 removed doubt", when: "counted", then: "3 open, 5 solved", covers: [FR-VL-03]}
+  - {id: AC-2, given: "7 open doubts across my videos", when: "ListNewestOpenDoubts", then: "the 5 newest, each with its video's title", covers: [FR-VD-02]}
+  - {id: AC-3, given: "another vendor's id", when: "ListNewestOpenDoubts", then: "FORBIDDEN", covers: []}
+  - {id: AC-4, given: "a Solution marked", when: "counted again", then: "open −1, solved +1", covers: [FR-PD-06]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-4"]
+  contract: ["proto"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Open the demo vendor's video list"]
+out_of_scope: ["The vendor pages (VID-08, VID-09, BFF-04)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,144 @@
+# CHT-17 · Deleted video handling
+id: CHT-17
+title: "Deleted video handling"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-07
+  - CHT-12
+  - CHT-15
+  - PLT-07
+used_by:
+  - INT-02
+goal: "Read-only week for a deleted video's discussions, then delete; remove it from rooms."
+requirements:
+  functional:
+    - FR-DL-10
+    - FR-DL-11
+    - FR-DL-12
+    - FR-DL-13
+    - VG-12
+    - BR-DL-01
+  non_functional: []
+  change_requests:
+    - CR-21
+architecture:
+  - §5.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Participant in a deleted video's discussions"
+  i_want: "to read them for one more week, told where to find them, and then see them removed completely"
+  so_that: "nothing is lost by surprise, and nothing of a deleted video stays after a week (FR-DL-10 to FR-DL-13, BR-DL-01, VG-12)"
+priority: Must
+actors: [Chat, Video (video.deleted), Participants, Notification (discussion_readonly, discussion_deleted)]
+preconditions:
+  - "CHT-07 (room videos), CHT-12 (doubts) and PLT-07 (jobs) are done."
+postconditions:
+  - "CHT-01's video.deleted handler also starts the read-only week; a daily job ends it. gRPC ChatService/GetDiscussion served."
+business_rules:
+  - "On video.deleted (after CHT-01 marks the copy DELETED, same transaction, video_copy row locked FOR UPDATE so asks, answers and room adds holding FOR SHARE wait): (1) rooms whose only video is this one → status READ_ONLY, read_only_until = now() + chat.read-only.days (7); (2) rooms with other videos → DELETE that room_videos row and video_count − 1, the room stays writable (FR-DL-13); (3) every doubt of the video → read_only_until = now() + 7 days."
+  - "Participants (FR-DL-11): authors of the video's doubts and answers, plus members of the groups of the rooms made read-only and of the rooms that lost the video. The outbox gets chat.discussion_readonly {videoId, videoTitle, participants, readOnlyUntil}, split into several events of at most chat.discussion.participants-per-event (1,000) ids each, so no event passes the broker's 256 KB limit. The same ids go into discussion_participants (video_id, user_id) in the same transaction (CR-21): after a multi-video room lost the video, its members can't be found any other way."
+  - "After commit: room.updated {READ_ONLY, readOnlyUntil} or {VIDEO_REMOVED, videoId} on each room topic and discussion.readonly on video:{videoId}:doubts; open pages turn their inputs off (§5.12)."
+  - "During the week (VG-12): read-only for everyone, authors included: every send, edit, delete, answer, Solution, Helpful, report and remove gets READ_ONLY. Reading is for participants only (a row in discussion_participants): the doubts list and doubt pages of that video, and the read-only rooms (their members as before); others get NOT_FOUND."
+  - "GetDiscussion {videoId} (FR-DL-10, CR-21): title from video_copy and the end date from discussion_participants, for the page of a deleted video. Only during the week and only for participants; everyone else → NOT_FOUND (GraphQL: null). A discussion without doubts (only rooms) also has a page: title, date and no doubts."
+  - "Daily job chat.read-only-cleanup at shared.purge.daily-cron (one pod, PLT-07; also started from the management port, INT-02): for each video whose doubts or rooms passed read_only_until: read the participants from discussion_participants, write chat.discussion_deleted {videoId, videoTitle, participants} (same split), then delete the discussion_participants rows, the doubts (answers, Helpful marks cascade; their reports handled) and the READ_ONLY rooms (messages, read markers cascade), in batches of shared.purge.batch-size, one transaction per batch; the events go in the first batch's transaction (FR-DL-12). Afterwards the notice link opens nothing."
+  - "A deleted video can never come back (FR-DL-14): a late video.published is ignored by the version check."
+  - "Vendor removed: its videos arrive one by one as video.deleted (VID-18) and are handled the same way."
+traceability:
+  use_cases: []
+  stories: [ST-04]
+  journeys: []
+  decisions: ["§5.7 delete cascade (Chat part)", "§5.4 diagram 2 (read-only room)", "VG-12"]
+behaviour:
+  main_flow:
+    - "video.deleted: lock copy; rooms and doubts as above; participants; outbox events; commit; publish."
+    - "Daily: find expired videos; events; batched deletes."
+  alternative_flows:
+    - name: Redelivered video.deleted
+      steps: ["The version check stops it; nothing happens twice."]
+  edge_cases:
+    - "A video with no doubts and no rooms — nothing to do, no event."
+    - "A multi-video room that loses its last other video later — it has one video and stays normal."
+user_messages:
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Query.discussion}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: roomUpdated}
+    - {contract: asyncapi/chat-websocket.yaml, message: discussionReadOnly}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/GetDiscussion}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: discussion_participants
+      purpose: "Who may read a deleted video's discussion during its read-only week (FR-DL-10, FR-DL-11, CR-21)."
+      columns:
+        - {name: video_id, type: uuid, null: false}
+        - {name: user_id, type: uuid, null: false}
+        - {name: read_only_until, type: timestamptz, null: false}
+      primary_key: [video_id, user_id]
+      unique: []
+      foreign_keys: []
+      checks: []
+      indexes:
+        - {name: discussion_participants_until_idx, columns: read_only_until, reason: "daily clean-up"}
+      triggers: []
+  uses_tables:
+    - {name: video_copy, owner_spec: CHT-01, access: "update (FOR UPDATE)"}
+    - {name: rooms, owner_spec: CHT-06, access: "update, delete"}
+    - {name: room_videos, owner_spec: CHT-06, access: "read, delete"}
+    - {name: group_members, owner_spec: CHT-02, access: read}
+    - {name: doubts, owner_spec: CHT-12, access: "update, delete"}
+    - {name: answers, owner_spec: CHT-13, access: read}
+    - {name: reports, owner_spec: CHT-15, access: update}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V11__doubts_read_only_idx.sql (partial index doubts (read_only_until) WHERE read_only_until IS NOT NULL; table discussion_participants)"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.discussion_readonly, when: "video.deleted with discussions", contract: asyncapi/events.yaml}
+    - {event: chat.discussion_deleted, when: "the week ends", contract: asyncapi/events.yaml}
+  consumes:
+    - {event: video.deleted, queue: sparta-chat--video-events, idempotency: "version check (CHT-01)"}
+  work_queues: []
+security: {authentication: "-", authorization: ["read-only week: participants only"], input_validation: [], data_classes: ["private rooms stay members-only"], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "listener timeout (PLT-05); job statement timeout 60 s", retry: "SQS redelivery / next day", breaker: no, on_failure: "event comes back; job runs tomorrow", cap: CONSISTENCY}]
+consistency:
+  transactions: ["video.deleted: copy + rooms + doubts + outbox", "daily: one per batch"]
+  races: [{case: "post or add during the delete", solution: "copy row FOR UPDATE vs FOR SHARE"}]
+  idempotency: "version check; deletes by time"
+caching: []
+performance: {targets: [{metric: "video.deleted with 500 doubts", target: "≤ 5 s", source: "-"}], expected_load: "a few deletes a week"}
+observability: {metrics: ["chat_readonly_started_total", "chat_discussions_deleted_total"], logs: [], alerts: []}
+configuration:
+  - chat.read-only.days
+  - chat.discussion.participants-per-event
+  - shared.purge.daily-cron
+  - shared.purge.batch-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a single-video room, a 3-video room and 4 doubts on video V", when: "V is deleted", then: "the first room READ_ONLY for 7 days, the second has 2 videos and stays writable, the doubts read-only; participants get one discussion_readonly", covers: [FR-DL-10, FR-DL-11, FR-DL-13]}
+  - {id: AC-2, given: "the read-only week", when: "an author edits their doubt or a member sends", then: "READ_ONLY", covers: [VG-12]}
+  - {id: AC-3, given: "a non-participant", when: "reading the doubts", then: "NOT_FOUND", covers: [FR-DL-10]}
+  - {id: AC-4, given: "day 8", when: "the daily job runs", then: "the doubts and the room are gone; discussion_deleted sent to the participants", covers: [FR-DL-12, BR-DL-01]}
+  - {id: AC-5, given: "2,500 participants", when: "the events are written", then: "3 events of at most 1,000 ids", covers: []}
+  - {id: AC-6, given: "the read-only week", when: "an author of an answer, a member of a 3-video room that lost the video, and a non-participant ask for the discussion", then: "title and end date for the first two; NOT_FOUND for the third", covers: [FR-DL-10]}
+tests:
+  unit: ["participant query", "split into events"]
+  integration: ["Testcontainers PostgreSQL + Redis + LocalStack SQS with a fixed clock: AC-1 to AC-6"]
+  contract: ["discussion events via EventContract"]
+  api: ["@ApiTest read-only refusals"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Delete a demo video with doubts and a room; open the room read-only"]
+out_of_scope: ["The notices (NTF-08); the cross-service check (INT-02)"]
+done_when: ["All acceptance criteria pass in CI."]

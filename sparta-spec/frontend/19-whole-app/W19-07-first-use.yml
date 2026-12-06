@@ -1,0 +1,113 @@
+# W19-07 · First use by new people
+id: W19-07
+title: "First use by new people"
+module: "Whole app checks"
+step: 5
+status: "ready"
+depends_on:
+  - W19-02
+used_by: []
+goal: "Three new people sign up and watch a video within 2 minutes without help."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-07
+  change_requests: []
+design:
+  - M06.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The team
+  i_want: three people who never used SPARTA to sign up and watch a video without help
+  so_that: we know a new customer can start within 2 minutes (NFR-US-07, M06.15)
+priority: Must
+preconditions:
+  - "W19-02 (main journeys) is done; the app runs on the local cluster with real emails to a test inbox."
+postconditions:
+  - "A short usability report with three timed sessions."
+business_rules:
+  - "NFR-US-07: three first-time people, each on their own device (one phone, two laptops), get only the address. They sign up, enter the code from the email and start any video. A tester watches and doesn't help."
+  - "Time runs from opening the address to the first frame of a video; each must be at most 2 minutes."
+  - "The tester writes down where each person paused or hesitated, and every text they didn't understand; these become fixes before release."
+  - "No personal data of the testers is kept in the report: first names only, accounts deleted after the test."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; a usability report"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "The report marks a session over 2 minutes and why.", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A first-time person opens the address on a phone."
+    - "2. They sign up, enter the code and click a video on Home."
+    - "3. The tester stops the clock at the first frame."
+  alternative_flows: []
+  edge_cases:
+    - "A person gets stuck on a text — the tester writes it down; the session counts as failed if it passes 2 minutes."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: "usability checklist and timer", does: "the sessions above"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: none
+  inp: none
+  cls: none
+  size: none
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: ["Testers' emails and passwords"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "three first-time people with only the address", when: "each signs up and starts a video without help", then: "each reaches the first frame within 2 minutes", covers: [NFR-US-07]}
+tests:
+  unit: []
+  component: []
+  browser: []
+  accessibility: ["The usability sessions, AC-1"]
+fake_data: ["None: real sign-ups to a test inbox, deleted afterwards"]
+storybook: []
+out_of_scope: ["Larger usability studies"]
+done_when:
+  - All acceptance criteria pass.
+  - The texts that confused testers are fixed or listed for the next release.

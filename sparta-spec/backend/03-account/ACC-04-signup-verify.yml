@@ -1,0 +1,183 @@
+# ACC-04 · Verify sign-up code
+id: ACC-04
+title: "Verify sign-up code"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-03
+  - ACC-02
+  - CON-02
+used_by: []
+goal: "The visitor enters the code; the customer account is created, they are logged in, and account.created is sent. Also serves AccountSyncService/ListAccountsForSync for resync jobs (PLT-06)."
+requirements:
+  functional:
+    - FR-SU-08
+    - FR-SU-09
+    - FR-SU-10
+    - FR-SU-13
+  non_functional:
+    - NFR-US-07
+    - NFR-DI-05
+  change_requests: []
+architecture:
+  - §5.8
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Visitor who started sign-up
+  i_want: to type the 6-digit code from my email and be logged in straight away
+  so_that: my account exists only once the email is proven, and I can start watching in under 2 minutes (NFR-US-07)
+priority: Must
+actors: [Visitor, Account, Chat / Engagement / Notification (learn about the new user from account.created), Video / Engagement / Chat resync jobs (AccountSyncService)]
+preconditions:
+  - "ACC-03 (pending sign-up in Redis, users table), ACC-02 (sessions), PLT-04 (outbox), CON-01 (account.created), CON-02 (AccountSyncService) are done."
+postconditions:
+  - "A CUSTOMER row exists in users; account.created is in the outbox; the person is logged in (session + tokens); the pending keys and the username hold are gone."
+  - "AccountSyncService/ListAccountsForSync is served for resync jobs (PLT-06)."
+business_rules:
+  - "FR-SU-08: wrong code → one try used; the 5th wrong try (account.code.wrong-tries) deletes the code (CODE_EXPIRED from then on); tries counted inside one atomic Lua call (verify_otp), so simultaneous guesses can't pass 5."
+  - "FR-SU-10: a pending sign-up lives 24 h; after that SIGNUP_NOT_FOUND. FR-SU-06: the code lives 10 min (code_expires_at in the pending hash) → CODE_EXPIRED."
+  - "FR-SU-12: a newer sign-up for the same email makes this signupId stale → 410 SIGNUP_REPLACED."
+  - "FR-SU-13: the database is the final guard: one transaction inserts the user (unique lower(email) and lower(username)) and the outbox row; a unique violation → clear the pending keys and the hold, 409 EMAIL_ALREADY_REGISTERED (or USERNAME_TAKEN for the username index)."
+  - "FR-SU-11: always role CUSTOMER, status ACTIVE."
+  - "FR-SU-09: success creates a session (ACC-02, rememberMe false) and returns 201 AuthTokens; the web app lands on the dashboard."
+  - "account.created payload: {userId, username, firstName, lastName, vendorName: null, role} — never the email (NFR-PR-01, CON-01)."
+  - "Sync: ListAccountsForSync returns users in id order (id > after_id, page_size default 500, max 1000) with role, status, username, names, vendor_name and version; REMOVED rows included; never email or password hash (PLT-06, NFR-PR-01)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-01]
+  stories: [ST-09]
+  journeys: [J-1]
+  decisions: ["§5.8 Flow 9 (verify_otp, create)", "§7.1 copies start with a resync", "A-15 outbox"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/signups/{signupId}/verify {code}; code must be 6 digits (FIELD_INVALID otherwise, no try used)."
+    - "2. Load signup:{signupId}; missing → 404 SIGNUP_NOT_FOUND; replacedBy set → 410 SIGNUP_REPLACED."
+    - "3. EVALSHA verify_otp: code expired → CODE_EXPIRED; wrong → tries + 1, at 5 delete the code, reply CODE_INVALID with details.triesLeft; right → return the pending data and delete the code (single use)."
+    - "4. One transaction: INSERT users (id = UUIDv7, role CUSTOMER, status ACTIVE, email as typed, username, names, password_hash from the pending data) + outbox account.created."
+    - "5. After commit: delete signup:{signupId}, signup_email:{lower(email)} (if it still points here) and the username hold; create the session (ACC-02)."
+    - "6. 201 {accessToken, accessTokenExpiresInSec, refreshToken, refreshTokenExpiresInSec}."
+    - "Sync method: ListAccountsForSync(after_id, page_size) → SELECT … FROM users WHERE id > :after ORDER BY id LIMIT :size; map to AccountSyncItem; next_after_id = last id if the page is full."
+  alternative_flows:
+    - name: Email or username taken meanwhile (FR-SU-13)
+      steps:
+        - "The insert fails on users_email_uk or users_username_uk; the transaction rolls back; pending keys and hold are cleared; 409 EMAIL_ALREADY_REGISTERED or USERNAME_TAKEN."
+    - name: Redis down
+      steps:
+        - "503 SERVICE_UNAVAILABLE; nothing is created."
+    - name: Database down after a correct code
+      steps:
+        - "The code is already consumed (single use); reply 503; the person asks for a new code with resend (ACC-05). Accepted: rare, and the pending sign-up still lives for 24 h."
+  edge_cases:
+    - "The same correct code sent twice (double click) — the second finds no code → CODE_EXPIRED; the web app ignores the second reply because the first logged in."
+    - "Capital letters in the code field — digits only; anything else is FIELD_INVALID without using a try."
+    - "Sync page while users are created — ids are UUIDv7 in time order, new users land after the cursor and appear in a later page or through account.created."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: CODE_INVALID, text: "That code isn't right."}
+  - {code: CODE_EXPIRED, text: "This code has expired. Request a new one."}
+  - {code: SIGNUP_NOT_FOUND, text: "This sign-up has expired. Please start again."}
+  - {code: SIGNUP_REPLACED, text: "A newer sign-up was started for this email."}
+  - {code: EMAIL_ALREADY_REGISTERED, text: "This email is already registered."}
+  - {code: USERNAME_TAKEN, text: "This username is already taken."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: verifySignup, path: "POST /v1/signups/{signupId}/verify"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountSyncService/ListAccountsForSync}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "insert; read for sync"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis:
+  - {key: "signup_email:{lower(email)}", value: signupId, ttl: 24 h, written_by: "send_code (ACC-03)", notes: "deleted after success if it points to this sign-up"}
+  - {key: "signup:{signupId}", value: "pending hash (ACC-03), incl. codeHash, codeExpiresAt, tries", ttl: 24 h, written_by: "ACC-03; verify_otp updates tries", notes: "deleted after success"}
+  - {key: "username:{lower(username)}", value: signupId, ttl: 10 min, written_by: ACC-03, notes: "deleted after success"}
+storage: []
+lua_scripts:
+  - {name: verify_otp, does: "Java sends the SHA-256 of the typed code; the script checks codeExpiresAt, compares it with codeHash, counts tries, removes the code on the 5th wrong try or on success; returns OK(data) | WRONG(triesLeft) | EXPIRED"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: account.created, when: "the user row is inserted", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "public (signupId + code)"
+  authorization: ["sign-up only creates CUSTOMER (FR-SU-11)", "sync method: mesh allows only video, engagement, chat (PLT-11)"]
+  input_validation: ["signupId UUID", "code exactly 6 digits"]
+  data_classes: ["code: secret; email: private"]
+  never_log: [code, password hash, email]
+  threats:
+    - {threat: "Guessing the code", mitigation: "5 tries per code, 10 min life, per-IP limit 10 / min (GW-03), new codes limited (ACC-05)"}
+rate_limits:
+  - {scope: per IP, limit: "10 / min (account.signup.per-ip-per-min, GW-03)", reply: "429 RATE_LIMITED"}
+  - {scope: per code, limit: "5 wrong tries", reply: "CODE_INVALID then CODE_EXPIRED"}
+resilience:
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+  - {dependency: Account DB, timeout: "statement 5 s", retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+consistency:
+  transactions: ["users row + outbox account.created"]
+  races:
+    - {case: "same email verified twice from two sign-ups", solution: "only one signupId is current; the database unique index is the final guard"}
+    - {case: "parallel guesses", solution: "verify_otp is atomic"}
+  idempotency: "a code is single use; a repeated request gets CODE_EXPIRED"
+caching: []
+performance:
+  targets:
+    - {metric: "verify reply", target: "≤ 1 s p95", source: "NFR-US-07 (sign-up to watching < 2 min)"}
+  expected_load: "low"
+observability:
+  metrics: ["account_signup_verified_total{result=ok|wrong|expired|replaced|taken}"]
+  logs:
+    - {event: signup.verified, level: INFO, fields: "userId, signupId, requestId"}
+  alerts: []
+configuration:
+  - account.code.wrong-tries
+  - account.code.ttl-sec
+  - account.signup.pending-ttl-hours
+  - account.signup.per-ip-per-min
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A correct code followed by a database outage uses up that code; the user resends."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a pending sign-up and its code", when: "the code is sent", then: "201 with tokens, a CUSTOMER row, account.created in the outbox without email, pending keys gone", covers: [FR-SU-09, FR-SU-11]}
+  - {id: AC-2, given: "a wrong code 4 times", when: "the 5th wrong code is sent", then: "CODE_INVALID with triesLeft 0, then the right code gets CODE_EXPIRED", covers: [FR-SU-08]}
+  - {id: AC-3, given: "10 parallel wrong guesses", when: "they run", then: "exactly 5 are counted and the code is deleted", covers: [FR-SU-08]}
+  - {id: AC-4, given: "a code older than 10 minutes", when: "it is sent", then: "CODE_EXPIRED", covers: [FR-SU-06]}
+  - {id: AC-5, given: "a newer sign-up for the same email", when: "the old signupId verifies", then: "410 SIGNUP_REPLACED", covers: [FR-SU-12]}
+  - {id: AC-6, given: "the email registered by someone else after the code was sent", when: "the code is verified", then: "409 EMAIL_ALREADY_REGISTERED and the pending keys are gone", covers: [FR-SU-13, NFR-DI-01]}
+  - {id: AC-7, given: "1,234 users", when: "ListAccountsForSync pages with size 500", then: "3 pages, ids ascending, no email field", covers: [NFR-PR-01]}
+  - {id: AC-8, given: "a pending sign-up older than 24 h", when: "verify is called", then: "404 SIGNUP_NOT_FOUND", covers: [FR-SU-10]}
+tests:
+  unit: ["code format check"]
+  integration: ["Testcontainers PostgreSQL + Redis with the real scripts: AC-1 to AC-8", "outbox row validated with EventContract (CON-01)"]
+  contract: ["REST and gRPC replies match the contracts"]
+  api: ["REST Assured: every status of verify"]
+  security: ["code and email never logged"]
+  performance: []
+test_data: ["@example.test emails"]
+local_run:
+  - "start sign-up (ACC-03), read the code in LocalStack SES, then curl -X POST localhost:8080/v1/signups/<id>/verify -d '{\"code\":\"123456\"}'"
+out_of_scope:
+  - "Start sign-up (ACC-03), resend (ACC-05), the copies in other services (ENG-01, CHT-01, NTF)"
+done_when:
+  - All acceptance criteria pass in CI; the sync method is used by PLT-06's resync test against Account.

@@ -1,0 +1,131 @@
+# Fields answered by the Notification service: the notification list, the bell count and list actions.
+# New notices arrive live over SSE (A-11, A-14); this API is the pull side.
+# Notices are kept 90 days (FR-NT-09) and store names as they were (§7.1).
+
+
+enum NotificationType {
+  NEW_VIDEO
+  FRIEND_REQUEST
+  FRIEND_ACCEPTED
+  VIDEO_SHARED
+  GROUP_INVITE
+  MEMBER_REMOVED
+  GROUP_DELETED
+  DOUBT_ASKED
+  DOUBT_ANSWERED
+  DISCUSSION_READONLY
+  DISCUSSION_DELETED
+  POST_REPORTED
+  UPLOAD_DONE
+  UPLOAD_REJECTED
+  UPLOAD_AUTO_DELETED
+  VIDEO_AVAILABLE
+  DELETE_REPORTED
+}
+
+"Filter groups per role (FR-NT-03): customers Videos, Friends, Discussions; vendors Uploads, Doubts; Super Admin Reports."
+enum NotificationCategory {
+  VIDEOS
+  FRIENDS
+  DISCUSSIONS
+  UPLOADS
+  DOUBTS
+  REPORTS
+}
+
+enum TargetType {
+  VIDEO
+  DOUBT
+  FRIEND_REQUEST
+  GROUP
+  ROOM
+  CHANNEL
+}
+
+enum ActionKind {
+  FRIEND_REQUEST
+  GROUP_INVITE
+}
+
+enum ActionState {
+  PENDING
+  "Shows “Already handled” (FR-NT-05)."
+  HANDLED
+}
+
+"Accept / Decline inside the notice (FR-NT-05): call acceptFriendRequest / acceptInvite with targetId."
+type NotificationAction {
+  kind: ActionKind!
+  state: ActionState!
+  targetId: UUID!
+}
+
+type Notification {
+  id: UUID!
+  type: NotificationType!
+  category: NotificationCategory!
+  text: String!
+  createdAt: DateTime!
+  read: Boolean!
+  "The target is gone: the notice stays and opens nothing (FR-NT-07)."
+  unavailable: Boolean!
+  targetType: TargetType
+  targetId: UUID
+  action: NotificationAction
+}
+
+type NotificationEdge {
+  cursor: String!
+  node: Notification!
+}
+
+type NotificationConnection {
+  edges: [NotificationEdge!]!
+  pageInfo: PageInfo!
+}
+
+type NotificationBell {
+  "Exact count of unread notices (FR-NT-01)."
+  unreadCount: Int!
+}
+
+type BellPayload {
+  unreadCount: Int!
+}
+
+extend type Query {
+  "The notification list, newest first (FR-NT-02, FR-NT-03)."
+  notifications(category: NotificationCategory, unreadOnly: Boolean = false, first: Int = 20, after: String): NotificationConnection!
+    @cost(weight: 1, multipliers: ["first"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @req(ids: ["FR-NT-02", "FR-NT-03", "FR-NT-06", "FR-NT-07", "FR-NT-09"])
+    @errors(codes: ["INVALID_CURSOR"])
+
+  "The bell (FR-NT-01). Updates arrive over SSE."
+  notificationBell: NotificationBell!
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @req(ids: ["FR-NT-01", "FR-NT-08"])
+}
+
+extend type Mutation {
+  "Mark one notice read (clicking it also does this, FR-NT-02). Safe to repeat."
+  markNotificationRead(input: IdInput!): BellPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @req(ids: ["FR-NT-02", "FR-NT-04"])
+    @errors(codes: ["NOT_FOUND"])
+
+  "Mark all read; the count becomes 0 (FR-NT-04)."
+  markAllNotificationsRead: BellPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @req(ids: ["FR-NT-04"])
+
+  "Delete one notice (FR-NT-04)."
+  deleteNotification(input: IdInput!): BellPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @req(ids: ["FR-NT-04"])
+    @errors(codes: ["NOT_FOUND"])
+}

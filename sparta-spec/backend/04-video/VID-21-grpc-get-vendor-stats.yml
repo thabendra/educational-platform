@@ -1,0 +1,94 @@
+# VID-21 · gRPC GetVendorStats
+id: VID-21
+title: "gRPC GetVendorStats"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - CON-02
+  - VID-19
+used_by: []
+goal: "Return video and subscriber counts for a batch of vendors."
+requirements:
+  functional:
+    - FR-VM-01
+  non_functional: []
+  change_requests:
+    - CR-08
+architecture:
+  - §5.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin (through GraphQL)
+  i_want: video and subscriber counts for the 20 vendors on a Vendors page, in one call
+  so_that: the page shows counts without one call per vendor (§5.15, CR-08)
+priority: Must
+actors: [GraphQL (DataLoader), Video]
+preconditions:
+  - "CON-02, VID-19 (subscriber copy) are done."
+postconditions:
+  - "gRPC VideoService/GetVendorStats served."
+business_rules:
+  - "CR-08 / FR-VM-01: video_count = AVAILABLE + PREPARING videos of each vendor; subscriber_count = vendor_copy.subscribers (copy, up to about 5 s old)."
+  - "Batch of at most 100 vendor ids; one query; vendors with no videos get 0; unknown ids get 0 (no error)."
+  - "Called only by GraphQL (BFF-05) for SUPER_ADMIN (checked by GraphQL @auth and here by x-user-role)."
+  - "If Video is down, GraphQL shows \"–\" for the counts (A-10, @timeout NULL)."
+traceability:
+  use_cases: [UC-41]
+  stories: [ST-14]
+  journeys: []
+  decisions: ["§5.15 Flow 18", "CR-08"]
+behaviour:
+  main_flow:
+    - "SELECT vendor_id, count(*) FILTER (WHERE status IN ('AVAILABLE','PREPARING')) FROM videos WHERE vendor_id = ANY(:ids) GROUP BY vendor_id; join vendor_copy subscribers; fill zeros for missing ids; same order as asked."
+  alternative_flows: []
+  edge_cases: ["Empty id list — empty reply, no query."]
+user_messages:
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external: []
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetVendorStats}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: read}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "metadata from GraphQL"
+  authorization: ["SUPER_ADMIN"]
+  input_validation: ["≤ 100 ids"]
+  data_classes: ["counts only (NFR-PR-04)"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: Video DB, timeout: "500 ms", retry: none, breaker: no, on_failure: "UNAVAILABLE (GraphQL shows –)", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [], idempotency: "read"}
+caching: []
+performance: {targets: [{metric: "20 vendors", target: "≤ 100 ms p95", source: NFR-PE-08}], expected_load: "rare"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor with 2 AVAILABLE, 1 PREPARING, 1 DELETED", when: "asked", then: "video_count 3", covers: [FR-VM-01, CR-08]}
+  - {id: AC-2, given: "20 ids", when: "asked", then: "one query, 20 items in order", covers: [NFR-PE-08]}
+  - {id: AC-3, given: "a customer role in metadata", when: "asked", then: "FORBIDDEN", covers: [NFR-SE-04]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-3"]
+  contract: ["proto"]
+  api: ["@ApiTest GetVendorStats"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL as the Super Admin: { vendors { items { vendorName videoCount subscriberCount } } }"]
+out_of_scope: ["The Vendors page rows (ACC-13) and the DataLoader (BFF-05)"]
+done_when: ["All acceptance criteria pass in CI."]

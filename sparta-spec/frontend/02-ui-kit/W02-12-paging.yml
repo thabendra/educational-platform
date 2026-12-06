@@ -1,0 +1,151 @@
+# W02-12 · Page buttons and Load more
+id: W02-12
+title: "Page buttons and Load more"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-02
+  - W02-10
+used_by:
+  - W07-01
+  - W09-01
+  - W10-01
+  - W11-01
+  - W12-01
+  - W13-01
+  - W14-02
+  - W16-01
+goal: "The two ways to move through long lists."
+pages: []
+requirements:
+  functional:
+    - FR-HF-03
+    - FR-HI-08
+    - FR-VL-08
+  non_functional: []
+  change_requests: []
+design:
+  - "M02.4 Moving through lists"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user with a long list
+  i_want: page buttons in work lists and more items that load by themselves while I scroll in customer lists
+  so_that: long lists stay fast and I never lose my place (FR-HF-03, FR-HI-08, FR-VL-08)
+priority: Must
+preconditions:
+  - "W02-02 and W02-10 are done."
+postconditions:
+  - "@base/ui offers PageButtons and LoadMore, with the useLoadMore helper."
+business_rules:
+  - "Two ways (M02.4): PageButtons for vendor and admin lists (FR-VL-08: 20 per page; FR-CM-01); LoadMore for Home, the feed, the channel, History, Liked, My subscriptions and other long customer lists (FR-HF-03: 12 at a time; FR-HI-08: 15 at a time; My subscriptions 20 at a time, M10.3, which meets FR-SB-01 'paginated'). The page size is the module's, from the requirement; the UI kit has none."
+  - "PageButtons: Previous, page numbers and Next, inside a <nav> named 'Pages'. The current page has aria-current=page. With many pages it shows the first, the last, and two around the current one, with '…' between (1 … 4 5 6 … 20). Previous is off on page 1, Next on the last page. Each button is a real link to the address with ?page=n, so the page number is in the address (back and forward work, a link can be shared, and the SSR page can be made for that page). Below 60rem only Previous, 'Page 4 of 20' and Next are shown."
+  - "After a page change, focus goes to the list's heading and the list scrolls to its top, so keyboard and screen-reader users start at the new page. Page buttons are hidden when there is only one page."
+  - "A page number in the address that is too big or not a number is treated as the last page or page 1, and the address is corrected (replace, not a new history entry)."
+  - "LoadMore: a watcher (IntersectionObserver) at the end of the list starts the next load when the end comes within web.ui.load-more-margin-px (600px) of the screen, so items are there before the user reaches the end. A visible 'Load more' button is there too, so it also works with the keyboard and when the watcher can't run. While loading, shape rows (W02-11) show at the end and the button is working."
+  - "One load at a time: a second trigger while loading does nothing. After an error the automatic loading stops and the ErrorBox's Try again (W02-10) shows in the button's place; the loaded items stay."
+  - "When there is nothing more, the module's end message shows (FR-HF-03), and the watcher stops."
+  - "New items are added below; nothing above them moves (CLS). Focus stays where it is; screen readers hear '12 more videos loaded' politely."
+  - "Going back to a LoadMore page (back button) puts the user at the same place with the same items: the module keeps the loaded pages in its query cache (FD-15) and the App shell restores the scroll position (W01)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-15]
+  prototype: [V-02, A-02, C-01, C-06, C-08]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Page buttons: Previous, numbers with …, Next", "Load more: shapes while loading, button, end message, Try again"]
+  wide: "Page buttons in one row under the list, centred."
+  narrow: "Previous, 'Page 4 of 20', Next; Load more button full width."
+  states: {loading: "Shape rows at the end; the button working.", empty: "Neither is shown for an empty list (the module shows EmptyMessage).", filled: "Buttons or the Load more button.", working: "Loading.", error: "Try again in place of Load more; page buttons stay, the list shows an ErrorBox.", offline: "Same as error, with the M03 'no network' text."}
+  texts:
+    - {where: "page buttons", text: "Previous / Next"}
+    - {where: "page buttons on narrow screens", text: "Page 4 of 20"}
+    - {where: "load more button", text: "Load more"}
+    - {where: "screen reader after loading", text: "12 more videos loaded"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. PageButtons: the user presses 5; the address becomes ?page=5; the module loads page 5; focus goes to the list heading."
+    - "2. LoadMore: the user scrolls; 600px before the end the next 12 load; shapes show and are replaced."
+  alternative_flows:
+    - name: Loading more fails
+      steps:
+        - "Try again shows; pressing it loads the same next part again; automatic loading starts again after a success."
+    - name: The end
+      steps:
+        - "The module's end message shows, and no more loads start."
+  edge_cases:
+    - "?page=999 with 20 pages — page 20 is shown and the address says ?page=20."
+    - "Very fast scrolling — one load at a time; the next starts after it if the end is still near."
+    - "A list shorter than the screen — the first extra load starts at once, up to the end."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: PageButtons, gets: "page, number of pages, address maker", tells: "nothing (links)"}
+    - {component: LoadMore, gets: "has more, is loading, failed, end message", tells: "load more, try again"}
+  controller:
+    - {name: useLoadMore, does: "the watcher with the margin, one load at a time, stop after an error or at the end, the polite count"}
+  data: []
+offers:
+  - {name: "PageButtons, LoadMore", gets: "see layers", gives: "the pieces"}
+  - {name: useLoadMore, gets: "has more, load next (from the module's query)", gives: "the watcher's ref and the state"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "current page", kept_in: "the address (?page=)", until: "the user leaves the list"}
+  - {what: "is loading, failed", kept_in: "memory of useLoadMore", until: "the list closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "PageButtons are part of SSR pages (plain links); LoadMore is CSR"
+  lcp: none
+  inp: "Adding 12 items redraws only the new ones (stable keys)."
+  cls: "Items are added below; shapes have the items' size."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Page buttons are links; Load more is a button, so the keyboard never depends on scrolling."]
+  focus: ["After a page change: the list heading. After loading more: focus stays."]
+  screen_reader: ["Pages nav named; current page marked; the number of loaded items read politely."]
+security:
+  network: []
+  shown_text: []
+  access: ["The page number from the address is checked (a whole number from 1 to the last page) before it is used."]
+  device: []
+  never_log: []
+configuration:
+  - web.ui.load-more-margin-px (600)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor with 45 videos (20 per page)", when: "the list is shown", then: "page buttons show 1, 2, 3; Next goes to ?page=2 with videos 21–40, focus is on the list heading, and Back returns to page 1", covers: [FR-VL-08]}
+  - {id: AC-2, given: "Home with 30 latest videos", when: "the user scrolls to the end", then: "12, then 24, then 30 videos are shown, then the end message, and no more loads start", covers: [FR-HF-03]}
+  - {id: AC-3, given: "History with 40 entries", when: "only the keyboard is used", then: "Load more loads 15 at a time, and focus stays on the button or the last item", covers: [FR-HI-08]}
+  - {id: AC-4, given: "loading more fails", when: "the error comes", then: "the loaded items stay, Try again shows, and pressing it loads the same part", covers: [FR-HF-03]}
+  - {id: AC-5, given: "?page=abc and ?page=999 for a 20-page list", when: "the page opens", then: "page 1 and page 20 are shown and the address is corrected without a new history entry", covers: [FR-VL-08]}
+  - {id: AC-6, given: "a page with 40 loaded items", when: "the user opens a video and goes back", then: "the same 40 items are there at the same place", covers: [FR-HI-08]}
+tests:
+  unit: ["page number list with …", "useLoadMore: one at a time, stop after error, end"]
+  component: ["AC-3, AC-4, AC-5 with fake data"]
+  browser: ["AC-1, AC-2, AC-6 with the fake backend"]
+  accessibility: ["axe on every story"]
+fake_data: ["Lists of 45 vendor videos, 30 latest videos and 40 history entries (fake backend)"]
+storybook: ["PageButtons: 1 page, 3 pages, 20 pages on page 5, narrow", "LoadMore: idle, loading, failed, end"]
+out_of_scope: ["How each list loads its pages (module specs)", "Scroll restore on Back (W01)"]
+done_when:
+  - All acceptance criteria pass.

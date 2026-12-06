@@ -1,0 +1,159 @@
+# W00-08 · Rendering, headers and the web server release
+id: W00-08
+title: "Rendering, headers and the web server release"
+module: "Setup"
+step: 0
+status: "ready"
+depends_on:
+  - W00-01
+  - W00-07
+used_by:
+  - W17-02
+goal: "Each page is built as SSG, SSR or CSR as the design says, every page gets its security headers from the web server, and the web server is released with a Helm chart."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-05
+    - NFR-MA-06
+    - NFR-SE-02
+    - NFR-SE-07
+    - NFR-PE-01
+  change_requests:
+    - CR-17
+    - CR-27
+design:
+  - "5 SSG"
+  - "SSR or CSR"
+  - 6.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Visitor, Customer, Vendor and Super Admin
+  i_want: every page to open the fastest way for it, already filled where it helps, and to come with strong security headers
+  so_that: SPARTA feels fast and is protected from the first byte (FD-07, design §5 and 6.8)
+priority: Must
+preconditions:
+  - "W00-01 is done. W00-07 builds the image sparta/web:<commit id>. PLT-10 has the web CloudFront distribution with the ALB as its origin, Web Redis and the IAM role web. PLT-09 has the release and rollback workflows of the services."
+postconditions:
+  - "The page list (FD-02) gives each page its rendering: ssg, ssr or csr. The build makes P-01, P-02, P-04, P-08 and P-09 static, and every other page dynamic, and a check proves it."
+  - "src/server/ssr.ts lets a page ask GraphQL on the web server and hand the answer to TanStack Query in the browser."
+  - "The web server sends the security headers with every page. deploy/charts/web installs the web server, and the release and rollback workflows of PLT-09 handle it like a service."
+business_rules:
+  - "Design §5 / FD-07 (CR-27): SSG for P-01, P-02, P-04, P-08, P-09 (export const dynamic = 'force-static'); SSR on the first load for the customer pages Home, Channel, Search, History, Liked, My subscriptions and the watch page's details; CSR for P-03, P-05, P-06, P-07 and every vendor and Super Admin page (dynamic, so the page gets a nonce, but the page itself asks for no data on the server). No ISR: no page sets revalidate."
+  - "Rendering check: a script after next build reads the build's route list and compares static or dynamic with the page list. A page that differs fails the build (W00-07). The page specs of step 4 (W18) only fill the SSR data; they can't change the rendering without changing the page list."
+  - "FD-24: buttons of SSG forms are off until the code is ready, so a password can never be sent in the address."
+  - "SSR data (src/server/ssr.ts): a page calls ssrQuery(operation, variables, token). The web server sends the GraphQL call to the gateway inside the cluster (SPARTA_GATEWAY_INTERNAL_URL) with the user's access token, the user's IP in X-Forwarded-For and X-Sparta-Web-Key (GW-01). The answer is put into a TanStack Query store on the server and sent with the page (HydrationBoundary), so the browser starts with that data and asks for it only when it becomes old (M03.9). The access token comes from the session of W03-11."
+  - "Slow backend: the SSR call has a time limit of web.ssr.data-timeout-ms (1500 ms). Past it, or on any error except an ended session, the page is sent without that data, and the browser loads it with grey shapes as before. An ended session sends the user to /login?next=… (M01.4). The time-out is logged as web.ssr_timeout with the operation name only."
+  - "Headers (design 6.8, PLT-10 web_app_headers): src/middleware.ts adds Strict-Transport-Security, X-Content-Type-Options nosniff, Referrer-Policy no-referrer and the Content-Security-Policy to every page. A dynamic page gets a fresh random nonce (128 bits) for each answer; Next.js puts it on its own scripts, and the light/dark script (W01-06) uses it too. An SSG page gets a CSP with the sha256 of each of its inline scripts and style tags: a script after next build reads every static HTML file and writes .next/csp-hashes.json, which the middleware reads. No 'unsafe-inline' and no 'unsafe-eval'."
+  - "Cache: pages answer Cache-Control private, no-store (SSR and CSR) or no-cache (SSG), so CloudFront never keeps a page. /_next/static/* has the hash in the file name and is cached 1 year, immutable (web.static.cache-sec). /config.js is cached 5 minutes. CloudFront caches only /_next/static/* (PLT-10)."
+  - "Versions during a release (skew): next build uses the commit id as deploymentId. When an open tab of the old version asks the new web server for a page, Next.js does a full page load instead. A tab whose page code can't be loaded any more reloads itself once; a second failure shows the error page instead of reloading in a loop."
+  - "Image: built by W00-07 (Node 24 runtime, non-root, read-only root file system, port 3000). Two health routes: /healthz (the process answers) and /readyz (also Web Redis answers within 1 s). Graceful stop: on SIGTERM the server stops taking new requests and finishes the running ones within 20 s."
+  - "Chart deploy/charts/web (same shape as the services' charts, PLT-11): Deployment with at least 2 pods spread over the two zones, maxUnavailable 0 in a rolling update, PodDisruptionBudget minAvailable 1, HorizontalPodAutoscaler on CPU 70 % from 2 to 6 pods, requests 250m CPU and 256 MiB, limits 1 CPU and 512 MiB. Settings come from a ConfigMap (the public values, the internal gateway address) and secrets from External Secrets (sparta/web/session-key, sparta/shared/web-gateway-key, the Web Redis address and password). The pods may call only the gateway and Web Redis (the allowed-calls table of PLT-11)."
+  - "Ingress: on AWS an ALB Ingress for app.<domain>, which accepts only requests with CloudFront's secret origin header (PLT-10). Locally the kind values have 1 pod and no Ingress; smoke tests reach the pod with kubectl port-forward on localhost:3000, so the browser's origin is the same as in development."
+  - "Release and rollback as a service (PLT-09): the same image digest with helm upgrade --atomic; the AWS stage is written but switched off (CR-01, DEPLOY_AWS=false). NFR-MA-05: rollback.yml with service web brings back the previous revision within 10 minutes, without a build. NFR-MA-06: the same image in every environment; only the chart's values differ."
+  - "There is no web bucket and no file upload step any more (CR-27). PLT-10 has no deploy rights for the web app other than the normal release role."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-02, FD-05, FD-07, FD-24, FD-59, CR-01, CR-17, CR-27]
+  prototype: [P-01, P-02, P-04, P-08, P-09]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No new screen. The SSG pages look exactly like the app's own pages (W06-01, W06-02, W06-04, W17-02, W17-03)."]
+  wide: none
+  narrow: none
+  states: {loading: "An SSG page shows its text at once; its buttons are off until the code is ready. An SSR page shows its data at once; if the data was too slow, it shows grey shapes until the browser has loaded it.", empty: none, filled: none, working: none, error: "A page whose code can't load reloads once, then shows 'SPARTA can't load right now. Please try again later.'", offline: none}
+  texts:
+    - {where: "page code can't load twice", text: "SPARTA can't load right now. Please try again later."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "Build: next build → csp-hashes script (reads the static HTML files) → rendering check → .next/standalone and .next/static, which W00-07 puts into the image."
+    - "A request: CloudFront → ALB → a web pod. The middleware makes the nonce and the headers; the page renders (static file, SSR with data, or a CSR frame); the answer goes back with its headers and cache rule."
+    - "An SSR page: the page gets the access token (W03-11), calls ssrQuery for its first data, renders the modules' components with that data, and sends the store along. In the browser, TanStack Query starts with that store."
+    - "Release: merge to main → image (W00-07) → the temporary kind cluster of PLT-09 installs this chart next to the services, and the smoke test opens /login and /home through it → helm upgrade --atomic in each environment where deploy is on → smoke test opens /login and /home and checks the four headers."
+  alternative_flows:
+    - name: A user has the old version open during a release
+      steps:
+        - "Their open page keeps working: files they already loaded stay in the browser and CloudFront."
+        - "When they go to another page, the new web server sees the old deploymentId, and Next.js loads the page fully in the new version."
+        - "If a code file of the old version is gone, the tab reloads once and gets the new version."
+    - name: The backend is slow during SSR
+      steps:
+        - "After 1.5 s the web server sends the page without data, and the browser loads it."
+  edge_cases:
+    - "The light/dark script changes — the build makes new hashes for the SSG pages, and dynamic pages use the nonce, so the site never runs with a blocked script."
+    - "Web Redis is down — /readyz fails, so the pods leave the load balancer only if all fail; SSG pages still open from a pod that is alive. SSR pages without a session behave as for a visitor (login)."
+    - "A pod is stopped during a request — the graceful stop finishes it."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers: {ui: [], controller: [], data: []}
+offers:
+  - {name: "ssrQuery (src/server/ssr.ts)", gets: "a GraphQL operation, its variables and the access token", gives: "the data or nothing (time-out, error), and the store to send with the page"}
+  - {name: "page rendering value", gets: "the page list (FD-02)", gives: "ssg, ssr or csr for each page, checked after the build"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "has this tab already reloaded for a new version", kept_in: "sessionStorage", until: "the tab closes"}
+  - {what: "SSR data of the first page", kept_in: "TanStack Query in the browser (memory)", until: "as any loaded data (M03.9)"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSG for P-01, P-02, P-04, P-08, P-09; SSR on the first load for the customer pages; CSR for the rest (design §5)"
+  lcp: "SSG pages are ready files. SSR pages arrive with their first data, so the customer's first page is complete without a second round trip. Code files come from CloudFront with a 1-year cache."
+  inp: none
+  cls: "The SSR HTML and the browser draw the same layout with the same data, so taking over moves nothing."
+  size: none
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["SSG and SSR pages have their real title and headings in the HTML."]
+security:
+  network: ["HTTPS only (Strict-Transport-Security), CSP with a nonce or hashes and without unsafe-inline or unsafe-eval, nosniff, no-referrer (6.8, PLT-10). The ALB accepts web traffic only from CloudFront."]
+  shown_text: ["SSR data is drawn by the same components as in the browser, so user text stays plain text (6.7)."]
+  access: ["SSR pages are private and never cached by CloudFront or the browser. Only the release workflow on main deploys, through OIDC; there are no long-lived keys."]
+  device: []
+  never_log: ["The access token used for SSR is never logged; web.ssr_timeout logs only the operation name. Source maps are never public."]
+configuration:
+  - web.ssr.data-timeout-ms (1500)
+  - web.static.cache-sec (31536000)
+  - "chart values per environment (replicas, public addresses, internal gateway address)"
+  - "repository variable DEPLOY_AWS (false)"
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "The release can't run on AWS while the AWS environment isn't deployed (CR-01). The chart is checked on kind in every main run."
+  - "A Web Redis failure logs every user out of the web app until it is back (its standby makes this rare, PLT-10). Watching a video already playing keeps working for up to a minute."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the build", when: "the rendering check runs", then: "P-01, P-02, P-04, P-08 and P-09 are static and every other page is dynamic; a page set to a different rendering than the page list fails the build", covers: [NFR-PE-01, CR-27]}
+  - {id: AC-2, given: "next start", when: "/login is opened with JavaScript off", then: "it has the login text and a disabled Log in button", covers: [NFR-PE-01]}
+  - {id: AC-3, given: "a sample SSR page in test mode and the fake backend", when: "it is opened", then: "the HTML already has the data, and the browser makes no second call for it on load", covers: [CR-27]}
+  - {id: AC-4, given: "the fake scenario slow (2 s) and the sample SSR page", when: "it is opened", then: "the page arrives within 2 s without the data, and the browser loads it", covers: [NFR-PE-01]}
+  - {id: AC-5, given: "next start", when: "an SSG page, an SSR page and a CSR page are each opened twice", then: "all have the four headers; the dynamic pages have a different nonce each time; the SSG page's CSP hashes match its inline scripts; no page has a CSP error in the console", covers: [NFR-SE-02, NFR-SE-07, CR-17]}
+  - {id: AC-6, given: "the answers of next start", when: "their cache headers are read", then: "pages are private, no-store or no-cache; /_next/static files are immutable for 1 year; /config.js 5 minutes", covers: [CR-27]}
+  - {id: AC-7, given: "the chart on kind with the image of W00-07", when: "it is installed and then rollback.yml runs for web", then: "the pods are ready, /readyz fails when Web Redis is stopped, and the previous revision is back within 10 minutes", covers: [NFR-MA-05, NFR-MA-06]}
+  - {id: AC-8, given: "an open tab of the old version and a release that removed its page code", when: "the user opens that page", then: "the tab loads the page in the new version once and doesn't loop", covers: []}
+tests:
+  unit: ["csp-hashes script on a sample HTML file", "rendering check against a sample route list", "ssrQuery: data, time-out, ended session"]
+  component: []
+  browser: ["AC-2 with JavaScript off", "AC-3 to AC-6 and AC-8 with next start"]
+  accessibility: ["each SSG page passes axe without JavaScript"]
+fake_data: ["a sample SSR page and its fake answer (test mode only)"]
+storybook: []
+out_of_scope: ["The CloudFront distribution and the ALB (PLT-10)", "The session and its cookie (W03-11)", "The page checks of M01.4 (W01)", "The SSR data of each page (W18)", "The content of the five SSG pages (their own specs)"]
+done_when:
+  - All acceptance criteria pass.
+  - PLT-10 and PLT-11 name the web server's distribution, role and chart.

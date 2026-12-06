@@ -1,0 +1,170 @@
+# W03-11 · Web server session
+id: W03-11
+title: "Web server session"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W00-03
+  - W00-04
+used_by:
+  - W03-04
+goal: "The web server keeps the renewal token behind an HttpOnly cookie, renews one at a time for each session, and gives the browser only short access tokens."
+pages: []
+requirements:
+  functional:
+    - FR-LI-06
+    - FR-LI-07
+  non_functional:
+    - NFR-SE-03
+    - NFR-SE-17
+    - NFR-PR-06
+  change_requests:
+    - CR-17
+    - CR-27
+design:
+  - 6.4
+  - 6.12
+  - M03.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A logged-in user
+  i_want: my login to be kept by SPARTA's own web server, so no script in the page can steal it
+  so_that: my session is safe, survives several tabs and devices, and still ends when it should (6.12, FD-59, CR-27)
+priority: Must
+preconditions:
+  - "W00-03 (types, settings) and W00-04 (fake backend, memory store for dev:fake) are done."
+  - "Web Redis exists (PLT-02 locally on 6384, PLT-10 in AWS) and SPARTA_SESSION_KEY and SPARTA_WEB_GATEWAY_KEY are set (W00-01)."
+postconditions:
+  - "The web server serves POST /session/login, /session/signup-verify, /session/reset-complete, /session/invite-accept, /session/token, /session/change-password, /session/logout and /session/logout-all (Next.js route handlers in src/app/session/…, code in src/server/session)."
+  - "SSR code can get the user and an access token from the cookie through getServerSession()."
+business_rules:
+  - "6.12: the eight routes are the only calls that answer with tokens. Each calls Account through the gateway inside the cluster (SPARTA_GATEWAY_INTERNAL_URL) with the user's IP in X-Forwarded-For and X-Sparta-Web-Key (GW-01, ACC-02), keeps the renewal token, and answers the browser with {accessToken, expiresAt, sessionEndsAt, userId, role} only."
+  - "Which Account call each route makes: login → POST /v1/auth/login (with rememberMe); signup-verify → verifySignup; reset-complete → completePasswordReset; invite-accept → POST /v1/invites/accept; token → POST /v1/auth/refresh {refreshToken, active}; change-password → GraphQL changePassword, adding this device's refreshToken to the input (ACC-12); logout → POST /v1/auth/logout; logout-all → POST /v1/auth/logout-all."
+  - "Cookie (6.12): __Host-sparta-session (web.session.cookie-name), HttpOnly, Secure, SameSite=Strict, Path=/, no Domain. Its value is only a random session ID: 32 bytes from crypto.randomBytes, base64url. With Remember me (customers only) it has Max-Age of web.session.remember-me-days (30); otherwise it has no Max-Age and ends when the browser closes. The 30-minute idle rule is Account's and applies either way (FR-LI-06)."
+  - "Every login-like route makes a new session ID (the old cookie's session is deleted first), so a session ID known before login is useless (session fixation)."
+  - "Web Redis store: key websession:{sha256(sessionId)} (so a copy of Redis gives no cookie) holding, encrypted with AES-256-GCM and SPARTA_SESSION_KEY (a new random IV each write, the key ID kept with it so the key can be changed): refreshToken, userId, role, rememberMe, the last accessToken and its end, sessionEndsAt, and pendingActivity. The key's TTL is the time until sessionEndsAt plus 60 s. Redis is noeviction (PLT-02), so a session is never dropped for memory."
+  - "One renewal at a time for each session (6.4, NFR-SE-17): /session/token and /session/change-password take a Redis lock websession:{hash}:lock (SET NX PX web.session.renew-lock-ms, a random owner value, released only by its owner with a small Lua check). A request that finds the lock taken waits (checking every 100 ms) until it is free, then reads the store again. After web.session.renew-lock-ms it answers 503 SERVICE_UNAVAILABLE (a catalogue code), and the browser asks again (W03-04)."
+  - "Reuse (6.4): inside the lock, if the stored access token has at least web.session.token-reuse-min-left-sec (15 s) left, it is given out without calling Account. So many tabs and pods share one renewal. If the request said activity true, pendingActivity is set in the store, and the next real refresh sends active = true (no activity is lost)."
+  - "Lost answer (CR-17): if Account's refresh answer doesn't come (time limit or broken connection), the web server tries again once with the same renewal token, still holding the lock, within web.session.lost-answer-retry-sec (30 s). If the browser loses the web server's answer, it asks again and gets the token that was just saved."
+  - "Errors from Account are passed on with the same status and Error body (common.yaml), so M03 and M06 handle the same codes (6.12). SESSION_EXPIRED, REFRESH_TOKEN_REUSED and ACCOUNT_SUSPENDED also delete the store entry and clear the cookie (Max-Age=0)."
+  - "change-password (FD-22): inside the lock, calls changePassword with this device's renewal token; on success it saves the new tokens, then renews once at once (still in the lock) to learn sessionEndsAt, and answers like /session/token. Lost answer (M06.9): it renews with the old token. If that works, the password wasn't changed, and it answers like /session/token with passwordChanged: false, so the form says the password wasn't changed and the user can try again. If the session is over, the change worked, and it answers SESSION_EXPIRED with details.reason passwordMaybeChanged; W03-05 shows 'Your password may have been changed. Log in with the new one.'"
+  - "logout: calls Account (ignores a lost answer: Account's session also ends by itself), always deletes the store entry and clears the cookie, and answers 204. UPLOAD_IN_PROGRESS from Account is passed on and nothing is deleted (FR-UP-20). logout-all: the same, with POST /v1/auth/logout-all and a fresh access token."
+  - "CSRF (6.10, 6.12): every route accepts only POST with Content-Type application/json, and only when the Origin header is the app's own origin (from SPARTA_PUBLIC_APP_URL); anything else gets 403 and no Account call. SameSite=Strict blocks the cookie on other sites' requests too. Responses have Cache-Control no-store."
+  - "getServerSession() for SSR (W00-08): reads the cookie and gets an access token the same way as /session/token (same lock and reuse, activity false). No cookie or an ended session → visitor. It never sets the browser's access token; the browser asks for its own (W03-04)."
+  - "NFR-PR-06: the session cookie is the web app's only cookie (plus the player's media cookie). No other cookie is set; no tracking."
+  - "FR-LI-07: each browser has its own session ID and store entry, so a laptop and a phone are separate sessions; Account decides that the Super Admin has only one."
+  - "dev:fake (W00-04): the store and lock use the web server's memory instead of Redis. This memory store refuses to start unless SPARTA_ENVIRONMENT is local and SPARTA_FAKE=1."
+  - "Never logged: tokens, session IDs (also not their hash), cookie values, request bodies. Logs have the route, the result code, the request ID and the time taken."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-22, FD-59]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /session/login with email, password, rememberMe; Origin checked."
+    - "2. The web server calls Account login, makes a new session ID, saves the encrypted tokens in Web Redis and sets the cookie."
+    - "3. It answers {accessToken, expiresAt, sessionEndsAt, userId, role}."
+    - "4. Later, POST /session/token {activity}: lock, reuse or refresh, save, unlock, answer."
+  alternative_flows:
+    - name: Three tabs renew at once on two pods
+      steps:
+        - "The first takes the lock and refreshes; the other two wait, then read the new access token from the store and get it without calling Account."
+    - name: Account's answer is lost
+      steps:
+        - "Inside the lock, the same renewal token is sent once more; Account gives new tokens (CR-17)."
+  edge_cases:
+    - "The cookie exists but the store entry is gone (TTL or a deleted session) — SESSION_EXPIRED, cookie cleared."
+    - "A pod dies while holding the lock — the lock ends after renew-lock-ms; the next request goes on."
+    - "Web Redis is down — every route answers 503 SERVICE_UNAVAILABLE; nobody is logged out by it; public SSG pages still work (NFR-RE-05)."
+    - "The encryption key was changed — entries with the old key ID are read with the old key (kept for 30 days), and written again with the new one."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: session routes, does: "Origin and JSON checks, calling Account, cookie, answers"}
+  data:
+    - {name: session store, does: "Redis (or memory in dev:fake): encrypted entry, TTL, lock, reuse, pendingActivity"}
+    - {name: account client, does: "calls the gateway with the IP and the web key"}
+offers:
+  - {name: "/session/… routes", gets: "see business rules", gives: "the access token answer, 204, or an Account error"}
+  - {name: getServerSession, gets: "the request's cookie", gives: "visitor, or the user and an access token (SSR only)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: openapi/account-api.yaml, operation: "POST /v1/auth/login, /v1/auth/refresh, /v1/auth/logout, /v1/auth/logout-all", when: "the matching /session/… route", after: "the store entry and cookie are written or deleted", repeat: "refresh once with the same token after a lost answer (CR-17); logout is safe to repeat"}
+  - {contract: openapi/account-api.yaml, operation: "verifySignup, completePasswordReset, acceptInvite", when: "/session/signup-verify, /session/reset-complete, /session/invite-accept", after: "a new session is stored", repeat: "no"}
+  - {contract: graphql/account.graphqls, operation: "Mutation.changePassword (with this device's refreshToken)", when: "/session/change-password", after: "new tokens stored, then one refresh inside the lock", repeat: "no; a lost answer is checked with a refresh (M06.9)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: "SESSION_EXPIRED, REFRESH_TOKEN_REUSED, ACCOUNT_SUSPENDED", user_sees: "passed on; store entry deleted, cookie cleared; login with the reason (W03-05)"}
+  - {code: UPLOAD_IN_PROGRESS, user_sees: "passed on; nothing deleted"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "nothing; the browser asks again (lock wait too long, or Redis down)"}
+state:
+  - {what: "renewal token, user, role, last access token, session end, pending activity", kept_in: "Web Redis, encrypted, key websession:{hash}", until: "the session ends (TTL) or logout"}
+  - {what: "session ID", kept_in: "the HttpOnly cookie in the browser", until: "browser closes, or 30 days with Remember me, or logout"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "web server only"
+  lcp: "getServerSession reuses the stored access token, so most SSR pages don't call Account."
+  inp: none
+  cls: none
+  size: "server code only; nothing in the browser download"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["Only POST JSON from our own origin; Account only through the gateway with the web key (GW-01)."]
+  shown_text: []
+  access: ["src/server can't be imported by browser code ('server-only', W00-02)."]
+  device: ["The browser gets only access tokens and an HttpOnly cookie with a random ID; renewal tokens are encrypted in Web Redis under a hashed key."]
+  never_log: ["Tokens, session IDs and their hashes, cookies, bodies."]
+configuration:
+  - web.session.cookie-name (__Host-sparta-session)
+  - web.session.remember-me-days (30)
+  - web.session.token-reuse-min-left-sec (15)
+  - web.session.renew-lock-ms (10000)
+  - web.session.lost-answer-retry-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a login with Remember me", when: "it succeeds", then: "the cookie is __Host-sparta-session, HttpOnly, Secure, SameSite=Strict, Max-Age 30 days, its value is not the renewal token, and the answer body has no renewal token", covers: [FR-LI-06, NFR-PR-06, CR-27]}
+  - {id: AC-2, given: "a login without Remember me", when: "it succeeds", then: "the cookie has no Max-Age, and after 30 minutes without activity /session/token answers SESSION_EXPIRED and clears the cookie", covers: [FR-LI-06, NFR-SE-03]}
+  - {id: AC-3, given: "10 /session/token requests for one session at once on two web server instances with one Redis", when: "they run", then: "Account gets one refresh, all 10 get the same new access token, and no renewal token is used twice", covers: [NFR-SE-17, CR-27]}
+  - {id: AC-4, given: "Account's refresh answer is dropped once", when: "/session/token runs", then: "it is sent again with the same renewal token inside the lock and the browser gets a token", covers: [CR-17]}
+  - {id: AC-5, given: "a POST /session/token with Origin https://evil.example, and one as a form post", when: "they arrive", then: "both get 403 and Account is not called", covers: [NFR-SE-03]}
+  - {id: AC-6, given: "a laptop and a phone logged in as one customer", when: "the laptop logs out", then: "the laptop's store entry and cookie are gone and the phone still renews", covers: [FR-LI-07]}
+  - {id: AC-7, given: "Web Redis after some logins", when: "its keys and values are read", then: "no key contains a session ID and no value shows a token in plain text", covers: [CR-27]}
+  - {id: AC-8, given: "a tab asking with activity true while another tab's token is reused", when: "the next real refresh happens", then: "it sends active: true", covers: [FR-LI-06]}
+  - {id: AC-9, given: "a session ID set before login", when: "the user logs in", then: "the cookie has a new session ID and the old one gives SESSION_EXPIRED", covers: [NFR-SE-03]}
+tests:
+  unit: ["encryption and key IDs", "lock owner release", "reuse rule and pendingActivity", "Origin and content type checks", "each route against fake Account (MSW for Node)"]
+  component: []
+  browser: ["AC-1, AC-2, AC-6 in Playwright against dev:fake", "AC-3 and AC-7 against a real Redis (Testcontainers, W00-05) with two server instances"]
+  accessibility: []
+fake_data: ["Fake Account answers for every route, a dropped refresh answer, idle expiry"]
+storybook: []
+out_of_scope: ["When the browser asks for tokens (W03-04)", "What the browser does when a session ends (W03-05)", "The Redis servers and secrets (PLT-02, PLT-10)"]
+done_when:
+  - All acceptance criteria pass.

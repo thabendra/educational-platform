@@ -1,0 +1,156 @@
+# W13-01 · List of notifications
+id: W13-01
+title: "List of notifications"
+module: "M13 Notifications"
+step: 3
+status: "ready"
+depends_on:
+  - W01-05
+  - W02-12
+used_by:
+  - W13-02
+  - W13-03
+  - W13-04
+  - W13-05
+goal: "All notifications with filters for each role."
+pages: []
+requirements:
+  functional:
+    - FR-NT-02
+    - FR-NT-03
+    - FR-NT-06
+    - FR-NT-09
+    - FR-NT-10
+    - FR-NT-11
+    - FR-GR-10
+    - FR-UP-17
+    - FR-DL-08
+    - FR-DL-11
+  non_functional: []
+  change_requests: []
+design:
+  - M13.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer, vendor or the Super Admin
+  i_want: one list of my notifications, newest first, with filters for my role
+  so_that: I see what happened and can find one kind quickly (FR-NT-02, FR-NT-03, M13.4)
+priority: Must
+preconditions:
+  - "W01-05 (moving between pages) and W02-12 (Load more) are done."
+postconditions:
+  - "/notifications (X-01) lists the user's notifications with filters and places for actions."
+business_rules:
+  - "FR-NT-02: notifications(category, unreadOnly, first: 20) through W03-06, newest first, 20 more while scrolling (W02-12). Each row: an icon and the kind ('New video'), the time ('3 days ago', W02-08), the text, and 'Unread' for new ones."
+  - "FR-NT-03 filters (?show=, W01-01, written with replace): All, Unread, and by role — customers Videos, Friends, Discussions; vendors Uploads, Doubts; the Super Admin Reports. Each role sees only its own filters. Unread sends unreadOnly true; a type filter sends its category."
+  - "In Unread, an entry disappears when it becomes read."
+  - "Empty: 'No notifications yet.' (All), 'You've read everything.' (Unread), 'Nothing here yet.' (a type filter)."
+  - "FR-NT-06: notifications are list-only; there is no sound and no browser pop-up. Chat messages make no notification (FR-GR-10); the page never adds rows for them."
+  - "FR-NT-09: notifications older than 90 days are removed by the backend; the page shows what it gets."
+  - "FR-NT-10: one event gives one notification (backend); the page shows each ID once."
+  - "FR-NT-11 / FR-UP-17: the Super Admin's list has delete-reason reports; the vendor's list has 'Failed to upload' and 'Successfully deleted' for automatic deletions (Uploads filter), with no pop-up."
+  - "FR-DL-08 / FR-DL-11: a deleted video's old notifications say so (W13-02); participants get 'video deleted' with its link (W13-02)."
+  - "A kind this version doesn't know: its text without a link and a plain icon, so a new kind never breaks the list."
+  - "Errors: the list can't load → ErrorBox with Try again; all other pages work (NFR-RE-05). More can't load or INVALID_CURSOR → as W07-01."
+  - "CSR page in the app layout, every role. Kept in memory only; gone when the session ends."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  decisions: []
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title 'Notifications' with Mark all as read (W13-03)", "Filters by role", "Rows: icon, kind, time, text, Unread, actions place"]
+  wide: "Rows in one column; filters as chips under the title."
+  narrow: "Filters scroll sideways."
+  states: {loading: "Grey rows.", empty: "No notifications yet. / You've read everything. / Nothing here yet.", filled: "Rows.", working: "Grey rows at the end.", error: "ErrorBox with Try again.", offline: "The loaded list stays; a first load shows the ErrorBox with the no-network text."}
+  texts:
+    - {where: "filters customer", text: "All · Unread · Videos · Friends · Discussions"}
+    - {where: "filters vendor", text: "All · Unread · Uploads · Doubts"}
+    - {where: "filters admin", text: "All · Unread · Reports"}
+    - {where: "label", text: "Unread"}
+    - {where: "empty", text: "No notifications yet."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer opens Notifications; 20 rows show, newest first."
+    - "2. They choose Friends; the address becomes ?show=friends and only friend notifications show."
+  alternative_flows:
+    - name: Vendor
+      steps:
+        - "A vendor sees Uploads and Doubts; an automatic deletion shows 'Failed to upload'."
+  edge_cases:
+    - "Unread filter and a row becomes read — it disappears."
+    - "An unknown kind — text only."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NotificationsPage, gets: "role, filter", tells: "filter, load more"}
+    - {component: NotificationRow, gets: "a notification, its address, its actions", tells: "open, read, delete"}
+  controller:
+    - {name: useNotifications, does: "filters by role, pages, new ones waiting (W13-05)"}
+  data:
+    - {name: notifications, does: "through W03-06"}
+offers: []
+places:
+  - "Actions in a row: Accept and Decline (W13-04)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/notification.graphqls", operation: "Query.notifications(category, unreadOnly, first: 20, after) : NotificationConnection", when: "the page opens, filter, scrolling", after: "rows show", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended"]}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "filter", kept_in: "address ?show=", until: "changed or leaving"}
+  - {what: "the list", kept_in: "store (W03-06)", until: "the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "One call for the open filter."
+  inp: "A click redraws one row."
+  cls: "Grey rows in the final size; new rows only at the top (W13-05)."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Filters with the arrow keys; rows and actions with Tab."]
+  focus: ["The h1 on open."]
+  screen_reader: ["Each row reads kind, time, text and 'unread'."]
+security:
+  network: []
+  shown_text: ["Texts as plain text (6.7)."]
+  access: ["The backend takes the user from the token; no user ID is sent."]
+  device: ["Nothing saved on the device."]
+  never_log: ["Notification texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "45 notifications", when: "the list opens and scrolls", then: "newest first, 20 at a time, each with kind, text, time and unread", covers: [FR-NT-02]}
+  - {id: AC-2, given: "a customer, a vendor and the Super Admin", when: "each opens the page and uses Unread and a type filter", then: "each sees only their filters, Unread hides read ones and the type filter shows only that kind", covers: [FR-NT-03]}
+  - {id: AC-3, given: "chat messages and an upload success", when: "the list is checked", then: "no row for the messages and no browser pop-up", covers: [FR-NT-06, FR-GR-10]}
+  - {id: AC-4, given: "a 91-day-old notification and a double share", when: "the list loads", then: "the old one is gone and the share shows once", covers: [FR-NT-09, FR-NT-10]}
+  - {id: AC-5, given: "a vendor's delete reason reported and an automatic upload deletion", when: "the Super Admin's and the vendor's lists load", then: "the admin has the report and the vendor has 'Failed to upload'", covers: [FR-NT-11, FR-UP-17]}
+  - {id: AC-6, given: "a deleted video with a participant", when: "the participant's list loads", then: "the old 'new video' row says it is no longer available and a 'video deleted' row is there", covers: [FR-DL-08, FR-DL-11]}
+tests:
+  unit: ["useNotifications: filters by role"]
+  component: ["NotificationRow: each kind, unknown kind", "NotificationsPage: empty texts"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on the page", "keyboard only"]
+fake_data: ["Notifications of every kind for each role; one unknown kind"]
+storybook: ["NotificationsPage per role", "NotificationRow per kind"]
+out_of_scope: ["Opening (W13-02)", "Read and delete (W13-03)"]
+done_when:
+  - All acceptance criteria pass.

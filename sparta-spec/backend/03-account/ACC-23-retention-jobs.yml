@@ -1,0 +1,131 @@
+# ACC-23 · Account retention jobs
+id: ACC-23
+title: "Account retention jobs"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-14
+  - ACC-15
+  - ACC-19
+  - PLT-07
+used_by: []
+goal: "Delete expired sessions, old action-log rows and old feedback on the NFR-PR-02 schedule."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PR-02
+  change_requests: []
+architecture:
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: Account's old data deleted on schedule
+  so_that: the retention table of NFR-PR-02 is applied automatically, with nothing kept longer than allowed
+priority: Must
+actors: [Account (scheduled jobs on one pod, PLT-07)]
+preconditions:
+  - "PLT-07 (jobs, purge helper), ACC-14 (action_log), ACC-15 (vendor_invites), ACC-19 (feedback) are done."
+postconditions:
+  - "Three daily purges registered: account.purge-action-log, account.purge-feedback, account.purge-invites."
+business_rules:
+  - "NFR-PR-02 / §8.12: admin action log 1 year (account.retention.action-log-days 365); feedback 1 year (account.retention.feedback-days 365); used or expired invite links 30 days (account.retention.invite-links-days)."
+  - "Not purged here: users rows (removed accounts stay as tombstones, CR-10); outbox and idempotency records (platform purges, PLT-04, CON-04 registered by the libraries); sessions, codes, lockouts and pending sign-ups (Redis TTLs)."
+  - "Each purge uses its time index and deletes in batches of 1,000 (PLT-07), daily at shared.purge.daily-cron plus jitter; safe to run late or twice."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.12 retention and deletion", "PLT-07"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "PurgeJob.register(\"account.purge-action-log\", action_log, created_at, 365 days, \"\")"
+    - "PurgeJob.register(\"account.purge-feedback\", feedback, created_at, 365 days, \"\")"
+    - "PurgeJob.register(\"account.purge-invites\", vendor_invites, updated_at, 30 days, \"status <> 'SENT'\")"
+  alternative_flows: []
+  edge_cases:
+    - "Action log rows of a removed vendor — purged after a year like every row."
+    - "A SENT invite older than 30 days — not purged (it is EXPIRED by time at accept, and the next resend marks it EXPIRED; then it is purged 30 days later)."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: action_log, owner_spec: ACC-14, access: delete}
+    - {name: feedback, owner_spec: ACC-19, access: delete}
+    - {name: vendor_invites, owner_spec: ACC-15, access: delete}
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "-"
+  authorization: ["the app user keeps DELETE on these tables for the purge (action_log has no UPDATE right, ACC-14)"]
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience:
+  - {dependency: Account DB, timeout: "job statement timeout 60 s", retry: "next day", breaker: no, on_failure: "job-overdue alert after 2 days (PLT-17)", cap: CONSISTENCY}
+consistency:
+  transactions: ["one per batch"]
+  races: []
+  idempotency: "safe to run twice"
+caching: []
+performance:
+  targets:
+    - {metric: "daily purge", target: "≤ 1 min (small tables)", source: "§8.13"}
+  expected_load: "-"
+observability:
+  metrics: ["job_rows_deleted_total{job} (PLT-07)"]
+  logs: []
+  alerts: ["job-overdue (PLT-17)"]
+configuration:
+  - account.retention.action-log-days
+  - account.retention.feedback-days
+  - account.retention.invite-links-days
+  - shared.purge.daily-cron
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "action_log rows 366 and 364 days old", when: "the purge runs", then: "only the older one is deleted", covers: [NFR-PR-02]}
+  - {id: AC-2, given: "feedback 366 days old", when: "the purge runs", then: "deleted", covers: [NFR-PR-02]}
+  - {id: AC-3, given: "invites USED 31 days ago and SENT 31 days ago", when: "the purge runs", then: "only the USED one is deleted", covers: [NFR-PR-02]}
+tests:
+  unit: []
+  integration: ["Testcontainers with back-dated rows: AC-1 to AC-3 (also covered by PLT-07's generated purge tests)"]
+  contract: []
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "curl -X POST localhost:8081/actuator/jobs/account.purge-feedback/run (port-forward)"
+out_of_scope:
+  - "Platform purges (outbox, idempotency)"
+done_when:
+  - All acceptance criteria pass in CI.

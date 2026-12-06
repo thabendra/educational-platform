@@ -1,0 +1,120 @@
+# W19-02 · Main journeys with the real backend
+id: W19-02
+title: "Main journeys with the real backend"
+module: "Whole app checks"
+step: 5
+status: "ready"
+depends_on:
+  - W19-01
+used_by:
+  - W19-07
+goal: "The most important ways through SPARTA work on the local cluster, also when a service is down."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-RE-05
+    - NFR-US-02
+    - NFR-DI-02
+  change_requests: []
+design:
+  - M01.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The team
+  i_want: the most important ways through SPARTA tested with the real backend, also with a service down
+  so_that: the parts work together, not only alone (M01.14)
+priority: Must
+preconditions:
+  - "W19-01 (access by role) is done."
+postconditions:
+  - "A journey suite runs against the local cluster in CI."
+business_rules:
+  - "Journeys: (1) sign up, code, home, watch a video, like, subscribe; (2) ask a doubt, the vendor answers, the customer marks it Solution; (3) friend request, accept in the notification, create a group, invite, accept, create a room, chat, send offline and come back; (4) vendor accepts the statement, uploads, pauses, resumes, finishes, the video becomes Available, a customer watches it, the vendor deletes it; (5) the Super Admin creates a vendor, suspends a customer (who is logged out within a minute), reads feedback and marks it reviewed; (6) a visitor opens /watch/v1, logs in and lands on the same video."
+  - "NFR-RE-05: journeys 1 and 6 run again with Chat, Notification and the feedback part stopped one by one; watching and login keep working, and only the broken part shows its own error."
+  - "NFR-US-02: every action in the journeys gives a success or an error message; a wait over 1 s shows a loading sign; the code search finds no alert() and the only browser pop-up is the upload leave warning."
+  - "NFR-DI-02: every action is done once by a double-click and once with a cut network and a repeat; each gives exactly one effect (one like, one subscription, one request, one share, one feedback, one notification)."
+  - "A refresh on any page during a journey shows the same page; the login page never flashes."
+  - "Moving from Upload to My videos during an upload keeps the upload."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; a test report"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "The report names the journey step that failed, with a screenshot.", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The suite resets the local cluster with the seed script."
+    - "2. It runs the six journeys, then 1 and 6 again with each non-core part stopped."
+    - "3. It runs the double-click and cut-network repeats."
+  alternative_flows: []
+  edge_cases:
+    - "A journey step fails — the report has the screenshot and the request IDs, never names or emails."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: "journey suite (Playwright)", does: "the six journeys, service stops, repeats, against the local cluster"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: none
+  inp: none
+  cls: none
+  size: none
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: ["Test passwords and codes"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "Chat, Notification and feedback stopped one at a time", when: "journeys 1 and 6 run", then: "watching and login work every time and only the broken part shows its error", covers: [NFR-RE-05]}
+  - {id: AC-2, given: "all six journeys", when: "every action is checked, and the code is searched", then: "each gives a message, waits over 1 s show a loading sign, and there is no alert()", covers: [NFR-US-02]}
+  - {id: AC-3, given: "double-clicks and cut networks with repeats", when: "the effects are counted", then: "each action has exactly one effect", covers: [NFR-DI-02]}
+tests:
+  unit: []
+  component: []
+  browser: ["The journey suite against the local cluster, AC-1 to AC-3"]
+  accessibility: []
+fake_data: ["None: the seed script on the real services"]
+storybook: []
+out_of_scope: ["Load tests (W19-06)"]
+done_when:
+  - All acceptance criteria pass.
+  - The suite runs in CI on every merge.

@@ -1,0 +1,136 @@
+# W07-05 · Recent searches
+id: W07-05
+title: "Recent searches"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W07-04
+  - W03-10
+used_by:
+  - W18-01
+goal: "The last 10 searches of this user on this device."
+pages: []
+requirements:
+  functional:
+    - FR-HF-10
+  non_functional: []
+  change_requests:
+    - CR-19
+design:
+  - M07.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: my last 10 searches on this device to show when I click the search box, and to remove them when I want
+  so_that: I can repeat a search with one click, and nobody else on this computer sees mine (FR-HF-10, CR-19, M07.6)
+priority: Must
+preconditions:
+  - "W07-04 (search box) and W03-10 (device storage) are done."
+postconditions:
+  - "useRecentSearches keeps each customer's recent searches through deviceStore.list('searches') and gives them to the search box."
+business_rules:
+  - "Saving (FR-HF-10): only when a search is really made (Enter, the button, a click on a line, W07-04), not while typing."
+  - "One entry per search: 'Java' and 'java' are the same; the newest way of writing is kept and moves to the top with the new time."
+  - "Kept with deviceStore.list('searches') (W03-10): for the user's ID, in localStorage, with the time; at most 10, the oldest is dropped; older than 30 days is deleted when the box loads, also other users' on this computer (CR-19)."
+  - "Shown newest first: all 10 when the box is empty and selected; up to 3 that contain the typed text while typing (W07-04)."
+  - "✕ removes one at once. Clear all asks first through useConfirm (W02-09): title 'Clear recent searches?', action 'Clear all'; NFR-US-04."
+  - "Two tabs (M07.6): before saving, the newest list is read again (W03-10 does this), so no tab loses the other's searches."
+  - "Session end (W03-05, W03-10): kept for the same user after inactive, expired or password-maybe-changed; deleted after log out, ended elsewhere, suspended or reused. Another user on this computer never sees them."
+  - "Storage not allowed: the list works in memory until the tab closes; nothing is shown about it."
+  - "Private: never sent anywhere except as a normal search, never in error reports."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: [C-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Recent searches in the search box's list, each with ✕", "Clear all"]
+  wide: "Inside the search box's list (W07-04)."
+  narrow: "The same."
+  states: {loading: none, empty: "No recent lines.", filled: "Up to 10 lines.", working: none, error: none, offline: "Works the same (on the device)."}
+  texts:
+    - {where: "remove button", text: "Remove 'java basics' from recent searches"}
+    - {where: "clear all", text: "Clear all"}
+    - {where: "confirm title", text: "Clear recent searches?"}
+    - {where: "confirm text", text: "Your recent searches on this device will be removed."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer searches 'java'; it is saved at the top."
+    - "2. Later they search 'Java'; one line 'Java' at the top."
+    - "3. They click the empty box; the last 10 show; ✕ on one removes it at once."
+  alternative_flows:
+    - name: Clear all
+      steps:
+        - "Clear all — 'Clear recent searches?' — Clear all — the list is empty."
+  edge_cases:
+    - "11 searches — the oldest is gone."
+    - "Logged out and in again — none."
+    - "Logged out for inactivity and in again as the same user — still there."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: useRecentSearches, does: "list, matching(text, 3), add, remove, clear with confirmation"}
+  data:
+    - {name: "deviceStore.list('searches') (W03-10)", does: "keeps the entries for the user, 10, 30 days"}
+offers:
+  - {name: useRecentSearches, gets: "the user ID (from the session)", gives: "list, matching, add, remove, clearAll"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["session ended (W03-10 keeps or deletes)"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "recent searches", kept_in: "localStorage through deviceStore.list('searches')", until: "removed, cleared, logged out, or 30 days"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Reading 10 entries from memory."
+  cls: none
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: ["Delete removes the chosen line; ✕ is reached with Tab (W02-05)."]
+  focus: ["After ✕ focus goes to the next line, or the box."]
+  screen_reader: ["Each ✕ names its search."]
+security:
+  network: ["Never sent, except as a search."]
+  shown_text: ["Text only."]
+  access: ["Only the user's own entries."]
+  device: ["Only the search text and its time."]
+  never_log: ["Search text"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "11 searches, the last one 'Java' after an earlier 'java'", when: "the empty box is clicked", then: "10 lines, newest first, one 'Java' line at the top, and the oldest is gone", covers: [FR-HF-10, CR-19]}
+  - {id: AC-2, given: "a recent search", when: "its ✕ and later Clear all are used", then: "the line goes at once, and Clear all asks first and then empties the list", covers: [FR-HF-10]}
+  - {id: AC-3, given: "user A's searches", when: "A logs out and user B logs in on the same computer", then: "B sees none and storage has none of A's", covers: [CR-19]}
+  - {id: AC-4, given: "user A logged out for inactivity", when: "A logs in again", then: "A's searches are still there", covers: [CR-19]}
+  - {id: AC-5, given: "two tabs", when: "each makes a search", then: "both searches are kept", covers: [FR-HF-10]}
+tests:
+  unit: ["useRecentSearches: same text, limit, matching"]
+  component: []
+  browser: ["AC-1 to AC-5"]
+  accessibility: ["Delete and ✕ with the keyboard"]
+fake_data: ["Two users; 11 searches; an entry 31 days old"]
+storybook: []
+out_of_scope: ["The storage helper (W03-10)", "The list's look (W07-04)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,156 @@
+# VID-13 · Home: Latest videos with cache
+id: VID-13
+title: "Home: Latest videos with cache"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-07
+  - VID-01
+  - CON-04
+used_by:
+  - VID-14
+  - VID-15
+goal: "Latest videos with cursor paging, Caffeine plus Redis cache and the feed_get / feed_put lock."
+requirements:
+  functional:
+    - FR-HF-01
+    - FR-HF-03
+    - FR-HF-06
+    - FR-HF-07
+    - FR-HF-08
+    - FR-HF-09
+  non_functional:
+    - NFR-PE-01
+    - NFR-DI-07
+  change_requests: []
+architecture:
+  - §5.11
+  - §6.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: the Latest videos on home, loading 12 more as I scroll, fast even when many people open home at once
+  so_that: home loads within 2 seconds and scrolling never repeats or skips a video (FR-HF-03, FR-HF-07, NFR-PE-01)
+priority: Must
+actors: [Customer, Video, Video Redis, GraphQL]
+preconditions:
+  - "VID-07 (AVAILABLE videos), VID-01 (channel names), CON-04 (cursors) are done."
+postconditions:
+  - "gRPC VideoService/ListLatest and GetVideoCards served; the feed cache (Caffeine + Video Redis with feed_get / feed_put) exists."
+business_rules:
+  - "FR-HF-01: a card = id, thumbnail URL (unsigned: SPARTA_MEDIA_BASE_URL + /thumbnails/{id}/{version}.jpg; the base URL is an environment value in the Helm values, https://media.<domain> on AWS and the LocalStack bucket URL locally), title, channel id and name, duration, views, publishedAt (the web app shows the age)."
+  - "FR-HF-06 / FR-PR-02: only AVAILABLE videos; a suspended vendor's videos stay (E-4); a removed vendor's videos are already DELETING (VID-18)."
+  - "FR-HF-03 / FR-HF-07: 12 per page (video.home.page-size), newest published first, cursor = signed (publishedAt, id) of the last card (CON-04); a new video is newer than every card shown, so it never shifts the list; INVALID_CURSOR → the web app reloads from the top. FR-HF-09: no live updates."
+  - "§5.11 / §6.5: only the first page is cached. L1 Caffeine per pod video.feed.l1-cache-sec (5 s); L2 Video Redis key feed:latest:p1 fresh video.feed.redis-fresh-sec (10 s), kept video.feed.redis-keep-sec (60 s)."
+  - "feed_get (Lua, one call): value fresh → HIT; value older than 10 s → STALE (return it, and take the lock if free so this pod refreshes in the background); no value → take the lock lock:feed:latest:p1 (SET NX PX video.feed.lock-ttl-ms 3000 with a random token) → BUILD, or someone holds it → WAIT. Waiters poll every 50 ms up to 500 ms, then query the database themselves. feed_put writes the value and deletes the lock only if it still holds its own token."
+  - "Eviction: after a video is published (VID-07), deleted (VID-16, VID-18) or a vendor renamed (VID-01's VendorRenamed), DEL feed:latest:p1; a pod's Caffeine copy may show the old card for up to 5 s (accepted: watch access is always checked live)."
+  - "Video Redis down → each pod uses Caffeine + the database with single-flight in the pod (about one query per pod per 5 s)."
+  - "GetVideoCards(ids) returns cards in the same order, leaving out missing or unavailable ids (used by the Liked list through GraphQL)."
+  - "Only CUSTOMER (GraphQL @auth)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-06]
+  stories: [ST-19]
+  journeys: [J-1]
+  decisions: ["§5.11 Flow 12", "§6.2 feed_get / feed_put", "§6.5 hot keys", "VG-14 published age"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "ListLatest {first, after}: after empty → L1 → feed_get → (BUILD) query: SELECT v.…, c.channel_name FROM videos v JOIN vendor_copy c ON c.vendor_id = v.vendor_id WHERE v.status = 'AVAILABLE' ORDER BY v.published_at DESC, v.id DESC LIMIT 12 → feed_put; after set → decode the cursor and query … AND (v.published_at, v.id) < (:p, :id) … (no cache)."
+    - "Reply VideoCardPage {items, pageInfo {endCursor, hasNextPage}}."
+    - "GetVideoCards {ids ≤ 100}: SELECT … WHERE id = ANY(:ids) AND status = 'AVAILABLE'; order as asked."
+  alternative_flows:
+    - name: Builder crashes
+      steps:
+        - "The lock expires after 3 s; the next caller builds."
+  edge_cases:
+    - "The last page — hasNextPage false; the web app shows the end message."
+    - "No videos at all — empty items (\"No videos yet\", FR-HF-08)."
+user_messages:
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Query.latestVideos (and the latest part of homeFeed, VID-14)"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/ListLatest}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetVideoCards}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: "read (videos_latest_idx)"}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: []
+redis:
+  - {key: "feed:latest:p1", value: "JSON {items, endCursor, hasNextPage, builtAt}", ttl: "60 s (fresh for 10 s)", written_by: feed_put}
+  - {key: "lock:feed:latest:p1", value: "random token", ttl: "3 s", written_by: feed_get}
+storage: []
+lua_scripts:
+  - {name: feed_get, does: "HIT | STALE(+lock?) | BUILD | WAIT in one call"}
+  - {name: feed_put, does: "write value; delete the lock only if the token matches"}
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → metadata"
+  authorization: ["CUSTOMER"]
+  input_validation: ["first 1–24", "cursor signature"]
+  data_classes: ["public"]
+  never_log: []
+  threats:
+    - {threat: "Stampede on the first page", mitigation: "single-flight lock, stale-while-refresh, L1 cache"}
+rate_limits: [{scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}]
+resilience:
+  - {dependency: Video Redis, timeout: 50 ms, retry: none, breaker: "yes (local fallback)", on_failure: "Caffeine + database with in-pod single-flight", cap: AVAILABILITY}
+  - {dependency: Video DB, timeout: "2 s", retry: none, breaker: no, on_failure: "serve the stale value if any, else UNAVAILABLE", cap: AVAILABILITY}
+consistency: {transactions: [], races: [{case: "many cold misses", solution: "feed_get lock"}], idempotency: "reads"}
+caching:
+  - {what: "Latest first page", where: "Caffeine (5 s) + Video Redis (fresh 10 s, kept 60 s)", ttl: "as listed", invalidation: "DEL on publish, delete, vendor removal and rename"}
+performance:
+  targets:
+    - {metric: "ListLatest first page", target: "≤ 50 ms p95 (cached)", source: "NFR-PE-01 home ≤ 2 s"}
+    - {metric: "later pages", target: "≤ 300 ms p95", source: NFR-PE-01}
+  expected_load: "1,000 customers opening home at peak"
+observability:
+  metrics: ["video_feed_cache_total{layer=l1|redis|db, result=hit|stale|build|wait|fallback}"]
+  logs: []
+  alerts: []
+configuration:
+  - video.home.page-size
+  - video.feed.l1-cache-sec
+  - video.feed.redis-fresh-sec
+  - video.feed.redis-keep-sec
+  - video.feed.lock-ttl-ms
+  - video.feed.wait-poll-ms
+  - video.feed.wait-max-ms
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A card can show for up to 5 s after its video is deleted (pod cache); clicking it shows \"unavailable\"."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "30 AVAILABLE videos and 2 PREPARING", when: "pages are read", then: "12, 12, 6 AVAILABLE only, newest first, no duplicates", covers: [FR-HF-03, FR-HF-06, FR-PR-02]}
+  - {id: AC-2, given: "a video published while scrolling", when: "the next page is read", then: "no duplicate and no skip", covers: [FR-HF-07]}
+  - {id: AC-3, given: "an empty cache and 200 parallel requests", when: "they run", then: "exactly one database query for the first page", covers: [NFR-PE-01]}
+  - {id: AC-4, given: "a video deleted", when: "the first page is read after 6 s", then: "it is not there", covers: [FR-HF-06]}
+  - {id: AC-5, given: "Video Redis stopped", when: "home is read", then: "it still works", covers: [NFR-RE-05]}
+  - {id: AC-6, given: "an edited cursor", when: "used", then: "INVALID_CURSOR", covers: []}
+tests:
+  unit: ["feed_get / feed_put logic"]
+  integration: ["Testcontainers PostgreSQL + Redis with the real Lua scripts: AC-1 to AC-6"]
+  contract: ["proto"]
+  api: ["@ApiTest latestVideos; @AccessTest per role"]
+  security: []
+  performance: ["PLT-15 browse scenario"]
+test_data: ["PLT-13 load set"]
+local_run: ["GraphQL: { latestVideos(first: 12) { edges { node { title } } pageInfo { endCursor hasNextPage } } }"]
+out_of_scope: ["Subscriptions section and home (VID-14); search and channel (VID-15)"]
+done_when: ["All acceptance criteria pass in CI."]

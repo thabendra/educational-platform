@@ -1,0 +1,174 @@
+# PLT-14 · Backups and restore drill
+id: PLT-14
+title: "Backups and restore drill"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-10
+  - PLT-02
+  - PLT-13
+used_by: []
+goal: "RDS automated backups and point-in-time restore, S3 versioning, and a written restore drill run before release and then every month (NFR-RE-10)."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-RE-03
+    - NFR-RE-04
+    - NFR-RE-10
+  change_requests: []
+architecture:
+  - §8.12
+  - §8.14
+  - §9.1
+  - A-26
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: backups of every database, protection against deleting published videos, and a restore that is actually tried
+  so_that: at most 24 hours of database data and no published video can be lost (NFR-RE-03), and a full recovery takes at most 4 hours (NFR-RE-04)
+priority: Must
+actors: [Owner / developer (runs the drill), RDS automated backups, S3 versioning, the local backup scripts]
+preconditions:
+  - "PLT-10 (RDS backup settings, S3 versioning) and PLT-02 (local PostgreSQL) are done."
+postconditions:
+  - "scripts/ops/backup-local.sh and restore-drill-local.sh exist and the local drill passes."
+  - "docs/ops/restore-runbook.md: the written AWS restore steps (point-in-time restore of an RDS instance, S3 object version restore), scripted where possible, not run (CR-01)."
+  - "A restore record is kept for every drill in docs/ops/restore-log.md (date, what, time taken, result)."
+business_rules:
+  - "NFR-RE-03: RPO ≤ 24 h for databases; published videos: none lost."
+  - "AWS databases: RDS automated backups with point-in-time restore, 30 days (§8.14, NFR-PR-02 table), Multi-AZ (A-21). Point-in-time restore gives an RPO of about 5 minutes, far inside 24 h."
+  - "AWS media: sparta-media has versioning; a deleted or overwritten stream file keeps its old version for 7 days (A-26), so a mistaken delete can be undone within 7 days. A real delete (§8.12) is gone after 7 days on purpose."
+  - "Raw uploads (sparta-raw) are not backed up: they are temporary (7 days after Available, §8.11) and a published video lives in sparta-media."
+  - "Redis is not backed up: Account and Gateway have a standby replica (A-23); all Redis data is short-lived (codes, sessions, limits, caches). Losing it logs people out or resets limits, which is accepted."
+  - "SQS keeps messages up to 4 days and DLQs 14 days; the outbox keeps unsent events in the database, so they are covered by the database backup."
+  - "NFR-RE-10: a restore is tried before the first release and then every month: locally for real, and on AWS as a reviewed runbook (CR-01)."
+  - "A restored database is checked, not just started: Flyway validate, row counts against the backup's manifest, and the service's smoke tests against it."
+  - "Backups are encrypted (RDS with the data KMS key; local dumps on the developer's disk are outside git and listed in .gitignore)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["A-21 Multi-AZ RDS", "A-26 S3 versioning 7 days", "§8.12 retention", "§8.14 backups 30 days, encrypted", "CR-01"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "Local backup (backup-local.sh): for each of the 5 databases, pg_dump -Fc with the migrator user into deploy/local/backups/<date>/<db>.dump, plus manifest.json with the row count of every table and the Flyway version."
+    - "Local restore drill (restore-drill-local.sh <date>):"
+    - "  1. Start a second PostgreSQL container sparta-postgres-restore on another port; run deploy/sql/bootstrap-databases.sql."
+    - "  2. pg_restore each dump."
+    - "  3. Flyway validate per service against the restored database (versions must match the manifest)."
+    - "  4. Compare row counts with manifest.json (must be equal)."
+    - "  5. Point one service (helm upgrade with the restore host) at it and run its smoke tests; switch back."
+    - "  6. Print the time taken per step and append a row to docs/ops/restore-log.md."
+  aws_runbook:
+    - "Database (one instance, for example sparta-social): aws rds restore-db-instance-to-point-in-time to a new instance sparta-social-restore at the chosen time; wait for available (about 20–40 min); run the checks (Flyway validate, counts, smoke) through a temporary Helm release pointing at it; then either switch the services' database host (helm upgrade, the secret's host field) or copy the needed rows back. The old instance is kept until the switch is confirmed."
+    - "Media: list versions under streams/{videoId}/ and remove the delete markers (scripts/ops/restore-media-video.sh <videoId>), then a CDN invalidation of /streams/{videoId}/*."
+    - "Full region loss is outside v1 (no cross-region copy); full recovery in the same region by recreating with PLT-10 and restoring the instances fits in 4 h (NFR-RE-04)."
+  alternative_flows:
+    - name: A drill fails
+      steps:
+        - "The failure and its cause go into restore-log.md; a fix is made before the next release; the drill is repeated."
+    - name: One service's data must be restored, not all
+      steps:
+        - "Databases are per service (§4.2): restore only that database into the restore instance and copy it back; other services are untouched. Copies in other services are repaired by resync (PLT-06)."
+  edge_cases:
+    - "Restoring a database to an older time makes other services' copies newer than the owner — the copies keep their versions; the owner's next changes raise its versions again; a resync cannot lower copy versions (by design). Documented in the runbook: after an owner restore, take the owner's version counters forward (UPDATE … SET version = version + 1000) before reopening, so new events win."
+    - "Outbox rows restored that were already published — they are sent again; listeners de-duplicate (PLT-05)."
+    - "A dump taken while services write — pg_dump gives one consistent snapshot per database; the cross-service gap is the same as any outage and is healed by events and resync."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: ["all tables of the 5 databases, read by pg_dump with the migrator user"]
+  migrations: []
+redis: []
+storage:
+  - {bucket: sparta-media, key: "object versions of streams/ and thumbnails/", access: "restore-media-video.sh (admin role on AWS)"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "local: the migrator users from .secrets.env; AWS: an admin role through SSO for the runbook"
+  authorization: ["services can't read backups; on AWS only the admin role can restore"]
+  input_validation: []
+  data_classes: ["dumps hold private data (emails, history): local dumps stay on the laptop, never in git or shared"]
+  never_log: ["database passwords (passed through PGPASSWORD, never echoed)"]
+  threats:
+    - {threat: "A dump leaks", mitigation: "local dumps contain only seed data (no real users locally, NFR-PR-05); deploy/local/backups/ is git-ignored"}
+    - {threat: "Backups deleted with the instance", mitigation: "RDS deletion_protection and a final snapshot on delete (PLT-10)"}
+rate_limits: []
+resilience: []
+consistency:
+  transactions: []
+  races: []
+  idempotency: "the drill can be repeated; it never touches the main local database"
+caching: []
+performance:
+  targets:
+    - {metric: "local restore drill of the demo data", target: "≤ 15 min", source: "developer time"}
+    - {metric: "AWS database restore (runbook estimate)", target: "≤ 1 h per instance", source: "NFR-RE-04 (full recovery ≤ 4 h)"}
+    - {metric: "RPO", target: "≤ 5 min on AWS (point-in-time); the last backup locally", source: "NFR-RE-03 (≤ 24 h)"}
+  expected_load: "-"
+observability:
+  metrics: []
+  logs: []
+  alerts: ["PLT-17: RDS automated backup failed (RDS event subscription)", "PLT-17: no line in restore-log.md for more than 35 days (checked by the monthly reminder job in CI)"]
+configuration: []
+files:
+  - {path: scripts/ops/backup-local.sh, contents: "dumps and manifest"}
+  - {path: scripts/ops/restore-drill-local.sh, contents: "the drill above"}
+  - {path: scripts/ops/restore-media-video.sh, contents: "removes delete markers for one video and invalidates the CDN path"}
+  - {path: docs/ops/restore-runbook.md, contents: "AWS steps, decisions, version-forward step, checks"}
+  - {path: docs/ops/restore-log.md, contents: "one row per drill"}
+  - {path: .github/workflows/restore-reminder.yml, contents: "monthly: opens an issue \"Run the restore drill\" if the log's last row is older than 30 days"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "No cross-region backup in v1: a whole-region loss is not covered (outside NFR-RE-04's \"major failure\" as designed for one region)."
+  - "The AWS restore is a reviewed runbook, never run (CR-01)."
+  - "Redis contents are not backed up (short-lived by design)."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the demo data seeded (PLT-13)", when: "backup-local.sh runs", then: "5 dump files and a manifest with row counts exist", covers: [NFR-RE-03]}
+  - {id: AC-2, given: "that backup", when: "restore-drill-local.sh runs", then: "Flyway validate passes, every row count matches, and the smoke tests pass against the restored database, within 15 minutes", covers: [NFR-RE-10]}
+  - {id: AC-3, given: "the drill finished", when: "restore-log.md is read", then: "it has a row with the date, the times and the result", covers: [NFR-RE-10]}
+  - {id: AC-4, given: "a stream file deleted from sparta-media on LocalStack (versioning on)", when: "restore-media-video.sh runs", then: "the file is back and plays", covers: [NFR-RE-03]}
+  - {id: AC-5, given: "the PLT-10 plan", when: "it is read", then: "both RDS instances have backup_retention_period 30, deletion_protection true, final snapshot on, and the media bucket has versioning with 7-day noncurrent expiry", covers: [NFR-RE-03]}
+  - {id: AC-6, given: "the runbook", when: "it is reviewed", then: "every step has a command, an expected result and a time estimate, and the total is under 4 hours", covers: [NFR-RE-04]}
+tests:
+  unit: []
+  integration: ["AC-1, AC-2, AC-4 on kind (run by hand before release and monthly; the CI reminder opens an issue)"]
+  contract: []
+  api: []
+  security: []
+  performance: ["the drill's time per step"]
+  plan_checks: ["AC-5 in infra.yml"]
+test_data: ["the demo set (PLT-13)"]
+local_run:
+  - "scripts/ops/backup-local.sh"
+  - "scripts/ops/restore-drill-local.sh <date>"
+out_of_scope:
+  - "Alarms for backups (PLT-17)"
+  - "User data export or account deletion (NFR-PR-09, v2)"
+done_when:
+  - The drill has passed once and is logged.
+  - The runbook is written and reviewed.
+  - The monthly reminder workflow exists.

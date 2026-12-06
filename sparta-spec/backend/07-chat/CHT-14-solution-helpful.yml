@@ -1,0 +1,137 @@
+# CHT-14 · Solution and Helpful
+id: CHT-14
+title: "Solution and Helpful"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-13
+used_by:
+  - CHT-18
+goal: "Mark one Solution, Helpful once per user, answer order, batched counts."
+requirements:
+  functional:
+    - FR-PD-06
+    - FR-PD-07
+    - FR-PD-08
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Asker and other customers"
+  i_want: "the asker to mark one answer as the Solution, anyone to mark answers Helpful once, and answers shown in a useful order"
+  so_that: "the best answer is easy to find and the vendor's Open and Solved counts are right (FR-PD-06, FR-PD-07, FR-PD-08)"
+priority: Must
+actors: [Asker, Customers, GraphQL (markSolution, unmarkSolution, markHelpful, unmarkHelpful, Doubt.answers), Chat]
+preconditions:
+  - "CHT-13 (answers) is done."
+postconditions:
+  - "Table helpful_marks; gRPC ChatService/MarkSolution, UnmarkSolution, MarkHelpful, UnmarkHelpful and ListAnswers served; helpful.counts every 2 s."
+business_rules:
+  - "FR-PD-06 MarkSolution(answerId): only the doubt's author (else FORBIDDEN); the answer and the doubt not removed (else NOT_FOUND); read-only week → READ_ONLY. One transaction with the doubt row locked: solution_answer_id = answer, status SOLVED; a previous Solution is replaced in the same update (one per doubt); doubt_events doubt.updated and answer.updated (old off, new on); publish after commit."
+  - "UnmarkSolution(doubtId): author only; solution_answer_id NULL, status OPEN; events as above. Unmarking an OPEN doubt → no change."
+  - "The vendor's Open and Solved counts follow from the status (CHT-18), so they change at once."
+  - "FR-PD-07 Helpful: any customer (GraphQL role CUSTOMER), once per answer: INSERT helpful_marks ON CONFLICT DO NOTHING; inserted → answers.helpful_count + 1. Unmark: DELETE … RETURNING; deleted → − 1 (never below 0). Not on a removed answer (NOT_FOUND); read-only week → READ_ONLY. The reply carries helpfulCount and helpfulByMe."
+  - "Live Helpful counts (§5.12): each pod remembers which doubts had Helpful changes; every chat.helpful.batch-sec (2) it reads those doubts' answer totals from the database and publishes one helpful.counts {doubtId, counts [{answerId, helpfulCount}]} per doubt (also written to doubt_events). Totals are safe to receive twice; two pods sending the same doubt is harmless."
+  - "FR-PD-08 order (ListAnswers, Doubt.answers): the Solution first, then vendor answers, then most Helpful, then newest; answers removed by the channel last. Page default chat.answers.page-size (20), at most chat.list.max-page-size (50); signed cursor of (rank tuple, id). Counts can change between pages, so the web app merges pages by answer id."
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  journeys: []
+  decisions: ["§5.12 Flow 13 (Solution in one transaction, unique (answer, user), counts every 2 s)"]
+behaviour:
+  main_flow:
+    - "Solution: lock the doubt; checks; update; events; commit; publish."
+    - "Helpful: insert or delete; counter; mark the doubt dirty in memory; reply."
+    - "Every 2 s: for each dirty doubt read totals; event row; publish."
+  alternative_flows:
+    - name: Solution answer deleted or removed later
+      steps: ["CHT-15 sets the doubt back to OPEN in the same transaction."]
+  edge_cases: ["Double click on Helpful — one mark, +1 once."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Mutation.markSolution}
+    - {contract: graphql/chat.graphqls, operation: Mutation.unmarkSolution}
+    - {contract: graphql/chat.graphqls, operation: Mutation.markHelpful}
+    - {contract: graphql/chat.graphqls, operation: Mutation.unmarkHelpful}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: doubtUpdated}
+    - {contract: asyncapi/chat-websocket.yaml, message: answerUpdated}
+    - {contract: asyncapi/chat-websocket.yaml, message: helpfulCounts}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/MarkSolution}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/UnmarkSolution}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/MarkHelpful}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/UnmarkHelpful}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListAnswers}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: helpful_marks
+      purpose: "One Helpful per customer per answer (§8.10)."
+      columns:
+        - {name: answer_id, type: uuid, null: false}
+        - {name: user_id, type: uuid, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [answer_id, user_id]
+      unique: []
+      foreign_keys: ["helpful_marks_answer_fk: answer_id → answers(id) ON DELETE CASCADE"]
+      checks: []
+      indexes: []
+      triggers: []
+  uses_tables:
+    - {name: doubts, owner_spec: CHT-12, access: update}
+    - {name: answers, owner_spec: CHT-13, access: "read, update helpful_count"}
+    - {name: doubt_events, owner_spec: CHT-12, access: insert}
+  migrations:
+    - "V9__create_helpful_marks.sql"
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["Solution: the asker", "Helpful: CUSTOMER"]
+  input_validation: ["UUIDs"]
+  data_classes: ["public counts; who marked Helpful is never shown"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Chat Redis", timeout: 50 ms, retry: none, breaker: yes, on_failure: "counts reach viewers on reload", cap: AVAILABILITY}]
+consistency:
+  transactions: ["Solution: doubt + events", "Helpful: mark + counter"]
+  races: [{case: "two Solutions at once", solution: "doubt row lock; one column"}, {case: "double Helpful", solution: "primary key"}]
+  idempotency: "set-state"
+caching: []
+performance: {targets: [{metric: "Helpful count on other pages", target: "≤ 5 s (2 s batches)", source: "FR-PD-02"}], expected_load: "-"}
+observability: {metrics: ["chat_helpful_total{action}", "chat_helpful_batches_total"], logs: [], alerts: []}
+configuration:
+  - chat.helpful.batch-sec
+  - chat.answers.page-size
+  - chat.list.max-page-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a doubt with 3 answers", when: "the asker marks one", then: "SOLVED, that answer first; the vendor's counts change", covers: [FR-PD-06, FR-PD-08]}
+  - {id: AC-2, given: "someone else", when: "marking the Solution", then: "FORBIDDEN", covers: [FR-PD-06]}
+  - {id: AC-3, given: "an answer", when: "Helpful twice by one user, then undo", then: "+1 once, then back", covers: [FR-PD-07]}
+  - {id: AC-4, given: "a Solution, a vendor answer, answers with 5 and 2 Helpful", when: "listed", then: "that order", covers: [FR-PD-08]}
+  - {id: AC-5, given: "50 Helpful clicks in 1 s on one doubt", when: "watching another page", then: "at most one helpful.counts per 2 s, final total right", covers: [FR-PD-02]}
+tests:
+  unit: ["answer order"]
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-5"]
+  contract: ["frames against chat-websocket.yaml"]
+  api: ["@ApiTest per mutation; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Mark a Solution on a demo doubt and watch the order change in another browser"]
+out_of_scope: ["Counts for vendor pages (CHT-18)"]
+done_when: ["All acceptance criteria pass in CI."]

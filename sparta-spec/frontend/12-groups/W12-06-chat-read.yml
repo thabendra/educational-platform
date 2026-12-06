@@ -1,0 +1,163 @@
+# W12-06 · Room chat: reading
+id: W12-06
+title: "Room chat: reading"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-05
+  - W03-07
+used_by:
+  - W12-07
+  - W12-10
+  - W12-12
+goal: "Messages load, arrive live, and count as read at the right time."
+pages: []
+requirements:
+  functional:
+    - FR-GR-08
+    - FR-GR-09
+    - FR-GR-10
+    - FR-DL-10
+  non_functional:
+    - NFR-PE-10
+    - NFR-DI-02
+  change_requests: []
+design:
+  - M12.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member in a room
+  i_want: the chat to load, show new messages within seconds without jumping, and count messages as read only when I really saw them
+  so_that: I can follow the conversation and trust the unread numbers (FR-GR-08, FR-GR-09, FR-GR-10, M12.8)
+priority: Must
+preconditions:
+  - "W12-05 (rooms) and W03-07 (chat connection) are done."
+postconditions:
+  - "RoomChat {roomId} shows a room's messages live; the room page and the watch page's room tabs (W08-03) use it."
+business_rules:
+  - "Order (M12.8): follow room:{roomId} first (useTopic, W03-07), then load the room with its 50 newest messages (room(id).messages(last: 50)), so nothing is lost in between; events that come before the load are kept and applied after it."
+  - "FR-GR-08: messages oldest first; the chat starts at the newest. Scrolling up loads 50 older ones (roomMessages(before)); what the user reads stays at the same place. Older messages can't load → Try again at the top."
+  - "Each message: the sender's name ('You' for own ones, worked out from the user's ID), full date and time, the text (plain text with line breaks; a web address isn't a link), 'edited' if editedAt, and 'Message deleted' without text if deleted. Empty: 'No messages yet. Say hello.'"
+  - "FR-GR-09 / NFR-PE-10: new messages appear within 5 s. At the bottom, the chat follows by itself; while the user reads older messages nothing moves and '2 new messages' appears, which scrolls down when pressed."
+  - "NFR-DI-02: messages go in by their ID, so a message that comes twice is shown once; the user's own message is matched to its waiting copy by clientMsgId (W12-07)."
+  - "FR-GR-10 / FD-43 read: markRoomRead {roomId, lastMessageId} with the newest message seen, only when the tab is visible and the newest message is on the screen, at most once every web.chat.read-mark-gap-sec (2 s). The numbers then go to 0 in all tabs (unread.updated, W12-12)."
+  - "Live events: room.message.created, room.message.edited, room.message.deleted → the chat changes in its place; room.updated → the room loads its header again (name, videos; a new video's details are loaded); room.access.removed → W12-10; resync.required → the room loads again."
+  - "FR-DL-10: a read-only room (status READ_ONLY, or room.updated to read-only) replaces the writing box with 'This discussion is read-only. It will be deleted on 11 December 2026.' (readOnlyUntil in the user's time zone)."
+  - "No chat connection: the loaded chat stays; the room loads again when the user comes back to the tab (W03-09). Only members can follow the topic; the server checks."
+  - "Speed (M12.17): messages far outside the screen aren't drawn until needed; the chat has a fixed height and scrolls inside."
+  - "The chat is kept in memory only (5 minutes unused, lost access or the session ends); message texts are never in error reports."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: [FD-43]
+  prototype: [C-12, C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Messages with name, date and time, text, edited", "Try again at the top for older messages", "'2 new messages' button", "Read-only notice instead of the box"]
+  wide: "A fixed-height chat below the player (room page) or in the Chat panel tab (watch page)."
+  narrow: "The chat fills the space below the list."
+  states: {loading: "Grey messages.", empty: "No messages yet. Say hello.", filled: "Messages.", working: "Grey messages at the top while older ones load.", error: "ErrorBox with Try again; Try again at the top for older ones.", offline: "The loaded chat stays; own messages show 'Waiting for connection' (W12-07)."}
+  texts:
+    - {where: "own name", text: "You"}
+    - {where: "labels", text: "edited · Message deleted"}
+    - {where: "new", text: "2 new messages"}
+    - {where: "empty", text: "No messages yet. Say hello."}
+    - {where: "read-only", text: "This discussion is read-only. It will be deleted on 11 December 2026."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The member opens the room; the newest 50 messages show, at the bottom."
+    - "2. A friend writes; the message appears within 5 s and the chat follows."
+    - "3. The member scrolls up to read; the friend writes 2 more; nothing moves and '2 new messages' appears."
+  alternative_flows:
+    - name: Hidden tab
+      steps:
+        - "The room is open in a hidden tab and a friend writes — the message stays unread until the user looks at the tab."
+  edge_cases:
+    - "Too much missed after a break — resync.required — the room loads again."
+    - "A message comes as an event twice — shown once."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: RoomChat, gets: "room ID, visible", tells: "nothing"}
+    - {component: MessageItem, gets: "a message, mine", tells: "actions (W12-09)"}
+    - {component: NewMessagesButton, gets: "count", tells: "scroll down"}
+  controller:
+    - {name: useRoomChat, does: "topic first then load, events by ID, older pages, at-bottom tracking"}
+    - {name: readMarker, does: "visible tab and newest on screen, at most once every 2 s"}
+  data:
+    - {name: "room.messages, roomMessages, markRoomRead", does: "through W03-06"}
+    - {name: "useTopic room:{id} (W03-07)", does: "follows and leaves the topic"}
+offers:
+  - {name: RoomChat, gets: "room ID, visible", gives: "the chat (used by W12-05 and the watch page's room tabs, W08-03)"}
+places:
+  - "The writing box at the bottom (W12-07)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.room(id) { messages(last: 50) } : Room", when: "after following the topic", after: "the newest messages", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Query.roomMessages(roomId, before, last: 50) : MessageConnection", when: "scrolling to the top", after: "older messages above without moving", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.markRoomRead(input: MarkRoomReadInput) : OkPayload", when: "the newest message is on the screen of a visible tab, at most once every 2 s", after: "unread 0 in every tab", repeat: "yes (same result)"}
+live:
+  - {topic: "room:{roomId}", event: room.message.created, does: "adds it by ID; follows at the bottom or counts '2 new messages'"}
+  - {topic: "room:{roomId}", event: room.message.edited, does: "changes it in its place with 'edited'"}
+  - {topic: "room:{roomId}", event: room.message.deleted, does: "shows 'Message deleted'"}
+  - {topic: "room:{roomId}", event: room.updated, does: "loads the header again; read-only notice when read-only"}
+  - {topic: "room:{roomId}", event: room.access.removed, does: "handled by W12-10"}
+  - {topic: "room:{roomId}", event: resync.required, does: "loads the room again"}
+announcements: {sends: [], reacts_to: ["connection back (load again)", "session ended (forget)"]}
+errors:
+  - {code: NOT_FOUND, user_sees: "Page not found (room page) or the tab's text (W12-10)"}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "loaded messages", kept_in: "store (W03-06)", until: "5 minutes unused, lost access or the session ends"}
+  - {what: "at bottom, new count, last marked read", kept_in: "memory", until: "the chat closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: "With the room's one call."
+  inp: "A new message redraws only the visible end."
+  cls: "Fixed-height chat; older messages added above without moving."
+  size: "under 6 KB compressed"
+accessibility:
+  keyboard: ["The chat is a scrollable region reachable with Tab; '2 new messages' is a button."]
+  focus: ["Focus never jumps when messages arrive."]
+  screen_reader: ["The chat is a log: new messages are read politely with the sender's name."]
+security:
+  network: ["The server lets only members follow the topic."]
+  shown_text: ["Plain text; web addresses aren't links."]
+  access: ["Members only."]
+  device: ["Nothing saved on the device here."]
+  never_log: ["Message texts", "Room names"]
+configuration:
+  - web.chat.read-mark-gap-sec (2)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a room with 120 messages", when: "a member opens it and scrolls up twice", then: "the newest 50, then 50 and 20 older ones load, oldest first, without moving what is read", covers: [FR-GR-08]}
+  - {id: AC-2, given: "two members in an open room", when: "A writes, measured at capacity", then: "B sees it within 5 s p99", covers: [FR-GR-09, NFR-PE-10]}
+  - {id: AC-3, given: "a member reading older messages, and the room in a hidden tab", when: "a friend writes 2 messages", then: "nothing moves, '2 new messages' appears, and the messages stay unread until seen in a visible tab", covers: [FR-GR-10]}
+  - {id: AC-4, given: "an own message", when: "the ack and the event both arrive", then: "it shows once", covers: [NFR-DI-02]}
+  - {id: AC-5, given: "a room whose only video was deleted", when: "the room opens", then: "the box is replaced by the read-only notice with the deletion date", covers: [FR-DL-10]}
+tests:
+  unit: ["useRoomChat: topic before load, events by ID, at-bottom", "readMarker with fake timers and visibility"]
+  component: ["RoomChat: loading, empty, filled, read-only", "MessageItem: own, edited, deleted"]
+  browser: ["AC-1, AC-3 to AC-5 with the fake chat server", "AC-2 in the chat load test"]
+  accessibility: ["axe on the chat", "a screen reader hears new messages"]
+fake_data: ["A room with 120 messages; a fake chat server with every event"]
+storybook: ["RoomChat: empty, filled, new messages, read-only"]
+out_of_scope: ["Sending (W12-07)", "Message actions (W12-09)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,132 @@
+# W19-05 · Browsers, phones and sizes
+id: W19-05
+title: "Browsers, phones and sizes"
+module: "Whole app checks"
+step: 5
+status: "ready"
+depends_on:
+  - W18-06
+used_by: []
+goal: "The main flows work in the supported browsers, from 375 px to 2560 px."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-CO-01
+    - NFR-CO-02
+    - NFR-CO-03
+    - NFR-CO-04
+    - NFR-CO-05
+    - NFR-CO-06
+    - NFR-CO-07
+    - NFR-US-08
+    - NFR-US-09
+  change_requests: []
+design:
+  - M04.18
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user on any supported browser or device
+  i_want: the main flows to work on my browser, phone or big screen
+  so_that: SPARTA works where I am (NFR-CO-01, NFR-CO-02, NFR-CO-03, M04.18)
+priority: Must
+preconditions:
+  - "W18-06 is done; the app runs on the local cluster."
+postconditions:
+  - "A device and browser test matrix passes for the main flows."
+business_rules:
+  - "NFR-CO-01: the journeys of W19-02 run on the latest 2 versions of Chrome, Edge, Firefox and Safari."
+  - "NFR-CO-02: they also run on a tablet, an Android phone (Chrome) and an iPhone (Safari)."
+  - "NFR-CO-03 / NFR-US-09: every page is checked at 375, 768, 1024, 1440 and 2560 px; no sideways scrolling, and every page is usable at 375 px."
+  - "NFR-CO-04: phones in portrait and landscape; fullscreen video uses landscape."
+  - "NFR-CO-05: prepared videos play on every supported browser, also Safari on iPhone (the M04.18 list)."
+  - "NFR-CO-06: with the network slowed to 1.5 Mbit/s, 240p plays without stopping."
+  - "NFR-CO-07: uploading works on the desktop browsers; on phones it is tried and problems are listed, not blocking."
+  - "NFR-US-08: all texts are English; dates and times show in the device's time zone (tested with three device zones)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; a test matrix report"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "The report names the browser, device, width and step.", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The journeys run on each browser in Playwright and on real phones in a device cloud or by hand."
+    - "2. Each page is opened at each width and rotated on phones."
+    - "3. Playback runs at 1.5 Mbit/s."
+  alternative_flows: []
+  edge_cases:
+    - "Upload on an iPhone — tried and listed as best effort."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: "browser matrix (Playwright projects) and the device checklist", does: "the runs above"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: none
+  inp: none
+  cls: none
+  size: none
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the latest 2 versions of Chrome, Edge, Firefox and Safari", when: "the journeys run", then: "all pass", covers: [NFR-CO-01]}
+  - {id: AC-2, given: "a desktop, a tablet, an Android phone and an iPhone", when: "the main flows run", then: "all pass", covers: [NFR-CO-02]}
+  - {id: AC-3, given: "every page", when: "opened at 375 to 2560 px", then: "there is no sideways scrolling and each is usable at 375 px", covers: [NFR-CO-03, NFR-US-09]}
+  - {id: AC-4, given: "a phone", when: "pages are rotated and a video goes fullscreen", then: "both orientations work and fullscreen uses landscape", covers: [NFR-CO-04]}
+  - {id: AC-5, given: "every supported browser", when: "a prepared video plays", then: "it plays, also on Safari on iPhone", covers: [NFR-CO-05]}
+  - {id: AC-6, given: "a 1.5 Mbit/s network", when: "a video plays", then: "240p plays", covers: [NFR-CO-06]}
+  - {id: AC-7, given: "the desktop browsers", when: "a video is uploaded", then: "it works on all of them", covers: [NFR-CO-07]}
+  - {id: AC-8, given: "devices in three time zones", when: "the same times are shown", then: "each shows its own zone, and all texts are English", covers: [NFR-US-08]}
+tests:
+  unit: []
+  component: []
+  browser: ["The browser matrix, AC-1, AC-3, AC-5 to AC-8"]
+  accessibility: []
+fake_data: ["The seeded local cluster"]
+storybook: []
+out_of_scope: ["Old browser versions"]
+done_when:
+  - All acceptance criteria pass.
+  - "AC-2 and AC-4 pass on real devices."

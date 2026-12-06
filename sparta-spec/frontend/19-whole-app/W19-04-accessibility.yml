@@ -1,0 +1,119 @@
+# W19-04 · Accessibility and keyboard
+id: W19-04
+title: "Accessibility and keyboard"
+module: "Whole app checks"
+step: 5
+status: "ready"
+depends_on:
+  - W18-06
+used_by: []
+goal: "All pages work with the keyboard alone and pass WCAG 2.1 AA."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-01
+    - NFR-US-04
+    - NFR-US-05
+    - NFR-US-06
+  change_requests: []
+design:
+  - M02.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user who can't use a mouse or can't see well
+  i_want: every page to work with the keyboard alone and to meet WCAG 2.1 AA
+  so_that: I can use SPARTA like everyone else (NFR-US-05, NFR-US-06, M02.12)
+priority: Must
+preconditions:
+  - "W18-06 is done; all pages exist."
+postconditions:
+  - "An accessibility suite and a manual walkthrough pass on every page."
+business_rules:
+  - "NFR-US-05: an automatic checker (axe) runs on every page in light and dark, at 375 px and 1440 px, in every state of Storybook; no serious or critical problem. Contrast at least 4.5:1, visible focus, alt text for pictures, labels for every field."
+  - "NFR-US-06: a keyboard-only walkthrough of every function with Tab, Enter, Space, arrows and Esc: menus, dialogs, pickers, player, upload box, chat. Example: open a ⋮ menu, choose Delete, cancel, and focus is back on ⋮."
+  - "NFR-US-04: the walkthrough also checks that every destructive action (delete, remove, clear, leave, cancel upload, suspend) is confirmed."
+  - "NFR-US-01: the same top bar, menu, button styles and message style on every page; a colour or size written outside the shared values fails the build."
+  - "Screen reader check (NVDA on Windows, VoiceOver on iPhone) on the main journeys: page title read after each change, live messages read politely, progress at 25 % steps."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; a test report"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "The report names the page and the rule.", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. axe runs on every page and every Storybook story."
+    - "2. A tester walks every function with the keyboard only."
+    - "3. A tester runs the main journeys with a screen reader."
+  alternative_flows: []
+  edge_cases:
+    - "A new piece without its stories — the suite fails."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: "accessibility suite (axe in Playwright and Storybook) and a manual checklist", does: "the checks above"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: none
+  inp: none
+  cls: none
+  size: none
+accessibility:
+  keyboard: ["Checked by this suite."]
+  focus: ["Checked by this suite."]
+  screen_reader: ["Checked by this suite."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "every page in both themes and both widths", when: "the UI review checklist is applied", then: "top bar, menu, buttons and messages look and work the same everywhere", covers: [NFR-US-01]}
+  - {id: AC-2, given: "every destructive action", when: "it is pressed", then: "it is confirmed first", covers: [NFR-US-04]}
+  - {id: AC-3, given: "every customer page", when: "axe and a manual check run", then: "no critical WCAG 2.1 AA problem is found", covers: [NFR-US-05]}
+  - {id: AC-4, given: "every function", when: "it is used with the keyboard alone", then: "it works and focus is always visible and returns where it should", covers: [NFR-US-06]}
+tests:
+  unit: []
+  component: ["axe on every Storybook story"]
+  browser: ["axe on every page", "AC-1, AC-2, AC-4 in the manual checklist"]
+  accessibility: ["Screen reader walkthrough of the main journeys"]
+fake_data: ["The seeded local cluster"]
+storybook: []
+out_of_scope: ["Each piece's own accessibility tests (its spec)"]
+done_when:
+  - All acceptance criteria pass.

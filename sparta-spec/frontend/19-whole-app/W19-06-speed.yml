@@ -1,0 +1,137 @@
+# W19-06 · Speed measurement
+id: W19-06
+title: "Speed measurement"
+module: "Whole app checks"
+step: 5
+status: "ready"
+depends_on:
+  - W18-06
+used_by: []
+goal: "LCP, INP, CLS and the times of the requirements are measured at 10 Mbit/s."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PE-01
+    - NFR-PE-02
+    - NFR-PE-03
+    - NFR-PE-04
+    - NFR-PE-05
+    - NFR-PE-06
+    - NFR-PE-07
+    - NFR-PE-08
+    - NFR-PE-09
+    - NFR-PE-10
+    - NFR-PE-11
+  change_requests: []
+design:
+  - "5 Targets"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The team
+  i_want: the speed of pages and actions measured at 10 Mbit/s and at capacity
+  so_that: we know SPARTA meets its speed targets before release (design 5 Targets)
+priority: Must
+preconditions:
+  - "W18-06 is done; the app runs on the load-test cluster."
+postconditions:
+  - "A speed report with LCP, INP, CLS and the times of each requirement."
+business_rules:
+  - "Web targets for 75 % of visits: LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1, measured with Lighthouse and the web-vitals library in the browser, throttled to 10 Mbit/s."
+  - "NFR-PE-01: customer pages (Home, Channel, History, Liked) usable within 2 s p95 at capacity and 10 Mbit/s."
+  - "NFR-PE-02: click → first frame ≤ 3 s p95 with 1,000 viewers. NFR-PE-03: stall time < 1 % at ≥ 5 Mbit/s. NFR-PE-04: seek → playing ≤ 2 s p95. NFR-PE-05: a quality change seen within 5 s (player statistics)."
+  - "NFR-PE-06: suggestions ≤ 0.5 s and results ≤ 1.5 s p95. NFR-PE-07: like, subscribe, post doubt, accept request ≤ 1 s p95."
+  - "NFR-PE-08: admin and vendor lists ≤ 2 s p95 with 500 vendors, 10,000 customers and 2,000 videos."
+  - "NFR-PE-09: 50 uploads at once, each at least 20 Mbit/s, our servers never the bottleneck."
+  - "NFR-PE-10: chat send → shown to others ≤ 5 s p99 with 500 chat users in 50 rooms. NFR-PE-11: a new notification visible within 30 s."
+  - "The report keeps each number with its date and build, so a slower build is seen."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; a speed report"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "The report marks each missed target.", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The load tool brings the cluster to capacity."
+    - "2. Browsers at 10 Mbit/s open pages, play videos, search, act, chat and upload."
+    - "3. The report shows each target and its measured value."
+  alternative_flows: []
+  edge_cases:
+    - "A target is missed — the build is marked and the slow part named."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: "speed suite (k6 for load, Playwright with web-vitals and player statistics, Lighthouse)", does: "the measurements above"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: "≤ 2.5 s for 75 % of visits (measured here)."
+  inp: "≤ 200 ms for 75 % of visits (measured here)."
+  cls: "≤ 0.1 for 75 % of visits (measured here)."
+  size: none
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "capacity load at 10 Mbit/s", when: "customer pages are timed", then: "usable within 2 s p95", covers: [NFR-PE-01]}
+  - {id: AC-2, given: "1,000 viewers", when: "click to first frame is timed", then: "within 3 s p95", covers: [NFR-PE-02]}
+  - {id: AC-3, given: "≥ 5 Mbit/s steady", when: "stall time is measured", then: "below 1 % of watch time", covers: [NFR-PE-03]}
+  - {id: AC-4, given: "10 Mbit/s", when: "seeks are timed", then: "playing within 2 s p95", covers: [NFR-PE-04]}
+  - {id: AC-5, given: "a manual quality change", when: "it is timed", then: "seen within 5 s", covers: [NFR-PE-05]}
+  - {id: AC-6, given: "capacity load", when: "search is timed", then: "suggestions ≤ 0.5 s and results ≤ 1.5 s p95", covers: [NFR-PE-06]}
+  - {id: AC-7, given: "capacity load", when: "quick actions are timed", then: "≤ 1 s p95", covers: [NFR-PE-07]}
+  - {id: AC-8, given: "500 vendors, 10,000 customers, 2,000 videos", when: "admin and vendor lists are timed", then: "≤ 2 s p95", covers: [NFR-PE-08]}
+  - {id: AC-9, given: "50 uploads at once", when: "throughput is measured", then: "each ≥ 20 Mbit/s", covers: [NFR-PE-09]}
+  - {id: AC-10, given: "500 chat users in 50 rooms", when: "delivery is timed", then: "≤ 5 s p99", covers: [NFR-PE-10]}
+  - {id: AC-11, given: "capacity load", when: "event to visible notification is timed", then: "within 30 s", covers: [NFR-PE-11]}
+tests:
+  unit: []
+  component: []
+  browser: ["The speed suite, AC-1 to AC-11"]
+  accessibility: []
+fake_data: ["Capacity data from the seed script (NFR-CAP)"]
+storybook: []
+out_of_scope: ["Backend-only load tests (backend specs)"]
+done_when:
+  - All acceptance criteria pass.
+  - "LCP, INP and CLS meet their targets on every page."

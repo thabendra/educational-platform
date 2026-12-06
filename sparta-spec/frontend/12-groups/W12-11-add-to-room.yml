@@ -1,0 +1,148 @@
+# W12-11 · Add to room
+id: W12-11
+title: "Add to room"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-05
+used_by:
+  - W18-02
+goal: "A button and dialog for a video, and the list of my rooms for a video."
+pages: []
+requirements:
+  functional:
+    - FR-GR-06
+    - FR-WT-17
+    - FR-WT-16
+  non_functional: []
+  change_requests:
+    - CR-06
+design:
+  - M12.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer watching a video
+  i_want: to add it to one of my group rooms, new or existing, and see my rooms about it beside the video
+  so_that: my group can talk about this video (FR-GR-06, FR-WT-17, FR-WT-16, M12.12)
+priority: Must
+preconditions:
+  - "W12-05 (rooms) is done."
+postconditions:
+  - "AddToRoomButton opens a dialog to add the video to a room; useMyRoomsForVideo gives the watch page its room tabs."
+business_rules:
+  - "FR-WT-16: useMyRoomsForVideo(videoId) asks Query.video(id) { myRooms } (only this field, so it never waits for the details, W05-05) and gives each room's ID, name, group name and unread number. The watch page makes one Chat panel tab per room, each with RoomChat (W08-03, W12-06). Only rooms that include this video are given; read-only ones too."
+  - "FR-GR-06 / FR-WT-17: 'Add to room' (a button under the video, W08-01's place) opens a dialog with roomPicker(videoId): rooms listed by group, and 'New room' in each group."
+  - "Off, with the reason (M12.12): hasVideo → 'Already in this room'; full → '20 videos, full'. Read-only rooms aren't listed."
+  - "An existing room: addVideoToRoom {roomId, videoId}; it waits for the backend. A new room: a name (1–50 characters), then createRoom {idempotencyKey, groupId, name, videoId}."
+  - "Done: 'Added to the room.' and useMyRoomsForVideo loads again, so the room's tab appears in the Chat panel."
+  - "No group yet: 'You need a group first.' with a link to Groups."
+  - "CR-06: the room tab on the watch page is the same chat; a message made public from it (W12-09) appears in Public doubts as a new doubt within 5 s (W09-02)."
+  - "Errors: ROOM_FULL 'This room already has 20 videos.'; ALREADY_IN_ROOM counts as done; VIDEO_UNAVAILABLE 'This video is unavailable.'; VIDEO_CHECK_UNAVAILABLE with Try again; FIELD_INVALID 'Write between 1 and 50 characters.'"
+  - "Customers only; the vendor gets an empty list and no button."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08, ST-05]
+  decisions: []
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Add to room button", "Dialog: groups with rooms, reasons, New room", "New room name"]
+  wide: "Medium dialog."
+  narrow: "The dialog fills the screen."
+  states: {loading: "Grey rows.", empty: "You need a group first.", filled: "Groups with rooms.", working: "The chosen room working.", error: "Error in the dialog.", offline: "The no-network text in the dialog."}
+  texts:
+    - {where: "button", text: "Add to room"}
+    - {where: "reasons", text: "Already in this room · 20 videos, full"}
+    - {where: "new", text: "New room"}
+    - {where: "done", text: "Added to the room."}
+    - {where: "no group", text: "You need a group first."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer presses Add to room; their groups and rooms show."
+    - "2. They choose 'Exam prep'; 'Added to the room.'"
+    - "3. A tab 'Exam prep' appears in the Chat panel."
+  alternative_flows:
+    - name: New room
+      steps:
+        - "They press New room in 'Physics weekend', type a name and confirm; the new room has this video and its tab appears."
+  edge_cases:
+    - "A room that already has the video — off with 'Already in this room'."
+    - "No group — 'You need a group first.'"
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: AddToRoomButton, gets: "video ID", tells: "added"}
+    - {component: AddToRoomDialog, gets: "picker groups", tells: "chosen room or new name"}
+  controller:
+    - {name: useAddToRoom, does: "roomPicker, add or create, errors"}
+    - {name: useMyRoomsForVideo, does: "the rooms for the Chat panel tabs"}
+  data:
+    - {name: "roomPicker, addVideoToRoom, createRoom, video.myRooms", does: "through W03-06"}
+offers:
+  - {name: AddToRoomButton, gets: "video ID", gives: "the button and its dialog (watch page)"}
+  - {name: "useMyRoomsForVideo(videoId)", gets: "video ID", gives: "rooms with name, group and unread (Chat panel tabs, W08-03)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.video(id) { myRooms } : WatchVideo", when: "the watch page opens, after adding", after: "room tabs", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Query.roomPicker(videoId) : [RoomPickerGroup]", when: "the dialog opens", after: "groups with rooms", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.addVideoToRoom(input: RoomVideoInput) : RoomPayload", when: "a room is chosen", after: "'Added to the room.'", repeat: "yes (ALREADY_IN_ROOM counts as done)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.createRoom(input: CreateRoomInput) : RoomPayload", when: "New room confirmed", after: "'Added to the room.'", repeat: "yes with the same idempotencyKey (one room)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: ROOM_FULL, user_sees: "This room already has 20 videos."}
+  - {code: ALREADY_IN_ROOM, user_sees: "counts as done"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable."}
+  - {code: VIDEO_CHECK_UNAVAILABLE, user_sees: "We couldn't check the video. Try again in a moment."}
+  - {code: FIELD_INVALID, user_sees: "Write between 1 and 50 characters."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "rooms for the video", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: "Never holds back the details (separate field, 1 s timeout to empty)."
+  inp: "The dialog opens at once with grey rows."
+  cls: "The Chat panel's tab row has its height from the start (W08-03)."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Rooms are buttons; off rooms are reachable and read their reason."]
+  focus: ["Back to Add to room after the dialog."]
+  screen_reader: ["'Added to the room.' is read politely."]
+security:
+  network: []
+  shown_text: ["Room and group names as plain text."]
+  access: ["Only the user's own groups and rooms are listed."]
+  device: []
+  never_log: ["Room names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer in two groups", when: "they add the video to an existing room and to a new room", then: "the video appears in both rooms", covers: [FR-GR-06, FR-WT-17]}
+  - {id: AC-2, given: "rooms A with this video and B without", when: "the watch page opens and the video is then added to B", then: "first only A has a tab, then B's tab appears", covers: [FR-WT-16]}
+  - {id: AC-3, given: "a room tab on the watch page", when: "the author makes a message public on this video", then: "Public doubts shows '1 new doubt' within 5 s", covers: [CR-06]}
+tests:
+  unit: ["useAddToRoom: add, create, reasons", "useMyRoomsForVideo"]
+  component: ["AddToRoomDialog: groups, reasons, no group"]
+  browser: ["AC-1 to AC-3 with the fake backend and chat server"]
+  accessibility: ["axe on the dialog"]
+fake_data: ["Two groups with rooms: one with the video, one full, one read-only"]
+storybook: ["AddToRoomDialog: rooms, no group"]
+out_of_scope: ["The Chat panel (W08-03)"]
+done_when:
+  - All acceptance criteria pass.

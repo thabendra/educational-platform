@@ -1,0 +1,714 @@
+asyncapi: 3.0.0
+info:
+  title: SPARTA chat WebSocket
+  version: 1.0.0
+  description: |
+    The live channel of the Discussion and chat service (Flow 4 §5.4, Flow 13 §5.12, A-28).
+    This document describes the Chat service: messages it receives from the browser, and messages it sends.
+    Room history, groups and doubts lists are read with GraphQL (contracts/graphql/chat.graphqls);
+    this socket carries room messages and every live update.
+
+    Connection
+    - URL: wss://api.sparta.example/v1/chat/ws. No token in the URL, ever (NFR-SE-18).
+    - The gateway pins each socket to one Chat pod and sets no time limit (A-20, GW-04).
+    - Origin check: only https://app.sparta.example (and http://localhost:3000 locally, CR-27); anything else is closed with 1008.
+      This stops other sites from opening a socket with the user's browser (cross-site WebSocket hijacking).
+    - One socket per tab. At most 5 sockets per user; a 6th is closed with 4029.
+
+    Authentication (A-14, §8.5)
+    - The first message must be `auth` with the access JWT, within 10 s, else close 4001.
+    - Before the token expires the browser sends `reauth` with the fresh token. If 30 s pass after expiry
+      without a reauth, the socket is closed with 4001.
+    - Suspension and vendor removal close the user's sockets at once with 4001 (account.suspended / account.removed, §5.6, NFR-SE-20).
+    Logout and "log out of all devices" send no event: no fresh token can be got, so the socket closes at token expiry + 30 s (about 90 s, CHT-08).
+
+    Envelope: every message in both directions is {type, id, ref?, payload}.
+    - id: a UUID the sender makes. ref: in `ack` and `error`, the id of the message being answered.
+    - Server events carry `eventId` in the payload for catch-up.
+
+    Topics (subscribe / unsubscribe)
+    - room:{roomId} — members of the room's group only (FR-GR-08, FR-GR-12).
+    - video:{videoId}:doubts — logged-in customers and the video's vendor, while the video is Available, or
+      participants during the read-only week (FR-PD-02, FR-DL-10). Subscribe only while the Public tab is open (§5.12).
+    - user:{userId} — joined automatically after auth: unread counts and access changes.
+    - At most 50 topics per socket.
+
+    Heartbeat: the browser sends `ping` every 25 s; the server answers `pong`. No frame for 60 s → the server closes the socket.
+
+    Limits (NFR-SE-06): frame ≤ 8 KB (else close 1009); message.send at most 10 per 10 s per user (then error
+    RATE_LIMITED; 20 → close 4008); text 1–1000 characters (FR-GR-08, FR-PD-01).
+
+    Reconnect: back off 1 s, 2 s, 4 s … up to 30 s with random jitter; then auth, then subscribe each topic with
+    `since`, and the server sends what was missed (or `resync.required`; the page then reloads that part with GraphQL).
+
+    Close codes: 1000 normal · 1008 origin not allowed · 1009 frame too big · 1012 server restarting, reconnect (§9.2) ·
+    4001 not authenticated, token expired, or session ended · 4003 not allowed · 4008 too many messages ·
+    4029 too many sockets · 4400 message not understood.
+
+    Error codes in `error` messages (from the error catalogue): AUTH_REQUIRED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND,
+    TEXT_LENGTH, READ_ONLY, RATE_LIMITED, INVALID_MESSAGE, TOO_MANY_SUBSCRIPTIONS.
+defaultContentType: application/json
+servers:
+  production:
+    host: api.sparta.example
+    protocol: wss
+    pathname: /v1/chat/ws
+    description: AWS (scripted, not deployed, CR-01)
+  local:
+    host: localhost:8080
+    protocol: ws
+    pathname: /v1/chat/ws
+    description: local kind cluster (§9.3)
+channels:
+  chat:
+    address: /v1/chat/ws
+    title: Chat socket
+    messages:
+      auth: {$ref: '#/components/messages/auth'}
+      reauth: {$ref: '#/components/messages/reauth'}
+      subscribe: {$ref: '#/components/messages/subscribe'}
+      unsubscribe: {$ref: '#/components/messages/unsubscribe'}
+      messageSend: {$ref: '#/components/messages/messageSend'}
+      messageEdit: {$ref: '#/components/messages/messageEdit'}
+      messageDelete: {$ref: '#/components/messages/messageDelete'}
+      ping: {$ref: '#/components/messages/ping'}
+      ack: {$ref: '#/components/messages/ack'}
+      error: {$ref: '#/components/messages/error'}
+      pong: {$ref: '#/components/messages/pong'}
+      roomMessageCreated: {$ref: '#/components/messages/roomMessageCreated'}
+      roomMessageEdited: {$ref: '#/components/messages/roomMessageEdited'}
+      roomMessageDeleted: {$ref: '#/components/messages/roomMessageDeleted'}
+      roomUpdated: {$ref: '#/components/messages/roomUpdated'}
+      roomAccessRemoved: {$ref: '#/components/messages/roomAccessRemoved'}
+      unreadUpdated: {$ref: '#/components/messages/unreadUpdated'}
+      doubtCreated: {$ref: '#/components/messages/doubtCreated'}
+      doubtUpdated: {$ref: '#/components/messages/doubtUpdated'}
+      doubtDeleted: {$ref: '#/components/messages/doubtDeleted'}
+      answerCreated: {$ref: '#/components/messages/answerCreated'}
+      answerUpdated: {$ref: '#/components/messages/answerUpdated'}
+      answerDeleted: {$ref: '#/components/messages/answerDeleted'}
+      helpfulCounts: {$ref: '#/components/messages/helpfulCounts'}
+      discussionReadOnly: {$ref: '#/components/messages/discussionReadOnly'}
+      resyncRequired: {$ref: '#/components/messages/resyncRequired'}
+    bindings:
+      ws:
+        method: GET
+        headers:
+          type: object
+          properties:
+            Origin:
+              type: string
+              description: Must be the web app's origin.
+operations:
+  receiveAuth:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: First message; the token. Answered with ack or close 4001.
+    messages: [{$ref: '#/channels/chat/messages/auth'}]
+    reply:
+      channel: {$ref: '#/channels/chat'}
+      messages: [{$ref: '#/channels/chat/messages/ack'}, {$ref: '#/channels/chat/messages/error'}]
+  receiveReauth:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: A fresh token before the current one expires.
+    messages: [{$ref: '#/channels/chat/messages/reauth'}]
+    reply:
+      channel: {$ref: '#/channels/chat'}
+      messages: [{$ref: '#/channels/chat/messages/ack'}, {$ref: '#/channels/chat/messages/error'}]
+  receiveSubscribe:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: Join a topic, optionally catching up from `since`.
+    messages: [{$ref: '#/channels/chat/messages/subscribe'}]
+    reply:
+      channel: {$ref: '#/channels/chat'}
+      messages: [{$ref: '#/channels/chat/messages/ack'}, {$ref: '#/channels/chat/messages/error'}]
+  receiveUnsubscribe:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: Leave a topic.
+    messages: [{$ref: '#/channels/chat/messages/unsubscribe'}]
+  receiveMessageSend:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: Send a room message; saved first, then published (§5.4). Safe to retry with the same clientMsgId.
+    messages: [{$ref: '#/channels/chat/messages/messageSend'}]
+    reply:
+      channel: {$ref: '#/channels/chat'}
+      messages: [{$ref: '#/channels/chat/messages/ack'}, {$ref: '#/channels/chat/messages/error'}]
+  receiveMessageEdit:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: Edit my message; shown as edited (FR-GR-08).
+    messages: [{$ref: '#/channels/chat/messages/messageEdit'}]
+    reply:
+      channel: {$ref: '#/channels/chat'}
+      messages: [{$ref: '#/channels/chat/messages/ack'}, {$ref: '#/channels/chat/messages/error'}]
+  receiveMessageDelete:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: Delete my message; the row stays with the text cleared (§8.10).
+    messages: [{$ref: '#/channels/chat/messages/messageDelete'}]
+    reply:
+      channel: {$ref: '#/channels/chat'}
+      messages: [{$ref: '#/channels/chat/messages/ack'}, {$ref: '#/channels/chat/messages/error'}]
+  receivePing:
+    action: receive
+    channel: {$ref: '#/channels/chat'}
+    summary: Heartbeat every 25 s.
+    messages: [{$ref: '#/channels/chat/messages/ping'}]
+    reply:
+      channel: {$ref: '#/channels/chat'}
+      messages: [{$ref: '#/channels/chat/messages/pong'}]
+  sendRoomEvents:
+    action: send
+    channel: {$ref: '#/channels/chat'}
+    summary: Live room events to members subscribed to room:{roomId}, within 5 s (FR-GR-09, NFR-PE-10).
+    messages:
+      - {$ref: '#/channels/chat/messages/roomMessageCreated'}
+      - {$ref: '#/channels/chat/messages/roomMessageEdited'}
+      - {$ref: '#/channels/chat/messages/roomMessageDeleted'}
+      - {$ref: '#/channels/chat/messages/roomUpdated'}
+  sendUserEvents:
+    action: send
+    channel: {$ref: '#/channels/chat'}
+    summary: Events on user:{userId}.
+    messages:
+      - {$ref: '#/channels/chat/messages/unreadUpdated'}
+      - {$ref: '#/channels/chat/messages/roomAccessRemoved'}
+  sendDoubtEvents:
+    action: send
+    channel: {$ref: '#/channels/chat'}
+    summary: Live public-doubt events on video:{videoId}:doubts, within 5 s (CR-06).
+    messages:
+      - {$ref: '#/channels/chat/messages/doubtCreated'}
+      - {$ref: '#/channels/chat/messages/doubtUpdated'}
+      - {$ref: '#/channels/chat/messages/doubtDeleted'}
+      - {$ref: '#/channels/chat/messages/answerCreated'}
+      - {$ref: '#/channels/chat/messages/answerUpdated'}
+      - {$ref: '#/channels/chat/messages/answerDeleted'}
+      - {$ref: '#/channels/chat/messages/helpfulCounts'}
+      - {$ref: '#/channels/chat/messages/discussionReadOnly'}
+  sendResync:
+    action: send
+    channel: {$ref: '#/channels/chat'}
+    summary: Too much was missed; reload that part with GraphQL.
+    messages: [{$ref: '#/channels/chat/messages/resyncRequired'}]
+
+components:
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+      description: UUIDv7 (§8.2).
+    DateTime:
+      type: string
+      format: date-time
+    Envelope:
+      type: object
+      required: [type, id, payload]
+      properties:
+        type: {type: string}
+        id: {$ref: '#/components/schemas/Uuid'}
+        ref:
+          $ref: '#/components/schemas/Uuid'
+        payload: {type: object}
+    Person:
+      type: object
+      required: [id, username, firstName, lastName]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        username: {type: string}
+        firstName: {type: string}
+        lastName: {type: string}
+    Text:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      description: Trimmed; 1–1000 characters (FR-GR-08, FR-PD-01).
+    RoomMessage:
+      type: object
+      required: [id, roomId, sender, text, sentAt, deleted]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        roomId: {$ref: '#/components/schemas/Uuid'}
+        sender: {$ref: '#/components/schemas/Person'}
+        text: {type: string, description: Empty when deleted.}
+        sentAt: {$ref: '#/components/schemas/DateTime'}
+        editedAt:
+          type: [string, "null"]
+          format: date-time
+        deleted: {type: boolean}
+        madePublicDoubtId:
+          type: [string, "null"]
+          format: uuid
+        clientMsgId:
+          type: [string, "null"]
+          format: uuid
+          description: Present on the sender's own events, so the tab can match its pending message.
+    Doubt:
+      type: object
+      required: [id, videoId, author, text, status, createdAt, answerCount]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        videoId: {$ref: '#/components/schemas/Uuid'}
+        author: {$ref: '#/components/schemas/Person'}
+        text: {type: string}
+        status:
+          type: string
+          enum: [OPEN, SOLVED, REMOVED_BY_CHANNEL, READ_ONLY]
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        editedAt:
+          type: [string, "null"]
+          format: date-time
+        answerCount: {type: integer}
+        solutionAnswerId:
+          type: [string, "null"]
+          format: uuid
+    Answer:
+      type: object
+      required: [id, doubtId, text, helpfulCount, isSolution, removedByChannel, createdAt]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        doubtId: {$ref: '#/components/schemas/Uuid'}
+        author:
+          oneOf:
+            - {$ref: '#/components/schemas/Person'}
+            - {type: "null"}
+        channelName:
+          type: [string, "null"]
+          description: Set for the vendor's answers (Channel badge, FR-PD-04).
+        text: {type: string}
+        helpfulCount: {type: integer}
+        isSolution: {type: boolean}
+        removedByChannel: {type: boolean}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        editedAt:
+          type: [string, "null"]
+          format: date-time
+    Since:
+      type: object
+      description: Where the tab stopped. Room topics use the last message id and time; doubt topics the last eventId (doubt events are kept 24 h, §8.10).
+      properties:
+        lastEventId: {$ref: '#/components/schemas/Uuid'}
+        lastSeenAt: {$ref: '#/components/schemas/DateTime'}
+  messages:
+    auth:
+      name: auth
+      title: Authenticate
+      summary: First message, within 10 s of opening.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: auth}
+              payload:
+                type: object
+                required: [accessToken]
+                properties:
+                  accessToken: {type: string, description: The access JWT (about 1 min).}
+      examples:
+        - payload: {type: auth, id: "0193f6a2-0000-7000-8000-000000000001", payload: {accessToken: "eyJ…"}}
+    reauth:
+      name: reauth
+      title: Fresh token
+      summary: Sent after each silent refresh; must arrive before expiry + 30 s.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: reauth}
+              payload:
+                type: object
+                required: [accessToken]
+                properties:
+                  accessToken: {type: string}
+    subscribe:
+      name: subscribe
+      title: Join a topic
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: subscribe}
+              payload:
+                type: object
+                required: [topic]
+                properties:
+                  topic:
+                    type: string
+                    pattern: '^(room:[0-9a-f-]{36}|video:[0-9a-f-]{36}:doubts)$'
+                  since: {$ref: '#/components/schemas/Since'}
+      examples:
+        - payload: {type: subscribe, id: "0193f6a2-0000-7000-8000-000000000002", payload: {topic: "room:0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61", since: {lastEventId: "0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b99", lastSeenAt: "2026-11-22T04:30:00Z"}}}
+    unsubscribe:
+      name: unsubscribe
+      title: Leave a topic
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: unsubscribe}
+              payload:
+                type: object
+                required: [topic]
+                properties:
+                  topic: {type: string}
+    messageSend:
+      name: message.send
+      title: Send a room message
+      summary: Errors TEXT_LENGTH, NOT_FOUND, READ_ONLY, RATE_LIMITED. A repeat with the same clientMsgId gets the same ack (§8.2 rule 4).
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: message.send}
+              payload:
+                type: object
+                required: [roomId, clientMsgId, text]
+                properties:
+                  roomId: {$ref: '#/components/schemas/Uuid'}
+                  clientMsgId: {$ref: '#/components/schemas/Uuid'}
+                  text: {$ref: '#/components/schemas/Text'}
+    messageEdit:
+      name: message.edit
+      title: Edit my message
+      summary: Errors TEXT_LENGTH, NOT_FOUND, FORBIDDEN (not mine), READ_ONLY.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: message.edit}
+              payload:
+                type: object
+                required: [messageId, text]
+                properties:
+                  messageId: {$ref: '#/components/schemas/Uuid'}
+                  text: {$ref: '#/components/schemas/Text'}
+    messageDelete:
+      name: message.delete
+      title: Delete my message
+      summary: Errors NOT_FOUND, FORBIDDEN, READ_ONLY. Safe to repeat.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: message.delete}
+              payload:
+                type: object
+                required: [messageId]
+                properties:
+                  messageId: {$ref: '#/components/schemas/Uuid'}
+    ping:
+      name: ping
+      title: Heartbeat
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: ping}
+    pong:
+      name: pong
+      title: Heartbeat reply
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: pong}
+    ack:
+      name: ack
+      title: Success reply
+      summary: "ref = the request's id. Payload by request: auth/reauth → {userId, expiresAt}; subscribe → {topic, missedCount}; message.send → {messageId, sentAt, clientMsgId}; edit/delete → {messageId}."
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            required: [ref]
+            properties:
+              type: {const: ack}
+              payload:
+                type: object
+                additionalProperties: true
+    error:
+      name: error
+      title: Error reply
+      summary: ref = the request's id; the same code catalogue as REST and GraphQL.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: error}
+              payload:
+                type: object
+                required: [code, message]
+                properties:
+                  code: {type: string, examples: [READ_ONLY]}
+                  message: {type: string}
+                  details:
+                    type: object
+                    additionalProperties: true
+    roomMessageCreated:
+      name: room.message.created
+      title: New room message
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: room.message.created}
+              payload:
+                type: object
+                required: [eventId, message]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  message: {$ref: '#/components/schemas/RoomMessage'}
+    roomMessageEdited:
+      name: room.message.edited
+      title: Room message edited
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: room.message.edited}
+              payload:
+                type: object
+                required: [eventId, message]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  message: {$ref: '#/components/schemas/RoomMessage'}
+    roomMessageDeleted:
+      name: room.message.deleted
+      title: Room message deleted
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: room.message.deleted}
+              payload:
+                type: object
+                required: [eventId, roomId, messageId]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  roomId: {$ref: '#/components/schemas/Uuid'}
+                  messageId: {$ref: '#/components/schemas/Uuid'}
+    roomUpdated:
+      name: room.updated
+      title: Room changed
+      summary: Renamed, a video added or removed (§5.10), or read-only after its video was deleted (FR-DL-10). Reload the room header with GraphQL if needed.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: room.updated}
+              payload:
+                type: object
+                required: [eventId, roomId, change]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  roomId: {$ref: '#/components/schemas/Uuid'}
+                  change:
+                    type: string
+                    enum: [RENAMED, VIDEO_ADDED, VIDEO_REMOVED, READ_ONLY]
+                  name: {type: string}
+                  videoId: {$ref: '#/components/schemas/Uuid'}
+                  readOnlyUntil: {$ref: '#/components/schemas/DateTime'}
+    roomAccessRemoved:
+      name: room.access.removed
+      title: You lost access
+      summary: Removed from the group, the group or room deleted. The server also unsubscribes the topic.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: room.access.removed}
+              payload:
+                type: object
+                required: [reason]
+                properties:
+                  groupId: {$ref: '#/components/schemas/Uuid'}
+                  roomId: {$ref: '#/components/schemas/Uuid'}
+                  reason:
+                    type: string
+                    enum: [REMOVED_FROM_GROUP, GROUP_DELETED, ROOM_DELETED]
+    unreadUpdated:
+      name: unread.updated
+      title: Unread count changed
+      summary: Capped at 100 (shown as 99+, FR-GR-10).
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: unread.updated}
+              payload:
+                type: object
+                required: [roomId, unreadCount]
+                properties:
+                  roomId: {$ref: '#/components/schemas/Uuid'}
+                  groupId: {$ref: '#/components/schemas/Uuid'}
+                  unreadCount: {type: integer, maximum: 100}
+    doubtCreated:
+      name: doubt.created
+      title: New public doubt
+      summary: Shown as a "1 new doubt" pill; the list doesn't move (§5.12).
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: doubt.created}
+              payload:
+                type: object
+                required: [eventId, doubt]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  doubt: {$ref: '#/components/schemas/Doubt'}
+    doubtUpdated:
+      name: doubt.updated
+      title: Doubt changed
+      summary: Edited, Solution marked or unmarked (SOLVED / OPEN), or removed by the channel.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: doubt.updated}
+              payload:
+                type: object
+                required: [eventId, doubt]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  doubt: {$ref: '#/components/schemas/Doubt'}
+    doubtDeleted:
+      name: doubt.deleted
+      title: Doubt deleted
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: doubt.deleted}
+              payload:
+                type: object
+                required: [eventId, doubtId]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  doubtId: {$ref: '#/components/schemas/Uuid'}
+    answerCreated:
+      name: answer.created
+      title: New answer
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: answer.created}
+              payload:
+                type: object
+                required: [eventId, answer]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  answer: {$ref: '#/components/schemas/Answer'}
+    answerUpdated:
+      name: answer.updated
+      title: Answer changed
+      summary: Edited, became or stopped being the Solution, or removed by the channel.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: answer.updated}
+              payload:
+                type: object
+                required: [eventId, answer]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  answer: {$ref: '#/components/schemas/Answer'}
+    answerDeleted:
+      name: answer.deleted
+      title: Answer deleted
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: answer.deleted}
+              payload:
+                type: object
+                required: [eventId, doubtId, answerId]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  doubtId: {$ref: '#/components/schemas/Uuid'}
+                  answerId: {$ref: '#/components/schemas/Uuid'}
+    helpfulCounts:
+      name: helpful.counts
+      title: Helpful counts
+      summary: Totals, at most one per doubt every 2 s (§5.12); safe to receive twice.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: helpful.counts}
+              payload:
+                type: object
+                required: [eventId, doubtId, counts]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  doubtId: {$ref: '#/components/schemas/Uuid'}
+                  counts:
+                    type: array
+                    items:
+                      type: object
+                      required: [answerId, helpfulCount]
+                      properties:
+                        answerId: {$ref: '#/components/schemas/Uuid'}
+                        helpfulCount: {type: integer}
+    discussionReadOnly:
+      name: discussion.readonly
+      title: Video deleted
+      summary: The video's discussions are read-only for a week; turn inputs off (FR-DL-10).
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: discussion.readonly}
+              payload:
+                type: object
+                required: [eventId, videoId, readOnlyUntil]
+                properties:
+                  eventId: {$ref: '#/components/schemas/Uuid'}
+                  videoId: {$ref: '#/components/schemas/Uuid'}
+                  readOnlyUntil: {$ref: '#/components/schemas/DateTime'}
+    resyncRequired:
+      name: resync.required
+      title: Reload needed
+      summary: More than 200 events missed, or older than the 24-hour doubt event log. Reload that room or the doubts with GraphQL.
+      payload:
+        allOf:
+          - {$ref: '#/components/schemas/Envelope'}
+          - type: object
+            properties:
+              type: {const: resync.required}
+              payload:
+                type: object
+                required: [topic]
+                properties:
+                  topic: {type: string}

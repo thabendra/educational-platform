@@ -1,0 +1,183 @@
+# GW-02 · JWT check
+id: GW-02
+title: "JWT check"
+service: "API gateway"
+layer: 1
+status: "ready"
+depends_on:
+  - GW-01
+  - CON-03
+used_by:
+  - GW-03
+  - GW-04
+  - PLT-16
+goal: "Check the access JWT with Account's public keys (JWKS) and reject bad tokens early."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-15
+    - NFR-SE-19
+    - NFR-SE-03
+    - NFR-SE-18
+    - NFR-SE-20
+  change_requests: []
+architecture:
+  - §8.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every logged-in user, and the services behind the gateway
+  i_want: each protected request's access token checked once, at the edge, quickly and without calling Account
+  so_that: services receive only checked identities, bad or expired tokens are refused early, and a suspension takes effect within a minute (NFR-SE-20)
+priority: Must
+actors: [Gateway, Account (publishes the public keys at /.well-known/jwks.json, ACC-01), every protected route's service]
+preconditions:
+  - "GW-01 (routing, identity-header removal) and CON-03 (codes) are done; ACC-01 publishes the JWKS (stubbed with a test key pair until then)."
+postconditions:
+  - "A JWT filter on every route whose contract security is bearerAuth; the route table (GW-01) marks each route public, bearer or upload-credential."
+  - "On success the request goes on with X-User-Id, X-Role and X-Token-Exp; on failure the gateway answers 401 itself."
+business_rules:
+  - "§8.5 / §5.5: access JWTs are signed by Account (RS256); the gateway checks signature and expiry locally with Account's public keys; there is no call to Account per request."
+  - "NFR-SE-19: a valid token has exactly the claims sub (UUID), role (CUSTOMER | VENDOR | SUPER_ADMIN) and exp, and the header alg = RS256 and kid. Any other alg (none, HS256, …), a missing kid, other claims, or a token over 1 KB is refused."
+  - "NFR-SE-15: exp must be in the future (allowing gateway.jwt.clock-skew-sec, 5 s) and no more than gateway.jwt.max-lifetime-sec (900 s) ahead; Account issues 60 s tokens (account.token.access-ttl-sec)."
+  - "Keys: fetched from http://account.sparta.svc.cluster.local:8080/.well-known/jwks.json at start, kept in memory, refreshed every gateway.jwks.cache-sec (300 s); an unknown kid triggers one refresh, at most once per gateway.jwks.refresh-min-interval-sec (30 s), so a token signed with a just-rotated key works and forged kids can't flood Account."
+  - "Which routes: bearer = POST /v1/graphql, POST /v1/auth/logout, /v1/auth/logout-all, POST /v1/uploads (start), POST /v1/videos/{id}/delete, /delete-again, /stream-access, GET /v1/notifications/stream. Upload-credential routes (the other /v1/uploads/{id}/… operations) are not checked here: Video checks X-Upload-Token itself (A-12). Public: sign-up, login, refresh, password reset, invites, JWKS, and the chat WebSocket upgrade (Chat checks the token in the first message, §5.4)."
+  - "Revocation (NFR-SE-03, SE-16, SE-20): the gateway keeps no deny list; a 60 s token can't outlive a suspension by more than a minute, and Account refuses to refresh it (ACC-02). Streams are ended by their services at X-Token-Exp (GW-04)."
+  - "Roles are not checked here (GW-01): GraphQL @auth and the services do it with X-Role (NFR-SE-04, FR-LI-09)."
+  - "Failure replies never say why (no oracle): 401 UNAUTHENTICATED with WWW-Authenticate: Bearer (missing token) or Bearer error=\"invalid_token\" (any bad token); the web app refreshes once and repeats (retry REFRESH)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-02]
+  stories: [ST-10]
+  journeys: [J-1]
+  decisions: ["§8.5 tokens and keys", "§5.5 login, refresh, logout", "A-14 (gateway checks JWT, services trust forwarded identity)", "C-11 tokens, no cookies"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Route marked bearer: read Authorization; it must be exactly \"Bearer <token>\" (one space, one token)."
+    - "2. Size ≤ 1 KB; split into header, payload, signature; header alg RS256 and a kid present."
+    - "3. Find the key by kid (refresh once if unknown, within the rate limit)."
+    - "4. Verify the RS256 signature (Spring Security reactive JWT decoder, Nimbus)."
+    - "5. Check claims: exactly sub, role, exp; sub a UUID; role one of the three; exp within the window."
+    - "6. Set X-User-Id = sub, X-Role = role, X-Token-Exp = exp (epoch seconds); continue to rate limits (GW-03) and the route."
+  alternative_flows:
+    - name: Missing or malformed header
+      steps:
+        - "401 UNAUTHENTICATED, WWW-Authenticate: Bearer; metric reason=missing or malformed."
+    - name: Expired token
+      steps:
+        - "401 UNAUTHENTICATED, WWW-Authenticate: Bearer error=\"invalid_token\"; reason=expired. The web app calls POST /v1/auth/refresh and repeats once."
+    - name: Account unreachable for JWKS
+      steps:
+        - "Cached keys keep working; refresh retries every 5 s and logs WARN once per minute."
+        - "If the gateway has no keys at all (cold start while Account is down), bearer routes answer 503 SERVICE_UNAVAILABLE; public routes still work; gateway readiness stays UP (PLT-01 rule)."
+  edge_cases:
+    - "Key rotation (ACC-01) — Account publishes the new public key before signing with it and keeps the old one published longer than a token's life, so no valid token is refused."
+    - "Clock differences — 5 s skew allowed on exp; pods use NTP-synced node clocks."
+    - "Token in a query string (?access_token=…) — never read; and the gateway access log never writes query strings (NFR-SE-18)."
+    - "Two Authorization headers — refused as malformed."
+    - "Token of a removed or suspended user still within its 60 s — accepted at the gateway; the services' own checks and the short life bound the risk (accepted, §5.6)."
+user_messages:
+  - {code: UNAUTHENTICATED, text: "Please log in again."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/common.yaml, operation: "securitySchemes.bearerAuth"}
+    - {contract: openapi/account-api.yaml, operation: "getJwks (read by the gateway)"}
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: "stream opening (bearer at the gateway)"}
+  grpc_serves: []
+  grpc_calls: []
+  forwarded_headers:
+    - {name: X-User-Id, value: "sub (UUID)"}
+    - {name: X-Role, value: "CUSTOMER | VENDOR | SUPER_ADMIN"}
+    - {name: X-Token-Exp, value: "exp in epoch seconds (streams end at this time, GW-04)"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "this spec"
+  authorization: []
+  input_validation: ["header format, size, alg allow-list, claim set, exp window"]
+  data_classes: ["tokens: secret"]
+  never_log: ["the token, the Authorization header"]
+  threats:
+    - {threat: "alg=none or HS256 with the public key as secret", mitigation: "alg allow-list RS256 only; keys only from JWKS as RSA public keys"}
+    - {threat: "Forged kid to make the gateway call Account repeatedly", mitigation: "refresh at most once per 30 s"}
+    - {threat: "Long-lived stolen token", mitigation: "exp at most 15 min ahead (Account gives 60 s); refresh rotation and reuse detection in Account (ACC-02)"}
+    - {threat: "Timing differences reveal why a token failed", mitigation: "one reply for every failure"}
+rate_limits: []
+resilience:
+  - {dependency: "Account JWKS", timeout: "2 s per fetch", retry: "every 5 s while it fails", breaker: no, on_failure: "use cached keys; with no keys at all, 503 on bearer routes only", cap: "CONSISTENCY (never accept an unverified token)"}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "-"
+caching:
+  - {what: "JWKS public keys", where: "gateway memory", ttl: "gateway.jwks.cache-sec (300 s)", invalidation: "refresh on unknown kid (rate-limited)"}
+performance:
+  targets:
+    - {metric: "JWT check per request", target: "≤ 1 ms p95 (local RSA verify)", source: "NFR-SE-14 spirit, PE budget"}
+  expected_load: "every protected request"
+observability:
+  metrics:
+    - "gateway_jwt_rejected_total{reason=missing|malformed|alg|kid|signature|claims|expired|too_long}"
+    - "gateway_jwks_refresh_total{result}"
+    - "gateway_jwks_keys (gauge)"
+  logs:
+    - {event: gateway.jwks_refresh_failed, level: WARN, fields: "error (once per minute)"}
+  alerts: ["a burst of rejections is visible on the gateway dashboard; no separate alert in v1"]
+configuration:
+  - gateway.jwks.cache-sec
+  - gateway.jwks.refresh-min-interval-sec
+  - gateway.jwt.clock-skew-sec
+  - gateway.jwt.max-lifetime-sec
+  - account.token.access-ttl-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A suspended user's token keeps working at the gateway for up to 60 s (NFR-SE-20 allows ≤ 1 min)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a valid token from the test key pair", when: "POST /v1/graphql is called", then: "the stub GraphQL receives X-User-Id, X-Role and X-Token-Exp matching the token", covers: [NFR-SE-04]}
+  - {id: AC-2, given: "no Authorization header", when: "a bearer route is called", then: "401 UNAUTHENTICATED with WWW-Authenticate: Bearer, and the service is not called", covers: [FR-LI-08]}
+  - {id: AC-3, given: "a token expired 10 s ago", when: "it is used", then: "401 with error=\"invalid_token\"", covers: [NFR-SE-15]}
+  - {id: AC-4, given: "tokens with alg none, alg HS256, an extra claim email, exp 2 h ahead, or 2 KB size", when: "each is used", then: "each gets the same 401", covers: [NFR-SE-19, NFR-SE-15]}
+  - {id: AC-5, given: "a token signed with a new key whose kid the gateway doesn't know yet", when: "it is used", then: "the gateway refreshes JWKS once and accepts it", covers: []}
+  - {id: AC-6, given: "100 tokens with random unknown kids within 10 s", when: "they are used", then: "at most 1 JWKS fetch and 100 × 401", covers: []}
+  - {id: AC-7, given: "Account stopped after the gateway loaded keys", when: "valid tokens are used", then: "they still work", covers: [NFR-RE-05]}
+  - {id: AC-8, given: "a gateway started while Account is down", when: "a bearer route and a public route are called", then: "503 on the bearer route, the public route works, readiness is UP", covers: []}
+  - {id: AC-9, given: "an upload-credential route", when: "it is called with X-Upload-Token and no Authorization", then: "it reaches Video unchanged", covers: [NFR-SE-15]}
+  - {id: AC-10, given: "any rejected request", when: "the gateway logs are read", then: "no token appears", covers: [NFR-SE-10, NFR-SE-18]}
+tests:
+  unit: ["claim and header checks with hand-made tokens (test key pair in test resources)"]
+  integration: ["gateway with a WireMock JWKS endpoint and stub services: AC-1 to AC-10"]
+  contract: ["every route marked bearer in the route table matches bearerAuth in the contract"]
+  api: []
+  security: ["AC-4, AC-6, AC-10; PLT-16 token checks"]
+  performance: ["check cost measured in PLT-15"]
+test_data: ["a test RSA key pair only in test resources (never used outside tests)"]
+local_run:
+  - "scripts/local/deploy.sh gateway && curl -i -X POST http://localhost:8080/v1/graphql (401 expected)"
+out_of_scope:
+  - "Issuing tokens, refresh and key rotation (ACC-01, ACC-02)"
+  - "The upload credential check (VID-03)"
+  - "The WebSocket first-message auth (CHT-08)"
+done_when:
+  - All acceptance criteria pass in CI.

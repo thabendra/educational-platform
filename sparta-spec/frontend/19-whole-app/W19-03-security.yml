@@ -1,0 +1,134 @@
+# W19-03 · Security check of the web app
+id: W19-03
+title: "Security check of the web app"
+module: "Whole app checks"
+step: 5
+status: "ready"
+depends_on:
+  - W18-01
+used_by: []
+goal: "Headers, storage, addresses, error reports and user text are checked in the built app."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-02
+    - NFR-SE-07
+    - NFR-SE-09
+    - NFR-SE-10
+    - NFR-SE-18
+    - NFR-PR-06
+    - NFR-PR-07
+  change_requests:
+    - CR-17
+design:
+  - 6.3
+  - 6.7
+  - 6.8
+  - 6.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The team
+  i_want: the built web app checked for headers, storage, addresses, error reports and user text
+  so_that: no secret leaks and no script can run in SPARTA's pages (design 6.3, 6.7, 6.8, 6.10)
+priority: Must
+preconditions:
+  - "W18-01 is done and the built app runs behind the local web server."
+postconditions:
+  - "A security suite checks the built app in CI."
+business_rules:
+  - "NFR-SE-02 / CR-17: every page and file comes over HTTPS with Strict-Transport-Security, X-Content-Type-Options nosniff, Referrer-Policy no-referrer and the Content-Security-Policy of 6.8 (nonce for dynamic pages, hashes for SSG pages); framing is forbidden. The browser reports no CSP error on any page."
+  - "NFR-SE-07: names, titles, doubts, messages, feedback and reasons with <script>, <img onerror> and javascript: links are shown as plain text on every page that shows them; a build check forbids dangerouslySetInnerHTML."
+  - "NFR-SE-09: a secret scan of the whole repository history in CI finds nothing; the browser's settings file (/config.js) has no server-only key."
+  - "NFR-SE-10: after every flow, the browser's console, the error reports and the web server's logs have no password, code, access token, renewal token, upload token or invitation token."
+  - "NFR-SE-18: no token in any address, history entry or Referer; the invitation token is removed from the address at once (W06-06)."
+  - "NFR-PR-06: only the session cookie (HttpOnly, Secure, SameSite=Strict) on the app domain and the stream cookie on the media domain exist."
+  - "NFR-PR-07: error reports have the code and request ID only, never names, emails, reasons or search text."
+  - "6.10: another origin's POST to /session/… and a WebSocket from another origin are refused; next with another site goes to the user's own home."
+  - "Storage: after log out, localStorage and IndexedDB have no searches, unsent messages or drafts of that user; sessionStorage has no password or code after any flow."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; a test report"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "The report names the page, header or leak.", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The suite builds the app and starts it behind the web server."
+    - "2. It opens every page, checks headers and the console, and runs the injection texts."
+    - "3. It runs the journeys of W19-02 and inspects storage, addresses, logs and reports after each."
+  alternative_flows: []
+  edge_cases:
+    - "A new page without the CSP — the suite fails."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: "security suite (Playwright, header and log checks, secret scan)", does: "the checks above on the built app"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: none
+  inp: none
+  cls: none
+  size: none
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["Checked by this suite."]
+  shown_text: ["Checked by this suite."]
+  access: []
+  device: ["Checked by this suite."]
+  never_log: ["Checked by this suite."]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "every page and file", when: "the connection and headers are checked", then: "all is HTTPS with the 6.8 headers and no CSP error", covers: [NFR-SE-02, CR-17]}
+  - {id: AC-2, given: "injection texts in every user text field and bad files at upload", when: "they are shown and uploaded", then: "the texts show as typed and the bad files are refused", covers: [NFR-SE-07]}
+  - {id: AC-3, given: "the repository history and /config.js", when: "they are scanned", then: "no secret is found", covers: [NFR-SE-09]}
+  - {id: AC-4, given: "every flow", when: "console, error reports and web server logs are read", then: "no password, code or token appears", covers: [NFR-SE-10]}
+  - {id: AC-5, given: "every flow", when: "addresses, history and Referer are read", then: "no token appears", covers: [NFR-SE-18]}
+  - {id: AC-6, given: "a logged-in user watching a video", when: "the cookies are listed", then: "only the session cookie and the stream cookie exist", covers: [NFR-PR-06]}
+  - {id: AC-7, given: "forced errors on every page", when: "the error reports are read", then: "they hold the code and request ID only", covers: [NFR-PR-07]}
+tests:
+  unit: []
+  component: []
+  browser: ["The security suite on the built app, AC-1 to AC-7"]
+  accessibility: []
+fake_data: ["Injection texts; bad MP4 and image files"]
+storybook: []
+out_of_scope: ["Backend penetration tests"]
+done_when:
+  - All acceptance criteria pass.
+  - The suite runs in CI on every merge.

@@ -1,0 +1,134 @@
+# W02-11 · Grey shapes and progress bar
+id: W02-11
+title: "Grey shapes and progress bar"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-01
+used_by:
+  - W05-02
+  - W01-01
+  - W15-04
+goal: "Loading shapes with the same size as the real content, so nothing jumps."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-02
+  change_requests: []
+design:
+  - "M02.4 Feedback"
+  - M02.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user who waits for a page or an upload
+  i_want: grey shapes where the content will appear and a progress bar for long work
+  so_that: I see that something is coming and nothing jumps when it arrives (NFR-US-02)
+priority: Must
+preconditions:
+  - "W02-01 is done."
+postconditions:
+  - "@base/ui offers Shape (text line, block, circle), ready-made shape groups (VideoCardShape, RowShape, TableShape, NumberCardShape) and ProgressBar."
+business_rules:
+  - "M02.2: grey shapes while a page or a part loads, not a spinner. A spinner is only for a button whose action takes more than 1 s (W02-02)."
+  - "M02.9 (CLS): each shape group has exactly the size of the real piece it stands for: the video card shape has the same picture ratio (16:9), title lines and channel line; the row shape the same height as a ListRow; the table shape the same columns. When the real content arrives, nothing moves (CLS stays under 0.1, M02.9)."
+  - "Shapes use the quiet background colour and a slow shine that moves across them. The shine is a slow loop of 1.5 s (a loop, not a movement that blocks the user, so web.ui.motion-max-ms doesn't limit it). For users who asked their device for less movement (prefers-reduced-motion) the shine is off; the shapes still show."
+  - "Shapes are hidden from screen readers (aria-hidden). The part that loads has aria-busy=true, and the module puts one polite 'Loading…' text for screen readers in the part."
+  - "Grey shapes show at once (no delay) on a first load, so the page has its final layout from the start. When a list loads more (Load more, W02-12) it shows a few RowShapes or VideoCardShapes at its end."
+  - "SSR (CR-27): when the server sends a page without its data (the 1.5 s limit, design §5), the shapes are in the server HTML, so the first drawing already has the layout."
+  - "ProgressBar (M02.4): a percent from 0 to 100, a label from the module ('Uploading lesson-1.mp4'), and the percent as text next to the bar. It is a role progressbar with aria-valuenow. Screen readers hear it at every 10 % (not on every change). An unknown amount shows a moving bar (indeterminate) without a number."
+  - "The bar's width is set through the style object after loading (M02.10), never a style attribute; on the server it is drawn at the start value through a CSS class of 0 %."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-12]
+  prototype: [C-01, V-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Shape: text line, block, circle", "Shape groups: video card, row, table, number card", "Progress bar with label and percent"]
+  wide: "Shape groups follow the real grid (for example 4 video cards per row)."
+  narrow: "The same grid as the real content (1 or 2 per row)."
+  states: {loading: "Shapes; ProgressBar moving.", empty: none, filled: "The real content replaces the shapes.", working: none, error: "The module replaces the shapes with an ErrorBox of the same size (W02-10).", offline: none}
+  texts:
+    - {where: "screen reader text while a part loads", text: "Loading…"}
+    - {where: "progress bar", text: "Uploading lesson-1.mp4 · 42 %"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The module shows a shape group while its data loads."
+    - "2. The data arrives; the real piece takes exactly the same place."
+  alternative_flows:
+    - name: Long work with progress
+      steps:
+        - "The module gives the percent; the bar moves; screen readers hear 10 %, 20 %, …"
+  edge_cases:
+    - "The data comes back in 50ms — the shapes still showed; there is no flash because the layout is the same."
+    - "The percent goes back (an upload part is sent again) — the bar follows the real value."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Shape, gets: "kind, width, height", tells: "nothing"}
+    - {component: "VideoCardShape, RowShape, TableShape, NumberCardShape", gets: "how many", tells: "nothing"}
+    - {component: ProgressBar, gets: "label, percent or unknown", tells: "nothing"}
+  controller: []
+  data: []
+offers:
+  - {name: "Shape, shape groups, ProgressBar", gets: "see layers", gives: "the pieces"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the last 10 % step read out", kept_in: "memory of the ProgressBar", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of SSR and CSR pages"
+  lcp: "Shapes are plain HTML and CSS, drawn with the first HTML."
+  inp: none
+  cls: "Shapes have the size of the content; this is the main tool against jumps."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["Shapes hidden; one 'Loading…' per part; progress at every 10 %."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration:
+  - web.ui.motion-max-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the home page's video list loading", when: "the cards arrive", then: "the layout shift of the swap is 0 (measured in the browser)", covers: [NFR-US-02]}
+  - {id: AC-2, given: "a device that asks for less movement", when: "shapes are shown", then: "they don't shine, but they are shown", covers: []}
+  - {id: AC-3, given: "a ProgressBar going from 0 to 100 in steps of 1", when: "a screen reader listens", then: "it hears 11 updates (0, 10, … 100)", covers: [NFR-US-02]}
+  - {id: AC-4, given: "a loading part", when: "a screen reader reaches it", then: "it hears 'Loading…' once and nothing of the shapes", covers: []}
+  - {id: AC-5, given: "a page with a ProgressBar", when: "the CSP report is read", then: "there is no blocked style", covers: []}
+tests:
+  unit: ["10 % step logic"]
+  component: ["each shape group has the same box size as its real piece (measured in Storybook with the browser runner)"]
+  browser: ["AC-1 with the layout shift API", "AC-5"]
+  accessibility: ["axe on every story", "AC-3, AC-4"]
+fake_data: []
+storybook: ["Each shape group next to its real piece", "Shapes with less movement", "ProgressBar: 0, 42, 100, unknown"]
+out_of_scope: ["The upload's real progress (W15)", "The spinner of buttons (W02-02)"]
+done_when:
+  - All acceptance criteria pass.

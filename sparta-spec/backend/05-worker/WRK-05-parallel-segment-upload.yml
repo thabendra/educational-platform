@@ -1,0 +1,88 @@
+# WRK-05 · Parallel segment upload
+id: WRK-05
+title: "Parallel segment upload"
+service: "Processing worker"
+layer: 1
+status: "ready"
+depends_on:
+  - WRK-03
+used_by:
+  - WRK-06
+goal: "Upload segments to S3 with many PUTs at once."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PE-09
+  change_requests: []
+architecture:
+  - §5.2
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Processing Worker
+  i_want: to upload thousands of segments in seconds, overlapping with encoding
+  so_that: uploading never slows publishing (§5.2, NFR-PE-09)
+priority: Must
+actors: [Worker, S3 (sparta-media)]
+preconditions:
+  - "WRK-03 (renditions in temp) is done."
+postconditions:
+  - "An uploader that sends a finished rendition's files with many PUTs at once while the next rendition encodes."
+business_rules:
+  - "§5.2: S3 has no batch PUT, so the AWS SDK's S3 Transfer Manager (CRT client) uploads with worker.s3.parallel-puts (32) requests at once over reused connections."
+  - "About 4,500 segments for 1 hour (5 renditions + audio, 4 s) upload in seconds; one rendition uploads while the next encodes."
+  - "Headers: segments and init files Content-Type video/mp4 (.m4s, .mp4), playlists application/vnd.apple.mpegurl, MPD application/dash+xml; Cache-Control public, max-age=31536000, immutable for every file (they never change after publishing, §8.11)."
+  - "Order: all rendition files first; meta.json, master.m3u8 and manifest.mpd last (done marker, WRK-01)."
+  - "Each object retried 3 times by the SDK; a file that still fails fails the attempt (WRK-06 retry rule)."
+  - "Intelligent-Tiering on streams/ is a bucket rule (PLT-10), nothing to do here."
+traceability:
+  use_cases: [UC-11]
+  stories: [ST-02]
+  journeys: []
+  decisions: ["§5.2 parallel segment upload (decided 2026-11-19)"]
+behaviour:
+  main_flow:
+    - "When rendition h finishes: TransferManager.uploadDirectory(temp/v{h}, s3://sparta-media/streams/{id}/v{h}/) with the headers; wait for it before starting the final manifests."
+    - "After all renditions and audio: PUT meta.json, then master.m3u8 and manifest.mpd."
+  alternative_flows: []
+  edge_cases: ["A retry of the whole job overwrites the same keys."]
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: [{bucket: sparta-media, key: "streams/{videoId}/…", access: write}]
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "Worker IAM role (PutObject on sparta-media only)"
+  authorization: []
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: S3, timeout: "SDK", retry: 3, breaker: no, on_failure: "attempt fails", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [], idempotency: "overwrites"}
+caching: []
+performance:
+  targets:
+    - {metric: "4,500 segments", target: "≤ 60 s on the worker node", source: "§5.2"}
+  expected_load: "-"
+observability: {metrics: ["worker_job_seconds{step=upload}", "worker_upload_objects_total"], logs: [], alerts: []}
+configuration: [worker.s3.parallel-puts]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a rendition of 900 segments", when: "uploaded", then: "all objects in S3 with the right Content-Type and Cache-Control", covers: [NFR-PE-09]}
+  - {id: AC-2, given: "a run", when: "the upload order is recorded", then: "master.m3u8 and manifest.mpd are the last objects written", covers: [NFR-RE-07]}
+  - {id: AC-3, given: "LocalStack refusing 1 in 10 PUTs", when: "uploading", then: "SDK retries succeed; no file missing", covers: []}
+tests:
+  unit: ["header mapping"]
+  integration: ["LocalStack S3: AC-1 to AC-3"]
+  contract: []
+  api: []
+  security: []
+  performance: ["AC-1 timing"]
+test_data: []
+local_run: ["./gradlew :services:worker:test --tests *Upload*"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

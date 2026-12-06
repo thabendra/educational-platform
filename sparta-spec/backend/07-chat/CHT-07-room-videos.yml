@@ -1,0 +1,128 @@
+# CHT-07 · Add and remove room videos
+id: CHT-07
+title: "Add and remove room videos"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-06
+  - CON-02
+used_by:
+  - CHT-17
+goal: "Add videos with the Available check over gRPC, up to 20; never remove the last one."
+requirements:
+  functional:
+    - FR-GR-05
+    - FR-GR-06
+    - FR-GR-07
+    - FR-WT-16
+    - FR-WT-17
+  non_functional: []
+  change_requests:
+    - CR-04
+architecture:
+  - §5.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Group member watching a video"
+  i_want: "to add the video to one of my rooms (or remove videos as the room's creator or owner) and see my rooms for this video on the watch page"
+  so_that: "we can discuss it together, and the Chat panel shows only rooms that include it (FR-GR-06, FR-GR-07, FR-WT-16, FR-WT-17)"
+priority: Must
+actors: [Members, GraphQL (roomPicker, addVideoToRoom, removeVideoFromRoom, watch page rooms), Chat, Video (GetVideoSummary)]
+preconditions:
+  - "CHT-06 (rooms and the video check) is done."
+postconditions:
+  - "gRPC ChatService/AddVideoToRoom, RemoveVideoFromRoom, GetRoomPicker and ListMyRoomsForVideo served."
+business_rules:
+  - "Add (FR-GR-07): any member of the room's group (else NOT_FOUND); room ACTIVE (READ_ONLY → READ_ONLY)."
+  - "§5.10 cheap checks first: already in the room → ALREADY_IN_ROOM (\"Already in this room\", harmless); video_count ≥ chat.room.max-videos (20) → ROOM_FULL. Then CHT-06's video check (VIDEO_UNAVAILABLE / VIDEO_CHECK_UNAVAILABLE)."
+  - "Transaction: apply the summary to video_copy; copy row FOR SHARE, DELETED → VIDEO_UNAVAILABLE; UPDATE rooms SET video_count = video_count + 1 WHERE id = ? AND status = 'ACTIVE' AND video_count < :maxVideos → 0 rows → ROOM_FULL (or READ_ONLY); INSERT room_videos ON CONFLICT DO NOTHING → 0 rows → roll back, ALREADY_IN_ROOM."
+  - "Remove (FR-GR-07, CR-04): the room's creator or the group owner (else FORBIDDEN); the video must be in the room (else NOT_FOUND); UPDATE rooms SET video_count = video_count − 1 WHERE id = ? AND video_count > 1 → 0 rows → LAST_VIDEO (\"delete the room instead\"); DELETE room_videos."
+  - "After commit: room.updated {change VIDEO_ADDED | VIDEO_REMOVED, videoId} on room:{id}; no notice (FR-GR-10)."
+  - "GetRoomPicker(videoId) (FR-GR-06): my groups (newest joined first) with their ACTIVE rooms; hasVideo marks rooms that already have it (shown greyed out), full marks rooms at 20. One query (group_members → rooms → room_videos)."
+  - "ListMyRoomsForVideo(videoId) (FR-WT-16): RoomCards of my groups' rooms that include the video, ACTIVE or READ_ONLY (CHT-10 fills their unread counts); used by the watch page Chat panel and, during the read-only week, by the page of the deleted video (Discussion.myRooms, CR-23). Rooms that don't include it never show."
+traceability:
+  use_cases: []
+  stories: [ST-05, ST-08]
+  journeys: []
+  decisions: ["§5.10 Flow 11 (picker, cheap checks, conditional count, unique key, remove rules)", "CR-04"]
+behaviour:
+  main_flow:
+    - "Add: checks; video check; transaction; publish; return the Room."
+    - "Remove: lock; checks; transaction; publish; return the Room."
+  alternative_flows:
+    - name: Two members add videos at 19
+      steps: ["The conditional update lets one through; the other gets ROOM_FULL."]
+  edge_cases: ["Adding the same video twice at once — the primary key lets one in."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: ROOM_FULL, text: "This room already has 20 videos."}
+  - {code: ALREADY_IN_ROOM, text: "Already in this room"}
+  - {code: LAST_VIDEO, text: "A room needs at least one video. Delete the room instead."}
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+  - {code: VIDEO_CHECK_UNAVAILABLE, text: "We couldn't check the video. Try again in a moment."}
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Query.roomPicker}
+    - {contract: graphql/chat.graphqls, operation: Mutation.addVideoToRoom}
+    - {contract: graphql/chat.graphqls, operation: Mutation.removeVideoFromRoom}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: roomUpdated}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/AddVideoToRoom}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/RemoveVideoFromRoom}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/GetRoomPicker}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListMyRoomsForVideo}
+  grpc_calls:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoLookupService/GetVideoSummary, policy: "client-policies.yaml (FAIL_CLOSED)"}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: rooms, owner_spec: CHT-06, access: update}
+    - {name: room_videos, owner_spec: CHT-06, access: "insert, delete"}
+    - {name: group_members, owner_spec: CHT-02, access: read}
+    - {name: video_copy, owner_spec: CHT-01, access: "upsert (summary), read FOR SHARE"}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER, members; creator or owner to remove"]
+  input_validation: ["UUIDs"]
+  data_classes: ["private group content"]
+  never_log: []
+  threats: [{threat: "Adding an unavailable video by calling the API directly", mitigation: "server-side video check (NFR-SE-04)"}]
+rate_limits: []
+resilience: [{dependency: "Video GetVideoSummary", timeout: "1 s", retry: "2 attempts", breaker: yes, on_failure: "VIDEO_CHECK_UNAVAILABLE", cap: CONSISTENCY}]
+consistency:
+  transactions: ["count + link + copy upsert"]
+  races: [{case: "21st video", solution: "conditional UPDATE"}, {case: "same video twice", solution: "primary key"}, {case: "video deleted meanwhile", solution: "marked-gone record"}]
+  idempotency: "ALREADY_IN_ROOM for repeats"
+caching: []
+performance: {targets: [{metric: "AddVideoToRoom", target: "≤ 1 s p95", source: NFR-PE-07}, {metric: "GetRoomPicker", target: "≤ 200 ms p95", source: "NFR-PE-01"}], expected_load: "-"}
+observability: {metrics: ["chat_room_videos_total{action, result}"], logs: [], alerts: []}
+configuration: [chat.room.max-videos]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a room with 1 video", when: "a member adds an Available video", then: "2 videos; members with the room open see video added", covers: [FR-GR-07, FR-WT-17]}
+  - {id: AC-2, given: "a room with 20 videos", when: "adding a 21st", then: "ROOM_FULL", covers: [CR-04]}
+  - {id: AC-3, given: "a normal member", when: "removing a video", then: "FORBIDDEN; the owner can", covers: [FR-GR-07]}
+  - {id: AC-4, given: "a room with one video", when: "the owner removes it", then: "LAST_VIDEO", covers: [CR-04]}
+  - {id: AC-5, given: "the video already in the room", when: "added again", then: "ALREADY_IN_ROOM; the picker showed it greyed out", covers: [FR-GR-06]}
+  - {id: AC-6, given: "rooms A (has the video) and B (doesn't)", when: "the watch page lists my rooms for it", then: "only A", covers: [FR-WT-16]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + GrpcStub: AC-1 to AC-6, AC-2 with parallel adds at 19"]
+  contract: ["proto"]
+  api: ["@ApiTest roomPicker, addVideoToRoom, removeVideoFromRoom; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: { roomPicker(videoId: \"…\") { groupName rooms { name hasVideo full } } }"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

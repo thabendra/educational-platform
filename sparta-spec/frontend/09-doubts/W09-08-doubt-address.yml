@@ -1,0 +1,128 @@
+# W09-08 · Address of one doubt
+id: W09-08
+title: "Address of one doubt"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W09-01
+  - W01-07
+used_by:
+  - W18-06
+goal: "/doubt/:id finds the right page for a doubt."
+pages: []
+requirements:
+  functional:
+    - FR-NT-07
+  non_functional: []
+  change_requests: []
+design:
+  - M09.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer or vendor opening a doubt notification
+  i_want: the link to take me to the right page with that doubt shown
+  so_that: I see the doubt at once, wherever it now lives (FR-NT-07, M09.3, FD-37)
+priority: Must
+preconditions:
+  - "W09-01 (list) and W01-07 (refusals) are done."
+postconditions:
+  - "/doubt/[id] (a jump address in W01-01) finds the doubt's page and goes there with replace."
+business_rules:
+  - "FD-37: a notification knows only the doubt, not its video or the user's role. /doubt/[id] asks doubt(id) and goes on with replace (no Back entry for /doubt/…):"
+  - "Status READ_ONLY (its video was deleted) → /discussion/[videoId] (W09-07)."
+  - "Otherwise a customer → /watch/[videoId]?doubt=[id]; the video's vendor → /vendor/video/[videoId]?doubt=[id]. The doubt then shows at the top (W09-01)."
+  - "FR-NT-07: doubt null (deleted doubt or video, or not allowed) → Page not found with 'This item doesn't exist or is no longer available.' (W01-07 refusePage NOT_FOUND, with the catalogue text)."
+  - "While it looks up: the app layout with grey lines in the page area; no page of its own."
+  - "Customers and vendors only (W01-01 roles); a Super Admin gets the W01-02 refusal."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  decisions: [FD-37]
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Grey lines while looking up"]
+  wide: "The page area of the app layout."
+  narrow: "The same."
+  states: {loading: "Grey lines.", empty: none, filled: none, working: none, error: "Page not found with the catalogue text.", offline: "ErrorBox with the no-network text and Try again."}
+  texts:
+    - {where: "gone", text: "This item doesn't exist or is no longer available."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer clicks a notification for doubt d3 on video v1."
+    - "2. /doubt/d3 asks doubt(d3); the address becomes /watch/v1?doubt=d3."
+  alternative_flows:
+    - name: Vendor
+      steps:
+        - "The vendor's report notification — /vendor/video/v1?doubt=d3."
+    - name: Deleted video
+      steps:
+        - "The doubt is READ_ONLY — /discussion/v1."
+  edge_cases:
+    - "The doubt was deleted — Page not found with the catalogue text."
+    - "Back after arriving — returns to the notifications, not to /doubt/d3."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: useDoubtJump, does: "reads the doubt and chooses the address by status and role"}
+  data:
+    - {name: doubt, does: "the query through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.doubt(id) : Doubt", when: "/doubt/[id] opens", after: "the address changes with replace", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The target page's."
+  inp: none
+  cls: none
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: ["The target page's h1 (W01-05)."]
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["The backend answers null for doubts the user may not see."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a notification for a doubt whose video was deleted, and one for a deleted doubt", when: "each link opens", then: "the first opens the read-only discussion and the second shows 'This item doesn't exist or is no longer available.'", covers: [FR-NT-07]}
+  - {id: AC-2, given: "a customer's and the vendor's notifications for doubt d3 on video v1", when: "each opens", then: "the addresses become /watch/v1?doubt=d3 and /vendor/video/v1?doubt=d3, without a Back entry for /doubt/d3", covers: [FR-NT-07]}
+tests:
+  unit: ["useDoubtJump for each status and role"]
+  component: []
+  browser: ["AC-1, AC-2 with the fake backend"]
+  accessibility: []
+fake_data: ["Doubts: open, read-only, deleted"]
+storybook: []
+out_of_scope: ["The notification list (W13)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,155 @@
+# W09-03 · Asking and answering
+id: W09-03
+title: "Asking and answering"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W09-02
+  - W02-06
+used_by:
+  - W09-04
+goal: "The text stays safe until it is posted, and is posted once."
+pages: []
+requirements:
+  functional:
+    - FR-PD-01
+    - FR-PD-03
+    - FR-PD-05
+  non_functional:
+    - NFR-DI-02
+  change_requests: []
+design:
+  - M09.7
+  - M09.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer (or the vendor answering)
+  i_want: to ask a doubt or answer one, with my text safe until it is posted and posted only once
+  so_that: I never lose a long question and never post it twice (FR-PD-01, FR-PD-03, M09.7)
+priority: Must
+preconditions:
+  - "W09-02 (live updates) and W02-06 (forms) are done."
+postconditions:
+  - "AskBox (customers) and AnswerBox (customers and the vendor) post through useChange with a key, and keep the text in this tab until posted."
+business_rules:
+  - "FR-PD-01: the ask box is at the top of the list, customers only; text 1–1,000 characters, not only spaces (LargeTextBox with the counter from 90 %, W02-03). Above it: 'Everyone on SPARTA can see it.' Button 'Ask'."
+  - "FR-PD-03: each open doubt has an answer box for customers and the video's vendor, same rules, button 'Answer'. The vendor's answer shows the Channel badge (W09-01)."
+  - "FD-35: a post appears only after the backend confirms it. The button is working (off) while it sends; the text stays until the answer comes."
+  - "NFR-DI-02: each post has an idempotencyKey, made when the user first presses the button for that text and kept for repeats (W03-02 may repeat after a lost answer), so a double-click or a repeat never makes a second post. After any change in the text, the next press gets a new key."
+  - "Done: the box empties; the user's own doubt goes to the top at once (not behind '1 new doubt'); if the filter is Solved it changes to All. An answer is added at the end of its doubt's answers."
+  - "FD-36 kept text: deviceStore.draft (W03-10) under the user's ID, one for each video's ask box and each doubt's answer box, saved as the user types (after a 300 ms pause). It survives a reload and opening another page; it is gone after posting, when the tab closes, or when the session ends (W03-05)."
+  - "Never sent by itself (M09.2): only the button or Enter with Ctrl/Cmd posts; Enter alone adds a line."
+  - "Errors keep the text: TEXT_LENGTH at the box ('Write between 1 and 1,000 characters.'); NOT_FOUND 'This item doesn't exist or is no longer available.' (the doubt disappears, the text stays to copy); READ_ONLY 'This discussion is read-only.' (all inputs off); RATE_LIMITED 'Too many requests. Try again in a moment.'; FORBIDDEN and SERVICE_UNAVAILABLE under the box."
+  - "FR-PD-05: the backend notifies the asker of a new answer and the vendor of a new doubt; the page does nothing more."
+  - "The doubt was deleted while the user writes an answer (W09-02): 'This doubt was deleted.'; the box goes off and its text stays selectable to copy."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  decisions: [FD-35, FD-36]
+  prototype: [C-05, V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Ask box with the public note, counter and Ask", "Answer box under an open doubt with Answer"]
+  wide: "In the panel."
+  narrow: "The same; the box grows to 5 lines, then scrolls."
+  states: {loading: none, empty: "Empty box; the button off.", filled: "Text with the counter from 900.", working: "Button working; box read-only.", error: "Error under the box; text kept.", offline: "The no-network text under the box; text kept."}
+  texts:
+    - {where: "ask note", text: "Everyone on SPARTA can see it."}
+    - {where: "ask placeholder", text: "Ask a doubt about this video"}
+    - {where: "buttons", text: "Ask · Answer"}
+    - {where: "deleted", text: "This doubt was deleted."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer types a doubt; it is kept in this tab as they type."
+    - "2. They press Ask; the button works; askDoubt answers."
+    - "3. The doubt is at the top of their list; the box and the kept text are empty."
+  alternative_flows:
+    - name: Reload in the middle
+      steps:
+        - "Half a doubt typed, page reloaded — the text is there."
+    - name: Lost answer
+      steps:
+        - "W03-02 repeats with the same key — one doubt."
+  edge_cases:
+    - "Only spaces — the button stays off."
+    - "1,001 characters — the counter is red and the button off."
+    - "Another user logs in in this tab — they see none of the kept text."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: AskBox, gets: "video ID, read-only", tells: "posted"}
+    - {component: AnswerBox, gets: "doubt ID, read-only, deleted", tells: "posted"}
+  controller:
+    - {name: usePostBox, does: "rules, the key per text, kept text, sending, errors"}
+  data:
+    - {name: "askDoubt, answerDoubt", does: "the mutations through W03-06"}
+    - {name: "deviceStore.draft (W03-10)", does: "the kept text"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.askDoubt(input: AskDoubtInput) : DoubtPayload", when: "Ask with 1–1,000 characters", after: "the doubt at the top; text and kept text emptied", repeat: "yes with the same idempotencyKey (one doubt)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.answerDoubt(input: AnswerDoubtInput) : AnswerPayload", when: "Answer with 1–1,000 characters", after: "the answer at the end of its doubt", repeat: "yes with the same idempotencyKey (one answer)"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended (W03-10 deletes kept text)"]}
+errors:
+  - {code: TEXT_LENGTH, user_sees: "Write between 1 and 1,000 characters."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available. (text kept)"}
+  - {code: READ_ONLY, user_sees: "This discussion is read-only. (inputs off)"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This discussion is read-only. (inputs off)"}
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment. (text kept)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "text being written", kept_in: "sessionStorage through deviceStore.draft", until: "posted, the tab closes, or the session ends"}
+  - {what: "the key for the current text", kept_in: "memory", until: "the text changes or it is posted"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Typing redraws only the box; saving waits for a pause."
+  cls: "The error space under the box is kept."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Ctrl/Cmd+Enter posts; Enter adds a line."]
+  focus: ["After posting, focus stays in the empty box."]
+  screen_reader: ["The public note is the box's description; errors are read."]
+security:
+  network: []
+  shown_text: []
+  access: ["Ask for customers only; answers for customers and the video's vendor; the backend checks."]
+  device: ["Kept text only in this tab's sessionStorage, under the user's ID."]
+  never_log: ["Post texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "texts of 0, 1, 1,000 and 1,001 characters", when: "each is asked", then: "1 and 1,000 are posted; 0 and 1,001 are refused before sending", covers: [FR-PD-01]}
+  - {id: AC-2, given: "a customer and the vendor", when: "each answers a doubt", then: "both answers are posted and the vendor's has the Channel badge", covers: [FR-PD-03]}
+  - {id: AC-3, given: "a new answer and a new doubt", when: "they are posted", then: "the asker and the vendor each get one notification", covers: [FR-PD-05]}
+  - {id: AC-4, given: "a double-click on Ask, and a lost answer repeated", when: "the doubts are counted", then: "one doubt each time", covers: [NFR-DI-02]}
+  - {id: AC-5, given: "half a doubt typed", when: "the page reloads, and later another user logs in in this tab", then: "the text is back after reload and gone for the other user", covers: [FR-PD-01]}
+  - {id: AC-6, given: "the author deletes a doubt while another user writes an answer", when: "the event arrives", then: "'This doubt was deleted.' and the text can be copied", covers: [FR-PD-03]}
+tests:
+  unit: ["usePostBox: key per text, kept text, errors"]
+  component: ["AskBox and AnswerBox in every state"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on both boxes", "keyboard only"]
+fake_data: ["A lost answer; TEXT_LENGTH; READ_ONLY; a doubt deleted during writing"]
+storybook: ["AskBox: empty, typing, near the limit, working, error", "AnswerBox: deleted doubt"]
+out_of_scope: ["Notifications (W13)"]
+done_when:
+  - All acceptance criteria pass.

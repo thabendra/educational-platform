@@ -1,0 +1,138 @@
+# W12-10 · Losing access to a room
+id: W12-10
+title: "Losing access to a room"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-06
+used_by:
+  - W18-03
+goal: "What a user sees when they are removed, or the room, group or video is gone."
+pages: []
+requirements:
+  functional:
+    - FR-GR-03
+    - FR-GR-12
+    - FR-DL-13
+  non_functional: []
+  change_requests: []
+design:
+  - M12.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member with a room open
+  i_want: to be told clearly when I lose access, or when a video of the room is gone
+  so_that: I understand what happened and private messages don't stay on my screen (FR-GR-03, FR-GR-12, FR-DL-13, M12.11)
+priority: Must
+preconditions:
+  - "W12-06 (chat reading) is done."
+postconditions:
+  - "RoomChat and the room page react to lost access and to deleted videos."
+business_rules:
+  - "room.access.removed (M12.11), and the same NOT_FOUND from any room call while it is open:"
+  - "REMOVED_FROM_GROUP (removed, or left in another tab) → 'You're no longer in this group.' with a link to Groups."
+  - "GROUP_DELETED → 'This group was deleted.' with a link to Groups."
+  - "ROOM_DELETED → 'This room was deleted.' with a link to the group."
+  - "The messages are removed from the screen and from memory at once (the store forgets the room); the topic is left. On the room page the player stops and closes too, within 5 s of the change."
+  - "On the watch page, only this room's tab shows the text; the video plays on (W08-03)."
+  - "FR-GR-12: opening such a room later shows Page not found, as for a room that never existed."
+  - "FR-DL-13: a deleted video in a room with several videos is removed from its list (room.updated); chatting continues. If it was the chosen video, the player shows 'This video is unavailable.' and the first remaining video can be chosen (?v= changes with replace)."
+  - "The only video of a room was deleted: the room page shows 'The video of this room was deleted.' instead of the player, and the chat is read-only with the deletion date (W12-06, FR-DL-10)."
+  - "Waiting messages for this room stay in the outbox; the next send gets NOT_FOUND and they move to Not sent (W12-08)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: []
+  prototype: [C-12, C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Lost access text with a link, in place of the room or tab", "Video deleted text in place of the player"]
+  wide: "The text in the middle of the room area."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "The text and link.", working: none, error: none, offline: none}
+  texts:
+    - {where: "removed", text: "You're no longer in this group."}
+    - {where: "group deleted", text: "This group was deleted."}
+    - {where: "room deleted", text: "This room was deleted."}
+    - {where: "only video deleted", text: "The video of this room was deleted."}
+    - {where: "links", text: "Go to Groups · Go to the group"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A member watches a video in a room."
+    - "2. The owner removes them; within 5 s the video stops, the messages disappear and 'You're no longer in this group.' shows."
+  alternative_flows:
+    - name: Watch page
+      steps:
+        - "On the watch page, the room tab shows the text and the video plays on."
+    - name: A video deleted
+      steps:
+        - "One of 3 videos is deleted — it leaves the list; the chat continues."
+  edge_cases:
+    - "The room link opened later — Page not found."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: LostAccessNotice, gets: "reason, group ID", tells: "nothing"}
+  controller:
+    - {name: accessGuard, does: "reacts to room.access.removed and NOT_FOUND; forgets the room; stops the player on the room page"}
+  data:
+    - {name: "store (W03-06)", does: "forgets the room and its messages"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live:
+  - {topic: "room:{roomId}", event: room.access.removed, does: "the text by reason; messages forgotten; player stops on the room page"}
+  - {topic: "room:{roomId}", event: room.updated, does: "a deleted video leaves the list; only video → read-only"}
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "the lost-access text while open; Page not found later"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: none
+  cls: "The text takes the room area's size."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: ["The link reachable with Tab."]
+  focus: ["Focus moves to the text."]
+  screen_reader: ["The text is read at once (role alert)."]
+security:
+  network: []
+  shown_text: []
+  access: ["Messages are removed from memory at once."]
+  device: []
+  never_log: ["Message texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a member watching in a room", when: "the owner removes them", then: "within 5 s the video stops, the messages are gone and 'You're no longer in this group.' shows", covers: [FR-GR-03]}
+  - {id: AC-2, given: "that room's link", when: "the removed member opens it later", then: "Page not found, as for a made-up room", covers: [FR-GR-12]}
+  - {id: AC-3, given: "a room with 3 videos", when: "one video is deleted", then: "the list shows 2 and the members keep chatting", covers: [FR-DL-13]}
+tests:
+  unit: ["accessGuard for each reason and NOT_FOUND"]
+  component: ["LostAccessNotice for each reason"]
+  browser: ["AC-1 to AC-3 with the fake chat server"]
+  accessibility: ["the notice with a screen reader"]
+fake_data: ["room.access.removed with each reason; a room with 3 videos and one deleted"]
+storybook: ["LostAccessNotice"]
+out_of_scope: ["Read-only rooms (W12-06)"]
+done_when:
+  - All acceptance criteria pass.

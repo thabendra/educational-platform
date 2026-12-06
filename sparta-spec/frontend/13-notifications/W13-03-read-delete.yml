@@ -1,0 +1,125 @@
+# W13-03 · Mark as read and delete
+id: W13-03
+title: "Mark as read and delete"
+module: "M13 Notifications"
+step: 3
+status: "ready"
+depends_on:
+  - W13-01
+used_by:
+  - W18-06
+goal: "One or all are marked as read, and one can be deleted."
+pages: []
+requirements:
+  functional:
+    - FR-NT-04
+  non_functional: []
+  change_requests: []
+design:
+  - M13.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user
+  i_want: to mark one or all notifications as read and delete one
+  so_that: my list shows what still matters (FR-NT-04, M13.10)
+priority: Must
+preconditions:
+  - "W13-01 (list) is done."
+postconditions:
+  - "Rows have Mark as read and Delete in their ⋮ menu; the page has Mark all as read."
+business_rules:
+  - "Mark as read (one): changes at once and the bell lowers by one; markNotificationRead; the answer's unreadCount sets the bell (FD-45). On an error it is unread again with 'Couldn't save. Try again.' at the bottom."
+  - "Mark all as read: every row changes at once and the bell shows 0; markAllNotificationsRead; the backend's number wins, so a notification arriving at the same moment is counted."
+  - "Delete: asks first ('Delete this notification?', action 'Delete'); deleteNotification waits for the backend; the row goes and the bell takes the answer's number. An open friend request stays on the Friends page and an invitation on the Groups page."
+  - "NOT_FOUND (deleted in another tab or older than 90 days): the row disappears without an error."
+  - "Delete fails: the dialog stays open with the error."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  decisions: [FD-45]
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Mark all as read button", "Row ⋮ menu: Mark as read, Delete", "Delete confirmation"]
+  wide: "Mark all as read on the right of the title."
+  narrow: "Below the title."
+  states: {loading: none, empty: none, filled: "Rows with menus.", working: "Delete working in the dialog.", error: "Message at the bottom; dialog error.", offline: "Read changes back with the no-network text."}
+  texts:
+    - {where: "buttons", text: "Mark all as read · Mark as read · Delete"}
+    - {where: "confirm", text: "Delete this notification?"}
+    - {where: "error", text: "Couldn't save. Try again."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user presses Mark all as read; every row loses 'Unread' and the bell shows 0."
+    - "2. They delete one notification after the question; it goes."
+  alternative_flows: []
+  edge_cases:
+    - "Deleted in another tab — the row disappears without an error."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NotificationMenu, gets: "a notification", tells: "read, delete"}
+  controller:
+    - {name: useNotificationActions, does: "read at once with change back, all read, delete with confirmation; bell from answers"}
+  data:
+    - {name: "markNotificationRead, markAllNotificationsRead, deleteNotification", does: "through W03-06"}
+offers:
+  - {name: "useNotificationActions().markRead", gets: "notification ID", gives: "marks it read (used by W13-02 and W13-04)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/notification.graphqls", operation: "Mutation.markNotificationRead(input: IdInput) : BellPayload", when: "Mark as read, or a click on the row", after: "the bell takes the answer", repeat: "yes (safe to repeat)"}
+  - {contract: "graphql/notification.graphqls", operation: "Mutation.markAllNotificationsRead : BellPayload", when: "Mark all as read", after: "the bell takes the answer", repeat: "yes (same result)"}
+  - {contract: "graphql/notification.graphqls", operation: "Mutation.deleteNotification(input: IdInput) : BellPayload", when: "Delete confirmed", after: "the row goes", repeat: "yes (NOT_FOUND treated as done)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "the row disappears without an error"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Couldn't save. Try again."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Read changes in the same frame."
+  cls: "The 'Unread' label keeps its space."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["⋮ with Enter; Mark all as read is a button."]
+  focus: ["After Delete, the next row."]
+  screen_reader: ["The bell's new number is read politely."]
+security:
+  network: []
+  shown_text: []
+  access: ["Only the user's own notifications (token)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "5 unread notifications", when: "one is marked read, then all, then one is deleted", then: "the bell shows 4, then 0, and the deleted one is gone after a question", covers: [FR-NT-04]}
+  - {id: AC-2, given: "Mark all as read in one tab", when: "the other tab is looked at", then: "its bell shows 0 within 30 s", covers: [FR-NT-04]}
+tests:
+  unit: ["useNotificationActions: change back on error, bell from answers"]
+  component: ["NotificationMenu"]
+  browser: ["AC-1, AC-2 with the fake backend and two tabs"]
+  accessibility: ["axe on the menu and dialog"]
+fake_data: ["5 unread notifications; a delete answering NOT_FOUND"]
+storybook: ["NotificationMenu", "Delete confirmation"]
+out_of_scope: ["The bell (W13-05)"]
+done_when:
+  - All acceptance criteria pass.

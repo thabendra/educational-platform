@@ -1,0 +1,151 @@
+# ACC-09 · Password reset: verify code
+id: ACC-09
+title: "Password reset: verify code"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-08
+used_by:
+  - ACC-10
+goal: "Check the reset code and return a short single-use reset token."
+requirements:
+  functional:
+    - FR-FP-03
+    - FR-FP-11
+    - FR-FP-12
+  non_functional:
+    - NFR-DI-05
+  change_requests: []
+architecture:
+  - §5.16
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Someone resetting their password
+  i_want: to enter the code from my email and get a short permission to set a new password
+  so_that: only the email's owner can reset, the code works once, and the permission doesn't last
+priority: Must
+actors: [Customer, Vendor, Super Admin, Account]
+preconditions:
+  - "ACC-08 (pending reset, decoys) is done; ACC-04's verify_otp script is reused."
+postconditions:
+  - "POST /v1/password-resets/{resetId}/verify served; a correct code returns a reset token valid 10 minutes, single use."
+business_rules:
+  - "FR-FP-03: 5 wrong tries kill the code (CODE_EXPIRED from then on); 10 minutes life."
+  - "FR-FP-04: an older resetId (a newer request replaced it) → 410 CODE_REPLACED."
+  - "FR-FP-11: single use: the code is consumed on success; a second device with the same code → 409 CODE_ALREADY_USED."
+  - "FR-FP-12: the reset token is opaque (256 bits), lives account.reset.token-ttl-sec (600 s), single use; only its SHA-256 is stored."
+  - "Decoys behave like real resets: wrong code → CODE_INVALID with triesLeft, the 5th → CODE_EXPIRED; no code ever matches."
+  - "RESET_NOT_FOUND: resetId unknown or the pending reset expired (1 h)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-03]
+  stories: [ST-11]
+  journeys: []
+  decisions: ["§5.16 Flow 16 notes", "§8.5 reset token"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/password-resets/{resetId}/verify {code}; 6 digits or FIELD_INVALID (no try used)."
+    - "2. reset_id:{resetId} → e; missing → 404 RESET_NOT_FOUND. reset:{e} missing → RESET_NOT_FOUND; its resetId differs → 410 CODE_REPLACED; used = true → 409 CODE_ALREADY_USED."
+    - "3. EVALSHA verify_otp (reset mode) with the SHA-256 of the code: expired → CODE_EXPIRED; wrong → CODE_INVALID (details.triesLeft); right → set used = true, remove the code."
+    - "4. Make the reset token; SET reset_tok:{hash} = {userId, resetId} EX 600."
+    - "5. 200 {resetToken, resetTokenExpiresInSec: 600}."
+  alternative_flows:
+    - name: Account Redis down
+      steps:
+        - "503 SERVICE_UNAVAILABLE."
+  edge_cases:
+    - "Two devices send the correct code at the same moment — verify_otp is atomic: one gets the token, the other CODE_ALREADY_USED."
+    - "A normal login or a password change in between — the reset keys are deleted (FR-FP-13) → RESET_NOT_FOUND."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: CODE_INVALID, text: "That code isn't right."}
+  - {code: CODE_EXPIRED, text: "This code has expired. Request a new one."}
+  - {code: RESET_NOT_FOUND, text: "This reset has expired. Please start again."}
+  - {code: CODE_ALREADY_USED, text: "This code has already been used."}
+  - {code: CODE_REPLACED, text: "This code is no longer valid. Use the latest one."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: verifyPasswordReset, path: "POST /v1/password-resets/{resetId}/verify"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis:
+  - {key: "reset:{lower(email)}", value: "used, tries updated", ttl: "unchanged", written_by: verify_otp}
+  - {key: "reset_tok:{tokenHash}", value: "{userId, resetId}", ttl: "10 min (account.reset.token-ttl-sec)", written_by: "this spec", notes: "single use (ACC-10 deletes it)"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "public (resetId + code)"
+  authorization: []
+  input_validation: ["resetId UUID", "code 6 digits"]
+  data_classes: ["code and reset token: secret"]
+  never_log: [code, reset token]
+  threats:
+    - {threat: "Guessing", mitigation: "5 tries, 10 minutes, 10 / min per IP (GW-03), limited new codes"}
+rate_limits:
+  - {scope: per IP, limit: "10 / min (gateway.rate-limit.public-form-per-ip-per-min)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+consistency:
+  transactions: ["verify_otp atomic"]
+  races:
+    - {case: "two devices, same code", solution: "atomic; second gets CODE_ALREADY_USED"}
+  idempotency: "single use"
+caching: []
+performance:
+  targets:
+    - {metric: "verify", target: "≤ 300 ms p95", source: NFR-PE-07}
+  expected_load: "low"
+observability:
+  metrics: ["account_reset_verified_total{result}"]
+  logs: [{event: reset.verified, level: INFO, fields: "resetId, requestId"}]
+  alerts: []
+configuration:
+  - account.code.wrong-tries
+  - account.reset.token-ttl-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a real reset and its code", when: "the code is sent", then: "200 with a reset token valid 600 s", covers: [FR-FP-12]}
+  - {id: AC-2, given: "the same code from a second device after the first succeeded", when: "it is sent", then: "409 CODE_ALREADY_USED", covers: [FR-FP-11]}
+  - {id: AC-3, given: "5 wrong codes", when: "the right one follows", then: "CODE_EXPIRED", covers: [FR-FP-03]}
+  - {id: AC-4, given: "a replaced resetId", when: "its code is sent", then: "410 CODE_REPLACED", covers: [FR-FP-04]}
+  - {id: AC-5, given: "a decoy reset", when: "codes are tried", then: "the same CODE_INVALID / CODE_EXPIRED replies as a real reset", covers: [FR-FP-02]}
+  - {id: AC-6, given: "a normal login after the code was sent", when: "the code is sent", then: "404 RESET_NOT_FOUND", covers: [FR-FP-13]}
+tests:
+  unit: []
+  integration: ["Testcontainers Redis: AC-1 to AC-6"]
+  contract: ["reply matches ResetToken"]
+  api: ["REST Assured: every status"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "curl -X POST localhost:8080/v1/password-resets/<id>/verify -d '{\"code\":\"123456\"}'"
+out_of_scope:
+  - "Setting the new password (ACC-10)"
+done_when:
+  - All acceptance criteria pass in CI.

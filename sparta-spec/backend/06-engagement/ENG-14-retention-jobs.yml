@@ -1,0 +1,89 @@
+# ENG-14 · Engagement retention jobs
+id: ENG-14
+title: "Engagement retention jobs"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-04
+  - ENG-12
+  - PLT-07
+used_by: []
+goal: "Delete old declined requests and shares on the NFR-PR-02 schedule."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PR-02
+  change_requests: []
+architecture:
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: SPARTA (data owner)
+  i_want: old declined requests and old shares deleted automatically
+  so_that: Engagement keeps nothing longer than the retention schedule allows (NFR-PR-02)
+priority: Must
+actors: [Engagement (one pod per job)]
+preconditions:
+  - "ENG-04 (declined rows), ENG-12 (shares) and PLT-07 (jobs, batched purge) are done."
+postconditions:
+  - "Two daily purge jobs registered with PLT-07."
+business_rules:
+  - "§8.12 declined friend pairs: 7 days after declined_at (engagement.friends.declined-wait-days), when the 7-day wait is over: DELETE friend_pairs WHERE status = 'DECLINED' AND declined_at < now() − 7 days (index friend_pairs_declined_idx). After that the pair has no row and either person may send a new request."
+  - "§8.12 shares: engagement.retention.shares-days (90) after created_at (index shares_created_idx), like the notice they created."
+  - "Both run daily at shared.purge.daily-cron (02:00 UTC) plus jitter, one pod (PLT-07 lease), in batches of shared.purge.batch-size (1,000) with a pause, stopping after shared.purge.max-run-minutes; safe to run late or twice."
+  - "Not purged by time (kept until a user or admin removes them, §8.12): likes, subscriptions, friendships, pending requests, copy rows (DELETED rows are small and block late events). Unliked likes are purged hourly by ENG-09; outbox and processed events by PLT-04 / PLT-05."
+  - "Each job is listed in the PLT-18 privacy data inventory with its retention."
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.12 retention", "PLT-07 batched purge"]
+behaviour:
+  main_flow:
+    - "engagement.purge-declined-pairs: PurgeJob.register(table friend_pairs, time column declined_at, retention 7 days, extra condition status = 'DECLINED')."
+    - "engagement.purge-shares: PurgeJob.register(table shares, time column created_at, retention 90 days)."
+  alternative_flows: []
+  edge_cases: ["A decline reused as a new request before the purge — its status is PENDING, so it isn't deleted."]
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: friend_pairs, owner_spec: ENG-03, access: delete}
+    - {name: shares, owner_spec: ENG-12, access: delete}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "-", authorization: [], input_validation: [], data_classes: [], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "job statement timeout 60 s (PLT-01)", retry: "next day", breaker: no, on_failure: "rows wait a day (allowed)", cap: CONSISTENCY}]
+consistency: {transactions: ["one per batch"], races: [], idempotency: "deletes by time"}
+caching: []
+performance: {targets: [{metric: "daily purge", target: "≤ 1 min", source: "-"}], expected_load: "a few hundred rows a day"}
+observability: {metrics: ["sparta_purge_rows_total{job} (PLT-07)"], logs: [], alerts: ["job not run for 2 days (PLT-17)"]}
+configuration:
+  - engagement.friends.declined-wait-days
+  - engagement.retention.shares-days
+  - shared.purge.daily-cron
+  - shared.purge.batch-size
+  - shared.purge.max-run-minutes
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "declined rows of 6 and 8 days, and a FRIENDS row of 100 days", when: "the purge runs", then: "only the 8-day DECLINED row is gone", covers: [NFR-PR-02]}
+  - {id: AC-2, given: "shares of 89 and 91 days", when: "the purge runs", then: "only the 91-day share is gone", covers: [NFR-PR-02]}
+  - {id: AC-3, given: "two pods", when: "the daily time comes", then: "each job runs on one pod only", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL with a fixed clock: AC-1 to AC-3"]
+  contract: []
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Trigger the jobs from the management port (PLT-07)"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

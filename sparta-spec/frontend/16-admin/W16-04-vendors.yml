@@ -1,0 +1,139 @@
+# W16-04 · Vendors
+id: W16-04
+title: "Vendors"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-01
+used_by:
+  - W16-05
+  - W16-06
+  - W16-07
+goal: "All vendors with status, invitation state and numbers."
+pages:
+  - A-03
+requirements:
+  functional:
+    - FR-VM-01
+    - FR-VM-02
+  non_functional:
+    - NFR-PE-08
+  change_requests:
+    - CR-08
+    - CR-25
+design:
+  - M16.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: a list of all vendors with status, invitation state and numbers
+  so_that: I see which channels work, wait for a password or are suspended (FR-VM-01, CR-25, M16.7)
+priority: Must
+preconditions:
+  - "W16-01 (admin lists) is done."
+postconditions:
+  - "/admin/vendors (A-03) lists vendors with Create vendor at the top and the buttons of each status."
+business_rules:
+  - "FR-VM-01 / CR-08: columns channel, email, status, created date, videos (Available + Preparing) and subscribers. vendors(search, status, page, pageSize: 20) through AdminList (W16-01)."
+  - "videoCount or subscriberCount null (Video can't answer) → '–'; everything else works."
+  - "FR-VM-02: search by name or email; filter Invited, Active, Suspended, Removed (?status=)."
+  - "CR-25: status line and buttons — Invited: 'Invitation sent' or 'Invitation expired' (inviteStatus), with Resend invitation, Rename, Remove (no Suspend); Active: Rename, Suspend, Remove; Suspended: the reason and since when, with Rename, Reactivate, Remove; Removed (only with the filter Removed): no buttons."
+  - "A changed row stays in the list until the next load, also if it no longer fits the filter (M16.8)."
+  - "NFR-PE-08: within 2 s p95; the counts come in the same answer, or without them after 1 s (backend)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-14]
+  decisions: []
+  prototype: [A-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Create vendor at the top", "Vendors list (W16-01)", "Status line and buttons per row"]
+  wide: "A table."
+  narrow: "Small boxes."
+  states: {loading: "Grey rows.", empty: "No vendors match.", filled: "Rows with their buttons.", working: none, error: "ErrorBox with Try again.", offline: "The loaded page stays."}
+  texts:
+    - {where: "statuses", text: "Invited · Active · Suspended · Removed"}
+    - {where: "invitation", text: "Invitation sent · Invitation expired"}
+    - {where: "counts missing", text: "–"}
+    - {where: "nothing found", text: "No vendors match."}
+    - {where: "button", text: "Create vendor"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin opens Vendors; rows show with counts and buttons."
+    - "2. They choose Removed; only removed vendors show, without buttons."
+  alternative_flows: []
+  edge_cases:
+    - "An invitation 49 hours old — 'Invitation expired'."
+    - "Video down — counts '–'; buttons work."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VendorsPage, gets: "the list", tells: "create, resend, rename, suspend, reactivate, remove"}
+    - {component: VendorRow, gets: "a vendor and its buttons", tells: "the chosen action"}
+  controller:
+    - {name: useVendors, does: "columns, filter values, buttons per status, invitation text"}
+  data:
+    - {name: vendors, does: "through W03-06"}
+offers: []
+places:
+  - "Suspend and Reactivate (W16-05)"
+  - "Create, Resend invitation and Rename (W16-06)"
+  - "Remove (W16-07)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Query.vendors(search, status, page, pageSize: 20) : VendorPage", when: "open, search, filter, page, after create or remove", after: "rows", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "vendor pages", kept_in: "store (W03-06)", until: "30 s fresh, an action, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows with their counts."
+  inp: "At most 20 rows."
+  cls: "Buttons have a fixed place, so a changed row doesn't move others."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Each row's buttons with Tab."]
+  focus: ["The table heading after a page change."]
+  screen_reader: ["The status and its line are read with the channel."]
+security:
+  network: []
+  shown_text: ["Names, emails and reasons as plain text."]
+  access: ["Super Admin only (backend). The browser never gets an invitation link."]
+  device: []
+  never_log: ["Names, emails and reasons"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor with 2 Available, 1 Preparing and 1 Delete failed video", when: "the list shows", then: "the row shows 3 videos with the right email, status, date and subscribers", covers: [FR-VM-01, CR-08]}
+  - {id: AC-2, given: "vendors in every status", when: "searched by email and filtered by each status", then: "only matching rows show", covers: [FR-VM-02]}
+  - {id: AC-3, given: "a suspended vendor, an invitation 49 hours old and a removed vendor", when: "the list is opened, also with the filter Removed", then: "the reason, 'Invitation expired' and the removed vendor (only with the filter, without buttons) show", covers: [CR-25]}
+  - {id: AC-4, given: "500 vendors", when: "the list is timed", then: "it shows within 2 s p95", covers: [NFR-PE-08]}
+tests:
+  unit: ["useVendors: buttons per status, invitation text"]
+  component: ["VendorRow in each status, counts '–'"]
+  browser: ["AC-1 to AC-3 with the fake backend", "AC-4 in the load test"]
+  accessibility: ["axe on the page"]
+fake_data: ["Vendors in every status; an expired invitation; Video down"]
+storybook: ["VendorRow: each status"]
+out_of_scope: ["The actions (W16-05 to W16-07)"]
+done_when:
+  - All acceptance criteria pass.

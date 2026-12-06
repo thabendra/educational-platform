@@ -1,0 +1,149 @@
+# W12-07 · Room chat: sending
+id: W12-07
+title: "Room chat: sending"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-06
+used_by:
+  - W12-08
+  - W12-09
+goal: "A message appears at once and is stored exactly once."
+pages: []
+requirements:
+  functional:
+    - FR-GR-08
+    - FR-GR-09
+  non_functional:
+    - NFR-PE-10
+  change_requests: []
+design:
+  - M12.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member in a room
+  i_want: my message to appear at once when I send it, and to be stored exactly once
+  so_that: chatting feels instant and nothing is lost or doubled (FR-GR-08, FR-GR-09, M12.9)
+priority: Must
+preconditions:
+  - "W12-06 (chat reading) is done."
+postconditions:
+  - "The chat's writing box saves each message on the device first, sends it in order over the chat connection, and shows its state."
+business_rules:
+  - "The box (LargeTextBox, W02-03): 1–1,000 characters, not only spaces; a counter from 900 (web.ui.counter-from-percent). On a computer Enter sends and Shift+Enter makes a new line; on a phone (coarse pointer) Enter makes a new line and the Send button sends (M12.2)."
+  - "Text being written is kept for each room in sessionStorage (deviceStore.draft, W03-10), under the user's ID, as in M09.7; it is never sent by itself."
+  - "Send: the message gets a clientMsgId and is put in the device outbox (deviceStore.outbox.put, W03-10) with the room ID, the room name and the text. The box becomes empty as soon as the message is safe on the device (a few milliseconds)."
+  - "Sending (M03.8): one tab at a time sends (withSendLock), oldest first, one message at a time: sendOnChat('message.send', {roomId, clientMsgId, text}) (W03-07). A repeat with the same clientMsgId gets the same ack, so a message is stored exactly once (NFR-DI-02 rule of the contract)."
+  - "FD-41: own unsent messages are a separate list shown at the end of the chat, never mixed into the loaded messages, so loading the room again can never lose or double them."
+  - "States (M12.9): 'Sending…' (saved and on its way); 'Waiting for connection' (no chat connection; the user can Delete it); Sent (ack: it is deleted from the outbox and goes to its place by the backend's sentAt, matched by clientMsgId with the live event); 'Not sent' with the reason (refused, or 24 hours over, W12-08), with Send, Copy and Delete (Send is missing if it can never work)."
+  - "RATE_LIMITED: the message waits web.chat.rate-limited-wait-sec (10 s) and is sent again by itself; it isn't refused. No answer within 10 s: it stays 'Sending…' and is sent again on the next connection (same clientMsgId)."
+  - "Refusals: TEXT_LENGTH, READ_ONLY ('This discussion is read-only.'), NOT_FOUND (the room is gone, W12-08), FORBIDDEN → 'Not sent' with the catalogue text."
+  - "Other tabs: every tab with the room open shows the same waiting messages, because all read the outbox, and changes are told through deviceStore.outbox.onChange (W03-10)."
+  - "FR-GR-09: other members see the message within 5 s (NFR-PE-10); the user's own message is on the screen at once."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: [FD-41]
+  prototype: [C-12]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Writing box with counter and Send", "Own unsent messages at the end with their state"]
+  wide: "The box at the bottom of the chat."
+  narrow: "The same; the box grows to 5 lines, then scrolls."
+  states: {loading: none, empty: "Empty box; Send off.", filled: "Text; counter from 900.", working: "'Sending…' at the message.", error: "'Not sent' with the reason, Send, Copy, Delete.", offline: "'Waiting for connection' with Delete."}
+  texts:
+    - {where: "placeholder", text: "Write a message"}
+    - {where: "button", text: "Send"}
+    - {where: "states", text: "Sending… · Waiting for connection · Not sent"}
+    - {where: "not sent actions", text: "Send · Copy · Delete"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The member types and presses Enter; the box empties and the message shows 'Sending…' at the end."
+    - "2. The ack comes; the message is in its place without a label, and gone from the device."
+  alternative_flows:
+    - name: Two tabs
+      steps:
+        - "The same room in two tabs, offline — the message shows as waiting in both and is sent once when the connection is back."
+  edge_cases:
+    - "11 messages in 10 seconds — the 11th waits 10 s and is sent by itself."
+    - "The ack is lost and the message is sent again — one message."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: MessageComposer, gets: "room ID, room name, read-only", tells: "nothing (puts in the outbox)"}
+    - {component: PendingMessages, gets: "this room's outbox entries", tells: "send, copy, delete"}
+  controller:
+    - {name: outboxSender, does: "one tab sends, oldest first, waits on RATE_LIMITED, marks Not sent, deletes on ack"}
+    - {name: useComposer, does: "rules, Enter behaviour, draft"}
+  data:
+    - {name: "deviceStore.outbox, deviceStore.draft (W03-10)", does: "the device side"}
+    - {name: "sendOnChat message.send (W03-07)", does: "the sending"}
+offers:
+  - {name: outboxSender, gets: "user ID", gives: "start, stop (used by W12-08 to send from any page)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live:
+  - {topic: "room:{roomId}", event: "message.send (sent) → ack {messageId, sentAt, clientMsgId}", does: "deletes it from the outbox; the message goes to its place"}
+  - {topic: "room:{roomId}", event: "error {code}", does: "RATE_LIMITED waits 10 s; other codes → Not sent with the reason"}
+announcements: {sends: [], reacts_to: ["connection back (send waiting messages)", "session ended (W03-05 keeps or deletes)"]}
+errors:
+  - {code: RATE_LIMITED, user_sees: "nothing; sent again after 10 s"}
+  - {code: TEXT_LENGTH, user_sees: "Not sent: Write between 1 and 1,000 characters."}
+  - {code: READ_ONLY, user_sees: "Not sent: This discussion is read-only."}
+  - {code: NOT_FOUND, user_sees: "Not sent (W12-08)"}
+  - {code: FORBIDDEN, user_sees: "Not sent: You don't have access to that."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "unsent messages with the room name", kept_in: "IndexedDB outbox under the user's ID", until: "sent, deleted, 7 days, or log out"}
+  - {what: "text being written", kept_in: "sessionStorage through deviceStore.draft", until: "sent, the tab closes, or log out"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Typing redraws only the box; the own message is on the screen in the same frame as Send."
+  cls: "Own messages are added at the end of the fixed-height chat."
+  size: "under 4 KB compressed; IndexedDB code loads only when used"
+accessibility:
+  keyboard: ["Enter sends on a computer; Shift+Enter makes a new line; Send is a button."]
+  focus: ["Focus stays in the box after sending."]
+  screen_reader: ["The state of an own message is read politely when it changes to 'Not sent'."]
+security:
+  network: ["The token is in the chat connection's first message, never in the address (6.6)."]
+  shown_text: ["Plain text."]
+  access: ["The server checks membership for every message."]
+  device: ["Unsent messages are kept under the user's ID and readable to anyone who can open this browser's files (accepted in CR-18)."]
+  never_log: ["Message texts", "Room names"]
+configuration:
+  - web.chat.rate-limited-wait-sec (10)
+  - web.ui.counter-from-percent (90)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["Unsent messages on the device are readable to anyone with access to this browser's files (CR-18)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "texts of 0, 1, 1,000 and 1,001 characters", when: "each is sent", then: "1 and 1,000 are stored once and show in order; 0 and 1,001 can't be sent", covers: [FR-GR-08]}
+  - {id: AC-2, given: "a lost ack and a message sent again", when: "the room is checked", then: "it holds the message once", covers: [FR-GR-08]}
+  - {id: AC-3, given: "two members, measured at capacity", when: "A sends", then: "A sees it at once and B within 5 s p99", covers: [FR-GR-09, NFR-PE-10]}
+  - {id: AC-4, given: "two tabs with the same room, offline", when: "one message is written and the connection comes back", then: "both tabs showed it waiting and it is sent once", covers: [FR-GR-08]}
+tests:
+  unit: ["outboxSender: lock, order, RATE_LIMITED, Not sent, ack", "useComposer: Enter on computer and phone"]
+  component: ["MessageComposer: counter, read-only", "PendingMessages: each state"]
+  browser: ["AC-1, AC-2, AC-4 with the fake chat server", "AC-3 in the chat load test"]
+  accessibility: ["axe on the composer", "keyboard only"]
+fake_data: ["A fake chat server that loses acks and answers RATE_LIMITED"]
+storybook: ["MessageComposer", "PendingMessages: sending, waiting, not sent"]
+out_of_scope: ["Keeping messages across closing the browser (W12-08)"]
+done_when:
+  - All acceptance criteria pass.

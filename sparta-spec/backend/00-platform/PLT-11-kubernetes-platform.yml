@@ -1,0 +1,214 @@
+# PLT-11 · Kubernetes platform
+id: PLT-11
+title: "Kubernetes platform"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-10
+  - PLT-01
+  - PLT-08
+used_by:
+  - GW-01
+  - PLT-16
+  - PLT-17
+goal: "The cluster add-ons: Linkerd mesh TLS, KEDA, External Secrets, the in-cluster gateway behind the ALB, pod spread over 2 zones and disruption budgets."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-RE-01
+    - NFR-RE-02
+    - NFR-RE-04
+    - NFR-SE-02
+    - NFR-SE-04
+    - NFR-MA-08
+  change_requests: []
+architecture:
+  - §9.2
+  - A-17
+  - A-19
+  - A-21
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: one script that installs every cluster tool, the namespaces, the security rules and the database setup, the same way on kind and on EKS
+  so_that: services only bring their own chart, pods spread over zones and recover by themselves, and service-to-service traffic is encrypted and allowed only where the design says
+priority: Must
+actors: [Developer, CI (kind smoke), the cluster tools in namespace platform]
+preconditions:
+  - "PLT-01 (library chart), PLT-08 (collector chart) and PLT-10 (EKS, IAM roles, secrets) are done; PLT-02 for kind."
+postconditions:
+  - "deploy/platform/install.sh <local|aws> installs, in order, the pinned charts in deploy/platform/versions.yaml with deploy/platform/values/<tool>-<env>.yaml."
+  - "Namespaces sparta (our code) and platform (tools) exist with their security labels, quotas, network policies and mesh policies."
+  - "The db-bootstrap Job has created the 5 databases and their users on AWS (locally PLT-02's init.sh does the same)."
+business_rules:
+  - "§9.2: two namespaces — sparta (services) and platform (tools) — so a mistake in our deployments can't touch the mesh or secrets."
+  - "Tools per environment:"
+  - "  both: cert-manager, Linkerd (control plane + viz off), metrics-server, kube-state-metrics (Deployment and pod state for PLT-17's service-down and platform-tool-down alerts; scraped locally by Prometheus, on AWS read by the collector's prometheus receiver and sent as CloudWatch metrics), OpenTelemetry collector (PLT-08)."
+  - "  aws only: AWS Load Balancer Controller, ExternalDNS, cluster-autoscaler, KEDA, External Secrets Operator."
+  - "  local only: ingress-nginx (PLT-02); Linkerd optional (--with linkerd), on in CI smoke."
+  - "Linkerd runs its proxy as a Kubernetes native sidecar (proxy.nativeSidecar = true; Kubernetes ≥ 1.29), so Jobs (migrations, db-bootstrap, seed) finish normally when their main container ends, and the proxy starts before the app."
+  - "A-17: Linkerd gives mutual TLS between all pods of namespace sparta (annotation linkerd.io/inject: enabled on the namespace). The trust anchor (10 years) and the identity issuer (1 year, renewed by cert-manager 30 days before expiry) are cert-manager resources; the trust anchor's key lives in Secrets Manager on AWS and in .secrets.env locally."
+  - "NFR-SE-04 / §4.3: service-to-service traffic is allowed only along the designed calls. Linkerd Server + AuthorizationPolicy per service port name the allowed callers by service account (mesh identity); everything else is refused with 403 (HTTP) or PERMISSION_DENIED (gRPC)."
+  - "Kubernetes NetworkPolicy as the second layer: default deny ingress in sparta; allow from platform (probes are kubelet, collector, ingress / ALB targets) and from the pods named in the allowed-calls table."
+  - "Pod Security Admission: namespace sparta enforces restricted (non-root, no privilege escalation, seccomp RuntimeDefault, all capabilities dropped), matching PLT-01's container rules."
+  - "§9.2 scaling: gateway and graphql 2–6 pods on CPU 70 %; account, video, engagement 2–4 on CPU 70 %; chat 2–6 on open sockets (KEDA CloudWatch trigger on chat_open_sockets, 400 per pod); notification 2–4 on open SSE streams (KEDA, notification_open_streams, 400 per pod); worker 0–10 on the jobs queue (KEDA aws-sqs-queue, 1 message per pod). Locally: 1 pod each, HPA off, worker 1 pod."
+  - "Every pod has at least 2 replicas on AWS spread by zone (PLT-01 chart), a PodDisruptionBudget maxUnavailable 1 (with 2 or more pods this keeps one up; with the single local pod it still lets a node drain), and a PriorityClass: sparta-critical (gateway, account), sparta-standard (the rest), sparta-batch (worker)."
+  - "Long connections: the ALB idle timeout is 120 s (WebSocket pings every 25 s, SSE pings every 20 s keep them open, §5.4, §5.12); stickiness off (Chat pins sockets itself, A-11/A-14)."
+  - "Secrets: on AWS External Secrets syncs sparta/<service>/db, /redis and the others into Kubernetes Secrets with the same names as locally (<service>-db, <service>-redis), so charts don't change between environments (NFR-MA-06)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["A-17 (Linkerd mesh TLS)", "A-19 (kind)", "A-20 (gateway inside the cluster behind an ALB)", "A-21 (2 zones, 2 pods, spread)", "§9.2 D2 inside Kubernetes", "§4.3 allowed calls"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. install.sh checks kubectl context matches the environment (kind-sparta or the EKS cluster name) and stops otherwise."
+    - "2. Creates namespaces sparta and platform with labels (pod-security enforce=restricted on sparta; linkerd.io/inject=enabled on sparta)."
+    - "3. Installs, in order, each with helm upgrade --install --atomic --wait --timeout 5m and pinned chart versions: cert-manager → Linkerd CRDs → Linkerd control plane → metrics-server → kube-state-metrics → (aws) External Secrets → (aws) AWS Load Balancer Controller → (aws) ExternalDNS → (aws) cluster-autoscaler → (aws) KEDA → OpenTelemetry collector."
+    - "4. Applies deploy/platform/manifests: PriorityClasses, ResourceQuota and LimitRange for sparta, the default-deny NetworkPolicy, the allowed-calls NetworkPolicies, Linkerd Servers and AuthorizationPolicies, ClusterSecretStore (aws) and the ExternalSecrets per service (aws)."
+    - "5. Runs the db-bootstrap Job (aws; locally skipped because PLT-02 did it) and waits for it."
+    - "6. Prints the installed versions and a health summary (every Deployment in platform Available)."
+  db_bootstrap_job:
+    - "Image: postgres 17 client (pinned). Namespace platform. Runs once per install; safe to run again."
+    - "For each RDS instance it reads the master secret (synced by External Secrets) and, for each of its databases, runs the same SQL as PLT-02's init.sh: CREATE DATABASE if missing, CREATE ROLE <svc>_migrator / <svc>_app if missing, set their passwords from sparta/<svc>/db, the grants and default privileges, REVOKE CONNECT FROM PUBLIC, CREATE EXTENSION pg_trgm."
+    - "The SQL lives once in deploy/sql/bootstrap-databases.sql; PLT-02 and this Job both run that file (one source, no drift)."
+  alternative_flows:
+    - name: A chart fails to install
+      steps:
+        - "--atomic rolls that chart back; install.sh stops with the chart name; the charts before it stay installed; running it again continues."
+    - name: Upgrade a tool
+      steps:
+        - "Change its version in versions.yaml in a pull request; infra.yml runs helm template + kubeconform for both environments; the kind smoke installs the new version; merge."
+    - name: A zone is lost (AWS)
+      steps:
+        - "Pods in the lost zone are rescheduled to the other zone (topology spread allows it when one zone is gone: whenUnsatisfiable ScheduleAnyway on zone, DoNotSchedule on hostname); PDBs keep at least 1 pod of each service up during the move (NFR-RE-01)."
+  edge_cases:
+    - "A new gRPC call is added to the design — it needs a new row in the allowed-calls table (below) or the mesh refuses it; the contract test of the caller (A-30) won't catch this, so the kind smoke covers every call."
+    - "Probes through Linkerd — the proxy lets kubelet probes through to the management port (Linkerd's default probe handling); the management port is not in any Server, so only kubelet and Prometheus (from platform, allowed) reach it."
+    - "A migration Job in namespace sparta — it is meshed (native sidecar) and still completes; RDS and the local PostgreSQL are outside the mesh, so its database traffic uses the database's own TLS."
+    - "NetworkPolicy needs a CNI that enforces it: VPC CNI with network policy enabled on EKS (PLT-10 add-on setting), kindnet on kind (kind ≥ 0.24); AC-4 proves it on kind."
+    - "KEDA scales the worker to 0 — the jobs queue alarm (PLT-17) still watches the queue; the first job starts a node (cluster-autoscaler) within about 3 minutes, which the 30-minute jobs alarm allows."
+    - "cert-manager renews the Linkerd issuer — proxies pick up the new issuer without restart (Linkerd behaviour); the trust anchor stays the same."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  allowed_calls:            # Linkerd AuthorizationPolicy + NetworkPolicy, one row per (target port ← callers)
+    - {target: "gateway :8080", callers: "ingress-nginx / ALB (from outside the mesh, unauthenticated at mesh level)"}
+    - {target: "graphql :8080", callers: [gateway]}
+    - {target: "account :8080 (REST)", callers: [gateway]}
+    - {target: "video :8080 (REST)", callers: [gateway]}
+    - {target: "chat :8080 (WebSocket)", callers: [gateway]}
+    - {target: "notification :8080 (SSE)", callers: [gateway]}
+    - {target: "account :9090 (gRPC)", callers: [graphql, video, engagement, chat]}
+    - {target: "video :9090 (gRPC)", callers: [graphql, chat, engagement, account]}
+    - {target: "engagement :9090 (gRPC)", callers: [graphql, video, chat, notification]}
+    - {target: "chat :9090 (gRPC)", callers: [graphql]}
+    - {target: "notification :9090 (gRPC)", callers: [graphql]}
+    - {target: "account /jwks (on :8080)", callers: [gateway, chat], notes: "Chat checks the JWT in the WebSocket's first message itself (§5.4)"}
+    - {target: "Gateway Redis :6379", callers: [gateway, graphql], notes: "graphql only for @rateLimit counters under gql:rl: (A-36, BFF-01); graphql also gets the gateway-redis Secret"}
+    - {target: "every :8081 (management)", callers: ["kubelet probes", "otel-collector / Prometheus in platform"]}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+  bootstrap_sql: "deploy/sql/bootstrap-databases.sql (moved from deploy/local/postgres/init.sh, which now only calls it)"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "mesh identity (service account) between pods; IAM through Pod Identity for AWS calls"
+  authorization: ["allowed_calls above, enforced twice (Linkerd policy, NetworkPolicy)"]
+  input_validation: []
+  data_classes: ["the RDS master secrets exist only in namespace platform, read only by the db-bootstrap Job's service account"]
+  never_log: ["the Job never prints passwords (psql -q, passwords passed through environment variables)"]
+  threats:
+    - {threat: "A compromised pod calls services it shouldn't", mitigation: "mesh AuthorizationPolicy by identity + NetworkPolicy"}
+    - {threat: "A deployment in sparta escalates privileges", mitigation: "Pod Security restricted on the namespace; RBAC: the CI deploy role can only manage namespace sparta"}
+    - {threat: "Secrets readable across namespaces", mitigation: "ExternalSecrets create Secrets only in their own namespace; the store's IAM role limits paths to sparta/* and the two master secrets"}
+rate_limits: []
+resilience:
+  - {dependency: "a node or a zone", timeout: "-", retry: "-", breaker: "-", on_failure: "pods rescheduled; PDB keeps 1 up; crashed pods restart in seconds (NFR-RE-04)", cap: AVAILABILITY}
+  - {dependency: "Linkerd control plane", timeout: "-", retry: "-", breaker: "-", on_failure: "running proxies keep working with their certificates (valid 24 h); only new pods wait", cap: AVAILABILITY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "install.sh and the db-bootstrap Job are safe to run again"
+caching: []
+performance:
+  targets:
+    - {metric: "install.sh on a fresh kind cluster", target: "≤ 8 min", source: "PLT-09 smoke budget"}
+    - {metric: "rolling update of one service", target: "no failed request in a 100 requests/s test (new pod ready before an old one stops)", source: NFR-RE-02}
+  expected_load: "-"
+observability:
+  metrics: ["platform tools' own metrics scraped by the collector (Linkerd proxy metrics give per-call success and latency for free)"]
+  logs: []
+  alerts: ["PLT-17: a platform Deployment unavailable for 5 min; a certificate expiring within 14 days"]
+configuration: []          # cluster values are in deploy/platform/values/*.yaml; services' scaling numbers are in their chart values
+files:
+  - {path: deploy/platform/install.sh, contents: "the ordered install above"}
+  - {path: deploy/platform/versions.yaml, contents: "pinned chart versions of every tool"}
+  - {path: "deploy/platform/values/<tool>-<local|aws>.yaml", contents: "per tool and environment"}
+  - {path: deploy/platform/manifests/, contents: "namespaces, PriorityClasses, quotas, NetworkPolicies, Linkerd Servers and AuthorizationPolicies (generated from allowed-calls.yaml), ClusterSecretStore, ExternalSecrets"}
+  - {path: deploy/platform/allowed-calls.yaml, contents: "the allowed_calls table; a script generates both policy kinds from it"}
+  - {path: deploy/sql/bootstrap-databases.sql, contents: "databases, users, grants (shared with PLT-02)"}
+  - {path: deploy/platform/jobs/db-bootstrap.yaml, contents: "the Job and its service account"}
+  - {path: "deploy/helm/sparta-service values: scaling", contents: "hpa (min, max, cpu) or keda (trigger, target) per service; off in local values"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "The EKS parts (Load Balancer Controller, ExternalDNS, autoscaler, KEDA, External Secrets) are only checked by helm template and kubeconform, never run (CR-01)."
+  - "The Linkerd trust anchor rotation (every 10 years) is a manual, documented procedure."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a fresh kind cluster from PLT-02", when: "install.sh local runs", then: "it finishes within 8 minutes and every Deployment in platform is Available", covers: [NFR-RE-04]}
+  - {id: AC-2, given: "two meshed test pods in sparta", when: "one calls the other", then: "linkerd viz edges (or the proxy metrics) show the connection as mTLS", covers: [NFR-SE-02]}
+  - {id: AC-3, given: "the hello service as caller and a target that doesn't list hello", when: "hello calls the target's gRPC port", then: "PERMISSION_DENIED from the mesh; a listed caller succeeds", covers: [NFR-SE-04]}
+  - {id: AC-4, given: "a pod without linkerd in another namespace", when: "it calls a sparta pod", then: "the connection is refused by the NetworkPolicy", covers: [NFR-SE-04]}
+  - {id: AC-5, given: "a Deployment in sparta that runs as root", when: "it is applied", then: "the API server refuses it (Pod Security restricted)", covers: []}
+  - {id: AC-6, given: "hello with 2 replicas on kind (failover values)", when: "one worker node is drained", then: "at least 1 hello pod stays ready the whole time, and the second comes back on the other node", covers: [NFR-RE-01]}
+  - {id: AC-7, given: "100 requests per second to hello", when: "hello is upgraded with a new digest", then: "no request fails", covers: [NFR-RE-02]}
+  - {id: AC-8, given: "deploy/platform for aws", when: "helm template and kubeconform run in infra.yml", then: "every manifest is valid for the pinned Kubernetes version", covers: [NFR-MA-07]}
+  - {id: AC-9, given: "the db-bootstrap Job run against a Testcontainers PostgreSQL twice", when: "it finishes", then: "5 databases, 10 users, the grants of PLT-02 AC-3 to AC-5 hold, and the second run changes nothing", covers: []}
+  - {id: AC-10, given: "allowed-calls.yaml", when: "the generator runs", then: "the generated Linkerd and NetworkPolicy manifests match the committed ones (CI check, no hand edits)", covers: []}
+  - {id: AC-12, given: "a migration Job in the meshed namespace", when: "its migrations finish", then: "the Job reaches Complete (no proxy left running)", covers: []}
+  - {id: AC-11, given: "the chat values for aws", when: "they are rendered", then: "a KEDA ScaledObject with min 2, max 6 and the chat_open_sockets trigger; the worker's has min 0, max 10 and the aws-sqs-queue trigger", covers: [NFR-MA-08]}
+tests:
+  unit: []
+  integration: ["AC-9 with Testcontainers"]
+  contract: ["AC-10"]
+  api: []
+  security: ["AC-3, AC-4, AC-5 in the kind smoke"]
+  performance: ["AC-7 in the kind smoke with k6 (small)"]
+  cluster_tests: ["AC-1, AC-2, AC-6 in the kind smoke (PLT-09 main stage, with Linkerd on)", "AC-8, AC-11 in infra.yml"]
+test_data: []
+local_run:
+  - "scripts/local/up.sh --with linkerd (calls deploy/platform/install.sh local)"
+  - "kubectl -n sparta get pods -o wide; linkerd check"
+out_of_scope:
+  - "The gateway's Ingress and its routes (GW-01)"
+  - "Dashboards and alerts (PLT-17); security review and image hardening extras (PLT-16)"
+  - "The Super Admin bootstrap Job (ACC-21)"
+  - "The web server's chart, its Ingress for app.<domain> and its allowed calls (W00-08, CR-27)"
+done_when:
+  - All acceptance criteria pass (kind smoke and infra.yml).
+  - The README in deploy/platform explains the install order, the allowed-calls table and how to add a call.

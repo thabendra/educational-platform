@@ -1,0 +1,162 @@
+# W17-01 · Send feedback
+id: W17-01
+title: "Send feedback"
+module: "M17 Feedback and info"
+step: 3
+status: "ready"
+depends_on:
+  - W01-05
+  - W02-06
+used_by: []
+goal: "The form for problems and ideas, sent once."
+pages:
+  - C-13
+requirements:
+  functional:
+    - FR-FB-01
+    - FR-FB-02
+    - FR-FB-03
+  non_functional:
+    - NFR-US-03
+    - NFR-US-04
+  change_requests:
+    - CR-15
+design:
+  - M17.4
+  - M17.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: to send a problem or an idea with a category and a level
+  so_that: the team learns what to fix or add, and my feedback is saved once (FR-FB-01, FR-FB-02, FR-FB-03, M17.4, M17.5)
+priority: Must
+preconditions:
+  - "W01-05 (moving between pages) and W02-06 (forms) are done."
+postconditions:
+  - "/feedback (C-13) sends one feedback item per form and shows the thank-you text."
+business_rules:
+  - "Top text: 'Tell us about a problem or an idea. Up to 5 a day.' and the warning 'Don't write passwords here.'"
+  - "FR-FB-01 / CR-15: the type is first (Problem or Improvement). Category and level appear when the type is chosen. Problem: categories Video playback, Upload, Account and login, Chat and groups, Doubts and answers, Notifications, Search and home, Performance, Other; level 'How serious is it?' Low, Medium, High, Critical. Improvement: New feature, Videos and learning, Social, Design and usability, Performance, Other; level 'How important is it?' Nice to have, Important, Essential."
+  - "M17.2: changing the type empties category and level; title, description and rating stay."
+  - "Title 5 to 100 characters; description 20 to 2,000 characters with a counter; spaces at both ends don't count. 'Rate SPARTA (optional)': 5 – very good, down to 1 – very poor. No email field and no technical data are added."
+  - "W02-06: a field is checked when the user leaves it, and all fields on Send; the first wrong field gets the focus. FIELD_INVALID from the backend shows below the right field."
+  - "Send feedback: submitFeedback {idempotencyKey, type, category, severity or priority, title, description, rating} through W03-06. The button is off until the answer."
+  - "FR-FB-03: one idempotencyKey per form; it stays the same until the form is sent or its text changes. A double-click or a second try after a lost answer saves one item. No answer: asked once more with the same key; still none: 'Your feedback couldn't be sent.' with Try again; the form stays."
+  - "FEEDBACK_LIMIT (the 6th in a day, checked by the backend): 'You can send 5 feedback items a day. Try again tomorrow.' above the button; the text stays."
+  - "RATE_LIMITED: 'Too many requests. Try again in a moment.'; the button is off until the time is over."
+  - "FR-FB-02: done — the form is replaced by 'Thank you for your feedback' and 'We read every message.' with 'Send another', which opens an empty form with a new key. The backend stores it with the customer, time and status New."
+  - "FD-58: a half-written form stays in memory until it is sent, the tab closes or the session ends; nothing is saved on the device. After a session end login opens and the text is gone (6.9)."
+  - "NFR-US-04: sending is not destructive, so there is no confirm; nothing is lost because the draft is kept."
+  - "NFR-US-03: every text says what happened and what to do."
+  - "CSR, customers only."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-22]
+  decisions: [FD-58]
+  prototype: [C-13]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Top text and password warning", "Type", "Category and level (after the type)", "Title", "Description with counter", "Rating", "Send feedback", "Thank-you text with Send another"]
+  wide: "One column, 640 px wide."
+  narrow: "Full width."
+  states: {loading: none, empty: "Only the type, title, description and rating.", filled: "All fields of the type.", working: "Send feedback is off and working.", error: "Texts below the fields or above the button; the form stays.", offline: "The no-network text above the button."}
+  texts:
+    - {where: "top", text: "Tell us about a problem or an idea. Up to 5 a day."}
+    - {where: "warning", text: "Don't write passwords here."}
+    - {where: "problem level", text: "How serious is it?"}
+    - {where: "improvement level", text: "How important is it?"}
+    - {where: "rating", text: "Rate SPARTA (optional)"}
+    - {where: "button", text: "Send feedback"}
+    - {where: "limit", text: "You can send 5 feedback items a day. Try again tomorrow."}
+    - {where: "not sent", text: "Your feedback couldn't be sent."}
+    - {where: "done", text: "Thank you for your feedback"}
+    - {where: "done line", text: "We read every message."}
+    - {where: "again", text: "Send another"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer chooses Problem; the problem categories and 'How serious is it?' appear."
+    - "2. They fill everything and press Send feedback."
+    - "3. 'Thank you for your feedback' shows with Send another."
+  alternative_flows:
+    - name: Type changed
+      steps:
+        - "They switch to Improvement — category and level are empty; title, description and rating stay."
+    - name: Sixth item
+      steps:
+        - "They send a 6th item within a day — the limit text; the form stays."
+  edge_cases:
+    - "Double-click on Send — one item."
+    - "The network is cut after the click and comes back — one item and the thank-you text."
+    - "Half a form, open Home, come back — the text is still there; after log out and in it is gone."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: FeedbackFormPage, gets: "the draft, errors, sent", tells: "type, fields, send, send another"}
+  controller:
+    - {name: useFeedbackForm, does: "categories and levels per type, checks, the key, the draft in memory, errors"}
+  data:
+    - {name: submitFeedback, does: "through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Mutation.submitFeedback(input: SubmitFeedbackInput) : SubmitFeedbackPayload", when: "Send feedback with all fields right", after: "the thank-you text", repeat: "yes with the same idempotencyKey"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended"]}
+errors:
+  - {code: FIELD_INVALID, user_sees: "the text below its field"}
+  - {code: FEEDBACK_LIMIT, user_sees: "You can send 5 feedback items a day. Try again tomorrow."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the half-written form and its key", kept_in: "memory", until: "sent, the tab closes or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The form, without a call."
+  inp: "Few fields; the counter redraws only itself."
+  cls: "Error places are kept; category and level appear right after the click on the type (expected)."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Type and rating are radio groups; Enter in the description adds a line."]
+  focus: ["The first wrong field after Send; the thank-you heading after sending."]
+  screen_reader: ["Each text is tied to its field; the counter is read near the limit."]
+security:
+  network: ["No user ID in the call; the backend takes the customer from the token."]
+  shown_text: []
+  access: ["Customers only; the limit of 5 is the backend's."]
+  device: ["Nothing is saved on the device."]
+  never_log: ["Feedback title and description"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the form with missing or too short fields", when: "Send is pressed, then the fields are fixed", then: "the wrong fields are pointed out with the focus on the first, and the fixed form sends", covers: [FR-FB-01]}
+  - {id: AC-2, given: "a valid form", when: "it is sent", then: "'Thank you for your feedback' shows and the Super Admin sees a New item with the customer and time", covers: [FR-FB-02]}
+  - {id: AC-3, given: "a double-click, a lost answer, and 5 items already sent today", when: "each is tried", then: "one item each for the first two, and the 6th is refused with the limit text while the form stays", covers: [FR-FB-03]}
+  - {id: AC-4, given: "Problem chosen and every field filled", when: "the type changes to Improvement", then: "category and level are empty, title, description and rating stay, and only the improvement lists show", covers: [CR-15]}
+  - {id: AC-5, given: "each error of the call", when: "the texts are reviewed", then: "each says what happened and what to do, with no codes, and the form stays", covers: [NFR-US-03]}
+  - {id: AC-6, given: "a half-written form", when: "the customer opens Home and comes back", then: "nothing was lost and no confirm was needed", covers: [NFR-US-04]}
+tests:
+  unit: ["useFeedbackForm: lists per type, type change, key rules, draft"]
+  component: ["FeedbackFormPage: empty, problem, improvement, errors, sent"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on the form", "keyboard only"]
+fake_data: ["A customer with 5 items today; a lost answer"]
+storybook: ["FeedbackFormPage: each state"]
+out_of_scope: ["The Super Admin's feedback page (W16-09)"]
+done_when:
+  - All acceptance criteria pass.

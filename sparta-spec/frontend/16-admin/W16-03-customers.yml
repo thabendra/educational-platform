@@ -1,0 +1,139 @@
+# W16-03 · Customers
+id: W16-03
+title: "Customers"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-01
+used_by:
+  - W16-05
+goal: "All customers with their details, and nothing private."
+pages:
+  - A-02
+requirements:
+  functional:
+    - FR-CM-01
+    - FR-CM-02
+    - FR-CM-03
+    - FR-CM-06
+  non_functional:
+    - NFR-PR-04
+    - NFR-SE-04
+  change_requests: []
+design:
+  - M16.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: a list of all customers with their details, but nothing private
+  so_that: I can manage accounts without seeing what people watch or say (FR-CM-01, FR-CM-03, M16.6)
+priority: Must
+preconditions:
+  - "W16-01 (admin lists) is done."
+postconditions:
+  - "/admin/customers (A-02) lists customers with Details, Suspend and Reactivate."
+business_rules:
+  - "FR-CM-01: columns name (first and last), username, email, status (Active or Suspended), sign-up date, last login ('–' if never). customers(search, status, page, pageSize: 20) through AdminList (W16-01)."
+  - "FR-CM-02: search by name, username or email; filter Active or Suspended (?status=active|suspended)."
+  - "FR-CM-03 / NFR-PR-04: Details is a dialog with username, email, status, sign-up date, last login and, if suspended, the reason and since when. It opens at once with the row's data; behind it customer(id) loads the newest values. History, groups and chats are never shown, and no call asks for them."
+  - "customer(id) returns null (the account is gone): the dialog says 'This item doesn't exist or is no longer available.' and the list loads again."
+  - "FR-CM-06: there is no delete anywhere for customers."
+  - "Row buttons: Active → Suspend; Suspended → Reactivate (W16-05)."
+  - "NFR-SE-04: the backend checks the Super Admin role on every call; a customer who calls customers by hand gets FORBIDDEN."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-13]
+  decisions: []
+  prototype: [A-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Customers list (W16-01)", "Details dialog"]
+  wide: "A table; a medium dialog."
+  narrow: "Small boxes; the dialog fills the screen."
+  states: {loading: "Grey rows.", empty: "No customers match.", filled: "Rows with Details and the status button.", working: "The dialog shows the row's data while the newest loads.", error: "ErrorBox with Try again.", offline: "The loaded page stays."}
+  texts:
+    - {where: "statuses", text: "Active · Suspended"}
+    - {where: "never logged in", text: "–"}
+    - {where: "nothing found", text: "No customers match."}
+    - {where: "gone", text: "This item doesn't exist or is no longer available."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin opens Customers; 20 rows show."
+    - "2. They press Details on Ann; the dialog shows her data and the suspension reason."
+  alternative_flows: []
+  edge_cases:
+    - "A customer who never logged in — last login '–'."
+    - "Details of an account that is gone — the gone text; the list loads again."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: CustomersPage, gets: "the list", tells: "details, suspend, reactivate"}
+    - {component: CustomerDetailsDialog, gets: "a customer", tells: "close"}
+  controller:
+    - {name: useCustomers, does: "columns, filter values, details with newest values"}
+  data:
+    - {name: "customers, customer", does: "through W03-06"}
+offers: []
+places:
+  - "Suspend and Reactivate (W16-05)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Query.customers(search, status, page, pageSize: 20) : CustomerPage", when: "open, search, filter, page", after: "rows", repeat: "yes (a read)"}
+  - {contract: "graphql/account.graphqls", operation: "Query.customer(id) : Customer", when: "Details", after: "newest values in the dialog", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "customer pages", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows."
+  inp: "Details opens without waiting for a call."
+  cls: "The dialog lies over the page."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Details opens with Enter; Esc closes."]
+  focus: ["Back to the row's Details after closing."]
+  screen_reader: ["The dialog is named after the username."]
+security:
+  network: []
+  shown_text: ["Names, emails and reasons as plain text."]
+  access: ["Super Admin only; no call for history, groups or chats exists in this page (FR-CM-03)."]
+  device: ["Nothing is saved on the device."]
+  never_log: ["Names, emails and reasons"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "customers with known values", when: "the list shows", then: "each row has the right name, username, email, status, sign-up date and last login, with pages", covers: [FR-CM-01]}
+  - {id: AC-2, given: "John and a suspended Ann", when: "'joh' is searched, then the filter Suspended is chosen", then: "John is found, then only Ann shows", covers: [FR-CM-02]}
+  - {id: AC-3, given: "a customer's details", when: "the dialog and its calls are checked", then: "only profile, status and dates show and no call asks for history, groups or chats", covers: [FR-CM-03, NFR-PR-04]}
+  - {id: AC-4, given: "the Customers page and dialog", when: "searched for a delete option", then: "there is none", covers: [FR-CM-06]}
+  - {id: AC-5, given: "a logged-in customer and vendor", when: "each calls customers by hand", then: "both get FORBIDDEN", covers: [NFR-SE-04]}
+tests:
+  unit: ["useCustomers: filter values"]
+  component: ["CustomersPage rows", "CustomerDetailsDialog: active, suspended, gone"]
+  browser: ["AC-1 to AC-5 with the fake backend"]
+  accessibility: ["axe on page and dialog"]
+fake_data: ["45 customers, some suspended, one never logged in"]
+storybook: ["CustomerDetailsDialog"]
+out_of_scope: ["Suspend and reactivate (W16-05)"]
+done_when:
+  - All acceptance criteria pass.

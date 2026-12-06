@@ -1,0 +1,136 @@
+# W08-03 · Chat panel
+id: W08-03
+title: "Chat panel"
+module: "M08 Watch"
+step: 3
+status: "ready"
+depends_on:
+  - W02-02
+used_by:
+  - W18-02
+goal: "The panel with tabs that can be hidden, and becomes a part below the video on phones."
+pages: []
+requirements:
+  functional:
+    - FR-WT-12
+    - FR-WT-16
+  non_functional:
+    - NFR-DI-02
+  change_requests: []
+design:
+  - M08.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer watching a video
+  i_want: a Chat panel beside the video with the public doubts and my rooms for this video, which I can hide
+  so_that: I can discuss while watching, or make the video bigger when I want (FR-WT-16, M08.6)
+priority: Must
+preconditions:
+  - "W02-02 (buttons and tabs) is done."
+postconditions:
+  - "ChatPanel (M08) is the frame with tabs; ChatButton opens, hides or goes to it. What is inside the tabs comes from M09 and M12, put in by the page."
+business_rules:
+  - "FR-WT-16: the panel is open by default and can be hidden. Its tabs (W02-02 Tabs): 'Public doubts' first and open, then one tab for each of the customer's group rooms that include this video, in the order the page gives (M12 gives only such rooms). The tabs' content is given by the page (M09, M12); M08 imports neither."
+  - "M08.4: the room tabs appear next to 'Public doubts' when M12 answers; the tab row has its height from the start, so nothing moves."
+  - "Hiding (M08.6): ChatButton (in the details row, W08-01) or the panel's ✕ hides it. The player's column becomes wider (the video bigger). The video keeps playing. The panel's content stays mounted but hidden (hidden attribute), so text being written in a tab is kept and never sent twice."
+  - "While hidden, the panel tells its tabs visible = false, so doubts take no live updates (W09); when shown again they load what was missed."
+  - "Not remembered (M08.2): another video opens with the panel open again."
+  - "Phones (below 60rem): the panel is a part below the details, full width, always shown; ChatButton scrolls to it and moves focus to its tab row, instead of hiding."
+  - "A tab whose content fails shows its own ErrorBox with Try again (PartBoundary, W01-07); the other tabs and the video keep working."
+  - "Customers only; the vendor's page has its own doubts side (W14)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-34]
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Chat button", "Panel: tab row (Public doubts, room tabs), ✕ Hide, the chosen tab's content"]
+  wide: "A column at the right of the player and details, full height of the player area."
+  narrow: "Below the details, full width."
+  states: {loading: "The tab row with 'Public doubts'; content shows its own grey rows.", empty: none, filled: "Tabs and content.", working: none, error: "Only the failed tab shows Try again.", offline: "Tabs show their own offline states."}
+  texts:
+    - {where: "button", text: "Chat"}
+    - {where: "first tab", text: "Public doubts"}
+    - {where: "hide button name", text: "Hide chat"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The watch page opens with the panel open on 'Public doubts'."
+    - "2. Two room tabs appear next to it when the rooms arrive."
+    - "3. The customer presses Chat; the panel hides and the video becomes bigger, still playing."
+    - "4. Pressing Chat again shows it; missed doubts load."
+  alternative_flows:
+    - name: Phone
+      steps:
+        - "At 375px the panel is below the details; Chat scrolls to it."
+  edge_cases:
+    - "A doubt half written, panel hidden and shown — the text is still there."
+    - "The Chat service down — the panel's tab shows Try again; the video plays."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ChatPanel, gets: "tabs with names and content, open or hidden", tells: "hide, tab changed"}
+    - {component: ChatButton, gets: "open or hidden, narrow or wide", tells: "toggle or go to panel"}
+  controller:
+    - {name: useChatPanel, does: "open or hidden, the chosen tab, visible for the tabs, phone behaviour"}
+  data: []
+offers:
+  - {name: "ChatPanel, ChatButton", gets: "the tabs (M09, M12) from the page", gives: "the panel frame and its button"}
+places:
+  - "Tab contents: Public doubts (W09), one per room (W12), put in by the page."
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "panel open or hidden, chosen tab", kept_in: "memory", until: "the page closes or another video opens"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser (the frame is in the SSR HTML)"
+  lcp: none
+  inp: "Hiding changes one attribute and the layout; nothing is unmounted."
+  cls: "The panel has its full size from the start; the tab row's height is kept."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Arrows between tabs (W02-02); Chat and Hide are buttons."]
+  focus: ["Hiding moves focus to the Chat button; showing moves it to the tab row."]
+  screen_reader: ["The panel is a region named 'Chat'; Chat has aria-expanded on wide screens."]
+security:
+  network: []
+  shown_text: ["Room names as text."]
+  access: ["Customers only."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer in rooms A (with this video) and B (without)", when: "the watch page opens", then: "the panel is open with Public doubts and a tab for A only, and it can be hidden", covers: [FR-WT-16]}
+  - {id: AC-2, given: "the watch page", when: "the details row is read", then: "Chat is on the left with Like and Share", covers: [FR-WT-12]}
+  - {id: AC-3, given: "a doubt being written", when: "the panel is hidden, shown and the doubt is posted twice quickly", then: "the text was kept and one doubt is created", covers: [NFR-DI-02]}
+  - {id: AC-4, given: "the panel hidden", when: "another video opens", then: "the panel is open", covers: [FR-WT-16]}
+  - {id: AC-5, given: "375px wide", when: "Chat is pressed", then: "the page scrolls to the panel below the details and nothing scrolls sideways", covers: []}
+tests:
+  unit: ["useChatPanel: hide, show, visible flag, new video"]
+  component: ["ChatPanel with fake tabs: open, hidden, failing tab"]
+  browser: ["AC-1 to AC-5 with the fake backend"]
+  accessibility: ["axe on the panel", "tabs with the keyboard"]
+fake_data: ["Rooms with and without this video; a failing doubts tab"]
+storybook: ["ChatPanel: open, hidden, phone, failing tab"]
+out_of_scope: ["Doubts (W09)", "Rooms (W12)", "Putting the page together (W18-02)"]
+done_when:
+  - All acceptance criteria pass.

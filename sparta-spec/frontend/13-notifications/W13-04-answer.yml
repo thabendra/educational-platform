@@ -1,0 +1,122 @@
+# W13-04 · Accept and Decline in the list
+id: W13-04
+title: "Accept and Decline in the list"
+module: "M13 Notifications"
+step: 3
+status: "ready"
+depends_on:
+  - W13-01
+used_by:
+  - W18-06
+goal: "The list has a place for the buttons of other modules and shows the result."
+pages: []
+requirements:
+  functional:
+    - FR-NT-05
+  non_functional: []
+  change_requests:
+    - CR-23
+design:
+  - M13.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer with a friend request or group invitation notification
+  i_want: to accept or decline it right in the notification
+  so_that: I answer without opening another page (FR-NT-05, M13.8)
+priority: Must
+preconditions:
+  - "W13-01 (list) is done."
+postconditions:
+  - "Rows with an action show the buttons of M11 or M12, then the result."
+business_rules:
+  - "FR-NT-05: a notification with action {kind, state, targetId} and state PENDING gets the buttons put in by the page: kind FRIEND_REQUEST → RequestActions {personId: targetId} (W11-02); kind GROUP_INVITE → InvitationActions {invitationId: targetId} (W12-02). M13 doesn't call those mutations itself."
+  - "After an answer, M11 or M12 announces 'friend request answered' or 'group invitation answered' (W03-01). M13 shows 'Accepted' or 'Declined' instead of the buttons in that row and marks it as read (W13-03)."
+  - "State HANDLED (after a reload, in other tabs, or when answered on the Friends or Groups page): 'Already handled' instead of the buttons. The backend only knows it was answered."
+  - "CR-23: a declined friend request stays 'Already handled', also after a reload; the sender still isn't told."
+  - "Errors are shown by the M11 and M12 buttons (for example 'Already handled', 'This invitation is no longer valid')."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  decisions: []
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Accept and Decline in the row", "Result text"]
+  wide: "Buttons under the text in the row."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "Buttons, or the result.", working: "The pressed button working (M11/M12).", error: "The M11/M12 error text in the row.", offline: "The no-network text."}
+  texts:
+    - {where: "results", text: "Accepted · Declined · Already handled"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A friend request notification shows Accept and Decline."
+    - "2. The customer presses Accept; the row shows 'Accepted' and is read; the Friends page is right."
+  alternative_flows:
+    - name: Answered elsewhere
+      steps:
+        - "Declined on the Friends page, then the notifications reload — 'Already handled'."
+  edge_cases:
+    - "The sender cancelled — the buttons answer 'Already handled'."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NotificationActionPlace, gets: "the action, the buttons from the page", tells: "nothing"}
+  controller:
+    - {name: actionResults, does: "reacts to the two announcements; shows the result; marks read"}
+  data: []
+offers: []
+places:
+  - "Buttons for FRIEND_REQUEST (W11-02 RequestActions) and GROUP_INVITE (W12-02 InvitationActions), given by the page"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["friend request answered", "group invitation answered"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "Accepted or Declined for answered rows", kept_in: "memory", until: "the list loads again (then HANDLED)"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The result replaces the buttons in the same frame."
+  cls: "Buttons and results share one height."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: ["The buttons with Tab."]
+  focus: ["The result text after answering."]
+  screen_reader: ["The result is read politely."]
+security:
+  network: []
+  shown_text: []
+  access: ["M11 and M12 call the backend, which checks the user."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a friend request and a group invitation notification", when: "Accept is pressed in each", then: "the user is a friend and a member, and both rows show 'Accepted'", covers: [FR-NT-05]}
+  - {id: AC-2, given: "a request declined on the Friends page", when: "the notifications reload", then: "the row shows 'Already handled' and the sender got nothing", covers: [CR-23, FR-NT-05]}
+tests:
+  unit: ["actionResults"]
+  component: ["NotificationActionPlace: pending, accepted, handled"]
+  browser: ["AC-1, AC-2 with the fake backend"]
+  accessibility: ["axe on a row with buttons"]
+fake_data: ["Pending and handled action notifications"]
+storybook: ["NotificationActionPlace"]
+out_of_scope: ["The buttons themselves (W11-02, W12-02)"]
+done_when:
+  - All acceptance criteria pass.

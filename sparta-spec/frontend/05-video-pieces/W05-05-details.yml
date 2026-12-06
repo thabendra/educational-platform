@@ -1,0 +1,138 @@
+# W05-05 · Video details
+id: W05-05
+title: "Video details"
+module: "M05 Video pieces"
+step: 1
+status: "ready"
+depends_on:
+  - W03-06
+used_by:
+  - W04-01
+  - W08-01
+goal: "One call gives everything that the watch page, the room and the vendor's page need about a video."
+pages: []
+requirements:
+  functional:
+    - FR-WT-11
+  non_functional: []
+  change_requests: []
+design:
+  - M05.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer or the video's vendor
+  i_want: the title, channel, numbers and description of a video to appear as soon as I open it
+  so_that: I know what I'm watching without waiting for the doubts or rooms (FR-WT-11, M05.3)
+priority: Must
+preconditions:
+  - "W03-06 (data store) is done."
+postconditions:
+  - "useVideoDetails(videoId) exists in M05 and is the only way the watch page (W08), the room (W12) and the vendor's video page (W14) read a video's details."
+business_rules:
+  - "One call (M05.3): Query.video(id) : WatchVideo, with only the details fields: id, title, thumbnailUrl, description, channel {id, name, subscriberCount, subscribedByMe}, publishedAt, uploadedAt, durationSec, viewCount, qualities, likeCount, likedByMe, resumePositionSec, playedSec."
+  - "The details don't ask for doubts or myRooms (M08.4): M09 and M12 load those themselves at the same time, so the details never wait for them (each may take up to 1 s on the backend)."
+  - "FR-WT-11: the details give the five things shown below the player: title, channel name with subscribers, published date, views and description (drawn by W08-01)."
+  - "Shared with the buttons: the answer is written into the video's store entry ['video', id], which W05-03 reads for likes, and its channel goes through putChannel (W05-04), so Like and Subscribe start from the same data."
+  - "Shared with the player (M04): thumbnailUrl, qualities, durationSec, resumePositionSec and playedSec are given to W04-01; null resumePositionSec means start at 0."
+  - "Roles: the vendor gets uploadedAt and null likedByMe and playedSec (contract); the watch page of a customer never shows uploadedAt."
+  - "SSR (CR-27): on the first load of C-05 the web server reads the details with getServerSession (W03-11) and hands them to the store, so the first HTML has the title and description and the browser doesn't ask again. In the room and on V-04 the browser asks."
+  - "Fresh 30 s, forgotten 5 minutes after it is unused (W03-06). It is loaded again on 'connection back'."
+  - "Refusals (W01-07): NOT_FOUND and VIDEO_UNAVAILABLE go to refusePage, so the page shows 'This video is unavailable' without details, Share or Chat. SERVICE_UNAVAILABLE shows the details part's ErrorBox with Try again; the player waits with 'Loading…' because it starts from the details (W04-01), and Try again loads them for both."
+  - "The description is plain text: line breaks are kept, links are not made clickable, nothing is read as HTML."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-25]
+  prototype: [C-05, C-12, V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own: the data for the details part (W08-01)"]
+  wide: none
+  narrow: none
+  states: {loading: "W08-01 shows its grey shapes.", empty: none, filled: "The details are ready.", working: none, error: "refusePage or the part's ErrorBox.", offline: "The last loaded details stay; loaded again when the connection is back."}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer opens /watch/v1 for the first time; the web server reads the details and the first HTML has the title."
+    - "2. In the browser the store already has ['video', v1]; no second call."
+    - "3. Like reads likeCount and likedByMe from it; Subscribe reads the channel's entry filled by putChannel."
+  alternative_flows:
+    - name: Opening from Home (CSR)
+      steps:
+        - "A click on a card opens /watch/v1; the browser asks Query.video; the details show as soon as they come, while doubts and rooms still load."
+  edge_cases:
+    - "A deleted video — 'This video is unavailable'."
+    - "likedByMe null — the neutral Like button (W05-03)."
+    - "Back to the same video within 30 s — the stored details show at once, without a call."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: useVideoDetails, does: "reads the details through useRead, fills the channel state, hands refusals to refusePage"}
+  data:
+    - {name: videoDetailsQuery, does: "Query.video with the details fields only"}
+    - {name: loadVideoDetailsOnServer, does: "the same query on the web server for SSR"}
+offers:
+  - {name: "useVideoDetails(videoId)", gets: "a video ID", gives: "the details, loading and error"}
+  - {name: loadVideoDetailsOnServer, gets: "a video ID and the session", gives: "the details for the first HTML"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.video(id) : WatchVideo (details fields only)", when: "a watch page, room or vendor video page opens, unless the stored details are fresh", after: "the details show; the like and channel states are filled", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["connection back (load again)"]}
+errors:
+  - {code: NOT_FOUND, user_sees: "This video is unavailable (refusePage)"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable (refusePage)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment. (ErrorBox with Try again)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "a video's details", kept_in: "store entry ['video', id] (W03-06)", until: "5 minutes unused"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load of C-05; browser in the room and V-04"
+  lcp: "On the first load the title is in the first HTML."
+  inp: none
+  cls: "W08-01 keeps the details' space."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: ["Title and description as text only."]
+  access: ["The backend decides what each role gets; uploadedAt only for the vendor."]
+  device: []
+  never_log: ["The description"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer opening /watch/v1 for the first time", when: "the first HTML arrives", then: "it has the title, channel, subscribers, published date, views and description, and the browser makes no second details call", covers: [FR-WT-11]}
+  - {id: AC-2, given: "doubts that take 1 s on the fake backend", when: "the watch page opens in the browser", then: "the details show before the doubts", covers: [FR-WT-11]}
+  - {id: AC-3, given: "the details query", when: "it is read", then: "it asks for neither doubts nor myRooms", covers: []}
+  - {id: AC-4, given: "a deleted video", when: "its watch page opens", then: "'This video is unavailable' shows without details", covers: []}
+  - {id: AC-5, given: "the details loaded", when: "Like and Subscribe show", then: "they show the details' likeCount, likedByMe and subscribedByMe without another call", covers: []}
+tests:
+  unit: ["useVideoDetails with each answer and error"]
+  component: []
+  browser: ["AC-1 to AC-5 with the fake backend"]
+  accessibility: []
+fake_data: ["A video for a customer and for its vendor, a deleted video, likedByMe null"]
+storybook: []
+out_of_scope: ["Drawing the details (W08-01)", "The player (W04)", "Doubts (W09) and rooms (W12)"]
+done_when:
+  - All acceptance criteria pass.

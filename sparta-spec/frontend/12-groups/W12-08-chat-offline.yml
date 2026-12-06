@@ -1,0 +1,139 @@
+# W12-08 · Messages without internet
+id: W12-08
+title: "Messages without internet"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-07
+  - W03-10
+used_by:
+  - W12-12
+  - W18-03
+goal: "Unsent messages stay on the device for up to 7 days and are sent when the connection is back."
+pages: []
+requirements:
+  functional:
+    - FR-GR-14
+  non_functional: []
+  change_requests:
+    - CR-18
+design:
+  - M12.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member without internet
+  i_want: messages I write to stay on my device and be sent by themselves when I'm back online, even after closing the browser
+  so_that: I can keep writing on a train and never lose a message (FR-GR-14, CR-18, M12.10)
+priority: Must
+preconditions:
+  - "W12-07 (sending) and W03-10 (saving on the device) are done."
+postconditions:
+  - "Waiting messages are sent from any page when SPARTA is open and connected; old ones stop or are deleted; messages for a lost room are shown on the Groups page."
+business_rules:
+  - "FR-GR-14: a message that can't be sent stays in the IndexedDB outbox (W03-10), also when the browser is closed. It shows 'Waiting for connection' until it is sent."
+  - "Sending from any page: when a customer's session is known and the outbox has messages for this user, the App shell starts outboxSender (W12-07); the chat connection then opens on every page, not only in a room (W03-07, M03.7). They are sent in order and once (clientMsgId); the message's time is the time the server received it."
+  - "Session ran out: W03-05 keeps the outbox for the reasons inactive, expired and passwordMaybeChanged; after the same customer logs in again, sending starts again. Another user on the same computer never sees or sends them (records under the user's ID)."
+  - "After web.chat.auto-send-hours (24 h) a message isn't sent by itself any more; it shows 'Not sent' with Send and Delete (and Copy)."
+  - "After web.chat.unsent-keep-days (7 days) it is deleted; W03-10 deletes old records when SPARTA opens, also those of other users."
+  - "Refused by the server: 'Not sent' with the reason (W12-07)."
+  - "Room gone (M12.10): the server answers NOT_FOUND (the user left, was removed, or the room or group was deleted). The Groups page shows 'Not sent' at the top (W12-01's place): the room name (saved with the message), the text, 'You can't open this room any more.', Copy and Delete. The message is no longer sent."
+  - "Log out with waiting messages asks first and then deletes them (W01-04, M01.11); the number comes from useUnsentCount (W12-12)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: [FD-41]
+  prototype: [C-10, C-12]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["'Not sent' part on the Groups page: room name, text, reason, Copy, Delete"]
+  wide: "At the top of the Groups page, above the invitations."
+  narrow: "The same, full width."
+  states: {loading: none, empty: "The part is hidden.", filled: "One row per message.", working: none, error: none, offline: "Rows stay."}
+  texts:
+    - {where: "heading", text: "Not sent"}
+    - {where: "reason", text: "You can't open this room any more."}
+    - {where: "buttons", text: "Copy · Delete"}
+    - {where: "copied", text: "Copied."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Offline, the member writes 3 messages in a room and closes the browser."
+    - "2. Later, online, they open SPARTA on the home page."
+    - "3. The chat connection opens and the 3 messages are sent in order; the others get each once."
+  alternative_flows:
+    - name: Room deleted meanwhile
+      steps:
+        - "The server answers NOT_FOUND; the message is on the Groups page under 'Not sent', and Copy works."
+  edge_cases:
+    - "Opened again after 30 hours — 'Not sent' with Send and Delete."
+    - "Opened again after 8 days — the message is gone."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NotSentPart, gets: "outbox entries for lost rooms", tells: "copy, delete"}
+  controller:
+    - {name: outboxStarter, does: "starts outboxSender for a customer with waiting messages; age rules; marks lost rooms"}
+  data:
+    - {name: "deviceStore.outbox (W03-10)", does: "the device side"}
+offers:
+  - {name: NotSentPart, gets: "nothing", gives: "the Not sent part for the Groups page place (W12-01)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live:
+  - {topic: "(chat connection)", event: "message.send error NOT_FOUND", does: "marks the message as for a lost room"}
+announcements: {sends: [], reacts_to: ["session ended (keep or delete by keepDeviceData, W03-05)", "connection back (send)"]}
+errors:
+  - {code: NOT_FOUND, user_sees: "Not sent on the Groups page: You can't open this room any more."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "unsent messages with room name and saved time", kept_in: "IndexedDB outbox under the user's ID", until: "sent, deleted, 7 days, or log out"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser, after the page"
+  lcp: "Never holds back the page; IndexedDB opens after it."
+  inp: none
+  cls: "The Not sent part appears in grey when the outbox has such messages."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Copy and Delete are buttons."]
+  focus: ["After Delete, the next row or the next part's heading."]
+  screen_reader: ["'Copied.' is read politely."]
+security:
+  network: []
+  shown_text: ["Plain text."]
+  access: ["Only the logged-in user's records are read."]
+  device: ["Kept under the user's ID for at most 7 days; deleted at log out (CR-18)."]
+  never_log: ["Message texts", "Room names"]
+configuration:
+  - web.chat.auto-send-hours (24)
+  - web.chat.unsent-keep-days (7)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["Unsent messages on the device are readable to anyone with access to this browser's files (CR-18)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "3 messages written offline and the browser closed", when: "SPARTA is opened online on the home page", then: "the others receive each message once, in order, and another customer on this computer never saw them", covers: [FR-GR-14, CR-18]}
+  - {id: AC-2, given: "waiting messages 30 hours and 8 days old", when: "SPARTA opens", then: "the first shows 'Not sent' with Send and Delete and the second is gone", covers: [FR-GR-14]}
+  - {id: AC-3, given: "a waiting message for a room deleted meanwhile", when: "it is sent", then: "it shows under 'Not sent' on the Groups page with the room name, and Copy works", covers: [FR-GR-14]}
+  - {id: AC-4, given: "2 waiting messages", when: "the user logs out", then: "they are asked first and afterwards nothing is left on the device", covers: [CR-18]}
+tests:
+  unit: ["outboxStarter: start, age rules, lost rooms"]
+  component: ["NotSentPart: rows, copy, delete"]
+  browser: ["AC-1 to AC-4 with the fake chat server, browser restarts and a fake clock"]
+  accessibility: ["axe on the part"]
+fake_data: ["Outbox entries of 1 hour, 30 hours and 8 days; one for a deleted room; another user's entry"]
+storybook: ["NotSentPart"]
+out_of_scope: ["The outbox helper (W03-10)", "The log out question (W01-04)"]
+done_when:
+  - All acceptance criteria pass.

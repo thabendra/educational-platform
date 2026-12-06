@@ -1,0 +1,112 @@
+# ENG-02 · Find people
+id: ENG-02
+title: "Find people"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-01
+  - ENG-03
+used_by: []
+goal: "Search customers by username or name, never admins, suspended users or yourself."
+requirements:
+  functional:
+    - FR-FR-02
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to find other customers by username or name and see the right button next to each
+  so_that: I can add friends easily (FR-FR-02)
+priority: Must
+actors: [Customer, GraphQL (Query.findPeople), Engagement]
+preconditions:
+  - "ENG-01 (user_copy) and ENG-03 (friend_pairs, for the button) are done."
+postconditions:
+  - "gRPC EngagementService/FindPeople served."
+business_rules:
+  - "FR-FR-02: the text is trimmed; at least engagement.find-people.min-chars (3) and at most engagement.find-people.max-chars (50) characters → else FIELD_INVALID (field text). Partial match, capital letters ignored, on the username or the full name (first + last)."
+  - "Only role CUSTOMER with status ACTIVE can appear (the partial trigram indexes of ENG-01): never vendors, the Super Admin, suspended customers, or the searcher."
+  - "At most engagement.find-people.max-results (20) results. Order: exact username match first, then usernames starting with the text, then by trigram similarity (highest first), then username A–Z; no paging."
+  - "Each result has a relation from friend_pairs in one query for all results: no row or DECLINED → NONE; PENDING sent by me → REQUEST_SENT; PENDING sent by them → REQUEST_RECEIVED; FRIENDS → FRIENDS. The web app shows Add friend, Request sent, Accept or Friends (FR-FR-02)."
+  - "A person I declined shows NONE (I may send them a request myself); a person who declined me also shows NONE, and sending within 7 days returns DECLINED_RECENTLY (ENG-03)."
+  - "Caller: x-user-role CUSTOMER only (else FORBIDDEN); GraphQL also limits findPeople to 30 a minute per user."
+  - "LIKE wildcards in the text (%, _ and \\) are escaped, so they match themselves."
+traceability:
+  use_cases: []
+  stories: [ST-16]
+  journeys: []
+  decisions: ["§8.9 trigram indexes with a partial WHERE"]
+behaviour:
+  main_flow:
+    - "1. Validate the text; escape wildcards; t = lower(text)."
+    - "2. SELECT … FROM user_copy WHERE role = 'CUSTOMER' AND status = 'ACTIVE' AND user_id <> me AND (lower(username) LIKE '%t%' OR lower(full name) LIKE '%t%') ORDER BY (the order above) LIMIT 20."
+    - "3. SELECT the friend_pairs rows for (me, each result) in one query; build PersonResult {person, relation}."
+  alternative_flows:
+    - name: No match
+      steps: ["An empty list (the web app says nothing was found)."]
+  edge_cases:
+    - "A customer suspended after being found — no longer appears on the next search."
+    - "Text of 3 spaces — trimmed to empty → FIELD_INVALID."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Query.findPeople}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/FindPeople}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: user_copy, owner_spec: ENG-01, access: "read (trigram indexes)"}
+    - {name: friend_pairs, owner_spec: ENG-03, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER"]
+  input_validation: ["text 3–50 after trim", "wildcards escaped"]
+  data_classes: ["public (name, username); never email"]
+  never_log: ["the search text (it can be a person's name)"]
+  threats:
+    - {threat: "Listing every customer by trying many short texts", mitigation: "3-character minimum, 20 results, 30 searches a minute"}
+rate_limits: [{scope: per user, limit: "findPeople 30 / min (GraphQL)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [], idempotency: "read"}
+caching: []
+performance:
+  targets: [{metric: "FindPeople", target: "≤ 300 ms p95 with 10,000 customers", source: "NFR-PE-01"}]
+  expected_load: "10,000 customers"
+observability: {metrics: ["engagement_find_people_seconds"], logs: [], alerts: []}
+configuration:
+  - engagement.find-people.min-chars
+  - engagement.find-people.max-chars
+  - engagement.find-people.max-results
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "customers John Smith (john_s) and Johanna (jo99), vendor Johnny's Channel, the Super Admin, a suspended Johnson", when: "\"joh\" is searched", then: "John Smith and Johanna only", covers: [FR-FR-02]}
+  - {id: AC-2, given: "the searcher is john_s", when: "\"john\" is searched", then: "john_s is not in the results", covers: [FR-FR-02]}
+  - {id: AC-3, given: "\"jo\"", when: "searched", then: "FIELD_INVALID", covers: [FR-FR-02]}
+  - {id: AC-4, given: "one friend, one sent and one received request among the results", when: "searched", then: "relations FRIENDS, REQUEST_SENT and REQUEST_RECEIVED; the rest NONE", covers: [FR-FR-02]}
+  - {id: AC-5, given: "\"j%n\"", when: "searched", then: "only names containing the 3 characters j%n match", covers: []}
+tests:
+  unit: ["relation mapping", "wildcard escaping"]
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-5"]
+  contract: ["proto"]
+  api: ["@ApiTest findPeople; @AccessTest per role (VENDOR and SUPER_ADMIN get FORBIDDEN)"]
+  security: []
+  performance: ["PLT-15 with the 10,000-customer seed"]
+test_data: ["PLT-13 seed customers"]
+local_run: ["GraphQL: { findPeople(text: \"joh\") { person { username } relation } }"]
+out_of_scope: ["Sending the request (ENG-03)"]
+done_when: ["All acceptance criteria pass in CI."]

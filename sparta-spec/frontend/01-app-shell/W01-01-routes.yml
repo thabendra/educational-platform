@@ -1,0 +1,153 @@
+# W01-01 · Addresses and page map
+id: W01-01
+title: "Addresses and page map"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W00-02
+  - W02-11
+used_by:
+  - W01-02
+  - W01-03
+goal: "All 36 addresses exist, and each role downloads only its own pages."
+pages: []
+requirements:
+  functional:
+    - FR-LI-04
+    - FR-VL-01
+    - FR-LI-12
+  non_functional:
+    - NFR-SE-18
+  change_requests: []
+design:
+  - M01.2
+  - M01.3
+  - M01.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user
+  i_want: every SPARTA address to open the right page, and my role's pages to load without the other roles' code
+  so_that: links work, each role lands on its own home, and the first page opens fast (M01.2, M01.3, FD-03)
+priority: Must
+preconditions:
+  - "W00-02 (import rules) and W02-11 (grey shapes for loading pages) are done."
+postconditions:
+  - "src/app/pages.ts holds the page list (FD-02): all 36 pages with ID, address, roles, layout, tab title, rendering and download group. Every address of M01.2 exists as a Next.js route, '/' sends each user to the right place, and any other address shows Page not found."
+business_rules:
+  - "FD-02: one list for all pages. Each entry: id (P-01 … X-02, as the prototype), path (for example /watch/[id]), roles (visitor, customer, vendor, superAdmin), layout (visitor or app), title (the tab name, W01-05), rendering (ssg, ssr or csr, W00-08), group (public, customer, vendor, admin, shared), and query (the exact query names the page allows, with a check for each value; see the next rule). The checks (W01-02), the tab title (W01-05), the rendering check (W00-08) and the tests all read this list. A route folder without an entry, or an entry without a route, fails a build test."
+  - "Route groups of the App Router keep the roles apart: src/app/(visitor), (customer), (vendor), (admin) and (shared), each with its own layout file. A page file is thin: it reads its ID's entry and puts the modules together (design §4); it has no logic of its own."
+  - "FD-03 / NFR-PE-01: each role's pages are separate downloads. A page imports only its own modules; vendor modules (M14, M15) and admin modules (M16) are imported only by pages in their groups. A build test reads the build manifest and fails if a customer page's files include any vendor or admin module."
+  - "Rendering (design §5, CR-27): ssg for P-01, P-02, P-04, P-08, P-09; ssr on the first load for C-01 Home, C-03 Search, C-04 Channel, C-05 Watch (the video's details only), C-06 History, C-07 Liked and C-08 My subscriptions; csr for every other page. No ISR."
+  - "Home of each role (M01.3, FR-LI-04, FR-VL-01): customer /home, vendor /vendor, superAdmin /admin. homeOf(role) is the one function every other spec uses (login, sign-up, reset, invitation, refusals)."
+  - "Query names for each page (M01.2 'Extra in the address', M01.8, M07.5, M10.4, M11.4, M12.7, M13.4, M14.5, M16.5). Only these exist; every other page allows none. P-01 /login: next (safeNext, W01-02), reason (the 7 reasons of W03-05). C-01 /home, V-01 /vendor, A-01 /admin: notice (noAccess only, W01-02). C-03 /search: q (1 to 100 characters, spaces at both ends removed). C-05 /watch/[id]: doubt (an ID). C-06 /history: q (1 to 50), show (continue). C-07 /liked: q (1 to 50). C-08 /subscriptions: q (1 to 50). C-09 /friends: tab (friends, requests, find). C-12 /room/[id]: v (an ID). V-03 /vendor/videos: q (1 to 50), page. V-04 /vendor/video/[id]: doubt (an ID). A-02 /admin/customers: status (active, suspended), page. A-03 /admin/vendors: status (invited, active, suspended, removed), page. A-04 /admin/reasons: page. A-05 /admin/feedback: type, category, level, status (values from the feedback contract, CR-15), page. A-06 /admin/log: page. X-01 /notifications: show (all, unread, and for the role: videos, friends, discussions for customers; uploads, doubts for vendors; reports for the Super Admin). page is a whole number from 1; a number above the last page opens the last page (W02-12)."
+  - "Kept out of the address on purpose: the search text of the admin lists (A-02, A-03, FD-55) and of Friends' Find people (M11), because it is often an email or a name and addresses stay in the browser's history. They are kept in memory."
+  - "Reading the query (useQueryState in the App shell): each page reads only its own names through the page list. A value that fails its check is ignored, as if it were missing (M16.5 'a wrong filter is ignored'). Unknown names and ignored values are removed from the address with replace, so the address always shows what the page really uses. Changing a filter or search starts again at page 1 (M16.5)."
+  - "Jump addresses (not pages, no layout of their own): '/' (next rule) and /doubt/[id] (M09.3, roles customer and vendor): a notification knows only the doubt, so this address asks the backend for it and goes on with replace to /watch/[videoId]?doubt=, /vendor/video/[videoId]?doubt= or /discussion/[videoId]. If the doubt is gone: Page not found with 'This item doesn't exist or is no longer available.' The lookup itself is M09's (W09); W01-01 gives the route and keeps it in the page list as a jump address."
+  - "'/' has no page (M01.2): the web server sends a visitor to /login and a logged-in user to homeOf(role), with a 307 answer before any page is drawn."
+  - "Any other address shows Page not found (X-03) with a link to the user's home, or to /login for a visitor (W01-07 draws it; this spec routes to it with Next.js not-found)."
+  - "The invitation address is /invite with the token after # (NFR-SE-18): the web server never sees the token; M06 reads and removes it (M06.8). No page uses a secret in its path or query; a build test checks the page list's allowed query names against a list of forbidden names (token, code, password, email)."
+  - "About and Privacy (P-08, P-09) are SSG with the visitor layout. When the request has the session cookie, the middleware rewrites them to a dynamic copy in the app layout (src/app/(shared)/in/about, …/in/privacy, not listed in the menu, same content component), so logged-in users see them in the app layout without a flash (M01.7). If that copy finds no valid session, it draws the visitor layout."
+  - "Prefetch (M01.12): menu links use Next.js Link with prefetch on hover and focus only (not on view), so the next likely page loads when the user points at it, and nothing else."
+  - "Loading: each route group has loading.tsx that shows the page's frame with grey shapes (W02-11), so a click reacts at once (M01.12 INP)."
+  - "FR-LI-12: there is only one Logout control (the account menu, W01-04); no page has its own."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-01, FD-02, FD-03, FD-07]
+  prototype: [P-01, C-01, V-01, A-01, X-01, X-02, X-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own: the routes, loading frames and Page not found routing"]
+  wide: none
+  narrow: none
+  states: {loading: "The route group's loading frame with grey shapes.", empty: none, filled: none, working: none, error: "Unknown address → Page not found (W01-07).", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A request for /history arrives; the middleware and the page checks (W01-02) let it through."
+    - "2. The (customer) route group's layout and the History page render (SSR on the first load)."
+    - "3. In the browser, a click on Liked loads only the Liked page's code (prefetched on hover)."
+  alternative_flows:
+    - name: Root address
+      steps:
+        - "A logged-in vendor opens / → 307 to /vendor."
+    - name: About when logged in
+      steps:
+        - "A customer with the cookie opens /about → rewritten to the app-layout copy; the address stays /about."
+  edge_cases:
+    - "/Home (capital H) — Page not found (addresses are lower case)."
+    - "/watch/ without an ID — Page not found."
+    - "A trailing slash — sent to the address without it (308)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: "route groups and their loading frames", gets: "the page list", tells: "nothing"}
+  controller:
+    - {name: pages.ts, does: "the page list, homeOf(role), pageFor(path)"}
+  data: []
+offers:
+  - {name: "pages, pageFor(path), homeOf(role)", gets: "an address or a role", gives: "the page entry, or the role's home"}
+  - {name: useQueryState, gets: "a query name of the current page", gives: "its checked value and a setter (replace or push, back to page 1 on a filter change)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the page, search text, tab", kept_in: "address", until: "the user leaves the page"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "per page from the list (SSG, SSR or CSR, design §5)"
+  lcp: "The first download has only the App shell, the UI kit and the API client; each role's pages load after."
+  inp: "A click shows the page's loading frame at once."
+  cls: "The loading frame has the page's final layout."
+  size: "the shell's first download under 120 KB compressed (size-limit, W00-05)"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["Every page has roles in the list; the checks are W01-02 and the backend checks again (NFR-SE-04)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the page list and the route folders", when: "the build test runs", then: "there are 36 pages and 2 jump addresses, each with a route, roles and its exact query names, and no route without an entry", covers: []}
+  - {id: AC-2, given: "a customer, a vendor and the Super Admin", when: "each logs in and each opens /", then: "they land on /home, /vendor (with the dashboard) and /admin", covers: [FR-LI-04, FR-VL-01]}
+  - {id: AC-3, given: "the build manifest", when: "the download test runs", then: "no customer page includes a vendor or admin module", covers: []}
+  - {id: AC-4, given: "the page list", when: "the address test runs", then: "no page allows a query named token, code, password or email, and /invite takes its token after #", covers: [NFR-SE-18]}
+  - {id: AC-5, given: "a logged-in customer", when: "the account menu and every page are searched for Log out", then: "there is exactly one, in the account menu", covers: [FR-LI-12]}
+  - {id: AC-6, given: "a logged-in customer and a visitor", when: "each opens /about", then: "the customer sees it in the app layout and the visitor in the visitor layout, both at /about", covers: []}
+  - {id: AC-7, given: "/admin/customers?status=bogus&page=2&email=a@b.c", when: "it opens", then: "page 2 of all customers shows and the address becomes /admin/customers?page=2", covers: [NFR-SE-18]}
+  - {id: AC-8, given: "/history?show=continue&q=java", when: "it is refreshed and Back is pressed", then: "the filter and the search stay after refresh, and Back leaves the page", covers: []}
+  - {id: AC-9, given: "a customer's notification link /doubt/d3 for a doubt on video v1", when: "it opens", then: "the address becomes /watch/v1?doubt=d3 without a Back entry for /doubt/d3", covers: []}
+  - {id: AC-10, given: "the admin customer search 'nimal@example.test'", when: "the address and the history are read", then: "the search text is in neither", covers: [NFR-SE-18]}
+tests:
+  unit: ["homeOf, pageFor", "page list against the route folders", "query checks for every page: good, bad and unknown values"]
+  component: []
+  browser: ["AC-2, AC-5 to AC-10 with the fake backend"]
+  accessibility: []
+fake_data: ["One user of each role"]
+storybook: []
+out_of_scope: ["The checks before a page opens (W01-02)", "Page not found's look (W01-07)", "Each page's content (W18 and module specs)"]
+done_when:
+  - All acceptance criteria pass.

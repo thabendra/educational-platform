@@ -1,0 +1,151 @@
+# BFF-01 · Schema skeleton, auth context and DataLoader
+id: BFF-01
+title: "Schema skeleton, auth context and DataLoader"
+service: "GraphQL layer (BFF)"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-01
+  - CON-02
+used_by:
+  - BFF-02
+  - BFF-03
+  - BFF-04
+  - BFF-05
+  - BFF-06
+goal: "The GraphQL schema base, user context from the gateway, DataLoader batching, depth and cost limits, partial results."
+requirements:
+  functional:
+    - FR-LI-09
+  non_functional:
+    - NFR-SE-06
+    - NFR-CO-08
+  change_requests: []
+architecture:
+  - A-10
+  - §6.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Web app"
+  i_want: "one GraphQL endpoint that knows who I am, asks every service for its part in batches, and still answers when one service is down"
+  so_that: "each page needs one request, pages stay fast, and a broken part shows as a gap, not a broken page (A-10, §6.4)"
+priority: Must
+actors: [Web app, Gateway (bearer route), GraphQL service (BFF), Account, Video, Engagement, Chat, Notification (gRPC)]
+preconditions:
+  - "PLT-01 (service template) and CON-02 (gRPC contracts) are done; GW-02 passes X-User-Id, X-Role and X-Token-Exp."
+postconditions:
+  - "services/graphql: POST /v1/graphql with the schema from contracts/graphql, the directives, user context, gRPC clients, DataLoader batching, request limits and partial results. Every simple field and every mutation has a one-call resolver; BFF-02 to BFF-06 add the composed pages."
+business_rules:
+  - "Stack: Spring for GraphQL on Spring MVC with virtual threads (PLT-01). The schema files are copied from contracts/graphql at build time; the build fails if a schema field has no resolver or a resolver has no field (schema check in CI)."
+  - "Identity (A-14, GW-02): only the gateway headers X-User-Id, X-Role and X-Token-Exp are trusted (browsers' copies are removed by GW-01). Each gRPC call carries metadata x-user-id and x-user-role (common.proto), the request id and traceparent."
+  - "@auth: the field's roles must include X-Role, else the field gets FORBIDDEN (FR-LI-09). The owning service checks again (NFR-SE-04)."
+  - "Request limits before running (NFR-SE-06, bff-api.yaml): query text ≤ graphql.max-query-bytes (10 KB) → QUERY_TOO_LARGE; one operation with a name → OPERATION_NAME_REQUIRED; parse / validation → GRAPHQL_PARSE_FAILED / GRAPHQL_VALIDATION_FAILED; depth ≤ graphql.max-depth (8) → QUERY_TOO_DEEP; cost ≤ graphql.max-cost (1,000), each field's @cost weight × its first / last / pageSize argument (default when missing) → QUERY_TOO_COSTLY. These are request errors: HTTP 400 with errors[] and no data."
+  - "Introspection: on locally and in tests, off in production (graphql.introspection-enabled)."
+  - "@timeout: the field's ms is the gRPC deadline; on deadline or failure FAIL → field error (a non-null field's error spreads to its parent), NULL → null plus an errors[] entry, EMPTY → [] plus an entry (fail open, A-10). The whole request stops at graphql.request-timeout-sec (10 s) → 504 GATEWAY_TIMEOUT. Queries retry once (client-policies.yaml graphql-to-services); mutations never (the browser retries with its idempotencyKey)."
+  - "Errors (CON-03): a gRPC error's code travels in google.rpc.ErrorInfo.reason; GraphQL returns errors[] {message from the catalogue, path, extensions {code, retry, field?, details?}}; deadline → GATEWAY_TIMEOUT, unreachable or open breaker → SERVICE_UNAVAILABLE. Field errors keep HTTP 200 with data (partial results); an unexpected exception → INTERNAL_ERROR with no internals in the message."
+  - "@errors is checked in tests: a code a field may not return (not in its list) fails the contract test; in production it passes through and is logged at WARN."
+  - "@rateLimit (extra per-field limits such as findPeople 30 / min): fixed one-minute windows in the Gateway Redis under its own prefix gql:rl:{field}:{userId}:{minute} (INCR + EXPIRE in one Lua call), so the limit holds across GraphQL pods; over → RATE_LIMITED for that field; Redis slow or down (graphql.rate-limit.redis-timeout-ms 50) → fail open, as GW-03. PLT-11's network policy allows graphql → the Gateway Redis for this only."
+  - "DataLoader (§6.4): fields that need another service per item (like states, subscription states, doubt counts, video cards, vendor stats, channels) use @BatchMapping, one batch per request and field, at most graphql.dataloader.max-batch (100) ids per gRPC call (IdsRequest limit; larger sets are split)."
+  - "Breakers per target service (platform-grpc-client defaults: 5 failures → open 30 s). No caching of per-user data (§6.5); no other state."
+  - "Logs: operation name, duration, field errors with codes; never variables or results (they can hold personal text)."
+  - "Scaling 2–6 pods on CPU (PLT-11); allowed callers: gateway only (PLT-11 network policy)."
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["A-10 GraphQL BFF with partial results", "A-14 identity headers", "§6.4 DataLoader", "client-policies.yaml graphql-to-services", "A-36 GraphQL field rate limits in the Gateway Redis"]
+behaviour:
+  main_flow:
+    - "1. Read the body; size, operation name; parse and validate; depth and cost."
+    - "2. Build the context (userId, role, token expiry, request id) from the gateway headers."
+    - "3. Execute: resolvers call gRPC with the field's deadline; DataLoaders batch per field."
+    - "4. Map errors; return data and errors[]."
+  alternative_flows:
+    - name: A service down
+      steps: ["Its breaker opens; its fields follow @timeout (FAIL / NULL / EMPTY); the rest of the page answers."]
+  edge_cases:
+    - "A request with two operations — OPERATION_NAME_REQUIRED (one per request)."
+    - "A missing X-User-Id (gateway misconfigured) — UNAUTHENTICATED for every protected field."
+user_messages:
+  - {code: QUERY_TOO_LARGE, text: "The request is too large."}
+  - {code: QUERY_TOO_DEEP, text: "The request is too complex."}
+  - {code: QUERY_TOO_COSTLY, text: "The request is too complex."}
+  - {code: OPERATION_NAME_REQUIRED, text: "The request has no operation name."}
+  - {code: GRAPHQL_PARSE_FAILED, text: "The request couldn't be read."}
+  - {code: GRAPHQL_VALIDATION_FAILED, text: "The request asks for something that doesn't exist."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: UNAUTHENTICATED, text: "Please log in again."}
+  - {code: RATE_LIMITED, text: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+  - {code: GATEWAY_TIMEOUT, text: "That took too long. Try again."}
+  - {code: INTERNAL_ERROR, text: "Something went wrong. Try again; if it keeps happening, quote this code."}
+api:
+  external:
+    - {contract: openapi/bff-api.yaml, operation: "POST /v1/graphql"}
+    - {contract: graphql/common.graphqls, operation: "Query.me, Mutation.acceptContentRights (and every simple field and mutation of the schema)"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: "proto/sparta/*/v1/*.proto", method: "the owning service's method per field", policy: "client-policies.yaml graphql-to-services"}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis:
+  - {key: "gql:rl:{field}:{userId}:{minute}", value: "count", ttl: "60 s", written_by: "rate_limit_incr (Gateway Redis, own prefix)"}
+lua_scripts:
+  - {name: rate_limit_incr, does: "INCR and set EXPIRE on the first hit; return the count"}
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "gateway-checked JWT; trusted gateway headers only"
+  authorization: ["@auth per field; services check again"]
+  input_validation: ["size, depth, cost, one named operation", "schema types (UUID, DateTime scalars)"]
+  data_classes: ["passes personal data through; stores none"]
+  never_log: ["variables", "results", "tokens"]
+  threats:
+    - {threat: "Expensive or deep queries (denial of service)", mitigation: "size, depth and cost limits; per-field rate limits; 10 s request limit"}
+    - {threat: "Schema discovery", mitigation: "introspection off in production"}
+    - {threat: "Forged identity headers", mitigation: "only reachable from the gateway (network policy); headers stripped at the edge (GW-01)"}
+rate_limits: [{scope: per user and field, limit: "each @rateLimit", reply: "RATE_LIMITED in errors[]"}]
+resilience:
+  - {dependency: "each service (gRPC)", timeout: "per field @timeout (queries 2 s, cross-service fields 1 s, mutations 3 s)", retry: "queries 1, mutations 0", breaker: "yes, per service", on_failure: "per @timeout: FAIL / NULL / EMPTY", cap: AVAILABILITY}
+  - {dependency: "Gateway Redis (rate limits)", timeout: "50 ms", retry: none, breaker: "yes", on_failure: "fail open", cap: AVAILABILITY}
+consistency: {transactions: [], races: [], idempotency: "mutations carry the client's idempotencyKey to the service"}
+caching: []
+performance:
+  targets:
+    - {metric: "GraphQL overhead per request (parse, plan, map)", target: "≤ 20 ms p95", source: "NFR-PE-01"}
+    - {metric: "gRPC calls per page", target: "one per service field group (no N+1)", source: "§6.4"}
+  expected_load: "a few hundred requests per second at peak (§8.13)"
+observability:
+  metrics: ["graphql_requests_total{operation, outcome}", "graphql_request_seconds{operation}", "graphql_field_errors_total{field, code}", "graphql_dataloader_batch_size{loader}"]
+  logs: [{event: graphql.request, level: INFO, fields: "operation, durationMs, errorCodes"}]
+  alerts: ["graphql_field_errors_total{code=SERVICE_UNAVAILABLE} rising for 5 min (a service is down)"]
+configuration:
+  - graphql.max-query-bytes
+  - graphql.max-depth
+  - graphql.max-cost
+  - graphql.request-timeout-sec
+  - graphql.introspection-enabled
+  - graphql.dataloader.max-batch
+  - graphql.rate-limit.redis-timeout-ms
+accepted_risks: ["Field rate limits share the Gateway Redis (separate key prefix); losing it only opens the limits (A-36)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a query of depth 9, one of cost 1,200, a 12 KB query, two operations", when: "sent", then: "QUERY_TOO_DEEP, QUERY_TOO_COSTLY, QUERY_TOO_LARGE, OPERATION_NAME_REQUIRED (HTTP 400)", covers: [NFR-SE-06]}
+  - {id: AC-2, given: "a customer calling a SUPER_ADMIN field", when: "sent", then: "that field FORBIDDEN; other fields answer", covers: [FR-LI-09]}
+  - {id: AC-3, given: "Chat stopped", when: "a page with a NULL / EMPTY Chat field is read", then: "HTTP 200, the field null or [], errors[] names it with SERVICE_UNAVAILABLE", covers: [NFR-CO-08]}
+  - {id: AC-4, given: "a list of 20 cards needing like states", when: "resolved", then: "one GetLikeStates call with 20 ids", covers: []}
+  - {id: AC-5, given: "findPeople 31 times in a minute across two GraphQL pods", when: "sent", then: "the 31st is RATE_LIMITED", covers: [NFR-SE-06]}
+  - {id: AC-6, given: "production profile", when: "an introspection query is sent", then: "refused (GRAPHQL_VALIDATION_FAILED)", covers: []}
+  - {id: AC-7, given: "every schema field", when: "the schema check runs", then: "each has a resolver; each @errors list matches the service's codes", covers: [NFR-CO-08]}
+tests:
+  unit: ["cost calculator", "error mapping"]
+  integration: ["GraphQL with GrpcStub services and Testcontainers Redis: AC-1 to AC-6"]
+  contract: ["AC-7 schema check; gRPC stubs from contracts-test"]
+  api: ["@ApiTest and @AccessTest per field (the base used by BFF-02 to BFF-06)"]
+  security: ["AC-1, AC-6"]
+  performance: ["PLT-15 browse scenario through GraphQL"]
+test_data: []
+local_run: ["curl -X POST http://localhost:8080/v1/graphql -H 'X-User-Id: …' -H 'X-Role: CUSTOMER' -d '{\"operationName\":\"Me\",\"query\":\"query Me { me { id } }\"}' (direct to the pod locally)"]
+out_of_scope: ["Composed pages (BFF-02 to BFF-06)"]
+done_when: ["All acceptance criteria pass in CI."]

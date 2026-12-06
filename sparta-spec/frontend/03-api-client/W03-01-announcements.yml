@@ -1,0 +1,128 @@
+# W03-01 · Announcements
+id: W03-01
+title: "Announcements"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W00-01
+used_by:
+  - W03-04
+  - W04-01
+goal: "A small typed channel in which a module says what happened, and whoever cares reacts."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-RE-05
+  change_requests: []
+design:
+  - "4 Announcements"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A developer of a feature module
+  i_want: one small typed channel where my module says what happened, and other modules react without knowing me
+  so_that: modules stay independent and one failing module never breaks another (design §4, NFR-RE-05)
+priority: Must
+preconditions:
+  - "W00-01 is done."
+postconditions:
+  - "base/api offers announce and onAnnouncement, with the closed list of announcement names and their IDs as TypeScript types."
+business_rules:
+  - "§4 rule: an announcement carries only a name and IDs (for example {name: 'like changed', videoId}). It never carries whole objects, texts or tokens, and it never asks another module to do something."
+  - "The list is closed and lives in one file (base/api/announcements.ts), the same as the table in design §4: session ended (with the reason of M03.6), connection lost, connection back, like changed, subscription changed, position saved, friend request answered, group invitation answered, notification arrived, profile changed, upload started, upload ended, video playing, video stopped. Adding one means changing the design table and this file together."
+  - "Each name has a typed payload, so announce('like changed', {videoId}) is checked by TypeScript and a wrong field fails the build."
+  - "onAnnouncement(name, handler) returns an unsubscribe function. React code uses useAnnouncement(name, handler), which unsubscribes when the component goes away."
+  - "Handlers run after the current work (queueMicrotask), in the order they subscribed. A handler that throws is caught and reported (W03-03 report, without the payload); the other handlers still run (NFR-RE-05)."
+  - "Within one tab only. The announcements that other tabs must hear go also through a BroadcastChannel named sparta (they are marked crossTab in the list): session ended (W03-05), upload started / upload ended (M15.13) and video playing (M04.12, W04-08: other tabs pause their player). A message from another tab is checked against the list and ignored if unknown."
+  - "On the web server (SSR) announce does nothing: announcements are only for the browser."
+  - "No announcement is ever logged with its IDs in production; in development a debug view lists them (name and time)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. M05 calls announce('like changed', {videoId})."
+    - "2. After the current work, every handler of 'like changed' runs; M10 marks Liked videos as old."
+  alternative_flows:
+    - name: Another tab
+      steps:
+        - "Tab A announces 'session ended'; tab B gets it through the BroadcastChannel and runs its own handlers."
+  edge_cases:
+    - "A handler throws — it is reported, the others run."
+    - "A handler subscribes during an announcement — it gets the next one, not this one."
+    - "The browser has no BroadcastChannel — cross-tab falls back to the storage event of a localStorage key (written and removed at once)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: announcements, does: "the list, announce, onAnnouncement, useAnnouncement, the cross-tab bridge"}
+offers:
+  - {name: announce, gets: "a name from the list and its IDs", gives: "nothing"}
+  - {name: "onAnnouncement / useAnnouncement", gets: "a name and a handler", gives: "an unsubscribe function"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "handlers for each name", kept_in: "memory of the tab", until: "they unsubscribe or the tab closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: none
+  inp: "Handlers run after the click's own work."
+  cls: none
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["Messages from other tabs are checked against the list; unknown ones are ignored."]
+  device: ["Only names and IDs cross tabs; never tokens or texts."]
+  never_log: ["Announcement payloads."]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "two handlers of 'like changed', the first throws", when: "it is announced", then: "the error is reported without the payload, and the second handler still runs", covers: [NFR-RE-05]}
+  - {id: AC-2, given: "announce('like changed', {videoId, text: 'x'})", when: "the code is type-checked", then: "the build fails", covers: []}
+  - {id: AC-3, given: "two tabs", when: "tab A announces 'session ended'", then: "tab B's handlers run with the same reason; 'like changed' never crosses tabs", covers: []}
+  - {id: AC-4, given: "a message 'make admin' posted on the sparta channel by a script", when: "a tab receives it", then: "it is ignored", covers: []}
+tests:
+  unit: ["order, error isolation, unsubscribe", "cross-tab bridge and fallback"]
+  component: ["useAnnouncement unsubscribes on unmount"]
+  browser: ["AC-3 with two pages of one context"]
+  accessibility: []
+fake_data: []
+storybook: []
+out_of_scope: ["What each module does when it hears an announcement (module specs)"]
+done_when:
+  - All acceptance criteria pass.

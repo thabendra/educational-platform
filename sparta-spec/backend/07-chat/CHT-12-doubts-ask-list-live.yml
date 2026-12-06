@@ -1,0 +1,188 @@
+# CHT-12 · Public doubts: ask, list, live
+id: CHT-12
+title: "Public doubts: ask, list, live"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-08
+  - CHT-01
+used_by:
+  - CHT-13
+  - CHT-16
+  - CHT-17
+  - CHT-19
+goal: "Ask and list doubts with live updates on the video's topic."
+requirements:
+  functional:
+    - FR-PD-01
+    - FR-PD-02
+    - FR-WT-18
+  non_functional:
+    - NFR-PE-07
+  change_requests:
+    - CR-06
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer on a watch page (and the video's vendor)"
+  i_want: "to ask a public doubt about the video and see everyone's doubts update live"
+  so_that: "questions get answered in the open, and the list changes within seconds without moving under me (FR-PD-01, FR-PD-02, FR-WT-18, CR-06)"
+priority: Must
+actors: [Customers, the video's vendor, GraphQL (videoDoubts, doubt, askDoubt), "Chat (WebSocket topic video:{id}:doubts)", Notification (chat.doubt_created)]
+preconditions:
+  - "CHT-08 (socket) and CHT-01 (video_copy) are done."
+postconditions:
+  - "Tables doubts and doubt_events; gRPC ChatService/AskDoubt, ListVideoDoubts and GetDoubt served; the doubts topic with live events and catch-up."
+business_rules:
+  - "FR-PD-01 / FR-WT-18: a customer asks from the Public area; a doubt asked outside any room is public. Text 1–chat.text.max-length (1,000), not only spaces → TEXT_LENGTH."
+  - "The video must be AVAILABLE in video_copy (read FOR SHARE): DELETED within its read-only week → READ_ONLY (VG-12); otherwise missing or DELETED → VIDEO_UNAVAILABLE."
+  - "Idempotency: idempotencyKey → doubts.client_request_id, unique (author_id, client_request_id); a repeat returns the same doubt."
+  - "§5.12 save, then publish: one transaction inserts the doubt (status OPEN, vendor_id copied from video_copy), a doubt_events row {type doubt.created, payload = the Doubt as sent on the socket} and outbox chat.doubt_created {doubtId, videoId, videoTitle, vendorId, asker} (the vendor's list notice, FR-PD-05). After commit PUBLISH doubt.created on video:{videoId}:doubts with eventId = the doubt_events id."
+  - "Every later change in CHT-13 to CHT-17 writes its doubt_events row in its own transaction and publishes after commit the same way."
+  - "FR-PD-02 list: every logged-in customer and the video's own vendor (another vendor → NOT_FOUND; the Super Admin → FORBIDDEN by role); newest first (id DESC); filter ALL / OPEN / SOLVED (REMOVED_BY_CHANNEL doubts show only under ALL, with the text replaced by \"Removed by channel\"); page default chat.list.page-size (20), at most chat.list.max-page-size (50); signed cursor. During the read-only week only participants may read (CHT-17); status shows READ_ONLY."
+  - "GetDoubt (from a notice link): the same visibility; a deleted doubt → NOT_FOUND (the notice shows no longer available, FR-NT-07)."
+  - "Topic video:{videoId}:doubts: subscribe while the Public tab is open (CR-06): customers and the video's vendor while the video is AVAILABLE, or participants during the read-only week; else NOT_FOUND."
+  - "Live without jumping (CR-06): doubt.created makes a \"1 new doubt\" pill in the web app; the list moves only when the user clicks it."
+  - "Catch-up (§5.12): the page subscribes first, then loads the list. On reconnect it subscribes with since {lastEventId} (the last event it got) or, if it got none, since {lastSeenAt} (the load time): events of that video after it, oldest first, at most chat.ws.catch-up-max (200); more, or older than chat.doubt-events.retention-hours (24 h) → resync.required (reload the doubts with GraphQL)."
+  - "Doubt text is plain text. Suspended customers' doubts stay visible (FR-CM-08)."
+  - "Caller for askDoubt: CUSTOMER only (FORBIDDEN otherwise). ≤ 1 s p95 (NFR-PE-07)."
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  journeys: []
+  decisions: ["§5.12 Flow 13 (video copy, topic per video, save then publish, pill, 24-hour event log)", "CR-06"]
+behaviour:
+  main_flow:
+    - "Ask: validate; transaction (doubt + event + outbox); commit; publish; return the Doubt."
+    - "List: visibility check; query (video_id, status, id DESC); return the page."
+    - "Subscribe: access check; join; catch-up from doubt_events."
+  alternative_flows:
+    - name: Chat Redis down
+      steps: ["The doubt is saved and the vendor notice still goes through the outbox; viewers see it on reconnect or reload."]
+  edge_cases: ["A vendor asking on their own video — FORBIDDEN (vendors answer, they don't ask)."]
+user_messages:
+  - {code: TEXT_LENGTH, text: "Write between 1 and 1,000 characters."}
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Query.videoDoubts}
+    - {contract: graphql/chat.graphqls, operation: Query.doubt}
+    - {contract: graphql/chat.graphqls, operation: Mutation.askDoubt}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: doubtCreated}
+    - {contract: asyncapi/chat-websocket.yaml, message: resyncRequired}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/AskDoubt}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListVideoDoubts}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/GetDoubt}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: doubts
+      purpose: "Public doubts on a video (§8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7"}
+        - {name: video_id, type: uuid, null: false}
+        - {name: vendor_id, type: uuid, null: false, notes: "copied from video_copy when asked"}
+        - {name: author_id, type: uuid, null: false}
+        - {name: text, type: varchar(1000), null: false}
+        - {name: status, type: varchar(24), null: false, default: "'OPEN'", notes: "OPEN | SOLVED | REMOVED_BY_CHANNEL (§8.4)"}
+        - {name: solution_answer_id, type: uuid, null: true, notes: "CHT-14"}
+        - {name: edited_at, type: timestamptz, null: true}
+        - {name: source_message_id, type: uuid, null: true, notes: "Make public (CHT-16)"}
+        - {name: read_only_until, type: timestamptz, null: true, notes: "CHT-17"}
+        - {name: client_request_id, type: uuid, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["doubts_request_uk (author_id, client_request_id)"]
+      foreign_keys: []
+      checks: ["doubts_status_ck: status IN ('OPEN','SOLVED','REMOVED_BY_CHANNEL')", "doubts_solved_ck: (status = 'SOLVED') = (solution_answer_id IS NOT NULL)"]
+      indexes:
+        - {name: doubts_video_status_idx, columns: "video_id, status, id DESC", where: "", reason: "list with the filter (FR-PD-02) and counts (CHT-18)"}
+        - {name: doubts_vendor_open_idx, columns: "vendor_id, id DESC", where: "status = 'OPEN'", reason: "vendor dashboard's newest open doubts (FR-VD-02, CHT-18)"}
+        - {name: doubts_author_idx, columns: "author_id", where: "", reason: "participants (CHT-17)"}
+      triggers: ["doubts_set_updated_at (sparta_set_updated_at, PLT-03)"]
+    - name: doubt_events
+      purpose: "24-hour log of live doubt events for catch-up (§8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7 = eventId"}
+        - {name: video_id, type: uuid, null: false}
+        - {name: type, type: varchar(32), null: false, notes: "the socket message type, e.g. doubt.created"}
+        - {name: payload, type: jsonb, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [id]
+      unique: []
+      foreign_keys: []
+      checks: []
+      indexes:
+        - {name: doubt_events_video_idx, columns: "video_id, id", where: "", reason: "catch-up (§8.10)"}
+        - {name: doubt_events_created_idx, columns: "created_at", where: "", reason: "24-hour purge (CHT-19)"}
+      triggers: []
+  uses_tables:
+    - {name: video_copy, owner_spec: CHT-01, access: "read FOR SHARE"}
+    - {name: user_copy, owner_spec: CHT-01, access: read}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V7__create_doubts.sql"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.doubt_created, when: "a doubt is asked", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL); authenticated socket for the topic"
+  authorization: ["ask: CUSTOMER", "read: customers and the video's vendor"]
+  input_validation: ["text 1–1000", "UUIDs", "first 1–50"]
+  data_classes: ["public to logged-in users"]
+  never_log: ["doubt text"]
+  threats: [{threat: "Script in posts", mitigation: "plain text, escaped by the web app"}]
+rate_limits: [{scope: per user, limit: "general 100 / min (gateway)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Chat Redis", timeout: 50 ms, retry: none, breaker: yes, on_failure: "saved; live push lost; catch-up later", cap: AVAILABILITY}]
+consistency:
+  transactions: ["doubt + event + outbox"]
+  races: [{case: "video deleted while asking", solution: "copy row FOR SHARE vs CHT-17's lock"}]
+  idempotency: "idempotencyKey"
+caching: []
+performance:
+  targets:
+    - {metric: "askDoubt", target: "≤ 1 s p95", source: NFR-PE-07}
+    - {metric: "doubt shown on other open pages", target: "≤ 5 s", source: "FR-PD-02"}
+  expected_load: "1,000 sockets, many following doubts (NFR-CAP-06)"
+observability: {metrics: ["chat_doubts_total{action}", "chat_doubt_event_delivery_seconds"], logs: [], alerts: []}
+configuration:
+  - chat.text.max-length
+  - chat.list.page-size
+  - chat.list.max-page-size
+  - chat.ws.catch-up-max
+  - chat.doubt-events.retention-hours
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer on a watch page", when: "they ask a doubt", then: "another customer and the vendor see it; chat.doubt_created sent", covers: [FR-PD-01, FR-PD-02, FR-PD-05]}
+  - {id: AC-2, given: "an empty or 1,001-character doubt", when: "asked", then: "TEXT_LENGTH", covers: [FR-PD-01]}
+  - {id: AC-3, given: "a second browser with the Public tab open", when: "a doubt is asked", then: "a 1 new doubt pill within 5 s; the list doesn't move", covers: [FR-PD-02, CR-06]}
+  - {id: AC-4, given: "doubts open and solved", when: "filtered OPEN and SOLVED", then: "only those", covers: [FR-PD-02]}
+  - {id: AC-5, given: "another vendor", when: "videoDoubts", then: "NOT_FOUND", covers: [FR-PD-02]}
+  - {id: AC-6, given: "a tab offline for 2 minutes", when: "it resubscribes with since", then: "the missed events arrive", covers: [FR-PD-02]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis, two Chat instances: AC-1 to AC-6"]
+  contract: ["chat.doubt_created via EventContract; frames against chat-websocket.yaml"]
+  api: ["@ApiTest videoDoubts, doubt, askDoubt; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Two browsers on the same watch page; ask in one"]
+out_of_scope: ["Answers (CHT-13); Solution and Helpful (CHT-14); edit, delete, report (CHT-15)"]
+done_when: ["All acceptance criteria pass in CI."]

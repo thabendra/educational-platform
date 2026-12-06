@@ -1,0 +1,143 @@
+# W01-08 · Offline bar and session messages
+id: W01-08
+title: "Offline bar and session messages"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W01-04
+  - W03-09
+used_by:
+  - W18-01
+goal: "The user always knows that the connection is lost or why the session ended."
+pages: []
+requirements:
+  functional:
+    - FR-LI-06
+    - FR-LI-07
+    - FR-LI-11
+  non_functional:
+    - NFR-US-03
+  change_requests: []
+design:
+  - M01.6
+  - M01.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A logged-in user
+  i_want: to always see when the connection is lost or live updates are off, and why my session ended
+  so_that: I'm never confused about what SPARTA is doing (M01.6, M01.11, M03.6)
+priority: Must
+preconditions:
+  - "W01-04 (app layout) and W03-09 (connection state) are done."
+postconditions:
+  - "The App shell draws the starting screen, the offline bar, the live-off notice and the session message on the login page."
+business_rules:
+  - "Starting screen (M01.4 step 1): while a CSR page waits for the session (W03-04), the SPARTA logo on a plain --bg page, nothing else. It never shows a login form. If the first /session/token can't reach the web server for 5 s, it adds 'Can't reach SPARTA.' and a Try again button (M01.11); a network problem never logs the user out."
+  - "Offline bar (M03.12): shown when useConnection() is offline for web.offline.bar-delay-ms (W03-09): 'You're offline. SPARTA will reconnect by itself.' A thin bar over the bottom of the top bar; it moves nothing (CLS). When the connection is back it disappears and 'Back online' is read politely."
+  - "Live-off notice (M03.7): when useConnection() is liveOff: 'Close another SPARTA tab to get live updates.' under the top bar as a small page message (W02-10, kind info), with no button; it goes when live updates work again. Offline wins over liveOff."
+  - "Session message on login (M03.6, W03-05): /login?reason= shows the reason's text in a page message above the form (W02-10, kind info, or danger for suspended and reused). The reason is checked against the fixed list (loggedOut, inactive, expired, endedElsewhere, passwordMaybeChanged, suspended, reused); anything else shows nothing. The reason is removed from the address with replace after it is shown, so a refresh doesn't show it again, but next stays."
+  - "FR-LI-07: a Super Admin whose older session ended because of a newer login sees 'Your session has ended. Please log in again.' (endedElsewhere)."
+  - "FR-LI-06 / FR-LI-11: inactive shows 'You were logged out because you were inactive.'; suspended shows 'Your account is suspended.'"
+  - "Session ended during an upload (M01.11, FR-FP-15, M15.14): if 'session ended' arrives while this tab's upload runs, the App shell shows only the upload's progress box on a plain page with the message 'Your session has ended. The upload continues; you'll need to log in again after it.' Login opens when 'upload ended' arrives."
+  - "NFR-US-03: every text says what happened and what happens next; no technical words."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-18]
+  prototype: [P-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Starting screen", "Offline bar", "Live-off notice", "Session message on login", "Upload-only screen after the session ended"]
+  wide: "The bar spans the page under the top bar."
+  narrow: "The same; the text wraps to two lines at most."
+  states: {loading: "Starting screen.", empty: none, filled: none, working: "Try again on the starting screen.", error: "Can't reach SPARTA.", offline: "Offline bar."}
+  texts:
+    - {where: "starting screen without network", text: "Can't reach SPARTA."}
+    - {where: "offline bar", text: "You're offline. SPARTA will reconnect by itself."}
+    - {where: "back online (screen reader)", text: "Back online"}
+    - {where: "live-off notice", text: "Close another SPARTA tab to get live updates."}
+    - {where: "session ended during an upload", text: "Your session has ended. The upload continues; you'll need to log in again after it."}
+    - {where: "login messages", text: "the seven reason texts of W03-05"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The network drops for 10 s; after 2 s the offline bar shows."
+    - "2. It comes back; the bar goes; 'Back online' is read."
+  alternative_flows:
+    - name: Inactive
+      steps:
+        - "W03-05 opens /login?reason=inactive&next=%2Ffriends; the message shows; the address becomes /login?next=%2Ffriends."
+  edge_cases:
+    - "/login?reason=<script> — nothing shows."
+    - "Offline on the starting screen — 'Can't reach SPARTA.' with Try again, not the offline bar."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: StartingScreen, gets: "session state, can't reach", tells: "try again"}
+    - {component: OfflineBar, gets: "connection state", tells: "nothing"}
+    - {component: LiveOffNotice, gets: "connection state", tells: "nothing"}
+    - {component: SessionReasonMessage, gets: "reason from the address", tells: "nothing"}
+    - {component: UploadOnlyScreen, gets: "upload running after session end", tells: "nothing"}
+  controller: []
+  data: []
+offers: []
+places:
+  - "The upload progress box on the upload-only screen (M15)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["connection lost", "connection back", "session ended", "upload ended"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "reason", kept_in: "address (?reason=), removed after it is shown", until: "shown once"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser (the login message is drawn in the browser on the SSG login page)"
+  lcp: "The login form doesn't wait for the message."
+  inp: none
+  cls: "The bar lies over the page; the login message has a kept space above the form."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: []
+  focus: ["Login with a reason: focus on the message first (W03-05)."]
+  screen_reader: ["Bar and notice read politely; suspended and reused read at once."]
+security:
+  network: []
+  shown_text: ["Reason texts from a fixed list only."]
+  access: []
+  device: []
+  never_log: []
+configuration:
+  - web.offline.bar-delay-ms (2000)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a logged-in page", when: "the network is off for 2 minutes", then: "the offline bar shows after 2 s, nobody is logged out, and it goes when the network is back", covers: [NFR-US-03]}
+  - {id: AC-2, given: "30 minutes without activity", when: "login opens", then: "it says 'You were logged out because you were inactive.'", covers: [FR-LI-06]}
+  - {id: AC-3, given: "the Super Admin logged in on two computers", when: "the older one renews", then: "its login says 'Your session has ended. Please log in again.'", covers: [FR-LI-07]}
+  - {id: AC-4, given: "a suspended user", when: "login opens", then: "it says 'Your account is suspended.'", covers: [FR-LI-11]}
+  - {id: AC-5, given: "a 6th tab", when: "live updates are refused", then: "'Close another SPARTA tab to get live updates.' shows and goes when a tab closes", covers: [NFR-US-03]}
+  - {id: AC-6, given: "/login?reason=bogus", when: "it opens", then: "no message shows", covers: []}
+tests:
+  unit: ["reason list"]
+  component: ["each part's states"]
+  browser: ["AC-1 to AC-5 with the fake backend and Playwright offline mode"]
+  accessibility: ["axe on login with each reason"]
+fake_data: ["Each session end reason"]
+storybook: ["Starting screen, offline bar, live-off notice, each login reason, upload-only screen"]
+out_of_scope: ["Deciding the reason (W03-05)", "Deciding the connection state (W03-09)", "The upload box (W15)"]
+done_when:
+  - All acceptance criteria pass.

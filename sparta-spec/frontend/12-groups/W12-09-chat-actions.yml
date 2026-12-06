@@ -1,0 +1,142 @@
+# W12-09 · Edit, delete and Make public
+id: W12-09
+title: "Edit, delete and Make public"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-07
+used_by:
+  - W18-02
+  - W18-03
+goal: "Authors change their own messages or copy one as a public doubt."
+pages: []
+requirements:
+  functional:
+    - FR-GR-08
+    - FR-GR-11
+  non_functional: []
+  change_requests: []
+design:
+  - M12.7
+  - M12.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The author of a room message
+  i_want: to edit or delete my message, or post it as a public doubt on one of the room's videos
+  so_that: I can fix what I wrote and share a good question with everyone (FR-GR-08, FR-GR-11, M12.9)
+priority: Must
+preconditions:
+  - "W12-07 (sending) is done."
+postconditions:
+  - "Own sent messages have Edit, Delete and Make public in their ⋮ menu."
+business_rules:
+  - "Only the author's sent messages have the ⋮ menu (Edit, Delete, Make public); waiting messages have their own actions (W12-07). Read-only rooms have none."
+  - "CR-18: Edit and Delete need a connection; they aren't kept on the device."
+  - "Edit (FR-GR-08): a dialog (W02-09) with the text, the 1–1,000 rule; Save after a change. sendOnChat('message.edit', {messageId, text}); the dialog waits for the ack; the message then shows 'edited' (also live for others). No answer or an error: the dialog stays open with the error."
+  - "Delete (FR-GR-08): asks first ('Delete this message?', action 'Delete'). sendOnChat('message.delete', {messageId}); it then shows 'Message deleted'. Safe to repeat."
+  - "Make public (FR-GR-11, CR-06): a dialog: 'Everyone on SPARTA will see this as a doubt with your name.', the text, and the video to post it on (the room's available videos; with one video it is already chosen). makePublic {idempotencyKey, messageId, videoId} waits for the backend. Then the message shows 'Made public', a link to /doubt/:id (W09-08). The doubt is an independent copy: editing or deleting the message doesn't change it."
+  - "A message already public (madePublicDoubtId) shows the 'Made public' link instead of Make public. ALREADY_PUBLIC (made public in another tab): the room's messages load again and the same link appears."
+  - "Errors: TEXT_LENGTH 'Write between 1 and 1,000 characters.'; FORBIDDEN 'You don't have access to that.'; READ_ONLY 'This discussion is read-only.'; NOT_FOUND 'This item doesn't exist or is no longer available.'; VIDEO_UNAVAILABLE 'This video is unavailable.' at the video choice."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08, ST-07]
+  decisions: []
+  prototype: [C-12]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["⋮ menu on own messages", "Edit dialog", "Delete confirmation", "Make public dialog with video choice", "'Made public' link"]
+  wide: "Medium dialogs."
+  narrow: "Dialogs fill the screen."
+  states: {loading: none, empty: none, filled: "Menus on own messages.", working: "The dialog's button working.", error: "Error in the dialog; text kept.", offline: "The no-network text in the dialog."}
+  texts:
+    - {where: "menu", text: "Edit · Delete · Make public"}
+    - {where: "delete confirm", text: "Delete this message?"}
+    - {where: "make public", text: "Everyone on SPARTA will see this as a doubt with your name."}
+    - {where: "link", text: "Made public"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The author edits a message; it shows 'edited' for everyone."
+    - "2. They choose Make public, pick the second video and confirm; the message shows 'Made public' with a link."
+    - "3. The link opens the doubt on the watch page."
+  alternative_flows:
+    - name: Make public twice
+      steps:
+        - "From another tab — ALREADY_PUBLIC; the same link appears; one doubt exists."
+  edge_cases:
+    - "Edit while offline — the dialog stays open with the no-network text."
+    - "Another member's message — no ⋮ menu."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: MessageMenu, gets: "a message, the room's videos", tells: "edit, delete, make public"}
+    - {component: MakePublicDialog, gets: "message, videos", tells: "made public"}
+  controller:
+    - {name: useMessageActions, does: "edit and delete over the chat connection; make public with a key"}
+  data:
+    - {name: "sendOnChat message.edit and message.delete (W03-07)", does: "edit and delete"}
+    - {name: makePublic, does: "the mutation through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.makePublic(input: MakePublicInput) : DoubtPayload", when: "Make public confirmed", after: "'Made public' with the link", repeat: "yes with the same idempotencyKey (one doubt)"}
+live:
+  - {topic: "(chat connection)", event: "message.edit → ack", does: "the message shows 'edited'"}
+  - {topic: "(chat connection)", event: "message.delete → ack", does: "the message shows 'Message deleted'"}
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: TEXT_LENGTH, user_sees: "Write between 1 and 1,000 characters."}
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: READ_ONLY, user_sees: "This discussion is read-only."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+  - {code: ALREADY_PUBLIC, user_sees: "the same 'Made public' link"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the make-public key", kept_in: "the dialog", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Menus and dialogs open at once."
+  cls: "Dialogs lie over the page."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["⋮ with Enter; Esc closes dialogs."]
+  focus: ["Back to ⋮ after a dialog."]
+  screen_reader: ["The ⋮ button is named 'Actions for your message'."]
+security:
+  network: []
+  shown_text: ["Plain text."]
+  access: ["Own messages only; the server checks every edit and delete."]
+  device: ["Edits and deletes are never kept on the device."]
+  never_log: ["Message texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the author's message and another member's", when: "each menu is looked for, and the author edits and deletes theirs", then: "only the author has the menu, the edit shows 'edited' and the delete shows 'Message deleted'", covers: [FR-GR-08]}
+  - {id: AC-2, given: "a room with 2 videos", when: "the author makes a message public on the second, makes it public again and then edits the message", then: "one doubt appears on the second video, the second try shows the same link, and the doubt doesn't change", covers: [FR-GR-11]}
+tests:
+  unit: ["useMessageActions: acks, errors, key"]
+  component: ["MessageMenu, MakePublicDialog with one and several videos"]
+  browser: ["AC-1, AC-2 with the fake chat server and backend"]
+  accessibility: ["axe on the dialogs"]
+fake_data: ["Own and others' messages; a message already public"]
+storybook: ["MakePublicDialog", "MessageItem with 'Made public'"]
+out_of_scope: ["The public doubt itself (W09)"]
+done_when:
+  - All acceptance criteria pass.

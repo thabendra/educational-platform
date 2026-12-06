@@ -1,0 +1,133 @@
+# W04-08 · Several tabs, browsers and phones
+id: W04-08
+title: "Several tabs, browsers and phones"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W04-03
+  - W04-05
+used_by:
+  - W18-02
+  - W18-03
+  - W18-05
+goal: "Only one tab plays, and the player works on all supported browsers and phones."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-CO-01
+    - NFR-CO-02
+    - NFR-CO-04
+    - NFR-CO-05
+  change_requests: []
+design:
+  - M04.12
+  - M04.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A viewer with several tabs, browsers and devices
+  i_want: only one SPARTA tab to play at a time, and the player to work on my computer, tablet and phone
+  so_that: two videos never play over each other, and I can watch anywhere (NFR-CO-01, NFR-CO-02, M04.12)
+priority: Must
+preconditions:
+  - "W04-03 (controls) and W04-05 (states and errors) are done."
+postconditions:
+  - "Starting a video pauses the players of other tabs, and the player works on every supported browser and device."
+business_rules:
+  - "One tab plays (M04.12): when a video starts, the player announces 'video playing' with its tab ID across tabs (W03-01, BroadcastChannel). Players in other tabs pause and save their position (W04-06)."
+  - "A hidden tab keeps playing (M04.2); there is no small player that stays when the page is left: leaving the page stops the video."
+  - "NFR-CO-01: the latest 2 versions of Chrome, Edge, Firefox and Safari."
+  - "NFR-CO-02: desktop, laptop, tablet, Android and iPhone browsers."
+  - "NFR-CO-05 / FD-30: hls.js where Media Source (or Apple's ManagedMediaSource) exists, which includes current iPhones. Where it doesn't, the native HLS player plays manifests.hls with crossorigin use-credentials, so the cookie is sent; there the quality list is hidden (W04-04)."
+  - "iPhone (M04.2): fullscreen uses Apple's own player; only mute is shown (W04-03)."
+  - "NFR-CO-04: works in portrait and landscape; fullscreen uses landscape (W04-03)."
+  - "What the player remembers (M04.14): state, played time and fixed quality in memory until the player closes; loaded pieces 30 s ahead and 30 s behind in memory; the time of the last access in memory; the unsent position in memory until saved, too old or the session ends; volume and mute in localStorage (not private)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  decisions: [FD-30]
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own"]
+  wide: none
+  narrow: "Phones: the player full width; fullscreen in landscape."
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A video plays in tab A."
+    - "2. The customer starts another video in tab B; tab A pauses and saves its position."
+  alternative_flows:
+    - name: iPhone
+      steps:
+        - "The video plays inline; fullscreen opens Apple's player; only mute is shown."
+  edge_cases:
+    - "Two players on one page — the same rule: the newer one plays."
+    - "A browser without BroadcastChannel — the storage-event fallback of W03-01."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: onePlayer, does: "announces playing and pauses on another tab's playing"}
+  data:
+    - {name: "engine choice", does: "hls.js with Media Source or ManagedMediaSource, else native HLS"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: ["video playing"], reacts_to: ["video playing (from another tab or player: pause and save)"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "this tab's ID", kept_in: "memory", until: "the tab closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: none
+  cls: none
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["Messages from other tabs are checked against the announcement list."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the player flows (start, controls, quality, errors, resume)", when: "they run on the latest 2 versions of Chrome, Edge, Firefox and Safari", then: "all pass", covers: [NFR-CO-01]}
+  - {id: AC-2, given: "a laptop, a tablet, an Android phone and an iPhone", when: "the main flows run", then: "all pass", covers: [NFR-CO-02]}
+  - {id: AC-3, given: "a phone", when: "it is turned and fullscreen is used", then: "the player works in portrait and landscape and fullscreen is landscape", covers: [NFR-CO-04]}
+  - {id: AC-4, given: "Safari on iPhone and a browser without Media Source", when: "a video opens", then: "it plays with the cookie", covers: [NFR-CO-05]}
+  - {id: AC-5, given: "a video playing in tab A", when: "another starts in tab B", then: "tab A pauses and saves its position", covers: []}
+tests:
+  unit: ["onePlayer with a fake channel"]
+  component: []
+  browser: ["AC-5 in Playwright with two pages", "AC-1 in Playwright chromium, firefox, webkit plus Edge", "AC-2 to AC-4 in the device run"]
+  accessibility: []
+fake_data: ["The test HLS video"]
+storybook: []
+out_of_scope: ["The announcement bridge (W03-01)"]
+done_when:
+  - All acceptance criteria pass.

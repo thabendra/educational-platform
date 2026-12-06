@@ -1,0 +1,89 @@
+# NTF-03 · Bell count
+id: NTF-03
+title: "Bell count"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+  - NTF-02
+used_by: []
+goal: "An exact unread count from a partial index, pushed after each change."
+requirements:
+  functional:
+    - FR-NT-01
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Any role"
+  i_want: "a bell in the top bar with the exact number of unread notices, updated live"
+  so_that: "I always know when something new is waiting (FR-NT-01)"
+priority: Must
+actors: [Every role, GraphQL (Query.notificationBell), Notification]
+preconditions:
+  - "NTF-01 (notices) and NTF-02 (stream) are done."
+postconditions:
+  - "gRPC NotificationService/GetBell served; bell events pushed after every change."
+business_rules:
+  - "§8.7: the count is a live count over the partial index notifications_unread_idx (read_at IS NULL), not a stored counter, so it can't drift: SELECT count(*) FROM notifications WHERE recipient_id = ? AND read_at IS NULL."
+  - "The exact number is returned (FR-NT-01); the web app may show large numbers as 99+."
+  - "Pushed as bell {unreadCount} on the stream: at stream start (after catch-up), and after every change for that user (new notice, mark read, mark all read, delete, purge of unread rows), computed after the commit."
+  - "A fan-out (NTF-04) pushes one bell per recipient per page, not per row."
+  - "Any role can call (CUSTOMER, VENDOR, SUPER_ADMIN); always the caller's own count."
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  journeys: []
+  decisions: ["§8.7 bell = live count of a partial index"]
+behaviour:
+  main_flow:
+    - "GetBell: count; return."
+    - "After a commit touching user U: count for U; publish bell on notify:{U} if U has a stream."
+  alternative_flows: []
+  edge_cases: ["A user with 2,000 unread — still one index-only count (well under 10 ms)."]
+user_messages: []
+api:
+  external:
+    - {contract: graphql/notification.graphqls, operation: Query.notificationBell}
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: bell}
+  grpc_serves:
+    - {contract: proto/sparta/notification/v1/notification.proto, method: NotificationService/GetBell}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: "read (notifications_unread_idx)"}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "access JWT → metadata (GraphQL)", authorization: ["own count"], input_validation: [], data_classes: [], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Notification DB", timeout: "1 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE (the bell shows its last value)", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [{case: "two changes at once", solution: "each push is a fresh count after commit"}], idempotency: "read"}
+caching: []
+performance: {targets: [{metric: "GetBell", target: "≤ 20 ms p95", source: "NFR-PE-01"}], expected_load: "every page load of every user"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "3 unread", when: "the bell is read", then: "3", covers: [FR-NT-01]}
+  - {id: AC-2, given: "an open stream", when: "a new notice arrives, then one is marked read", then: "bell 4, then 3, pushed", covers: [FR-NT-01, FR-NT-08]}
+  - {id: AC-3, given: "two tabs", when: "mark all read in one", then: "the other's bell becomes 0", covers: [FR-NT-04]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-3"]
+  contract: ["bell event against notification-sse.yaml"]
+  api: ["@ApiTest notificationBell; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: { notificationBell { unreadCount } }"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,215 @@
+# PLT-09 · CI pipeline template
+id: PLT-09
+title: "CI pipeline template"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-01
+  - PLT-02
+used_by:
+  - PLT-16
+goal: "A per-service GitHub Actions pipeline: tests, scans, contract checks, one image per commit, kind smoke test."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-04
+    - NFR-MA-05
+    - NFR-MA-10
+    - NFR-MA-11
+    - NFR-SE-09
+    - NFR-SE-11
+    - NFR-MA-06
+    - NFR-CO-08
+    - NFR-MA-08
+  change_requests: []
+architecture:
+  - §9.4
+  - §10
+  - A-25
+  - A-33
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer and owner of SPARTA
+  i_want: every change of every service built, tested, scanned and checked against the contracts automatically, with one image per commit that can be deployed or rolled back by the pipeline only
+  so_that: main is always deployable (NFR-MA-04), nobody changes production by hand (NFR-MA-05), and each service ships alone (NFR-MA-08)
+priority: Must
+actors: [Developer (opens pull requests), GitHub Actions, GitHub Container Registry, the temporary kind cluster in CI]
+preconditions:
+  - "PLT-01 is done (convention plugin, Dockerfile, Helm library chart, hello service)."
+  - "PLT-02's scripts exist (the merge pipeline uses them to start kind with LocalStack)."
+postconditions:
+  - "One reusable workflow .github/workflows/_service.yml with the pull-request and main stages, and one small caller workflow per service (account.yml, video.yml, …, gateway.yml, graphql.yml, worker.yml, hello.yml)."
+  - "Workflows for the shared parts: contracts.yml (contract checks), infra.yml (Helm lint, Terraform validate and plan), security-weekly.yml (full-history secret scan, dependency rescan)."
+  - "Branch protection on main: changes only through pull requests; the one required check is ci-gate (see business rules)."
+business_rules:
+  - "A-25 / NFR-MA-08: one pipeline per service. It runs when the service's folder changes, or when something it uses changes: libs/**, contracts/**, deploy/helm/sparta-service/**, gradle/**, build-logic/**."
+  - "GitHub never reports a required check for a workflow skipped by its path filter, so per-service checks can't be required directly. One workflow ci.yml always runs: a changes job (dorny/paths-filter, pinned) decides which services are affected and calls _service.yml for each; a final job ci-gate (if: always()) passes only when every called pipeline passed or was not needed. Only ci-gate is a required check."
+  - "NFR-MA-04: the pull-request stage finishes within 15 minutes; main is always deployable, so a red main is fixed first (no new merges until it is green)."
+  - "NFR-MA-10: business logic line coverage ≥ 70 % (JaCoCo; generated code, configuration and DTO classes excluded); an API test for every operation in the contracts; an access-control test for every operation and role. A coverage check script fails the build when one is missing."
+  - "NFR-MA-11 (§10, decision A-33): SonarQube Community Edition analyses every pull request and every main build. It runs as a temporary server inside the CI job (no hosted server, no account, no cost). Any open BLOCKER or HIGH-severity issue (bug, vulnerability or security hotspot rated high) fails the build; coverage comes from JaCoCo."
+  - "Because the server is temporary, SonarQube keeps no history between runs: every run analyses the whole service and the gate checks all open issues, not only new code. A hosted server can be added later without changing the services (only sonar.host.url and a token)."
+  - "NFR-SE-11: Trivy scans the Gradle lock files on pull requests and the image on main; HIGH or CRITICAL with a fixed version available fails the build. Gradle dependency locking is on for every configuration, so scans and builds see exact versions."
+  - "NFR-SE-09: gitleaks scans the pull request's commits; a weekly job scans the whole history."
+  - "NFR-CO-08 / §7.1: contract checks fail on a breaking change: buf breaking for .proto, graphql-inspector for the GraphQL SDL, oasdiff for OpenAPI, an AsyncAPI diff for events.yaml, and a script for the error catalogue (a removed or renamed code is breaking)."
+  - "NFR-MA-06: on main the image is built once, tagged with the commit id, scanned, pushed to ghcr.io and referenced by digest from then on; no stage rebuilds it."
+  - "NFR-MA-05 / CR-01: the AWS deploy stage is written but switched off (repository variable DEPLOY_AWS=false); if switched on it deploys the same digest with helm upgrade --atomic. Only the pipeline deploys; no person has deploy rights."
+  - "Rollback: --atomic rolls back by itself when pods never become ready; a later problem uses the rollback workflow (helm rollback) within 10 minutes. The database is never rolled back (expand, then contract, §8.15)."
+  - "Pipelines never hold long-lived cloud keys: the AWS stage uses GitHub OIDC to assume a role (written in PLT-10); GHCR uses the job's GITHUB_TOKEN."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["A-25 (GitHub Actions + Helm, one pipeline per service)", "A-33 (SonarQube Community as a temporary server inside the CI job)", "§10 (SonarQube for NFR-MA-11)", "§9.4 D4 CI/CD pipeline", "CR-01 (AWS stage written, not run)"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "Pull request (all jobs in parallel where possible; concurrency group <service>-<ref>, an older run of the same pull request is cancelled):"
+    - "  1. build-test: ./gradlew :services:<svc>:check — compile, unit and integration tests (Testcontainers PostgreSQL, Redis, LocalStack), API and access-control tests, JaCoCo (≥ 70 % gate in Gradle), the test-coverage script. Uploads the compiled classes and the JaCoCo XML report as job artifacts."
+    - "  1b. sonar (after build-test; ≤ 5 min): start sonarqube:<pinned version>-community with docker run (SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true, so no host kernel setting is needed) while the artifacts download; wait until api/system/status is UP; change the default admin password to a random one for this run (api/users/change_password) and create a token; ./gradlew :services:<svc>:sonar with sonar.host.url=http://localhost:9000, the token, the JaCoCo report and sonar.qualitygate.wait=true; then query api/issues/search for open BLOCKER or HIGH issues and fail if there is any. The issue list goes into the job summary."
+    - "  2. contracts: when contracts/** changed — buf lint + buf breaking against main, graphql-inspector diff, oasdiff breaking, AsyncAPI diff, error-catalogue check, and protoc/GraphQL validation (the same checks as check_all)."
+    - "  3. security: gitleaks on the pull request's commits; Trivy filesystem scan of the lock files."
+    - "  4. chart: helm lint and helm template of the service chart with local and aws values."
+    - "  5. The log-inspection test (PLT-08) runs inside build-test over the API tests' log output."
+    - "Merge to main:"
+    - "  6. image: docker buildx build with the Gradle and layer caches; tag ghcr.io/<owner>/sparta-<svc>:<commit id>; Trivy image scan; push; record the digest; build provenance attestation (actions/attest-build-provenance) and an SBOM (Syft) attached to the image."
+    - "  7. smoke: start kind with scripts/local/up.sh (no observability); deploy every other service at its last green digest (the GHCR tag main-green of each image, resolved to a digest first) and this service at the digest from step 6 (migration Jobs included); run the service's smoke tests (one per flow it takes part in) through the gateway at localhost:8080. When they pass, move this service's main-green tag to the new digest."
+    - "  A service that doesn't exist yet in the registry (early in the build) is replaced by its stub image from the contracts (A-30 stubs), so smoke tests can run from the first service on."
+    - "  8. deploy-aws (off): if DEPLOY_AWS is true — OIDC role, helm upgrade --install --atomic --timeout 10m with the digest, then the smoke tests against AWS."
+  alternative_flows:
+    - name: A check fails on a pull request
+      steps:
+        - "The pull request can't be merged; the job summary shows the failing check (test report, coverage table, scan findings, contract diff)."
+    - name: Main goes red
+      steps:
+        - "The failing job notifies the owner (GitHub notification); new merges wait until a fix makes main green; the last green digest stays the deployable one."
+    - name: Rollback drill (workflow_dispatch rollback.yml)
+      steps:
+        - "Inputs: service, environment (kind | aws), revision (empty = previous). On aws it runs helm rollback and the smoke tests; must finish within 10 minutes (NFR-MA-05)."
+        - "On kind (a fresh CI cluster has no history) it first deploys the previous main-green digest, then the current one, then runs helm rollback and the smoke tests; only the rollback step itself is timed against the 10 minutes."
+    - name: Only a shared library changed
+      steps:
+        - "Every service pipeline runs (their paths include libs/**); each deploys alone, in any order."
+  edge_cases:
+    - "A pull request changes two services — two pipelines run in parallel, each with its own checks."
+    - "A breaking contract change is intended — it must be a new version instead (.v2 event type, new proto package version, new GraphQL field with the old one deprecated); there is no override switch."
+    - "A vulnerability has no fixed version yet — it does not fail the build; it is listed in the job summary and in .trivyignore only with an expiry date and a reason, reviewed weekly."
+    - "Flaky test — no automatic retry of whole jobs; a test known to be flaky is fixed or removed, not retried."
+    - "A pull request from a fork — no secrets are available; image push and smoke stages don't run (they only run on main)."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  coverage_rules:
+    - "Every operationId in contracts/openapi/*.yaml, every Query and Mutation field in contracts/graphql/*.graphqls, every message in the asyncapi files and every rpc in contracts/proto must have at least one test annotated @ApiTest(\"<id>\") in the owning service."
+    - "Every operation with an @auth / security requirement must have @AccessTest(\"<id>\", role) tests for every role: allowed roles get success, other roles get FORBIDDEN (gRPC status PERMISSION_DENIED), and no token gets UNAUTHENTICATED."
+    - "scripts/ci/test-coverage.py lists the missing ones and fails the build."
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+  migration_checks: ["Flyway validate on an empty PostgreSQL (Testcontainers) for every service, then the migrations of main followed by the pull request's (an upgrade, not only a fresh install)"]
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "GITHUB_TOKEN (packages: write only on main); AWS by OIDC (off)"
+  authorization: ["workflow permissions default to contents: read; jobs ask only for what they need (packages: write, id-token: write, attestations: write)"]
+  input_validation: []
+  data_classes: []
+  never_log: ["no secrets are echoed; the AWS role ARN is a repository variable, not a secret"]
+  threats:
+    - {threat: "A malicious pull request steals secrets", mitigation: "pull_request (not pull_request_target) for forks; no secrets on pull-request stages"}
+    - {threat: "A tampered third-party action", mitigation: "every action pinned to a full commit SHA; Dependabot updates them"}
+    - {threat: "The temporary SonarQube server reached by others", mitigation: "it listens on the runner only, uses a random per-run password, and is deleted with the runner"}
+    - {threat: "An image that isn't the tested one is deployed", mitigation: "deploys use the digest from the image job; provenance attestation checked before an AWS deploy"}
+rate_limits: []
+resilience:
+  - {dependency: "GitHub Actions runners, GHCR", timeout: "job timeout 20 min (pull request), 30 min (main)", retry: "none automatic; rerun by hand", breaker: no, on_failure: "the run is red; nothing is deployed", cap: CONSISTENCY}
+consistency:
+  transactions: []
+  races:
+    - {case: "two merges of the same service close together", solution: "concurrency group per service on main without cancel: the second waits; each image has its own commit id"}
+  idempotency: "rerunning a main run rebuilds the same tag; the push is skipped if the digest already exists"
+caching: []
+performance:
+  targets:
+    - {metric: pull-request stage, target: "≤ 15 min (build-test ≤ 9 min, then sonar ≤ 5 min; the other jobs run beside them)", source: NFR-MA-04}
+    - {metric: main stage incl. kind smoke, target: "≤ 25 min", source: "§9.4"}
+    - {metric: rollback, target: "≤ 10 min", source: NFR-MA-05}
+  expected_load: "a few runs a day"
+observability:
+  metrics: []
+  logs: ["each job writes a summary (GITHUB_STEP_SUMMARY): tests, coverage, findings, image digest"]
+  alerts: ["GitHub notification to the owner on a red main"]
+configuration: []          # pipeline values live in the workflow files and repository variables (DEPLOY_AWS, AWS_ROLE_ARN), not in the service config catalogue
+files:
+  - {path: .github/workflows/_service.yml, contents: "reusable workflow (inputs: service, gradle-path, chart-path)"}
+  - {path: .github/workflows/ci.yml, contents: "always runs; changes job (paths-filter per service) → matrix of _service.yml calls → ci-gate"}
+  - {path: .github/workflows/contracts.yml, contents: "the contract checks for any change under contracts/**"}
+  - {path: .github/workflows/infra.yml, contents: "helm lint for all charts, terraform fmt -check, validate and plan (details PLT-10)"}
+  - {path: .github/workflows/rollback.yml, contents: "workflow_dispatch rollback with smoke tests"}
+  - {path: .github/workflows/security-weekly.yml, contents: "gitleaks full history, Trivy rescan of the last main images"}
+  - {path: .github/dependabot.yml, contents: "GitHub Actions and Gradle updates, weekly"}
+  - {path: scripts/ci/test-coverage.py, contents: "@ApiTest / @AccessTest coverage against the contracts"}
+  - {path: scripts/ci/error-catalogue-breaking.py, contents: "fails when a code is removed or renamed compared with main"}
+  - {path: build-logic (sparta.java-service), contents: "the org.sonarqube Gradle plugin with sonar.projectKey = sparta-<service>, JaCoCo XML report path, exclusions for generated code"}
+  - {path: scripts/ci/sonar-gate.sh, contents: "starts the server, sets the run password, makes the token, runs the scan, checks open BLOCKER / HIGH issues"}
+  - {path: .trivyignore, contents: "accepted findings with reason and expiry date"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["The AWS deploy stage is never run (CR-01); it is checked only by actionlint and a dry run of the Helm command."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a pull request that changes only services/hello", when: "it is opened", then: "only hello's pipeline runs, ci-gate passes, and it finishes within 15 minutes", covers: [NFR-MA-04, NFR-MA-08]}
+  - {id: AC-14, given: "a pull request that changes only docs (no service affected)", when: "it is opened", then: "no service pipeline runs and ci-gate still reports success, so the pull request can be merged", covers: [NFR-MA-04]}
+  - {id: AC-2, given: "a pull request that changes libs/platform-core", when: "it is opened", then: "every service pipeline runs", covers: [NFR-MA-08]}
+  - {id: AC-3, given: "a change that drops business-logic coverage to 65 %", when: "build-test runs", then: "it fails and names the coverage", covers: [NFR-MA-10]}
+  - {id: AC-4, given: "a new GraphQL mutation with no @ApiTest", when: "build-test runs", then: "the coverage script fails naming the mutation", covers: [NFR-MA-10]}
+  - {id: AC-5, given: "a removed field in a .proto message", when: "contracts runs", then: "buf breaking fails", covers: [NFR-CO-08]}
+  - {id: AC-6, given: "an error code removed from the catalogue", when: "contracts runs", then: "the catalogue check fails", covers: [NFR-CO-08]}
+  - {id: AC-7, given: "a fake AWS key committed in a test file", when: "security runs", then: "gitleaks fails", covers: [NFR-SE-09]}
+  - {id: AC-8, given: "a dependency with a known critical vulnerability that has a fix", when: "security runs", then: "Trivy fails", covers: [NFR-SE-11]}
+  - {id: AC-9, given: "code with a SQL injection (string-built query) in a test branch", when: "the sonar job runs", then: "SonarQube reports a HIGH vulnerability and the job fails, listing it in the summary", covers: [NFR-MA-11]}
+  - {id: AC-10, given: "a merge to main", when: "the image job runs", then: "the image is tagged with the commit id, has an attestation and an SBOM, and the smoke stage deploys exactly that digest on kind", covers: [NFR-MA-06]}
+  - {id: AC-11, given: "a release on kind", when: "rollback.yml runs for that service", then: "the previous revision is back and the smoke tests pass within 10 minutes", covers: [NFR-MA-05]}
+  - {id: AC-12, given: "a chart change that makes the readiness probe fail", when: "the smoke stage deploys with --atomic", then: "the release rolls back by itself and the run is red", covers: [NFR-MA-05]}
+  - {id: AC-13, given: "the workflows", when: "actionlint runs (in infra.yml)", then: "no errors, and every third-party action is pinned to a commit SHA", covers: []}
+tests:
+  unit: []
+  integration: []
+  contract: ["AC-5, AC-6 on sample changes in a test branch"]
+  api: []
+  security: ["AC-7, AC-8 on sample changes in a test branch", "workflow permissions reviewed (least privilege)"]
+  performance: ["pipeline duration tracked in the job summary; a pull-request run over 15 minutes is a failed target to fix"]
+  pipeline_tests: ["each AC is shown once on a throwaway branch and the run links are put in the PLT-09 README"]
+test_data: []
+local_run:
+  - "./gradlew :services:hello:check runs the same checks as build-test"
+  - "SonarQube locally (optional): docker run -d -p 9000:9000 -e SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true sonarqube:<version>-community, then ./gradlew :services:hello:sonar -Dsonar.host.url=http://localhost:9000 -Dsonar.token=<token>"
+  - "act is not used; workflows are tested on a branch"
+out_of_scope:
+  - "Terraform module contents and the plan review (PLT-10)"
+  - "Load tests (PLT-15, run on demand, not in every pipeline)"
+  - "The web app's own job _web.yml, called by the same ci.yml and changes job and checked by ci-gate; it also builds, scans and pushes the web server image like a service (W00-07, CR-27)"
+done_when:
+  - All acceptance criteria shown with real runs on a branch.
+  - Branch protection on main requires the checks of every service pipeline that ran.
+  - hello's pipeline is green on main and its image is on ghcr.io.

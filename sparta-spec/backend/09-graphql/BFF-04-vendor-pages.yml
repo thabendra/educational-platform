@@ -1,0 +1,96 @@
+# BFF-04 · Vendor page queries
+id: BFF-04
+title: "Vendor page queries"
+service: "GraphQL layer (BFF)"
+layer: 2
+status: "ready"
+depends_on:
+  - BFF-01
+used_by: []
+goal: "Vendor list and dashboard with batched counts from Chat and Video."
+requirements:
+  functional:
+    - FR-VL-03
+    - FR-VD-01
+    - FR-VD-02
+  non_functional: []
+  change_requests:
+    - CR-24
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Vendor"
+  i_want: "my video list with likes and open and solved doubts, and my dashboard with the newest open doubts, each in one request"
+  so_that: "I see how each video is doing and which doubts need answers (FR-VL-03, FR-VD-01, FR-VD-02)"
+priority: Must
+actors: [Vendor, GraphQL, Video (list, dashboard), Chat (doubt counts)]
+preconditions:
+  - "BFF-01 is done; VID-08, VID-09 and CHT-18 serve their calls."
+postconditions:
+  - "Resolvers for Query.myVideos, myVideoSuggestions, vendorDashboard and the fields MyVideo.openDoubtCount / solvedDoubtCount, VendorDashboard.openDoubtCount / newestOpenDoubts."
+business_rules:
+  - "myVideos(…) → VideoService/ListMyVideos (page numbers, status filter, search; FR-VL-01 to 03). MyVideo.openDoubtCount and solvedDoubtCount → one Chat GetDoubtCounts for all ids on the page (DataLoader, §5.12), 1,000 ms, NULL on failure (the list shows \"–\", A-10)."
+  - "Counts are asked only for AVAILABLE videos on the page (others have no doubts; their counts are 0 without a call)."
+  - "vendorDashboard → VideoService/GetVendorDashboard (subscribers, videos by status, total views and likes, top 5, FR-VD-01 / FR-VD-03) plus, in parallel, Chat ListNewestOpenDoubts(vendor_id = me, limit 5): its items fill newestOpenDoubts (with videoTitle, CR-24; this is the only place that fills it) and its open_count fills openDoubtCount (one call, FR-VD-02); 1,000 ms; on failure openDoubtCount null and newestOpenDoubts []."
+  - "VendorDashboard.topVideos are MyVideo items, so their doubt counts use the same GetDoubtCounts loader (one call for the 5)."
+  - "Only VENDOR; every call carries x-user-id, and Video and Chat return only the caller's own data."
+  - "myVideoSuggestions → MyVideoSuggestions (search box)."
+traceability:
+  use_cases: [UC-49]
+  stories: [ST-15]
+  journeys: []
+  decisions: ["§5.12 vendor list counts (one batched call, \"–\" when Chat is down)", "A-10"]
+behaviour:
+  main_flow:
+    - "myVideos: ListMyVideos; then one GetDoubtCounts for the AVAILABLE ids."
+    - "vendorDashboard: GetVendorDashboard and ListNewestOpenDoubts in parallel; GetDoubtCounts for the top 5."
+  alternative_flows:
+    - name: Chat down
+      steps: ["Counts null (\"–\"), newest doubts empty, errors[] names them; everything else shows."]
+  edge_cases: ["A new vendor — zeros everywhere, no doubt calls needed beyond the dashboard's one."]
+user_messages:
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: Query.myVideos}
+    - {contract: graphql/video.graphqls, operation: Query.myVideoSuggestions}
+    - {contract: graphql/video.graphqls, operation: Query.vendorDashboard}
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/video/v1/video.proto, method: "VideoService/ListMyVideos, MyVideoSuggestions, GetVendorDashboard", policy: "queries (2 s)"}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: "ChatService/GetDoubtCounts, ListNewestOpenDoubts", policy: "crossServiceFields (1 s, fail open)"}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "gateway JWT", authorization: ["VENDOR, own data"], input_validation: ["schema types"], data_classes: ["vendor's own data"], never_log: [], threats: []}
+rate_limits: []
+resilience:
+  - {dependency: "Video", timeout: "2 s", retry: 1, breaker: yes, on_failure: "page fails", cap: AVAILABILITY}
+  - {dependency: "Chat", timeout: "1 s", retry: 1, breaker: yes, on_failure: "counts null, doubts []", cap: AVAILABILITY}
+consistency: {transactions: [], races: [], idempotency: "reads"}
+caching: []
+performance: {targets: [{metric: "vendor list or dashboard", target: "≤ 1 s p95", source: "NFR-PE-08"}], expected_load: "500 vendors"}
+observability: {metrics: ["graphql_request_seconds{operation=VendorDashboard}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a page of 20 videos, 15 AVAILABLE", when: "myVideos runs", then: "one GetDoubtCounts with 15 ids; \"12 likes · 3 open · 5 solved\" style values", covers: [FR-VL-03]}
+  - {id: AC-2, given: "Chat stopped", when: "myVideos and vendorDashboard run", then: "counts null, newest doubts empty, other values shown", covers: [FR-VL-03, FR-VD-02]}
+  - {id: AC-3, given: "7 open doubts", when: "vendorDashboard runs", then: "openDoubtCount 7 and the 5 newest, from one Chat call", covers: [FR-VD-01, FR-VD-02]}
+tests:
+  unit: []
+  integration: ["GraphQL with GrpcStub Video and Chat: AC-1 to AC-3 (call counts asserted)"]
+  contract: ["stubs from contracts-test"]
+  api: ["@ApiTest per query; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL as the seed vendor: query Dashboard { vendorDashboard { openDoubtCount newestOpenDoubts { text } } }"]
+out_of_scope: ["Video's and Chat's logic (VID-08, VID-09, CHT-18)"]
+done_when: ["All acceptance criteria pass in CI."]

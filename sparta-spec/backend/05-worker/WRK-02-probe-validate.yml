@@ -1,0 +1,95 @@
+# WRK-02 · Probe and validate
+id: WRK-02
+title: "Probe and validate"
+service: "Processing worker"
+layer: 1
+status: "ready"
+depends_on:
+  - WRK-01
+used_by:
+  - WRK-03
+goal: "Read resolution, picture and sound; reject invalid files."
+requirements:
+  functional:
+    - FR-PR-04
+    - BR-PR-02
+    - BR-PR-03
+  non_functional:
+    - NFR-SE-07
+  change_requests: []
+architecture:
+  - §5.2
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Processing Worker
+  i_want: to read the real file's streams and refuse files that can't be published
+  so_that: only valid landscape MP4 videos with picture and sound are prepared, whatever the browser said (FR-PR-04, NFR-SE-07)
+priority: Must
+actors: [Worker, FFprobe]
+preconditions:
+  - "WRK-01 (job, raw file in temp) is done."
+postconditions:
+  - "A probe step that returns the facts the encoder needs or a REJECTED reason code."
+business_rules:
+  - "NFR-SE-07: the container must really be MP4 (FFprobe format_name in the mov/mp4 family and an MP4 brand) → else NOT_MP4."
+  - "FR-PR-04: a video stream must exist (NO_VIDEO) and an audio stream must exist (NO_AUDIO)."
+  - "BR-PR-03: landscape: the displayed width > height, after the rotation metadata is applied (a phone video stored 1920×1080 with rotate=90 is portrait) → NOT_LANDSCAPE; square is refused too."
+  - "BR-PR-02: the displayed height must be exactly 1080, 720, 480, 360 or 240 (worker.ladder.heights) → else RESOLUTION_NOT_ACCEPTED (the browser's reading at start can be wrong)."
+  - "Duration > 0; frame rate read (used for keyframe spacing)."
+  - "A rejection is a known result, not an error: no retries (§5.2)."
+  - "Sandbox for untrusted files: FFprobe and FFmpeg run with -protocol_whitelist file,pipe (no network), input only from the temp folder, as the container's non-root user with a read-only root file system, CPU and memory limits from the pod; FFprobe gets a 2-minute timeout."
+traceability:
+  use_cases: [UC-11]
+  stories: [ST-02]
+  journeys: []
+  decisions: ["§5.2 Flow 2 diagram 2 (rejected)", "BR-PR-02, BR-PR-03"]
+behaviour:
+  main_flow:
+    - "ffprobe -v error -protocol_whitelist file -show_format -show_streams -of json <raw>; parse JSON."
+    - "Apply the rules in order NOT_MP4, NO_VIDEO, NO_AUDIO, NOT_LANDSCAPE, RESOLUTION_NOT_ACCEPTED; the first that fails is the reason."
+    - "Return ProbeResult {width, height (displayed), rotation, fps, durationSec, videoCodec, audioCodec}."
+  alternative_flows:
+    - name: FFprobe can't read the file
+      steps: ["Treated as NOT_MP4 (a broken file is rejected, not retried)."]
+  edge_cases:
+    - "Several audio tracks — the first is used."
+    - "Variable frame rate — fps rounded; encoding uses a fixed output rate (WRK-03)."
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["the whole spec"]
+  data_classes: []
+  never_log: []
+  threats:
+    - {threat: "Malicious file (parser bugs, external references)", mitigation: "protocol whitelist, sandboxed container, timeout"}
+rate_limits: []
+resilience: [{dependency: "FFprobe", timeout: "2 min", retry: none, breaker: no, on_failure: "NOT_MP4", cap: CONSISTENCY}]
+consistency: {transactions: [], races: [], idempotency: "pure step"}
+caching: []
+performance: {targets: [{metric: "probe", target: "≤ 10 s", source: "-"}], expected_load: "-"}
+observability: {metrics: ["worker_rejected_total{reason}"], logs: [{event: job.rejected, level: INFO, fields: "jobId, videoId, reason"}], alerts: []}
+configuration: [worker.ladder.heights]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a 720p landscape MP4 with sound", when: "probed", then: "accepted with height 720", covers: [FR-PR-01]}
+  - {id: AC-2, given: "files without sound, without picture, vertical, square, rotated-to-portrait, 900p, a .mov renamed .mp4 that isn't MP4, a text file", when: "probed", then: "NO_AUDIO, NO_VIDEO, NOT_LANDSCAPE ×3, RESOLUTION_NOT_ACCEPTED, NOT_MP4 ×2", covers: [FR-PR-04, BR-PR-02, BR-PR-03, NFR-SE-07]}
+  - {id: AC-3, given: "an MP4 that references an external URL", when: "probed", then: "no network access is attempted", covers: [NFR-SE-07]}
+tests:
+  unit: ["rule order with recorded FFprobe JSON"]
+  integration: ["the bad-file corpus of PLT-16 through the real FFprobe: AC-1 to AC-3"]
+  contract: []
+  api: []
+  security: ["AC-3 with network blocked in the test container"]
+  performance: []
+test_data: ["PLT-16 tests/security/files corpus", "FFmpeg-generated valid clips"]
+local_run: ["./gradlew :services:worker:test --tests *Probe*"]
+out_of_scope: ["Encoding (WRK-03)"]
+done_when: ["All acceptance criteria pass in CI."]

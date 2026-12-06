@@ -1,0 +1,113 @@
+# ENG-10 · Liked videos list and search
+id: ENG-10
+title: "Liked videos list and search"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-09
+used_by: []
+goal: "The Liked list, newest first, with title and channel search."
+requirements:
+  functional:
+    - FR-LK-01
+    - FR-LK-03
+    - FR-LK-04
+    - FR-LK-06
+    - FR-LK-07
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: a Liked videos page, most recently liked first, that I can search by title or channel
+  so_that: I can find videos I liked again, on any device (FR-LK-01, FR-LK-03)
+priority: Must
+actors: [Customer, GraphQL (Query.likedVideos), Engagement, Video (cards via GetVideoCards, called by GraphQL)]
+preconditions:
+  - "ENG-09 (likes) is done."
+postconditions:
+  - "gRPC EngagementService/ListLiked served."
+business_rules:
+  - "FR-LK-01: the viewer's likes WHERE unliked_at IS NULL, joined to video_copy with status AVAILABLE, newest first (liked_at DESC, then video_id), engagement.liked.page-size (12) at a time, at most engagement.list.max-page-size (50); signed cursor of (liked_at, video_id)."
+  - "FR-LK-03: search trimmed, 1–50 characters, partial, capital letters ignored, wildcards escaped, matching video_copy.title OR video_copy.channel_name (trigram indexes of ENG-01)."
+  - "FR-LK-04: deleted videos never show (the AVAILABLE join; ENG-13 also deletes their likes); a suspended vendor's videos stay (they stay AVAILABLE, E-4); likes never expire."
+  - "Engagement returns video ids and liked_at; GraphQL builds the same cards as home from Video's GetVideoCards (FR-HF-01). A card Video can't return (deleted a second ago) is left out of the page."
+  - "FR-LK-05: the list comes from the database, so it is the same on every device."
+  - "FR-LK-06: no likes → an empty list; the web app shows \"You haven't liked any videos yet\" with a link to home."
+  - "FR-LK-07 / NFR-PR-03: only the viewer's own likes; there is no way to ask for someone else's."
+  - "Caller: x-user-role CUSTOMER only (else FORBIDDEN)."
+traceability:
+  use_cases: []
+  stories: [ST-21]
+  journeys: []
+  decisions: ["§8.9 partial index (user_id, liked_at DESC) WHERE unliked_at IS NULL; trigram on video_copy"]
+behaviour:
+  main_flow:
+    - "1. Validate search, first and cursor."
+    - "2. SELECT l.video_id, l.liked_at FROM likes l JOIN video_copy v ON v.video_id = l.video_id AND v.status = 'AVAILABLE' WHERE l.user_id = me AND l.unliked_at IS NULL [AND (lower(v.title) LIKE '%t%' OR lower(v.channel_name) LIKE '%t%')] AND (l.liked_at, l.video_id) < (cursor) ORDER BY l.liked_at DESC, l.video_id DESC LIMIT first + 1."
+    - "3. Return items and page info."
+  alternative_flows: []
+  edge_cases:
+    - "A like undone within 10 s — keeps its place (ENG-09)."
+    - "A channel renamed — the search uses the new name (ENG-01)."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Query.likedVideos}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/ListLiked}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: likes, owner_spec: ENG-09, access: "read (likes_user_liked_idx)"}
+    - {name: video_copy, owner_spec: ENG-01, access: "read (trigram indexes)"}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER, own likes only"]
+  input_validation: ["search 1–50", "first 1–50", "cursor signature"]
+  data_classes: ["private (FR-LK-07)"]
+  never_log: ["search text"]
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [], idempotency: "read"}
+caching: []
+performance:
+  targets: [{metric: "ListLiked page with a search", target: "≤ 300 ms p95", source: "NFR-PE-01"}]
+  expected_load: "-"
+observability: {metrics: [], logs: [], alerts: []}
+configuration:
+  - engagement.liked.page-size
+  - engagement.list.max-page-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "15 liked videos", when: "two pages are read", then: "12 then 3, newest like first, no duplicates", covers: [FR-LK-01]}
+  - {id: AC-2, given: "a new like", when: "the list is read", then: "it is at the top", covers: [FR-LK-01]}
+  - {id: AC-3, given: "likes on \"Java basics\" and on channel \"Java Hub\"", when: "searched \"java\"", then: "both appear; others don't", covers: [FR-LK-03]}
+  - {id: AC-4, given: "a liked video deleted, and a like from 1 year ago", when: "the list is read", then: "the deleted one is gone; the old one stays", covers: [FR-LK-04]}
+  - {id: AC-5, given: "no likes", when: "read", then: "an empty list", covers: [FR-LK-06]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-5"]
+  contract: ["proto"]
+  api: ["@ApiTest likedVideos; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: { likedVideos(first: 12) { edges { node { video { title } likedAt } } } }"]
+out_of_scope: ["Cards (Video, VID-13)"]
+done_when: ["All acceptance criteria pass in CI."]

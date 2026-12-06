@@ -1,0 +1,156 @@
+# W03-05 · Log out and end of the session
+id: W03-05
+title: "Log out and end of the session"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-04
+used_by:
+  - W03-10
+  - W01-02
+goal: "Every way a session can end, in all tabs and on the web server, with the right reason, and all private data is forgotten."
+pages: []
+requirements:
+  functional:
+    - FR-LI-06
+    - FR-LI-07
+    - FR-LI-10
+    - FR-LI-11
+    - FR-UP-20
+  non_functional:
+    - NFR-SE-20
+  change_requests:
+    - CR-27
+design:
+  - M03.6
+  - 6.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user whose session ends for any reason
+  i_want: every tab to go to login with a text that says why, and SPARTA to forget my private data on this device
+  so_that: the next person on this computer sees nothing of mine, and I understand what happened (M03.6, 6.9)
+priority: Must
+preconditions:
+  - "W03-04 is done."
+postconditions:
+  - "base/api offers logout() and logoutAll(), and ends the session in every case of the M03.6 table, announcing 'session ended' with one reason in all tabs."
+business_rules:
+  - "Ways a session ends: the user logs out (this tab or another), logs out of all devices, an error SESSION_EXPIRED, REFRESH_TOKEN_REUSED or ACCOUNT_SUSPENDED from /session/token or any call (W03-03), or the change-password case of W03-11. Only an answer from the web server or backend ends it; a lost network never does (M03.2)."
+  - "FD-18: the backend gives one code SESSION_EXPIRED for several reasons; W03-05 tells them apart and puts the reason in the announcement. Reasons and login texts (M03.6): loggedOut 'You're logged out.'; inactive (sessionEndsAt has passed and the shared last activity is 30 minutes old or more) 'You were logged out because you were inactive.'; expired (sessionEndsAt has passed, but there was activity, for example while offline) 'Your session has ended. Please log in again.'; endedElsewhere (sessionEndsAt hasn't passed: log out of all devices, password change, removed account, a newer Super Admin login) 'Your session has ended. Please log in again.'; passwordMaybeChanged (W03-11 details.reason) 'Your password may have been changed. Log in with the new one.'; suspended (ACCOUNT_SUSPENDED) 'Your account is suspended.'; reused (REFRESH_TOKEN_REUSED) 'For your security you've been logged out everywhere. Please log in again.'"
+  - "Keep or delete the user's saved data (6.9, M03.6): inactive, expired and passwordMaybeChanged keep unsent messages and recent searches for the same user; every other reason deletes them. The announcement carries keepDeviceData: true|false; M07, M09 and M12 do the keeping or deleting with the storage helper (W03-10)."
+  - "What ending does, in this order: (1) mark the session logged out and stop the renew timer; (2) abort every running call (W03-02) and close live connections (W03-07, W03-08); (3) forget the access token and all loaded data (W03-06 clears the query store); (4) announce 'session ended' {reason, keepDeviceData} in this tab and, through the BroadcastChannel, in all tabs (W03-01); (5) the App shell opens /login?reason=…&next=… with the current address as next (FR-LI-08; next only for inactive and expired) and shows the text."
+  - "Other tabs that hear 'session ended' do steps 1 to 5 themselves without calling the web server again. A tab that wakes up later and finds no session (its /session/token answers SESSION_EXPIRED) works out its own reason."
+  - "logout() (FR-LI-10): POST /session/logout (W03-11). The session ends on this device only (reason loggedOut, delete). logoutAll(): POST /session/logout-all; every device ends; this device's reason is loggedOut. Both are asked through the confirm frame by the account menu (W01-04, M02.8: 'Log out of all devices' is confirmed; plain Log out is not)."
+  - "FR-UP-20: while an upload runs in any tab of this browser (announcement upload started), both log-out buttons are off with 'Not possible while a video is uploading.'; if Account still answers UPLOAD_IN_PROGRESS (upload in another browser), that text is shown and nothing ends."
+  - "Logout without a network (M03.6): the access token is forgotten at once, the tab ends the session locally (reason loggedOut, delete), and localStorage key sparta.pendingLogout is written. The next time SPARTA opens, it first sends /session/logout, then removes the key. The backend's session also ends by itself."
+  - "FR-LI-07 / Super Admin: a newer Super Admin login ends the older session in Account; the old browser finds out at its next renewal (endedElsewhere)."
+  - "NFR-SE-20 / FR-LI-11: a suspension or a removed vendor ends the session at the next renewal (within 1 minute, W03-04), and live connections are closed by the backend at once (4001, end of stream); those closes make the tab renew at once, which then answers ACCOUNT_SUSPENDED or SESSION_EXPIRED."
+  - "After the session ends, answers that arrive late for the old user are thrown away (W03-02 session number)."
+  - "CR-27: ending always clears the web server side too, through /session/logout or because the web server deleted the entry when it saw the error (W03-11)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-18, FD-59]
+  prototype: [P-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: "The log-out button is working while /session/logout runs.", error: "UPLOAD_IN_PROGRESS shown as a bottom message; the session stays.", offline: "Logout ends the session locally and finishes on the next open."}
+  texts:
+    - {where: "login after logout", text: "You're logged out."}
+    - {where: "login after inactivity", text: "You were logged out because you were inactive."}
+    - {where: "login after expiry or ending elsewhere", text: "Your session has ended. Please log in again."}
+    - {where: "login after a lost password change answer", text: "Your password may have been changed. Log in with the new one."}
+    - {where: "login after suspension", text: "Your account is suspended."}
+    - {where: "login after reuse", text: "For your security you've been logged out everywhere. Please log in again."}
+    - {where: "log-out button during an upload", text: "Not possible while a video is uploading."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user presses Log out in tab A."
+    - "2. /session/logout runs; tab A ends the session and announces 'session ended' {loggedOut, keepDeviceData: false}."
+    - "3. Tabs B and C hear it, end their sessions and open login with 'You're logged out.'"
+  alternative_flows:
+    - name: Inactive for 30 minutes
+      steps:
+        - "The next renewal answers SESSION_EXPIRED; sessionEndsAt has passed and the last activity is 31 minutes old; reason inactive; device data kept; login opens with next set to this page."
+    - name: Suspended while reading
+      steps:
+        - "The renewal answers ACCOUNT_SUSPENDED; reason suspended; device data deleted."
+  edge_cases:
+    - "Two tabs get SESSION_EXPIRED at the same moment — both work out the same reason from the same shared values; the second announcement is ignored if the tab already ended."
+    - "Log out pressed twice — one request."
+    - "The pending logout key is there but a different user logs in first — the key is sent before the login (it ends the old session only)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: sessionEnd, does: "the reason table, the order of ending, cross-tab ending, pending logout"}
+  data:
+    - {name: "logout calls", does: "POST /session/logout and /session/logout-all"}
+offers:
+  - {name: "logout, logoutAll", gets: "nothing", gives: "done, or UPLOAD_IN_PROGRESS"}
+  - {name: "'session ended' announcement", gets: "—", gives: "reason and keepDeviceData"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "web server (W03-11)", operation: "POST /session/logout", when: "Log out", after: "every tab goes to login", repeat: "yes (safe to repeat); without a network it is sent on the next open"}
+  - {contract: "web server (W03-11)", operation: "POST /session/logout-all", when: "Log out of all devices is confirmed", after: "every tab goes to login", repeat: "yes (safe to repeat)"}
+live: []
+announcements: {sends: ["session ended"], reacts_to: ["upload started", "upload ended"]}
+errors:
+  - {code: UPLOAD_IN_PROGRESS, user_sees: "Not possible while a video is uploading."}
+state:
+  - {what: "logged out without a network", kept_in: "localStorage sparta.pendingLogout", until: "the web server has ended the session"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: none
+  inp: "Ending is local first; the login page opens without waiting for the network."
+  cls: none
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: []
+  focus: ["Login opens with focus on its message, so the reason is read first."]
+  screen_reader: ["The reason is a page message (W02-10) read when login opens."]
+security:
+  network: []
+  shown_text: ["Reasons come from a fixed list; the reason in the address is checked against it."]
+  access: []
+  device: ["After ending: no token, no loaded data, and the user's saved data deleted unless the reason keeps it (6.9)."]
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "three tabs logged in", when: "Log out is pressed in one", then: "all three are at login with 'You're logged out.', and the browser's storage has no token, message or search", covers: [FR-LI-10, CR-27]}
+  - {id: AC-2, given: "a laptop and a phone", when: "Log out of all devices is confirmed on the laptop", then: "the laptop is at login at once and the phone within 1 minute with 'Your session has ended. Please log in again.'", covers: [FR-LI-10, FR-LI-07]}
+  - {id: AC-3, given: "no activity for 30 minutes on page /friends", when: "the session ends", then: "login says 'You were logged out because you were inactive.', unsent messages are kept, and after login /friends opens", covers: [FR-LI-06]}
+  - {id: AC-4, given: "a user suspended while watching", when: "the next renewal comes", then: "within 1 minute every tab is at login with 'Your account is suspended.' and saved data is deleted", covers: [FR-LI-11, NFR-SE-20]}
+  - {id: AC-5, given: "an upload running in tab A", when: "Log out is tried in tab B", then: "the button is off with 'Not possible while a video is uploading.' and nothing ends", covers: [FR-UP-20]}
+  - {id: AC-6, given: "the network is off", when: "Log out is pressed, then SPARTA is opened again online", then: "the tab was at login at once, and on the next open /session/logout is sent before anything else", covers: [FR-LI-10]}
+  - {id: AC-7, given: "the Super Admin logged in on a laptop", when: "they log in on another computer", then: "the laptop is at login within 1 minute with 'Your session has ended. Please log in again.'", covers: [FR-LI-07]}
+  - {id: AC-8, given: "a late answer for the old user after logout and a new login", when: "it arrives", then: "it is thrown away and nothing of the old user shows", covers: [NFR-SE-20]}
+tests:
+  unit: ["the reason table with fake clocks and shared values", "order of ending", "pending logout"]
+  component: []
+  browser: ["AC-1 to AC-7 with the fake backend and several pages of one context"]
+  accessibility: ["login message read first"]
+fake_data: ["Fake Account: suspension, logout-all, newer Super Admin login, UPLOAD_IN_PROGRESS"]
+storybook: []
+out_of_scope: ["The login page and its message (W06)", "Keeping or deleting unsent messages and recent searches (W12, W07 with W03-10)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,143 @@
+# W02-08 · Labels, badges, pictures, numbers and times
+id: W02-08
+title: "Labels, badges, pictures, numbers and times"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-01
+used_by:
+  - W05-02
+  - W01-04
+  - W14-01
+goal: "Status label, count badge, profile picture, number card and time in the user's own time zone."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-05
+    - NFR-US-08
+  change_requests: []
+design:
+  - "M02.4 Showing things"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user
+  i_want: statuses, counts, profile pictures, numbers and times that look the same everywhere, and times in my own time zone
+  so_that: I read them at a glance and never get a time from the wrong zone (NFR-US-08)
+priority: Must
+preconditions:
+  - "W02-01 is done."
+postconditions:
+  - "@base/ui offers StatusLabel, CountBadge, ProfilePicture, NumberCard and TimeText, with formatTime and formatCount helpers."
+business_rules:
+  - "StatusLabel (M02.4): text plus a kind (normal, success, warning, danger). It always has text, so colour is never the only sign (NFR-US-05). Colours come from the shared values and pass 4.5:1 in both themes (W02-01)."
+  - "CountBadge: a number on an icon (for example unread notifications). Nothing is shown at 0; above 99 it shows 99+. Screen readers hear what is counted ('3 unread notifications'), given by the module."
+  - "ProfilePicture: the picture from the backend when there is one, with alt text the person's name (or empty alt when the name is written next to it). Without a picture: the first letters of the name (up to two) on a background colour picked from a fixed list of 8 shared colours by a hash of the user id, so the same person always has the same colour. Sizes 24, 32, 40, 64 and 96px, fixed, so nothing moves when the picture loads (CLS). If the picture fails to load, the letters show."
+  - "NumberCard: an icon, a number, a name and an optional link (admin and vendor dashboards). Numbers are shown with thousands separators (12,480)."
+  - "TimeText (M02.2, NFR-US-08): kind short shows relative text ('3 days ago', 'just now') for videos, doubts and notifications; kind full shows date and time ('5 Dec 2026, 14:05') for chat and admin lists. Pointing at or focusing a short time shows the full one (a title and, for screen readers, the full time in the <time> element's text alternative). Always a <time> element with the ISO time in datetime."
+  - "The time zone is the user's device zone (Intl.DateTimeFormat().resolvedOptions().timeZone). The backend always sends UTC (ISO 8601 with Z)."
+  - "SSR (CR-27): the server doesn't know the user's time zone. So on the server and in the first browser drawing, short times are drawn as relative text (the same on both sides, counted from the time the page was made), and full times are drawn as an empty box of the same width (only the <time datetime> is in the HTML), so a wrong-zone time is never shown; right after hydration the browser fills them in the user's zone. Hydration never shows a mismatch warning (the text is set after hydration, not during it)."
+  - "Short times update every web.ui.time-refresh-sec (60 s) with one shared timer for the whole page, not one per time; the timer stops while the tab is hidden."
+  - "Relative text steps: under 1 minute 'just now', minutes, hours, 'yesterday', days up to 6, weeks up to 4, months up to 11, then years. English only (NFR-US-08)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-12]
+  prototype: [C-01, C-05, A-01, V-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Status label", "Count badge on an icon", "Profile picture or letters", "Number card", "Time"]
+  wide: "Number cards in a row of up to four."
+  narrow: "Number cards two per row, then one per row below 375px."
+  states: {loading: "Number cards show grey shapes (W02-11).", empty: "CountBadge shows nothing at 0.", filled: "Values.", working: none, error: "Profile picture falls back to letters.", offline: none}
+  texts:
+    - {where: "short time", text: "just now / 5 minutes ago / yesterday / 3 days ago"}
+    - {where: "full time", text: "5 Dec 2026, 14:05"}
+    - {where: "badge above 99", text: "99+"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The module gives a UTC time and a kind."
+    - "2. TimeText draws it in the user's zone; short times update once a minute."
+  alternative_flows:
+    - name: Page made on the server
+      steps:
+        - "The relative text from the server stays; full times change to the user's zone right after hydration."
+  edge_cases:
+    - "A time a few seconds in the future (clocks differ) — 'just now'."
+    - "The device time zone changes while the page is open — the next minute's update uses the new zone."
+    - "A name with one word ('Nimal') — one letter 'N'."
+    - "A name in another script — its first character is used."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: StatusLabel, gets: "text, kind", tells: "nothing"}
+    - {component: CountBadge, gets: "number, what is counted", tells: "nothing"}
+    - {component: ProfilePicture, gets: "user id, name, picture address, size", tells: "nothing"}
+    - {component: NumberCard, gets: "icon, number, name, link", tells: "nothing"}
+    - {component: TimeText, gets: "UTC time, kind", tells: "nothing"}
+  controller:
+    - {name: useMinuteTick, does: "one shared timer of web.ui.time-refresh-sec, stopped while the tab is hidden"}
+  data: []
+offers:
+  - {name: "StatusLabel, CountBadge, ProfilePicture, NumberCard, TimeText", gets: "see layers", gives: "the pieces"}
+  - {name: "formatTime, formatCount", gets: "a UTC time and kind / a number", gives: "the text (also used in exports and lists)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the shared minute tick", kept_in: "memory", until: "the page closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of SSR and CSR pages"
+  lcp: "Profile pictures above the fold are not lazy; others are lazy."
+  inp: "The minute tick redraws only the time texts."
+  cls: "Pictures have fixed sizes; times keep their box when their text changes from date to date and time (min-width)."
+  size: "under 3 KB compressed (Intl, no date library)"
+accessibility:
+  keyboard: ["A short time can get focus to show the full one only where it is the only place the full time appears."]
+  focus: []
+  screen_reader: ["Badges say what is counted; short times give the full time; status labels are text."]
+security:
+  network: []
+  shown_text: ["Names and labels are plain text."]
+  access: []
+  device: ["Profile pictures load only from the media address in the CSP (6.8)."]
+  never_log: []
+configuration:
+  - web.ui.time-refresh-sec (60)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the UTC time 2026-12-05T08:35:00Z and a device in Asia/Colombo", when: "a full TimeText is shown", then: "it shows '5 Dec 2026, 14:05'; with a device in Europe/London it shows '5 Dec 2026, 08:35'", covers: [NFR-US-08]}
+  - {id: AC-2, given: "a short TimeText of 59 seconds ago", when: "a minute passes", then: "it changes from 'just now' to '1 minute ago', and pointing at it shows the full time", covers: [NFR-US-08]}
+  - {id: AC-3, given: "an SSR page with times", when: "it hydrates", then: "there is no hydration warning, and full times are in the device zone", covers: [NFR-US-08]}
+  - {id: AC-4, given: "StatusLabels of the four kinds in both themes", when: "axe runs", then: "contrast passes and each has text", covers: [NFR-US-05]}
+  - {id: AC-5, given: "CountBadge with 0, 7 and 140", when: "they are shown", then: "nothing, '7' and '99+'; a screen reader hears '140 unread notifications'", covers: [NFR-US-05]}
+  - {id: AC-6, given: "a user with no picture", when: "two pages show them", then: "the same letters and the same colour both times", covers: []}
+tests:
+  unit: ["formatTime: every step and both kinds, several zones", "formatCount", "letters and colour from id and name"]
+  component: ["AC-2, AC-5, AC-6", "picture load failure"]
+  browser: ["AC-1 with Playwright timezoneId", "AC-3"]
+  accessibility: ["axe on every story", "AC-4"]
+fake_data: []
+storybook: ["StatusLabel: four kinds", "CountBadge: 0, 7, 140", "ProfilePicture: picture, letters, failed, all sizes", "NumberCard: normal, with link, loading", "TimeText: short, full"]
+out_of_scope: ["Which statuses exist (module specs)"]
+done_when:
+  - All acceptance criteria pass.

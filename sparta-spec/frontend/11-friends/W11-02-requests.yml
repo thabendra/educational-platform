@@ -1,0 +1,155 @@
+# W11-02 · Friend requests
+id: W11-02
+title: "Friend requests"
+module: "M11 Friends"
+step: 3
+status: "ready"
+depends_on:
+  - W11-01
+used_by:
+  - W11-03
+  - W11-04
+  - W18-06
+goal: "Received and sent requests, with Accept, Decline and Cancel as a part for other pages too."
+pages: []
+requirements:
+  functional:
+    - FR-FR-01
+    - FR-FR-04
+    - FR-FR-05
+    - FR-FR-09
+    - FR-NT-05
+  non_functional: []
+  change_requests: []
+design:
+  - M11.4
+  - M11.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: to see requests I got and sent, accept or decline them, and cancel my own, here or in a notification
+  so_that: I decide who becomes my friend (FR-FR-01, FR-FR-04, FR-FR-05, M11.4, M11.5)
+priority: Must
+preconditions:
+  - "W11-01 (friends list) is done."
+postconditions:
+  - "The Requests tab shows Received and Sent; RequestActions (Accept, Decline) and the relation state are offered to other pages."
+business_rules:
+  - "FR-FR-01: the Requests tab has two parts: Received — friendRequests(RECEIVED, first: 20), each with Accept and Decline; Sent — friendRequests(SENT, first: 20), each with 'Cancel request'. Newest first, 20 more while scrolling. Empty: 'No requests to answer.' and 'No requests waiting.'"
+  - "Relation state (M11.5): every answer from the backend (RelationPayload, PersonResult) carries the person's new relation (NONE, REQUEST_SENT, REQUEST_RECEIVED, FRIENDS). It is kept for each person ID in memory until the session ends, so the same person has the same button everywhere (Find people, notifications, rows)."
+  - "FD-39: Accept, Decline and Cancel wait for the backend. The button is working (off) while it waits; a double-click makes one call. All buttons have room for their longest text, so rows don't jump (M11.12)."
+  - "FR-FR-04 Accept: acceptFriendRequest; the row leaves Received, the person becomes FRIENDS, and Friends is marked old. Decline: declineFriendRequest; the row leaves Received; the sender isn't told."
+  - "FR-FR-05 Cancel: cancelFriendRequest; the row leaves Sent; it disappears from the other person's Received."
+  - "FR-FR-09: after a decline, the backend refuses the same sender's new request for 7 days with DECLINED_RECENTLY (shown by W11-03's button)."
+  - "FR-NT-05: RequestActions {personId} is a part M13 puts into a friend-request notification (place in W13). It uses the same calls and state; when its notification's action state is HANDLED, M13 shows 'Already handled' instead (W13)."
+  - "Each Accept or Decline announces 'friend request answered' {personId} (W03-01), so M13 updates that notification (M11.10)."
+  - "Errors: ALREADY_HANDLED → 'Already handled' and both lists load again (the other person cancelled or answered elsewhere); FRIEND_LIMIT → 'You or they already have 500 friends.' and the request stays; NOT_FOUND → the catalogue text and the row goes."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-16, ST-18]
+  decisions: [FD-39]
+  prototype: [C-09, X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Received with Accept and Decline", "Sent with Cancel request"]
+  wide: "Two parts one below the other, each with its heading."
+  narrow: "The same; buttons below the name."
+  states: {loading: "Grey rows in each part.", empty: "No requests to answer. / No requests waiting.", filled: "Rows with buttons.", working: "The pressed button working; the row's other button off.", error: "Message at the bottom; the row stays.", offline: "The no-network text at the bottom; the row stays."}
+  texts:
+    - {where: "headings", text: "Received · Sent"}
+    - {where: "buttons", text: "Accept · Decline · Cancel request"}
+    - {where: "empty received", text: "No requests to answer."}
+    - {where: "empty sent", text: "No requests waiting."}
+    - {where: "after accept", text: "You and Ravi are friends now."}
+    - {where: "handled", text: "Already handled"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer opens Requests; Ravi's request is under Received."
+    - "2. They press Accept; the button works; 'You and Ravi are friends now.' and the row goes."
+    - "3. Under Sent they press Cancel request on Mia; the row goes."
+  alternative_flows:
+    - name: Accept in a notification
+      steps:
+        - "The same Accept in the notification; the Requests tab and the menu number agree without a reload."
+  edge_cases:
+    - "Mia cancelled a moment before Accept — 'Already handled' and the list loads again."
+    - "The user has 500 friends — 'You or they already have 500 friends.'; the request stays."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: RequestsTab, gets: "received and sent lists", tells: "load more"}
+    - {component: RequestActions, gets: "person ID", tells: "accepted, declined"}
+    - {component: CancelRequestButton, gets: "person ID", tells: "cancelled"}
+  controller:
+    - {name: relations, does: "the relation state for each person, from every answer"}
+    - {name: useRequestActions, does: "accept, decline, cancel; waiting; errors; announcement"}
+  data:
+    - {name: "friendRequests, acceptFriendRequest, declineFriendRequest, cancelFriendRequest", does: "through W03-06"}
+offers:
+  - {name: RequestActions, gets: "person ID", gives: "Accept and Decline (used by W13 in notifications)"}
+  - {name: "useRelation(personId)", gets: "person ID", gives: "the person's relation and setRelation from answers (used by W11-03, W11-05)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Query.friendRequests(direction, first: 20, after) : FriendRequestConnection", when: "the Requests tab opens, scrolling", after: "rows show", repeat: "yes (a read)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.acceptFriendRequest(input: PersonIdInput) : RelationPayload", when: "Accept", after: "FRIENDS; row goes; Friends marked old", repeat: "yes (sets a state)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.declineFriendRequest(input: PersonIdInput) : RelationPayload", when: "Decline", after: "NONE; row goes", repeat: "yes (sets a state)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.cancelFriendRequest(input: PersonIdInput) : RelationPayload", when: "Cancel request", after: "NONE; row goes", repeat: "yes (sets a state)"}
+live: []
+announcements: {sends: ["friend request answered {personId}"], reacts_to: []}
+errors:
+  - {code: ALREADY_HANDLED, user_sees: "Already handled (the lists load again)"}
+  - {code: FRIEND_LIMIT, user_sees: "You or they already have 500 friends."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "relation for each person", kept_in: "memory", until: "the session ends"}
+  - {what: "request lists", kept_in: "store (W03-06)", until: "30 s fresh, forgotten after 5 minutes unused"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "Two calls when the tab opens (Received and Sent)."
+  inp: "A click redraws one row."
+  cls: "Buttons sized for their longest text."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Every button reachable with Tab."]
+  focus: ["After a row goes, the next row's first button, or the part's empty text."]
+  screen_reader: ["Buttons are named with the person: 'Accept Ravi Kumar'; results are read politely."]
+security:
+  network: []
+  shown_text: ["Names as plain text."]
+  access: ["Customers only; the backend checks every action."]
+  device: []
+  never_log: ["Names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a received and a sent request", when: "the Requests tab opens", then: "Received has Accept and Decline, Sent has Cancel request", covers: [FR-FR-01]}
+  - {id: AC-2, given: "two received requests", when: "the user accepts one and declines the other", then: "the first is a friend on both sides and its sender is notified; the second is gone for both and its sender gets nothing", covers: [FR-FR-04]}
+  - {id: AC-3, given: "a sent request", when: "the user cancels it", then: "it is gone from the other person's Received", covers: [FR-FR-05]}
+  - {id: AC-4, given: "the user declined Ravi", when: "Ravi tries again within 7 days", then: "'You can send another request to this person after 7 days.'", covers: [FR-FR-09]}
+  - {id: AC-5, given: "a friend-request notification, and one whose request was cancelled", when: "Accept is pressed in each", then: "the first makes them friends and the second shows 'Already handled'", covers: [FR-NT-05]}
+tests:
+  unit: ["relations: every answer sets the state", "useRequestActions: one call per double-click, errors"]
+  component: ["RequestsTab: both parts empty and filled", "RequestActions: working, handled"]
+  browser: ["AC-1 to AC-5 with the fake backend and two users"]
+  accessibility: ["axe on the tab"]
+fake_data: ["Received and sent requests; a cancelled request; a user at 500 friends"]
+storybook: ["RequestsTab", "RequestActions: ready, working"]
+out_of_scope: ["The notification itself (W13)", "Sending requests (W11-03)"]
+done_when:
+  - All acceptance criteria pass.

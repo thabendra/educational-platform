@@ -1,0 +1,101 @@
+# How each gRPC caller calls each method: deadline, retries, circuit breaker and what happens on failure.
+# Implemented with Resilience4j in the caller (§10). Values are tunable through config (NFR-MA-09);
+# these are the starting values. CAP choice per call: §8.3 "CAP per feature".
+
+defaults:
+  deadlineMs: 1000                 # every call has a deadline (§4.3)
+  retry:
+    onlyFor: [UNAVAILABLE]         # never DEADLINE_EXCEEDED on writes; never business errors
+    maxAttempts: 2                 # 1 retry
+    backoffMs: 100
+    jitter: true
+    readsOnly: true                # writes are not retried by the client
+  circuitBreaker:
+    countAs: [UNAVAILABLE, DEADLINE_EXCEEDED, INTERNAL]
+    openAfterConsecutiveFailures: 5    # §5.9: 5 in a row
+    openForSec: 30
+    halfOpenTestCalls: 1
+  bulkhead:
+    maxConcurrentCalls: 50         # per caller pod and target service, so one slow service can't use every thread
+  metadata: [x-user-id, x-user-role, x-request-id]
+
+service-to-service:
+  - caller: chat
+    method: sparta.engagement.v1.FriendService/AreFriends
+    use: invite and accept (§5.9)
+    deadlineMs: 1000
+    retry: {maxAttempts: 2}
+    onFailure: FAIL_CLOSED           # refuse with FRIEND_CHECK_UNAVAILABLE ("try again in a moment")
+    why: a wrong "yes" would break friends-only groups
+  - caller: chat
+    method: sparta.video.v1.VideoLookupService/GetVideoSummary
+    use: create a room, add a video to a room (§5.10)
+    deadlineMs: 1000
+    retry: {maxAttempts: 2}
+    onFailure: FAIL_CLOSED           # refuse with VIDEO_CHECK_UNAVAILABLE; rooms still open from Chat's copy
+    why: only Available videos may be added (CR-04)
+  - caller: video
+    method: sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels
+    use: home feed, From your subscriptions (§5.11)
+    deadlineMs: 1000
+    retry: {maxAttempts: 1}
+    onFailure: FAIL_OPEN             # hide the section quietly, still show Latest (CR-05)
+    why: content, not a check
+  - caller: notification
+    method: sparta.engagement.v1.SubscriptionLookupService/ListSubscribers
+    use: new-video fan-out, pages of 500 (§8.7)
+    deadlineMs: 2000
+    retry: {maxAttempts: 3, backoffMs: 500, readsOnly: true}
+    onFailure: RETRY_LATER           # leave the event unacknowledged; SQS redelivers; the unique key makes resume safe
+    why: runs from a queue, nobody is waiting
+  - caller: account
+    method: sparta.video.v1.VideoLookupService/HasActiveUpload
+    use: refuse logout, logout-all and change password while a vendor uploads (FR-UP-20); only for VENDOR sessions
+    deadlineMs: 1000
+    retry: {maxAttempts: 2}
+    onFailure: FAIL_OPEN             # treat as "no upload": logging out never stops an upload (its credential is separate, A-12)
+    why: a convenience guard for the vendor, not a security check
+  - caller: [video, engagement, chat]
+    method: sparta.account.v1.AccountSyncService/ListAccountsForSync
+    use: resync of user_copy / vendor_copy (PLT-06, §7.1)
+    deadlineMs: 5000
+    retry: {maxAttempts: 3, backoffMs: 1000, readsOnly: true}
+    onFailure: RETRY_LATER           # the job stops and runs again at its next turn; copies stay as they are
+    why: a background job, nobody is waiting
+  - caller: [engagement, chat]
+    method: sparta.video.v1.VideoSyncService/ListVideosForSync
+    use: resync of video_copy (PLT-06, §7.1)
+    deadlineMs: 5000
+    retry: {maxAttempts: 3, backoffMs: 1000, readsOnly: true}
+    onFailure: RETRY_LATER
+    why: a background job, nobody is waiting
+
+graphql-to-services:
+  # GraphQL (BFF) calls every service. Per-field deadlines and fail-open fields are in the schema (@timeout);
+  # these are the defaults behind them.
+  queries:
+    deadlineMs: 2000
+    retry: {maxAttempts: 2}
+    circuitBreaker: per target service (defaults above)
+    onFailure: per field @timeout (FAIL, NULL or EMPTY) → partial result with errors[]
+  crossServiceFields:
+    deadlineMs: 1000
+    examples: [WatchVideo.likedByMe, WatchVideo.doubts, WatchVideo.myRooms, MyVideo.openDoubtCount, Vendor.videoCount]
+    onFailure: FAIL_OPEN
+  mutations:
+    deadlineMs: 3000
+    retry: {maxAttempts: 1}        # never retried by GraphQL; the browser may retry with the same idempotencyKey
+    onFailure: FAIL
+
+errorMapping:
+  # gRPC status → HTTP / GraphQL. The SPARTA code always travels in google.rpc.ErrorInfo.reason.
+  INVALID_ARGUMENT: 400
+  UNAUTHENTICATED: 401
+  PERMISSION_DENIED: 403
+  NOT_FOUND: 404
+  ALREADY_EXISTS: 409
+  FAILED_PRECONDITION: 409
+  RESOURCE_EXHAUSTED: 429
+  UNAVAILABLE: 503
+  DEADLINE_EXCEEDED: 504
+  INTERNAL: 500

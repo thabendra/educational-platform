@@ -1,0 +1,151 @@
+# W06-06 · Vendor invitation
+id: W06-06
+title: "Vendor invitation"
+module: "M06 Auth and account"
+step: 3
+status: "ready"
+depends_on:
+  - W06-02
+used_by: []
+goal: "The link of the email sets the first password, and the token leaves the address at once."
+pages:
+  - P-07
+requirements:
+  functional:
+    - FR-VM-03
+    - FR-SU-04
+  non_functional:
+    - NFR-SE-18
+  change_requests: []
+design:
+  - M06.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A new vendor (or the first Super Admin) with an invitation email
+  i_want: the link to open a page where I set my own password and get logged in
+  so_that: I can start using SPARTA without anyone knowing my password, and the link's secret never stays in my browser (FR-VM-03, M06.8)
+priority: Must
+preconditions:
+  - "W06-02 (password rules and form) is done."
+postconditions:
+  - "/invite (P-07) reads the token after #, removes it from the address at once, checks it, sets the password through the web server and opens the user's home."
+business_rules:
+  - "NFR-SE-18 / M06.8: the email link is /invite#<token>. The web server never sees the part after #. Before anything is drawn, the page reads location.hash, keeps the token in memory, and calls history.replaceState to /invite, so the token is neither in the address nor in the Back history. The page has Referrer-Policy no-referrer (W00-08)."
+  - "Checking: inspectInvite through W03-02 with the token in the POST body. Answer InviteInfo {role, vendorName, emailMasked, expiresAt}. A vendor sees 'Set your password for <vendorName>' and the hidden email; the first Super Admin sees 'Set your password' and the hidden email, with no channel name."
+  - "FR-VM-03 / FR-SU-04: Password and Confirm (PasswordBox with Show, autocomplete new-password), the sign-up rules from the contract. Button 'Set password and log in'."
+  - "Sending: sessionCalls.inviteAccept (W03-04) posts token, password and confirmation to /session/invite-accept, which calls acceptInvite and starts the session (W03-11). The home from the answer opens with replace (VENDOR_DASHBOARD /vendor, CONTENT_RIGHTS /vendor/upload where W15-01 asks for the statement (M15.2); ADMIN_HOME /admin)."
+  - "INVITE_EXPIRED: 'This invitation has expired. Ask the SPARTA administrator for a new one.'"
+  - "INVITE_USED: 'This link has already been used.' with a link to Log in. The same if the answer to setting the password was lost (the next check says used)."
+  - "INVITE_NOT_FOUND, or no token after #: 'This link isn't right. Open it again from the email.' The same after a reload, because the token was only in memory."
+  - "Someone logged in (M06.8, W01-02): the page opens and says 'You're logged in as Nimal. Log out to use this invitation.' with Log out (the name from the App shell's account data, W01-04). Log out follows the normal rules (W03-05: unsent messages ask first, a running upload refuses) but stays on /invite; the token is still in memory, so the check runs after."
+  - "Lost answer of the check: 'Can't reach SPARTA. Try again.' with Try again (the check is a read, safe to repeat)."
+  - "The token is never in storage, logs or error reports (W03-03 report leaves out request bodies)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: [P-07]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading", "For whom: channel name and hidden email", "Password and Confirm with Show", "Set password and log in", "Logged-in notice with Log out"]
+  wide: "In the visitor box."
+  narrow: "The same."
+  states: {loading: "Grey lines while the token is checked.", empty: "Empty boxes.", filled: none, working: "Button working; boxes read-only.", error: "One of the link messages instead of the form.", offline: "Can't reach SPARTA. Try again."}
+  texts:
+    - {where: "heading, vendor", text: "Set your password for Lanka Science"}
+    - {where: "heading, Super Admin", text: "Set your password"}
+    - {where: "for", text: "n***@example.com"}
+    - {where: "button", text: "Set password and log in"}
+    - {where: "expired", text: "This invitation has expired. Ask the SPARTA administrator for a new one."}
+    - {where: "used", text: "This link has already been used."}
+    - {where: "wrong link", text: "This link isn't right. Open it again from the email."}
+    - {where: "logged in", text: "You're logged in as Nimal. Log out to use this invitation."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The vendor clicks the email link; /invite#abc opens; the address becomes /invite at once."
+    - "2. inspectInvite answers with the channel name and hidden email."
+    - "3. They type the password twice and press the button."
+    - "4. The session starts; /vendor/upload opens and asks for the content-rights statement (W15-01)."
+  alternative_flows:
+    - name: Super Admin logged in
+      steps:
+        - "The Super Admin opens a vendor's link to test it — 'You're logged in as Nimal. Log out to use this invitation.'; Log out; the form shows on the same page."
+  edge_cases:
+    - "Reload after opening — 'This link isn't right. Open it again from the email.'"
+    - "Back after opening — the token is not in the history."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: InviteBox, gets: "invite info, logged-in name, state", tells: "submit, log out, try again"}
+  controller:
+    - {name: useInvite, does: "reads and removes the token, checks it, sends the password, maps errors"}
+  data:
+    - {name: inspectInvite, does: "POST /v1/invites/inspect through W03-02"}
+    - {name: "sessionCalls.inviteAccept (W03-04)", does: "POST /session/invite-accept"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/account-api.yaml", operation: "POST /v1/invites/inspect (inspectInvite)", when: "the page opens with a token and nobody is logged in", after: "the form shows for whom", repeat: "yes (a read)"}
+  - {contract: "web server (W03-11) → openapi/account-api.yaml", operation: "POST /session/invite-accept → POST /v1/invites/accept (acceptInvite)", when: "the button with valid passwords", after: "the session starts; home opens", repeat: "no; a lost answer is found by the next check (INVITE_USED)"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended (after Log out on this page: run the check)"]}
+errors:
+  - {code: INVITE_EXPIRED, user_sees: "This invitation has expired. Ask the SPARTA administrator for a new one."}
+  - {code: INVITE_USED, user_sees: "This link has already been used. (with Log in)"}
+  - {code: INVITE_NOT_FOUND, user_sees: "This link isn't right. Open it again from the email."}
+  - {code: PASSWORD_MISMATCH, user_sees: "The passwords don't match. (at Confirm)"}
+  - {code: FIELD_INVALID, user_sees: "Check this field."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the invitation token", kept_in: "memory", until: "done or reload"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR inside the visitor layout"
+  lcp: "The box with grey lines is drawn before the check answers."
+  inp: "Typing redraws one field."
+  cls: "The box keeps its size from grey lines to form."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Enter sends."]
+  focus: ["The password box when the form shows; the message otherwise."]
+  screen_reader: ["Link messages are read at once."]
+security:
+  network: ["The token only in POST bodies; never in an address."]
+  shown_text: ["Only the hidden email and channel name from the backend, as text."]
+  access: ["The middleware lets logged-in users open /invite (W01-02)."]
+  device: ["Nothing stored."]
+  never_log: ["Invitation token", "Passwords"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a vendor invitation link", when: "it opens and the password is set", then: "the vendor is logged in on /vendor and asked for the statement", covers: [FR-VM-03]}
+  - {id: AC-2, given: "the password 'abc12345'", when: "it is checked", then: "it is refused for no uppercase before sending", covers: [FR-SU-04]}
+  - {id: AC-3, given: "/invite#abc", when: "the page opens and Back is pressed", then: "the address is /invite at once, the history has no token, and the web server's log has no token", covers: [NFR-SE-18]}
+  - {id: AC-4, given: "an expired, a used and a made-up link", when: "each opens", then: "each shows its message without the form", covers: [FR-VM-03]}
+  - {id: AC-5, given: "the Super Admin logged in", when: "a vendor's link opens and they press Log out", then: "the form shows on the same page and works", covers: [FR-VM-03]}
+  - {id: AC-6, given: "the answer to setting the password is lost", when: "the page is opened from the email again", then: "'This link has already been used.' with Log in, and login works with the new password", covers: [FR-VM-03]}
+tests:
+  unit: ["token read and removal", "error mapping"]
+  component: ["InviteBox in every state"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on each message"]
+fake_data: ["A vendor invite, a first Super Admin invite, expired, used, unknown"]
+storybook: ["InviteBox: vendor, Super Admin, logged in, each link message"]
+out_of_scope: ["Creating vendors and sending invitations (W16)", "The content-rights statement (W15-01)"]
+done_when:
+  - All acceptance criteria pass.

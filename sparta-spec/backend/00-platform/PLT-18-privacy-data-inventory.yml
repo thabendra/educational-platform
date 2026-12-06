@@ -1,0 +1,180 @@
+# PLT-18 · Privacy data inventory
+id: PLT-18
+title: "Privacy data inventory"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-03
+  - CON-01
+used_by: []
+goal: "A list of every piece of personal data: where it lives, its class, who can read it, how long it is kept and how it is deleted."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PR-01
+    - NFR-PR-02
+    - NFR-PR-03
+    - NFR-PR-04
+    - NFR-PR-05
+    - NFR-PR-06
+    - NFR-PR-07
+    - NFR-PR-08
+    - NFR-PR-09
+  change_requests: []
+architecture:
+  - §8.12
+  - §8.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: one list of every piece of personal data — where it lives, how private it is, who can see it, who it is shared with, how long it is kept and how it is deleted — that stays complete by itself
+  so_that: the privacy rules (NFR-PR-01 to 09) can be checked, the sign-up privacy notice is true (NFR-PR-08), and nothing personal is added without being listed
+priority: Must
+actors: [Owner / reviewer, CI (privacy check), every spec that adds a table, column, key, event field or cookie]
+preconditions:
+  - "PLT-03 is done (SQL conventions); contracts/asyncapi/events.yaml exists."
+postconditions:
+  - "docs/privacy/data-inventory.yaml with an entry for every personal data element."
+  - "scripts/ci/privacy-inventory.py: fails when a database column, event payload field, Redis key pattern (from the specs), cookie or log field is not in the inventory (as personal or as non-personal)."
+  - "docs/privacy/privacy-notice.md generated from the inventory (the text the sign-up page shows, FR-SU-16), and docs/privacy/review-<release>.md, the yearly / per-release privacy review."
+business_rules:
+  - "NFR-PR-01: only name, username, email, password (one-way) and activity are stored. A new element that is not one of these kinds needs a change request; the CI check fails on any inventory entry with kind other_personal."
+  - "NFR-PR-03 classes: public (username, channel name, public doubts and answers, like and subscriber counts; customers' first and last name are visible to logged-in customers through Find people, FR-FR-02, so they are classed public-to-members), private (email, history, who liked, friends list, subscriptions list, groups and rooms, messages), secret (password hash, tokens, codes, keys). §8.14 layers decide access and logging by class."
+  - "NFR-PR-04: each entry lists who may read it: the person themself, other customers (only if public), vendors (counts only, never who liked or subscribed), the Super Admin (profile and status only, FR-CM-03)."
+  - "NFR-PR-05: each entry lists what leaves SPARTA and to whom. Allowed: AWS as the hosting provider (all data, encrypted), SES gets the email address and the code only. Nothing is sold or shared; no analytics or advertising service exists."
+  - "NFR-PR-06: the cookie list has exactly one cookie set: the stream-access cookies (CloudFront-Policy, -Signature, -Key-Pair-Id) on the media domain, 1 minute, no personal data. The app domain sets none."
+  - "NFR-PR-07: logs, traces and metrics may hold user ids, never other personal data (PLT-08 masks); the inventory has one entry for telemetry saying so."
+  - "NFR-PR-02: each entry names its retention and the spec of the job that enforces it (or \"kept until the user or admin removes it\")."
+  - "NFR-PR-09: known gap — no self-service account deletion or data export in v1 (E-2, planned v2); written in the inventory's rights section and in the privacy notice."
+  - "Backups hold copies of private data for 30 days (§8.14); the notice says so (NFR-PR-08)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.12 retention", "§8.14 data security (classes)", "CR-10 removed vendors keep email and name reserved", "CR-13 the one stream cookie", "C-11 tokens, no cookies"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A spec adds a table, column, Redis key, event field, cookie or log field."
+    - "2. The developer adds or updates its entry in data-inventory.yaml (or lists it under non_personal with a reason)."
+    - "3. privacy-inventory.py in the pull request reads: every Flyway migration (CREATE TABLE / ALTER TABLE … ADD columns), every payload field of events.yaml, the redis sections of all ready specs, the cookie list of the gateway and Video, and the log field names from the specs' observability sections; each must match an inventory entry by service and name."
+    - "4. It also checks each entry is complete (class, kind, location, readers, shared_with, retention, deletion_by, in_notice) and that no private or secret field appears in an event payload or a log field."
+    - "5. On merge, gen-privacy-notice.py rebuilds privacy-notice.md; the frontend sign-up spec shows it."
+    - "6. Before each release (and at least yearly) the owner writes review-<release>.md: changes since the last review, PR-01 to PR-09 checked, open items."
+  alternative_flows:
+    - name: A new kind of personal data is needed
+      steps:
+        - "Stop: write a change request (requirements doc) first; the inventory can then use the new kind; the notice changes with it."
+  edge_cases:
+    - "Free text written by users (messages, doubts, feedback) may contain anything — classed by where it is shown (messages private, doubts public, feedback private) and never logged; users are told in the notice not to post personal details publicly."
+    - "Copies (user_copy, video_copy, vendor_copy) — listed as copies of their owner's entry with the same class and the owner's deletion path (events)."
+    - "Removed vendor tombstone — email and vendor name stay reserved (CR-10, CR-12); names and password hash cleared (§8.12); listed with retention \"forever, reserved\"."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: ["reads the migrations of every service (as files)"]
+  migrations: []
+redis: []
+storage: []
+inventory_format:
+  entry: "{id, element, kind: name|username|email|password|activity|content|technical, class: public|private|secret, service, location: table.column | redis key | s3 path | event.field | cookie | log, purpose, readers: [], shared_with: [], retention, deletion_by: spec id, in_notice: true|false}"
+  non_personal: "{service, location, reason}"
+starting_inventory:      # filled from the design; each owning spec keeps its part complete
+  - {element: email, kind: email, class: private, where: "Account users.email; Account Redis signup data and the key names signup_email:, code_cooldown:, code_count: and lock: contain lower(email) in plain text (ACC-03, ACC-06; Account Redis only, never logged)", readers: "the person, Super Admin (customers list, FR-CM-03)", shared_with: "SES (codes, reset, invite emails)", retention: "while the account exists; removed vendor: kept reserved (CR-10)"}
+  - {element: "first name, last name", kind: name, class: public, where: "Account users; copies in Engagement and Chat user_copy", readers: "logged-in customers (Find people and friend lists show PersonCard: username, first and last name, FR-FR-02), Super Admin; never visitors who are not logged in", shared_with: "-", retention: "while the account exists; cleared on vendor removal"}
+  - {element: "username, channel (vendor) name", kind: username, class: public, where: "Account users; copies; notices (snapshots)", readers: "everyone", shared_with: "-", retention: "while the account exists; vendor name reserved after removal"}
+  - {element: password, kind: password, class: secret, where: "Account users.password_hash (Argon2id)", readers: "nobody (only compared)", shared_with: "-", retention: "while the account exists; cleared on removal"}
+  - {element: "tokens and codes", kind: technical, class: secret, where: "Account sessions (refresh token hashes), Redis codes and limits, upload credentials in Video", readers: "nobody", shared_with: "-", retention: "minutes to 30 days by their expiry"}
+  - {element: "watch history, resume positions, views", kind: activity, class: private, where: "Video history, positions, views", readers: "the person", shared_with: "-", retention: "history 90 days, positions 7 days, views 24 h"}
+  - {element: "likes, subscriptions", kind: activity, class: private, where: "Engagement likes, subscriptions (counts are public)", readers: "the person; vendors see counts only", shared_with: "-", retention: "until removed by the user"}
+  - {element: "friends, requests, shares", kind: activity, class: private, where: "Engagement friend_pair, requests, shares", readers: "the two people", shared_with: "-", retention: "friendships until removed; declined 7 days; shares 90 days"}
+  - {element: "groups, rooms, messages", kind: content, class: private, where: "Chat groups, members, rooms, messages, read markers", readers: "members", shared_with: "-", retention: "until the group or message is deleted"}
+  - {element: "public doubts and answers", kind: content, class: public, where: "Chat doubts, answers, helpful marks (who marked is private)", readers: "everyone who can watch the video", shared_with: "-", retention: "until deleted; a deleted video's: 1 week read-only then deleted"}
+  - {element: notifications, kind: activity, class: private, where: "Notification notices", readers: "the recipient", shared_with: "-", retention: "90 days"}
+  - {element: feedback, kind: content, class: private, where: "Account feedback", readers: "the person (submit only), Super Admin", shared_with: "-", retention: "1 year"}
+  - {element: "admin action log", kind: activity, class: private, where: "Account action_log (actor, target, reason)", readers: "Super Admin", shared_with: "-", retention: "1 year"}
+  - {element: "last login time, suspension reason", kind: activity, class: private, where: "Account users", readers: "Super Admin, the person (own status)", shared_with: "-", retention: "while the account exists"}
+  - {element: "telemetry", kind: technical, class: private, where: "logs (30 days), traces (7 days), metrics (15 days): user ids only", readers: "owner (operations)", shared_with: "AWS CloudWatch / X-Ray when deployed", retention: "as listed"}
+  - {element: "backups", kind: technical, class: private, where: "RDS backups (30 days)", readers: "owner (restore only)", shared_with: "AWS (encrypted)", retention: "30 days"}
+  - {element: "stream cookies", kind: technical, class: secret, where: "browser, media domain only", readers: "CloudFront", shared_with: "-", retention: "1 minute"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["the inventory YAML has a JSON schema (docs/privacy/inventory.schema.json) checked in CI"]
+  data_classes: ["this spec defines where each class applies"]
+  never_log: []
+  threats:
+    - {threat: "Personal data added silently", mitigation: "the CI check on migrations, events, Redis keys, cookies and log fields"}
+    - {threat: "Private data in events", mitigation: "the check fails on private or secret fields in events.yaml payloads"}
+rate_limits: []
+resilience: []
+consistency:
+  transactions: []
+  races: []
+  idempotency: "-"
+caching: []
+performance:
+  targets: []
+  expected_load: "-"
+observability:
+  metrics: []
+  logs: []
+  alerts: []
+configuration: []
+files:
+  - {path: docs/privacy/data-inventory.yaml, contents: "entries and non_personal list"}
+  - {path: docs/privacy/inventory.schema.json, contents: "format check"}
+  - {path: docs/privacy/privacy-notice.md, contents: "generated notice text"}
+  - {path: "docs/privacy/review-<release>.md", contents: "privacy review record"}
+  - {path: scripts/ci/privacy-inventory.py, contents: "completeness and class checks"}
+  - {path: scripts/ci/gen-privacy-notice.py, contents: "notice from the inventory"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["NFR-PR-09: no self-service deletion or export in v1 (E-2, v2).", "Free-text content can contain personal details users choose to write."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a migration adding users.phone", when: "privacy-inventory.py runs", then: "it fails: the column is not listed; and listing it with kind other_personal also fails (NFR-PR-01)", covers: [NFR-PR-01]}
+  - {id: AC-2, given: "an event payload field email added to account.created", when: "the check runs", then: "it fails: private data in an event", covers: [NFR-PR-03, NFR-PR-05]}
+  - {id: AC-3, given: "the inventory", when: "it is checked", then: "every entry has class, readers, shared_with, retention, deletion_by and in_notice", covers: [NFR-PR-02, NFR-PR-04]}
+  - {id: AC-4, given: "the inventory", when: "gen-privacy-notice.py runs", then: "the notice lists every in_notice element, the one cookie, SES as the only outside recipient, 30-day backups and the v1 gap (no delete or export)", covers: [NFR-PR-08, NFR-PR-09, NFR-PR-06]}
+  - {id: AC-5, given: "a new Redis key in a ready spec's redis section", when: "the check runs", then: "it must be in the inventory (or non_personal)", covers: []}
+  - {id: AC-6, given: "the first release", when: "review-<release>.md is written", then: "PR-01 to PR-09 are each marked checked with the evidence (tests from PLT-16's matrix for PR-03, PR-04, PR-07)", covers: [NFR-PR-08]}
+tests:
+  unit: ["privacy-inventory.py against sample migrations and events"]
+  integration: []
+  contract: ["AC-1, AC-2, AC-5 in the pull-request pipeline (contracts and every service)"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "python scripts/ci/privacy-inventory.py && python scripts/ci/gen-privacy-notice.py"
+out_of_scope:
+  - "Access tests per data type (PLT-16 and each service spec)"
+  - "Showing the notice on the sign-up page (frontend specs)"
+  - "Account deletion and export (v2)"
+done_when:
+  - The inventory covers every table, key, event field and cookie of the ready specs and the check is in CI.
+  - The privacy notice is generated and reviewed.

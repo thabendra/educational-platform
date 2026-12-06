@@ -1,0 +1,141 @@
+# W03-10 · Saving on the device
+id: W03-10
+title: "Saving on the device"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-05
+used_by:
+  - W07-05
+  - W12-08
+goal: "One storage helper for everything kept on the device: unsent messages, recent searches and drafts of one tab, for each user, with time limits and deletion."
+pages: []
+requirements:
+  functional:
+    - FR-GR-14
+    - FR-HF-10
+  non_functional:
+    - NFR-PR-01
+  change_requests:
+    - CR-18
+    - CR-19
+design:
+  - M03.8
+  - M03.11
+  - 6.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user who writes something SPARTA keeps on this device
+  i_want: my unsent messages, recent searches and drafts kept only for me, only as long as needed, and deleted when I log out
+  so_that: I don't lose my writing, and the next person on this computer never sees it (6.9, CR-18, CR-19)
+priority: Must
+preconditions:
+  - "W03-05 is done (the 'session ended' reason says keep or delete)."
+postconditions:
+  - "base/api offers deviceStore: one helper for everything kept on the device, with three kinds: list (localStorage), outbox (IndexedDB) and draft (sessionStorage)."
+business_rules:
+  - "6.9 / NFR-PR-01: answers from the backend are never stored. Only what the user wrote is: unsent room messages (outbox, M12, FR-GR-14, CR-18), recent searches (list, M07, FR-HF-10, CR-19) and drafts of one tab (draft, M09.7). M06's sign-up and reset step (ID, hidden email, times) also uses draft. Nothing else may be stored; the lint rule of W00-02 allows storage APIs only here."
+  - "Every record is kept under the user's ID (key sparta.{kind}.{name}.{userId}, or an IndexedDB store with a userId index) and is read only for the logged-in user. A record of another user is never shown."
+  - "Each record has a saved time. The owning module gives the time limit: recent searches 30 days and at most 10 (M07.6), unsent messages 7 days (FR-GR-14, M12), drafts until posted or the tab closes. Records past their limit are deleted when the helper first opens in a tab, for every user on this device (M07.6)."
+  - "Session end (W03-05): if keepDeviceData is false, everything of that user is deleted from all three kinds; if true (inactive, expired, password maybe changed), it stays for the same user. Drafts in sessionStorage are always deleted on session end."
+  - "list (localStorage): read the newest value before each write, so two tabs don't lose each other's entries (M07.6); listens to the storage event to see other tabs' changes."
+  - "outbox (IndexedDB, FD-19): put, list in order (oldest first), delete by clientMsgId; a browser-wide Web Lock (navigator.locks 'sparta-outbox') lets one tab send at a time (M03.8). Every change (put, update, delete) is told to this browser's other tabs through a BroadcastChannel ('sparta-outbox'), so each tab with the room open shows the same waiting messages (M12.9); onChange gives it to the module. The sending itself is W12's."
+  - "When the browser doesn't allow storage (private mode limits, full disk, blocked): the helper keeps the data in memory for this tab and says so (storageAvailable false), so M12 can show that closing the tab loses waiting messages (M03.8)."
+  - "Not encrypted (accepted risk of CR-18 and CR-19, 6.9): the key would have to be on the same device."
+  - "Keys and records never hold tokens, passwords, codes or backend answers; a unit test checks every module's use against a list of allowed names."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-19, FD-20, FD-21]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "storageAvailable false; the module says what it means.", offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. M07 saves a search: deviceStore.list('searches').add(userId, {text}, {limit: 10, days: 30})."
+    - "2. M12 saves an unsent message: deviceStore.outbox.put(userId, message)."
+    - "3. On log out, 'session ended' {keepDeviceData: false} deletes both for that user."
+  alternative_flows:
+    - name: Session ran out
+      steps:
+        - "{keepDeviceData: true}: both stay; after the same user logs in, M12 sends the waiting messages."
+  edge_cases:
+    - "Another user logs in on the same computer — they see none of the first user's records."
+    - "Two tabs add a search at the same moment — both are kept."
+    - "Storage full — memory only, storageAvailable false."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data:
+    - {name: deviceStore, does: "list, outbox and draft kinds, user keys, time limits, cleanup, session-end deletion, memory fallback"}
+offers:
+  - {name: "deviceStore.list(name)", gets: "user ID, entry, limit and days", gives: "add, remove, clear, read, onChange"}
+  - {name: "deviceStore.outbox", gets: "user ID, message with clientMsgId", gives: "put, update, listOldestFirst, delete, count, withSendLock, onChange"}
+  - {name: "deviceStore.draft(name)", gets: "user ID, text", gives: "save, read, delete"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["session ended (keep or delete)"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "recent searches", kept_in: "localStorage", until: "removed, logged out, or 30 days"}
+  - {what: "unsent room messages", kept_in: "IndexedDB", until: "sent, logged out, or 7 days"}
+  - {what: "drafts and the started sign-up or reset", kept_in: "sessionStorage", until: "posted or done, the session ends, or the tab closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: "IndexedDB code loads only when the outbox is used."
+  inp: "Writes are small; IndexedDB work is async."
+  cls: none
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: []
+  shown_text: []
+  access: ["Records are read only for the logged-in user's ID."]
+  device: ["Only user-written text, under the user's ID, with time limits; deleted on log out (6.9). Not encrypted (accepted risk, CR-18, CR-19)."]
+  never_log: ["Stored texts."]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["Stored texts are not encrypted (CR-18, CR-19)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "user A with 3 unsent messages and 5 searches", when: "A logs out", then: "the browser's storage has none of them", covers: [FR-GR-14, FR-HF-10, CR-18, CR-19]}
+  - {id: AC-2, given: "the same, but the session runs out from inactivity", when: "user B logs in on this browser", then: "B sees none of A's records; when A logs in again, they are there", covers: [FR-GR-14, FR-HF-10]}
+  - {id: AC-3, given: "an unsent message saved 8 days ago and a search saved 31 days ago", when: "SPARTA opens", then: "both are deleted", covers: [FR-GR-14, FR-HF-10]}
+  - {id: AC-4, given: "3 room messages saved and the browser closed", when: "SPARTA opens again", then: "the outbox still lists them oldest first", covers: [CR-18]}
+  - {id: AC-5, given: "the browser's storage after using every page", when: "it is read", then: "it has only allowed keys, and no token, password, code or backend answer", covers: [NFR-PR-01]}
+  - {id: AC-6, given: "storage blocked", when: "a search is made", then: "it works in memory and storageAvailable is false", covers: [CR-19]}
+tests:
+  unit: ["each kind with fake-indexeddb", "time limits", "session-end deletion and keeping", "two-tab list writes", "allowed names"]
+  component: []
+  browser: ["AC-1, AC-2, AC-4, AC-5 in Playwright"]
+  accessibility: []
+fake_data: []
+storybook: []
+out_of_scope: ["Sending the outbox (W12)", "The recent search list (W07)", "Doubt drafts (W09)"]
+done_when:
+  - All acceptance criteria pass.

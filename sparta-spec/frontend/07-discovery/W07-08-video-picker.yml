@@ -1,0 +1,145 @@
+# W07-08 · Video picker
+id: W07-08
+title: "Video picker"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W07-04
+  - W05-02
+used_by:
+  - W18-03
+  - W18-04
+goal: "A part in which other pages let the user choose videos."
+pages: []
+requirements:
+  functional:
+    - FR-HF-04
+    - FR-HF-06
+  non_functional: []
+  change_requests: []
+design:
+  - M07.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer adding videos to a room
+  i_want: to search for videos and tick the ones I want, seeing which I've chosen
+  so_that: I can add videos without leaving the room (FR-HF-04, M07.14)
+priority: Must
+preconditions:
+  - "W07-04 (search) and W05-02 (cards) are done."
+postconditions:
+  - "VideoPicker exists in M07 and is offered to other modules (M12 rooms); it gives back the chosen videos and knows nothing of what happens with them."
+business_rules:
+  - "Gets (M07.14): the most that can be chosen, and the videos that can't be chosen, each with its reason (for example 'Already in this room'). Gives back: the chosen videos with ID and title, when the caller's button is pressed."
+  - "Empty box: the latest videos (latestVideos, W07-01 list, 12 at a time)."
+  - "With text: after the 300 ms pause, the videos of search(text) only, without channels, 12 at a time; an empty or only-spaces text goes back to the latest videos (FR-HF-04)."
+  - "FR-HF-06: only available videos, as the backend sends them."
+  - "Each row: a small picture, title, channel name and length, and a checkbox. A video that can't be chosen has its checkbox off with the reason as text."
+  - "Chosen videos stay at the top during a search, with ✕ to remove them; '2 of 5 chosen' shows after the first choice. When the most is reached, the other checkboxes are off with 'You can choose up to 5.'"
+  - "These searches are not saved as recent searches and have no suggestions."
+  - "The picker draws inside the caller's dialog (W02-09); it has no page of its own."
+  - "Lists of the picker are kept only while it is open."
+  - "A failure shows the ErrorBox in the list's place with Try again; the chosen videos stay."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: [C-12]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Search box (without suggestions)", "Chosen videos with ✕ and the count", "List of videos with checkboxes", "Load more"]
+  wide: "Inside the caller's dialog."
+  narrow: "The dialog fills the screen."
+  states: {loading: "Grey rows.", empty: "No videos match “x”", filled: "Rows with checkboxes.", working: none, error: "ErrorBox with Try again in the list's place.", offline: "ErrorBox with the no-network text."}
+  texts:
+    - {where: "search label", text: "Search videos"}
+    - {where: "count", text: "2 of 5 chosen"}
+    - {where: "most reached", text: "You can choose up to 5."}
+    - {where: "nothing found", text: "No videos match “x”"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The room opens the picker (most 5, one video already in the room)."
+    - "2. The latest videos show; the one in the room is off with 'Already in this room'."
+    - "3. The customer types 'java'; after 300 ms matching videos show; they tick two; '2 of 5 chosen'."
+    - "4. The room's Add button gets the two videos."
+  alternative_flows:
+    - name: Most reached
+      steps:
+        - "After 5 ticks the other checkboxes are off with 'You can choose up to 5.'"
+  edge_cases:
+    - "Clearing the text — the latest videos again; the chosen stay at the top."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VideoPicker, gets: "most, not choosable with reasons", tells: "chosen videos changed"}
+    - {component: PickerRow, gets: "a VideoCard, chosen, off with a reason", tells: "toggle"}
+  controller:
+    - {name: useVideoPicker, does: "the text with the pause, which list, the chosen videos and the most"}
+  data:
+    - {name: "latestVideos, search (videos only)", does: "the two queries, kept while the picker is open"}
+offers:
+  - {name: VideoPicker, gets: "most, not choosable with reasons", gives: "the chosen videos with ID and title"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.latestVideos(first: 12, after) : VideoCardConnection", when: "the picker opens with an empty box, and near the end", after: "rows show", repeat: "yes (a read)"}
+  - {contract: "graphql/video.graphqls", operation: "Query.search(text, first: 12, after) : SearchResult (videos only)", when: "text and a 300 ms pause, and near the end", after: "rows show", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "ErrorBox with Try again in the list's place"}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (W07-01)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the chosen videos", kept_in: "memory in the picker", until: "the dialog closes"}
+  - {what: "the picker's lists", kept_in: "store", until: "the picker closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "A tick redraws one row and the count."
+  cls: "Grey rows in the final size."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Tab to the list; Space ticks; ✕ removes a chosen one."]
+  focus: ["The search box when the picker opens."]
+  screen_reader: ["Each checkbox names its video; the count is read politely."]
+security:
+  network: []
+  shown_text: ["Titles as text."]
+  access: ["Customers only."]
+  device: ["Not saved as recent searches."]
+  never_log: ["Search text"]
+configuration:
+  - web.ui.search-pause-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the picker with an empty box", when: "the customer types 'java'", then: "after the pause only matching videos show, without channels, and clearing the text shows the latest again", covers: [FR-HF-04]}
+  - {id: AC-2, given: "a prepared video titled 'java tips'", when: "'java' is typed", then: "it doesn't appear", covers: [FR-HF-06]}
+  - {id: AC-3, given: "most 5 and a video already in the room", when: "the customer ticks videos", then: "the room's video is off with its reason, the count shows, and after 5 the rest are off", covers: [FR-HF-04]}
+  - {id: AC-4, given: "a search in the picker", when: "the search box of the top bar is opened later", then: "the picker's text is not a recent search", covers: []}
+tests:
+  unit: ["useVideoPicker: most, chosen at the top, empty text"]
+  component: ["VideoPicker in every state"]
+  browser: ["AC-1 to AC-4 inside a test dialog with the fake backend"]
+  accessibility: ["axe in a dialog", "keyboard only"]
+fake_data: ["Latest videos; 'java' videos; a prepared video"]
+storybook: ["VideoPicker: latest, search, most reached, error"]
+out_of_scope: ["What the room does with the videos (W12)"]
+done_when:
+  - All acceptance criteria pass.

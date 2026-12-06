@@ -1,0 +1,151 @@
+# W00-01 · Project skeleton
+id: W00-01
+title: "Project skeleton"
+module: "Setup"
+step: 0
+status: "ready"
+depends_on: []
+used_by:
+  - W00-02
+  - W00-03
+  - W00-06
+  - W00-08
+  - W03-01
+  - W05-01
+goal: "A Next.js + React + TypeScript project in web/ with the folders of the design, that starts with one command."
+pages: []
+requirements:
+  functional: []
+  non_functional: []
+  change_requests:
+    - A-31
+    - CR-27
+design:
+  - "4 Folders"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of the web app
+  i_want: one Next.js project that already has the folders, the settings and the tools of the frontend design, and starts with one command
+  so_that: every later spec only adds its own files in the right place
+priority: Must
+preconditions:
+  - "The monorepo of PLT-01 exists with the folder web/ (A-27)."
+  - "Node.js, newest LTS version (24), is installed. The version is written in web/.nvmrc and in package.json engines."
+postconditions:
+  - "cd web && npm ci && npm run dev:fake opens an empty SPARTA page at http://localhost:3000. npm run dev does the same against the local cluster (gateway on localhost:8080, Web Redis from PLT-02)."
+  - "npm run build makes a standalone web server in web/.next/standalone without an error."
+  - "The folders of design section 4 exist, each with a README of one paragraph."
+business_rules:
+  - "A-31, CR-27 / FD-01 to FD-16: Next.js with the App Router, React and TypeScript; TanStack Query, Radix UI, CSS Modules, React Hook Form. Versions: newest stable, pinned exactly in package-lock.json (as the backend pins with Gradle locking)."
+  - "npm is the package manager. package-lock.json is committed; npm ci is the only install command in scripts and CI."
+  - "TypeScript in strict mode, plus noUncheckedIndexedAccess and exactOptionalPropertyTypes. any is not allowed (lint rule, W00-02)."
+  - "next.config.ts: output standalone (for the Docker image, W00-08); reactStrictMode true; poweredByHeader false; images.unoptimized true (thumbnails come sized from the media domain, so the web server runs no image service); deploymentId from the build's commit id (W00-08); typedRoutes on."
+  - "Folders (design section 4): src/app (App Router: the App shell, the 36 pages, the /session routes and /config.js), src/server (code that runs only on the web server), src/modules/<name> (features), src/base/ui, src/base/api, src/base/player, src/base/video (base modules), src/settings (settings, see below), src/test (test helpers only). The fake backend server lives outside src, in web/fake-server (W00-04)."
+  - "Server and browser code: pages and layouts in src/app are server components. They read the session and SSR data only through src/server, and draw the client components of the modules. Every .tsx file in src/modules and src/base starts with 'use client'. Files in src/server import 'server-only', so a browser import fails the build (W00-02)."
+  - "Each module folder has ui/, controller/, data/ and one index.ts. index.ts lists everything the module offers. Other files are private (design section 4, rule 2)."
+  - "Module folder names: auth, discovery, watch, doubts, library, friends, groups, notifications, vendor-videos, upload, admin, feedback-info. Base: ui (M02), api (M03), player (M04), video (M05). App shell (M01): src/app."
+  - "Import aliases: @app, @server, @base/ui, @base/api, @base/player, @base/video, @modules/<name>, @settings. Relative imports only inside one module."
+  - "NFR-MA-09: no tunable number in the code of a module. Numbers such as the 300 ms search pause, 12 cards per load or 10 recent searches are read from src/settings, which gets its defaults from the web group of contracts/config/config-catalogue.yaml (generated, W00-03)."
+  - "NFR-MA-06, one image for every environment: nothing that differs by environment is built into the code, and NEXT_PUBLIC_ variables are not used (lint, W00-02). The web server reads its environment when it starts (src/settings/server.ts, server only): SPARTA_PUBLIC_APP_URL (the app's own origin, used for the Origin check of W03-11), SPARTA_PUBLIC_API_URL, SPARTA_PUBLIC_WS_URL, SPARTA_MEDIA_URL, SPARTA_CONTACT_EMAIL, SPARTA_ENVIRONMENT (local | test | aws), SPARTA_GATEWAY_INTERNAL_URL, SPARTA_REDIS_URL, and two secrets: SPARTA_SESSION_KEY (encrypts renewal tokens in Web Redis, W03-11) and SPARTA_WEB_GATEWAY_KEY (GW-01)."
+  - "The browser gets its public settings from /config.js, a route of the web server that writes window.SPARTA_CONFIG from the five public values. It is loaded as a normal script file before the app code, so the CSP needs no change. It never holds a secret."
+  - "Locally: web/.env.example is committed with the local values and dummy secrets; developers copy it to .env.local, which git ignores. npm run dev starts next dev on port 3000."
+  - "NFR-SE-09: no secret in the code, the settings or /config.js. The two secrets exist only in the web server's environment (Kubernetes secret on the cluster, .env.local on a laptop)."
+  - "React StrictMode is on in development, so effects that run twice show up early."
+  - "Modules never run code when they are imported. Only src/app starts things (the root layout and its providers)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-01, FD-06, FD-07, FD-11, FD-12, FD-13, FD-15, FD-59, A-27, A-31, CR-27]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["A plain page with the word SPARTA, only to show that the project starts. W01-01 replaces it."]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts:
+    - {where: "page when the browser settings are missing", text: "SPARTA can't start. Please try again later."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. npx create-next-app with TypeScript, the App Router, the src/ folder and no Tailwind; then remove the sample files."
+    - "2. Add the libraries of the design, pinned (see business_rules)."
+    - "3. Create the folders and aliases (tsconfig paths, the same list for Next.js, Vitest and Storybook)."
+    - "4. Add the npm scripts: dev, dev:fake, build, start, typecheck, lint, test, test:browser, storybook, codegen. Scripts that later specs fill print 'not set up yet' until then."
+    - "5. src/settings/server.ts reads and checks the environment once when the web server starts. A missing value stops the start with a message that names it."
+    - "6. The /config.js route and src/settings/env.ts: the browser reads window.SPARTA_CONFIG once and checks it. A missing value stops the app with 'SPARTA can't start. Please try again later.' on the page and the name in the console."
+    - "7. web/README.md explains how to install, start, test and build, and links to the frontend design and this spec list."
+  alternative_flows: []
+  edge_cases:
+    - "Wrong Node version — npm ci stops with the engines message, because engine-strict=true is in web/.npmrc."
+    - "/config.js can't be loaded — the start message above, never a white page."
+    - "A missing secret in .env.local — the web server doesn't start, and the message names the variable, never its value."
+
+# ── 5. Layers (UI → controller → data) ───────────────────────────────────────
+layers:
+  ui: []
+  controller: []
+  data: []
+offers:
+  - {name: "@settings env (browser)", gets: "nothing", gives: "apiUrl, wsUrl, mediaUrl, contactEmail, environment (local | test | aws), read-only"}
+  - {name: "@settings server (web server only)", gets: "nothing", gives: "the public values plus gatewayInternalUrl, redisUrl and the two secrets, read-only"}
+  - {name: "@settings tunables", gets: "nothing", gives: "the web settings of the config catalogue, typed and read-only"}
+places: []
+
+# ── 6. Backend (pointers into contracts/) ────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "public settings in the browser", kept_in: "memory, from /config.js", until: "the tab closes"}
+  - {what: "server settings", kept_in: "memory of the web server", until: "the pod stops"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "the sample page is SSG"
+  lcp: "/config.js is a few hundred bytes and is cached for 5 minutes, so it never slows the first page."
+  inp: none
+  cls: none
+  size: "the empty project's shared first download under 110 KB compressed (Next.js runtime, React and React DOM)"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["The root layout has lang=en and a title."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: ["The two secrets are never printed, also not when they are missing."]
+configuration:
+  - "web/.env.example (local values: SPARTA_PUBLIC_API_URL http://localhost:8080, SPARTA_PUBLIC_WS_URL ws://localhost:8080, SPARTA_MEDIA_URL http://localhost:4566/sparta-media, SPARTA_CONTACT_EMAIL empty, SPARTA_ENVIRONMENT local, SPARTA_GATEWAY_INTERNAL_URL http://localhost:8080, SPARTA_REDIS_URL redis://localhost:6384, dummy secrets)"
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a fresh clone", when: "npm ci and npm run dev:fake run in web/", then: "the page opens at http://localhost:3000 without a console error", covers: [A-31, CR-27]}
+  - {id: AC-2, given: "the project", when: "npm run build and npm run typecheck run", then: "both pass, .next/standalone has server.js, and the build lists the sample page as static (SSG)", covers: [CR-27]}
+  - {id: AC-3, given: "an environment without SPARTA_SESSION_KEY", when: "the web server starts", then: "it stops with a message that names the variable and not its value", covers: []}
+  - {id: AC-4, given: "/config.js without apiUrl", when: "the app starts in the browser", then: "the start message is shown, and nothing else runs", covers: []}
+  - {id: AC-5, given: "the folder list of design section 4", when: "it is compared with src/", then: "every folder exists with ui/, controller/, data/ and index.ts where the design says so, and src/server exists", covers: []}
+tests:
+  unit: ["server.ts: a complete environment is read; each missing value stops the start", "env.ts: a complete /config.js is read; each missing value stops the app"]
+  component: []
+  browser: []
+  accessibility: []
+fake_data: []
+storybook: []
+out_of_scope:
+  - "Import rules (W00-02), generated types (W00-03), the fake backend (W00-04), tests (W00-05), Storybook (W00-06), the pipeline and image (W00-07), rendering, headers and release (W00-08), the session routes (W03-11)"
+done_when:
+  - All acceptance criteria pass.
+  - web/README.md explains the commands.

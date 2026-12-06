@@ -1,0 +1,158 @@
+# W03-07 · Chat connection
+id: W03-07
+title: "Chat connection"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-04
+  - W03-06
+used_by:
+  - W03-09
+  - W09-02
+  - W12-06
+goal: "One WebSocket for each tab that follows topics, catches up after a break and confirms sent messages."
+pages: []
+requirements:
+  functional:
+    - FR-GR-09
+    - FR-PD-02
+  non_functional:
+    - NFR-PE-10
+    - NFR-DI-02
+    - NFR-SE-18
+  change_requests: []
+design:
+  - M03.7
+  - 6.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer in a room or reading a video's doubts
+  i_want: new messages and doubts to appear by themselves within seconds, also after a short break in the connection
+  so_that: chat feels live and I never miss or see a message twice (FR-GR-09, FR-PD-02, NFR-PE-10)
+priority: Must
+preconditions:
+  - "W03-04 and W03-06 are done."
+postconditions:
+  - "base/api offers useTopic(topic, handlers) and sendOnChat(type, payload), carried by one WebSocket for each tab."
+business_rules:
+  - "FD-17 / M03.7: one WebSocket per tab to SPARTA_PUBLIC_WS_URL + /v1/chat/ws, opened only while a page follows a topic (room:{id} or video:{id}:doubts) or while messages wait to be sent (W12). It closes 30 s after the last topic is left and nothing waits. The chat code loads only when a page needs it (dynamic import, M03.12)."
+  - "6.6 / NFR-SE-18: no token in the address. The first message is auth {accessToken} within 10 s; before the token ends, reauth with the fresh token from W03-04 (each time the session renews)."
+  - "Envelope (chat-websocket.yaml): every message is {type, id, ref?, payload}; id is a new UUID; ack and error carry ref. Unknown types are ignored (M03.13); payloads are checked against the generated types before use."
+  - "Topics: subscribe and unsubscribe; at most 50 per socket. Several components following one topic share one subscription (counted); the last one to leave unsubscribes. user:{userId} is joined by the server itself."
+  - "Heartbeat: ping every web.live.ping-sec (25 s); a missing pong for 2 pings counts as a broken connection."
+  - "After a break (M03.7): try again after 1 s, 2 s, 4 s … up to web.live.backoff-max-sec (30 s), each with a random extra of up to 1 s; at once when the browser says it's online. Then auth, then subscribe each topic with since {lastEventId, lastSeenAt}; the server sends what was missed. An event seen before (same eventId) is dropped. resync.required for a topic tells its module to load its data again (W03-06 markOld)."
+  - "Sending (sendOnChat): returns a promise that resolves with the ack, rejects with the error code (TEXT_LENGTH, READ_ONLY, RATE_LIMITED, FORBIDDEN …) or with no-answer after 10 s. Nothing is resent by itself; W12's outbox decides (CR-18, clientMsgId makes a repeat safe, NFR-DI-02)."
+  - "Close codes (M03.7): 4001 → renew once (W03-04) and reconnect; if renewing fails the session is over (W03-05). 1001, 1012 or no code → reconnect with back-off. 4008 → wait web.live.slow-down-sec (10 s), then reconnect. 4029 (6th connection) → announce to this browser's hidden tabs (BroadcastChannel 'free a live connection'), wait 2 s, try once more; still refused → live updates off for chat (W03-09) and try again every web.live.too-many-retry-sec (60 s). 1008, 1009, 4003, 4400 → a mistake in our code: don't reconnect, report it (W03-03)."
+  - "Hidden tab (FD-17): after web.live.hidden-close-min (5 min) hidden, the socket closes, except while a video plays or an upload runs. Coming back reconnects and catches up with since."
+  - "Live events are put into loaded data by the module's handler (setQueryData, W03-06). Many events in one moment are handed over together in the next frame (M03.12 INP)."
+  - "NFR-RE-05: if chat can't connect, the rest of the page works; only live updates stop."
+  - "Session ended: the socket is closed at once with 1000 (6.6)."
+  - "NFR-PE-10: the client adds no waiting: an event is given to its handler in the frame it arrives."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-17]
+  prototype: [C-12, C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "Live updates off (W03-09 shows the text).", offline: "Reconnects when the network is back."}
+  texts:
+    - {where: "too many tabs (shown by W03-09)", text: "Close another SPARTA tab to get live updates."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The room page calls useTopic('room:7', {onMessage})."
+    - "2. The socket opens, sends auth, then subscribe room:7."
+    - "3. A message.created event arrives; onMessage puts it in the loaded messages."
+  alternative_flows:
+    - name: Break of 20 s
+      steps:
+        - "The socket breaks; it reconnects after 1, 2, 4, 8 s; auth; subscribe room:7 with since; the missed messages arrive once each."
+    - name: Sixth tab
+      steps:
+        - "4029; hidden tabs are asked to close theirs; one does; the second try works."
+  edge_cases:
+    - "The token renews while the socket is open — reauth is sent; nothing reconnects."
+    - "Two components follow room:7 and one leaves — the subscription stays."
+    - "An event with a known eventId arrives again — it is dropped."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: chatConnection, does: "open/close rules, back-off, hidden-tab rule, close codes, 4029 handling"}
+  data:
+    - {name: chatSocket, does: "envelope, auth/reauth, ping, subscribe with since, dedupe by eventId, ack promises"}
+offers:
+  - {name: useTopic, gets: "a topic and handlers for its events and resync", gives: "nothing (handlers are called)"}
+  - {name: sendOnChat, gets: "a message type and payload", gives: "a promise: ack, an error code, or no-answer"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live:
+  - {topic: "room:{id}, video:{id}:doubts (chat-websocket.yaml)", event: "all room and doubt events, resync.required", does: "handed to the module that follows the topic"}
+  - {topic: "user:{userId}", event: "unread counts and access changes", does: "handed to the modules that listen (W12)"}
+  - {topic: "the socket", event: "ack, error, pong, close codes", does: "ack promises, back-off and the close code table"}
+announcements: {sends: ["connection lost", "connection back"], reacts_to: ["session ended (close)", "video playing", "upload started (keep open while hidden)"]}
+errors:
+  - {code: RATE_LIMITED, user_sees: "given to the sending module (W12 shows it)"}
+  - {code: TOO_MANY_SUBSCRIPTIONS, user_sees: "nothing; reported as a bug (at most 50 topics)"}
+  - {code: "4029 too many sockets", user_sees: "Close another SPARTA tab to get live updates. (W03-09)"}
+state:
+  - {what: "the socket, topics with counts, last eventId and time for each topic, waiting acks", kept_in: "memory of the tab", until: "the page stops following, or the socket closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: "The chat code is not in the first download."
+  inp: "Events of one moment are handed over together."
+  cls: none
+  size: "under 4 KB compressed, loaded only when needed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["wss only (ws only locally); token in the first message, never in the address (6.6)."]
+  shown_text: ["Events are checked against the types; texts are shown as plain text by the modules."]
+  access: ["Unknown event types are ignored."]
+  device: []
+  never_log: ["Tokens and message texts."]
+configuration:
+  - web.live.ping-sec (25)
+  - web.live.backoff-max-sec (30)
+  - web.live.slow-down-sec (10)
+  - web.live.too-many-retry-sec (60)
+  - web.live.hidden-close-min (5)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "two users in room 7", when: "user A sends a message", then: "it appears for user B within 5 s without refreshing", covers: [FR-GR-09, NFR-PE-10]}
+  - {id: AC-2, given: "a customer on a video's Public doubts tab", when: "another customer posts a doubt", then: "it appears within 5 s", covers: [FR-PD-02]}
+  - {id: AC-3, given: "the connection broken for 2 minutes while 3 messages are sent", when: "it is back", then: "the 3 messages appear once each, in order", covers: [FR-GR-09, NFR-DI-02]}
+  - {id: AC-4, given: "the socket", when: "its first frames are read", then: "the address has no token and the first message is auth", covers: [NFR-SE-18]}
+  - {id: AC-5, given: "close 4008", when: "it happens", then: "the tab waits 10 s and reconnects", covers: []}
+  - {id: AC-6, given: "a tab hidden for 5 minutes on a room page without video or upload", when: "time passes", then: "it has no socket; on return it reconnects and catches up", covers: [NFR-PE-10]}
+  - {id: AC-7, given: "the same event sent twice by the server", when: "it arrives", then: "the handler runs once", covers: [NFR-DI-02]}
+tests:
+  unit: ["back-off with jitter", "close code table", "dedupe by eventId", "topic counts", "ack promises and no-answer"]
+  component: []
+  browser: ["AC-1 to AC-3 with the fake backend's WebSocket (W00-04)", "AC-6 with a fake clock"]
+  accessibility: []
+fake_data: ["Fake chat socket: broken connection, missed events, 4008, 4029, resync.required"]
+storybook: []
+out_of_scope: ["The room and doubt screens (W12, W09)", "The outbox of unsent messages (W12 with W03-10)", "Showing connection state (W03-09)"]
+done_when:
+  - All acceptance criteria pass.

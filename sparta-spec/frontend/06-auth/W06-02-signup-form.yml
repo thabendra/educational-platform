@@ -1,0 +1,170 @@
+# W06-02 · Sign up
+id: W06-02
+title: "Sign up"
+module: "M06 Auth and account"
+step: 3
+status: "ready"
+depends_on:
+  - W06-01
+used_by:
+  - W06-03
+  - W06-06
+goal: "The sign-up form with its checks and the privacy notice."
+pages:
+  - P-02
+requirements:
+  functional:
+    - FR-SU-01
+    - FR-SU-02
+    - FR-SU-03
+    - FR-SU-04
+    - FR-SU-05
+    - FR-SU-11
+    - FR-SU-12
+    - FR-SU-16
+  non_functional:
+    - NFR-SE-01
+    - NFR-SE-08
+  change_requests: []
+design:
+  - M06.4
+  - M06.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A new visitor
+  i_want: a short sign-up form that tells me what is wrong before I send it, and says what SPARTA does with my data
+  so_that: I can create a customer account quickly and know my data is safe (FR-SU-01, M06.6)
+priority: Must
+preconditions:
+  - "W06-01 (login) is done."
+postconditions:
+  - "/signup (P-02) checks the form, starts a sign-up, keeps the started sign-up for the code page and opens /signup/code."
+business_rules:
+  - "FR-SU-01: First name, Last name, Username, Email, Password and Confirm password; all required. Sign up button; link 'Already have an account? Log in'."
+  - "Field rules (M06.4, FD-16, from the contract's SignupRequest): names 1–50 characters; username 3–30 letters, digits or _ (FR-SU-02); email in a valid format (FR-SU-03); password 8–128 characters with an uppercase letter, a lowercase letter and a digit (FR-SU-04); confirm equals the password. Spaces at both ends are removed from names, username and email, never from passwords."
+  - "FR-SU-04: both password boxes have Show (PasswordBox, autocomplete new-password). The hint under the password says the rule."
+  - "FR-SU-05 (W02-06): all fields are checked first; nothing is sent while one is wrong, and focus goes to the first wrong field."
+  - "Whether a username or email is free is checked only when the form is sent (M06.2), never while typing."
+  - "Sending: startSignup through the call door (W03-02 rest). Answer 202 CodeSent {signupId, emailMasked, codeExpiresInSec, resendAfterSec, resendsLeft}."
+  - "After the answer (FD-21, M06.11): the started sign-up {signupId, emailMasked, codeEndsAt, resendAt, resendsLeft} is saved with deviceStore.draft('signup') (sessionStorage, this tab only; W03-10) as clock times, not seconds. Names, username and email stay in memory in the module, for 'Use another email'. Passwords are never kept. Then /signup/code opens."
+  - "FR-SU-12: one pending sign-up per email; a new sign-up replaces the stored one in this tab, and the backend makes the older code stop working."
+  - "Refusals: EMAIL_ALREADY_REGISTERED at the email, 'This email is already registered.' with a link to Log in (FR-SU-03); USERNAME_TAKEN at the username; PASSWORD_MISMATCH at Confirm; FIELD_INVALID at its field; CODE_LIMIT, EMAIL_UNAVAILABLE and RATE_LIMITED above the form with their catalogue texts."
+  - "Lost answer (M06.6): the user may press again. Within 60 s the backend answers RESEND_TOO_SOON; the button counts down details.retryAfterSec, and the next press starts a new sign-up with a new code."
+  - "FR-SU-16: a short privacy notice above the button: what is stored and why, and that it is never sold or shared; signing up means accepting it. 'Privacy' links to /privacy in a new tab (rel noopener), so the typed form stays."
+  - "FR-SU-11: sign-up creates customers only; there is no role choice and no Google button."
+  - "NFR-SE-08: 'already registered' tells that an email exists; this is the accepted risk, shown only here."
+  - "NFR-SE-01: the password is only in its boxes; never in the address, storage, logs or reports. After an error the passwords stay unless the backend refused them; they are emptied when the page closes."
+  - "SSG (FD-24): Sign up is off until the code is ready; method post, no action. The code page's code loads while the user types."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-09]
+  decisions: [FD-21, FD-24]
+  prototype: [P-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading 'Create your account'", "Message place", "First name, Last name (side by side when wide)", "Username", "Email", "Password and Confirm with Show", "Privacy notice", "Sign up button", "Log in link"]
+  wide: "In the visitor box; names side by side."
+  narrow: "One column."
+  states: {loading: "Static form; Sign up off until the code is ready.", empty: "Empty boxes.", filled: none, working: "Sign up working; boxes read-only.", error: "Errors at fields or above the form.", offline: "Can't reach SPARTA. Try again."}
+  texts:
+    - {where: "heading", text: "Create your account"}
+    - {where: "password hint", text: "At least 8 characters, with an uppercase letter, a lowercase letter and a digit."}
+    - {where: "privacy notice", text: "We store your name, username and email to run your account. We never sell or share them. By signing up you accept this. Privacy"}
+    - {where: "button", text: "Sign up"}
+    - {where: "link", text: "Already have an account? Log in"}
+    - {where: "email taken", text: "This email is already registered. Log in"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The visitor fills all six boxes and presses Sign up."
+    - "2. startSignup answers 202; the started sign-up is saved in this tab."
+    - "3. /signup/code opens and says where the code was sent."
+  alternative_flows:
+    - name: A wrong field
+      steps:
+        - "The username 'john doe' — 'Use 3–30 letters, digits or _.' at the field; nothing is sent; focus moves there."
+    - name: Taken username
+      steps:
+        - "The answer is USERNAME_TAKEN — the error is at the username; everything else stays."
+  edge_cases:
+    - "Privacy opened during typing — a new tab; the form keeps its text."
+    - "Two tabs sign up with the same email — the newer one's code works; the older code page shows 'A newer sign-up was started for this email.' (W06-03)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: SignupForm, gets: "the kept names, username and email", tells: "submit"}
+  controller:
+    - {name: useSignupForm, does: "field rules from the contract, sending, error places, saving the started sign-up"}
+    - {name: signupMemory, does: "keeps names, username and email in memory for 'Use another email'"}
+  data:
+    - {name: "startSignup", does: "POST /v1/signups through W03-02"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/account-api.yaml", operation: "POST /v1/signups (startSignup)", when: "Sign up is pressed and every field is valid", after: "the started sign-up is saved; /signup/code opens", repeat: "no; a press within 60 s gets RESEND_TOO_SOON"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: EMAIL_ALREADY_REGISTERED, user_sees: "This email is already registered. (at the email, with Log in)"}
+  - {code: USERNAME_TAKEN, user_sees: "This username is already taken. (at the username)"}
+  - {code: PASSWORD_MISMATCH, user_sees: "The passwords don't match. (at Confirm)"}
+  - {code: FIELD_INVALID, user_sees: "Check this field. (at the field)"}
+  - {code: RESEND_TOO_SOON, user_sees: "the button counts down the seconds"}
+  - {code: CODE_LIMIT, user_sees: "Too many codes requested. Try again in an hour."}
+  - {code: EMAIL_UNAVAILABLE, user_sees: "We couldn't send the email. Try again in a few minutes."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the started sign-up (ID, hidden email, code end, resend time, resends left)", kept_in: "sessionStorage through deviceStore.draft('signup')", until: "done, started again, or the tab closes"}
+  - {what: "names, username, email", kept_in: "memory", until: "reload or done"}
+  - {what: "passwords", kept_in: "the boxes only", until: "the page closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSG"
+  lcp: "The heading and form are in the static HTML."
+  inp: "Typing redraws one field."
+  cls: "Hint and error space kept under every field."
+  size: "under 8 KB compressed"
+accessibility:
+  keyboard: ["Tab order follows the boxes; Enter sends."]
+  focus: ["The first wrong field after a check or a refusal."]
+  screen_reader: ["Each rule is the field's description; errors are read when they appear."]
+security:
+  network: ["Through the call door; no token needed."]
+  shown_text: ["Fixed texts only."]
+  access: ["A logged-in user is sent away (W01-02)."]
+  device: ["No password or code in storage; only the started sign-up's ID, hidden email and times."]
+  never_log: ["Passwords", "Email"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["NFR-SE-08: the sign-up page tells that an email is registered."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the form with one field empty", when: "Sign up is pressed", then: "the field is marked, focus is there and nothing is sent", covers: [FR-SU-01, FR-SU-05]}
+  - {id: AC-2, given: "the usernames 'ab', 'john doe' and 'John_1' when 'john_1' exists", when: "each is sent", then: "the first two are refused before sending and the third gets 'This username is already taken.'", covers: [FR-SU-02]}
+  - {id: AC-3, given: "a registered email", when: "the form is sent", then: "'This email is already registered.' shows at the email with a Log in link and no code is sent", covers: [FR-SU-03, NFR-SE-08]}
+  - {id: AC-4, given: "'abc12345' and a different confirmation", when: "they are checked", then: "the password is refused for no uppercase and Confirm says they don't match; both boxes have Show", covers: [FR-SU-04]}
+  - {id: AC-5, given: "a valid form", when: "it is sent", then: "/signup/code opens, and sessionStorage holds the ID, hidden email and times but no password", covers: [FR-SU-12, NFR-SE-01]}
+  - {id: AC-6, given: "the sign-up page", when: "it is read", then: "it has the privacy notice above the button with a Privacy link opening a new tab, no role choice and no Google button", covers: [FR-SU-11, FR-SU-16]}
+  - {id: AC-7, given: "a sign-up in both tabs with the same email", when: "the second is sent", then: "the stored sign-up in the second tab is the new one", covers: [FR-SU-12]}
+tests:
+  unit: ["field rules from the generated contract schemas", "error mapping"]
+  component: ["SignupForm in every state"]
+  browser: ["AC-1 to AC-7 with the fake backend"]
+  accessibility: ["axe with errors shown", "keyboard only"]
+fake_data: ["A registered email, a taken username, CODE_LIMIT, EMAIL_UNAVAILABLE"]
+storybook: ["SignupForm: empty, errors, working, email taken"]
+out_of_scope: ["The code page (W06-03)", "The privacy text (W17)"]
+done_when:
+  - All acceptance criteria pass.

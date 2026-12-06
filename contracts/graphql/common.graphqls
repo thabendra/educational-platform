@@ -1,0 +1,113 @@
+# SPARTA GraphQL API — shared pieces.
+#
+# Endpoint: POST /v1/graphql through the gateway (A-10). Files in this folder together form one schema,
+# split by the service that answers each field: account, video, engagement, chat, notification.
+# GraphQL calls the services over gRPC; Engagement and Chat have no public API of their own.
+#
+# Conventions (sparta-architecture.html §11.1):
+# - No versions: fields are only added; an old field gets @deprecated and is removed two releases later.
+# - Lists the user scrolls use cursor connections (edges/node/pageInfo). Admin lists use page numbers.
+# - Every mutation takes one `input` and returns a payload with the changed object.
+#   Mutations that create something take `idempotencyKey` (a client-made UUID, kept 24 h).
+# - Errors: errors[].extensions.code from the error catalogue (CON-03); same codes as REST.
+#   Partial results are allowed: if one part of a page fails, the rest still returns (A-10).
+# - Limits: depth ≤ 8, a cost limit, query text ≤ 10 KB, introspection off in production (NFR-SE-06).
+# - Who may call a field: @auth. Requirements served: @req. Error codes a field can return: @errors.
+# - Per field: @cost (query cost), @rateLimit (extra limit), @timeout (wait for the service, and what to return).
+# - HTTP side (headers, size and time limits, transport errors): contracts/openapi/bff-api.yaml.
+# - Role checks and ownership checks also happen in the service (NFR-SE-04); "not yours" looks like NOT_FOUND.
+
+schema {
+  query: Query
+  mutation: Mutation
+}
+
+"An ISO-8601 time in UTC ending in Z, e.g. 2026-11-22T04:30:00Z."
+scalar DateTime
+
+"A UUIDv7 string (§8.2)."
+scalar UUID
+
+"Who may call this field. Checked by GraphQL and again by the owning service."
+directive @auth(roles: [Role!]!) on FIELD_DEFINITION
+
+"Requirement ids this field serves."
+directive @req(ids: [String!]!) on FIELD_DEFINITION | OBJECT | INPUT_OBJECT
+
+"Error codes this field can return in errors[].extensions.code."
+directive @errors(codes: [String!]!) on FIELD_DEFINITION
+
+"Marks a value that is a proposal pending an open question."
+directive @openQuestion(id: String!, note: String) on FIELD_DEFINITION | ARGUMENT_DEFINITION | INPUT_FIELD_DEFINITION
+
+"""
+Cost of a field for the query cost limit (max 1,000 per request, NFR-SE-06).
+A list field's cost is weight × the value of its multiplier argument (first, last or pageSize).
+"""
+directive @cost(weight: Int! = 1, multipliers: [String!]) on FIELD_DEFINITION
+
+"Extra limit on this field, on top of the general 100 per minute per user (GW-03)."
+directive @rateLimit(max: Int!, windowSec: Int!, per: RateLimitKey = USER) on FIELD_DEFINITION
+
+"""
+How long GraphQL waits for the service behind this field (the gRPC deadline), and what it returns when time runs out.
+The whole request also stops at 10 s (bff-api.yaml).
+"""
+directive @timeout(ms: Int!, onTimeout: TimeoutBehaviour!) on FIELD_DEFINITION
+
+enum RateLimitKey {
+  USER
+  IP
+}
+
+enum TimeoutBehaviour {
+  "The field fails; for a non-null field the error spreads to its parent."
+  FAIL
+  "The field is null and errors[] explains why (fail open, §8.3 CAP note)."
+  NULL
+  "An empty list and an entry in errors[] (fail open)."
+  EMPTY
+}
+
+enum Role {
+  CUSTOMER
+  VENDOR
+  SUPER_ADMIN
+}
+
+"Cursor paging for lists the user scrolls."
+type PageInfo {
+  "Pass as `after` to get the next items."
+  endCursor: String
+  hasNextPage: Boolean!
+}
+
+"Page-number paging for admin lists (§5.15)."
+type OffsetPageInfo {
+  page: Int!
+  pageSize: Int!
+  totalItems: Int!
+  totalPages: Int!
+}
+
+"A customer as other people see them (public fields only, NFR-PR-03)."
+type PersonCard {
+  id: UUID!
+  username: String!
+  firstName: String!
+  lastName: String!
+}
+
+type Query {
+  "The logged-in user."
+  me: Me! @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: FAIL)
+}
+
+type Mutation {
+  "Accept the content-rights statement (vendors, first login)."
+  acceptContentRights: MePayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [VENDOR])
+    @req(ids: ["FR-VM-11"])
+}

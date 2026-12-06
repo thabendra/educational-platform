@@ -1,0 +1,131 @@
+# W01-06 · Light and dark switch
+id: W01-06
+title: "Light and dark switch"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W01-04
+  - W02-01
+used_by: []
+goal: "The user's choice is kept in this browser, and dark is the default."
+pages: []
+requirements:
+  functional:
+    - FR-PF-07
+  non_functional: []
+  change_requests:
+    - CR-16
+design:
+  - M01.7
+  - M01.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Any user of this browser
+  i_want: SPARTA to be dark by default, with a light/dark switch in the account menu that this browser remembers
+  so_that: I see my chosen colours at once on every page, without a flash of the wrong ones (FR-PF-07, CR-16)
+priority: Must
+preconditions:
+  - "W01-04 (account menu) and W02-01 (both themes) are done."
+postconditions:
+  - "A tiny script sets the saved theme before the first drawing, and the account menu's switch changes and saves it."
+business_rules:
+  - "FR-PF-07 / CR-16: dark is the default. Every HTML from the web server has data-theme='dark' (W02-01). No Settings page exists."
+  - "FD-05: the choice is kept in this browser only, in localStorage key sparta.theme ('light' or 'dark'). It is not a cookie (NFR-PR-06), not sent to the backend, and not tied to the user: log out keeps it, and the login page uses it too."
+  - "Before the first drawing (M01.12): a very small inline script in <head> of the root layout reads sparta.theme and, if it is 'light', sets data-theme='light' on <html>. On dynamic pages it carries the page's nonce; on SSG pages its sha256 hash is in the CSP (W00-08). It is the same text on every page, so one hash fits. If storage can't be read, it does nothing (dark)."
+  - "Hydration: React doesn't own data-theme (suppressHydrationWarning on <html>), so the script's change causes no warning."
+  - "The switch (account menu, W01-04): a menu item with role menuitemcheckbox, text 'Light mode', aria-checked true in light. Choosing it changes data-theme at once and saves the choice. If saving fails, the theme stays until refresh (M01.11)."
+  - "Other tabs follow: the storage event of sparta.theme changes their theme too."
+  - "The read, apply and save code lives in base/ui (theme.ts, with the inline script text); the account menu item only calls it. It and the inline script are the only code outside base/api allowed to use localStorage (exception named in the W00-02 rule)."
+  - "Visitor pages have no switch; they follow the saved choice."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-05]
+  prototype: [C-01, P-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["The 'Light mode' item in the account menu"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: "Checked in light, unchecked in dark.", working: none, error: "Saving fails: the theme stays until refresh.", offline: none}
+  texts:
+    - {where: "account menu", text: "Light mode"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A first visit: no saved choice; the page is dark."
+    - "2. The user chooses Light mode; all colours change at once; 'light' is saved."
+    - "3. Refresh, or a new tab: the script sets light before the first drawing; no dark flash."
+  alternative_flows:
+    - name: Two tabs
+      steps:
+        - "Switching in tab A changes tab B at once."
+  edge_cases:
+    - "Storage blocked — the switch works until refresh; then dark."
+    - "A stored value that isn't 'light' or 'dark' — ignored (dark)."
+    - "JavaScript off — dark (W02-01 AC-3)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ThemeSwitchItem, gets: "the current theme", tells: "switch"}
+  controller:
+    - {name: theme, does: "read, apply, save, follow other tabs"}
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "light or dark", kept_in: "localStorage sparta.theme", until: "never by itself; log out keeps it"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "inline script in every page's <head>"
+  lcp: "The script is under 300 bytes and runs before the first drawing."
+  inp: "Switching changes one attribute."
+  cls: "No flash or shift: the theme is set before drawing."
+  size: "under 300 bytes inline, under 1 KB for the switch"
+accessibility:
+  keyboard: ["The switch works with Enter and Space in the menu."]
+  focus: ["Focus stays on the item after switching."]
+  screen_reader: ["Read as 'Light mode, checked' or 'not checked'."]
+security:
+  network: ["Nothing is sent."]
+  shown_text: []
+  access: []
+  device: ["Only 'light' or 'dark' is stored."]
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a first visit", when: "any page opens", then: "it is dark and there is no Settings page", covers: [FR-PF-07, CR-16]}
+  - {id: AC-2, given: "Light mode chosen", when: "the page is refreshed on a slow connection and recorded", then: "no frame is drawn dark", covers: [FR-PF-07]}
+  - {id: AC-3, given: "an SSG page and an SSR page with the strict CSP", when: "they load in light", then: "the theme script runs without a CSP report", covers: [CR-16]}
+  - {id: AC-4, given: "light chosen and the user logs out", when: "the login page opens", then: "it is light", covers: [FR-PF-07]}
+  - {id: AC-5, given: "two tabs", when: "one switches", then: "the other follows at once", covers: []}
+tests:
+  unit: ["theme read and apply with bad values"]
+  component: ["ThemeSwitchItem"]
+  browser: ["AC-2 with a recorded trace", "AC-3 with real headers", "AC-4, AC-5"]
+  accessibility: ["axe on the open account menu"]
+fake_data: []
+storybook: []
+out_of_scope: ["The colours of both themes (W02-01)", "The CSP and hashes (W00-08)"]
+done_when:
+  - All acceptance criteria pass.

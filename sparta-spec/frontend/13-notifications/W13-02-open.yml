@@ -1,0 +1,129 @@
+# W13-02 · What a click opens
+id: W13-02
+title: "What a click opens"
+module: "M13 Notifications"
+step: 3
+status: "ready"
+depends_on:
+  - W13-01
+used_by:
+  - W18-06
+goal: "Each kind opens the right page, and a gone target says so."
+pages: []
+requirements:
+  functional:
+    - FR-NT-02
+    - FR-NT-07
+    - FR-DL-08
+    - FR-DL-12
+  non_functional: []
+  change_requests:
+    - CR-23
+design:
+  - M13.6
+  - M13.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user clicking a notification
+  i_want: it to open the right page, or to say clearly that the thing is gone
+  so_that: I get to the news in one click (FR-NT-02, FR-NT-07, M13.6, M13.7)
+priority: Must
+preconditions:
+  - "W13-01 (list) is done."
+postconditions:
+  - "Each row is a real link built by the browser from the kind and target ID, or plain text when there is nothing to open."
+business_rules:
+  - "FD-44: the browser builds the address from its own list; the backend sends only a kind and an ID, never an address, so a notification can't lead to another site."
+  - "Addresses (M13.6): NEW_VIDEO, VIDEO_SHARED → /watch/[id]; FRIEND_REQUEST → /friends?tab=requests; FRIEND_ACCEPTED → /friends; GROUP_INVITE → /groups; DOUBT_ASKED, DOUBT_ANSWERED, POST_REPORTED → /doubt/[id] (W09-08 finds the page); DISCUSSION_READONLY and the 'video deleted' notice → /discussion/[id] (W09-07, with links to the user's rooms, CR-23); UPLOAD_DONE, UPLOAD_REJECTED, UPLOAD_AUTO_DELETED → /vendor/videos; VIDEO_AVAILABLE → /vendor/video/[id]; DELETE_REPORTED → /admin/reasons."
+  - "MEMBER_REMOVED, GROUP_DELETED, DISCUSSION_DELETED (FR-DL-12): no link; the text says everything."
+  - "A real link (AppLink, W01-05), so 'open in a new tab' works. The click also marks it as read (markNotificationRead, W13-03); that call finishes even when the page changes, and an error after leaving shows no message."
+  - "FR-NT-07 gone target (unavailable true): the text is grey and isn't a link; a click only marks it as read. Videos: 'This video is no longer available.' instead of the old text (FR-DL-08). Doubts and answers: 'This doubt is no longer available.' A cancelled friend request: 'This request is no longer available.' All others keep their text, because it is the news itself (a rejected video with its reason, an expired invitation, a deleted group)."
+  - "FR-DL-12: after the read-only week, /discussion/[id] answers Page not found (W09-07); the 'discussion deleted' notice has no link."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-18, ST-04]
+  decisions: [FD-44]
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Row as a link", "Grey row for a gone target"]
+  wide: "The whole row is the link."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "Links and grey rows.", working: none, error: none, offline: "Links still open."}
+  texts:
+    - {where: "gone video", text: "This video is no longer available."}
+    - {where: "gone doubt", text: "This doubt is no longer available."}
+    - {where: "gone request", text: "This request is no longer available."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer clicks a 'New video' notification."
+    - "2. It is marked as read and /watch/v1 opens."
+  alternative_flows:
+    - name: Video deleted
+      steps:
+        - "The old notification is grey with 'This video is no longer available.'; a click only marks it as read."
+  edge_cases:
+    - "Ctrl+click — opens in a new tab; this tab marks it as read."
+    - "A participant's 'video deleted' notice — the read-only discussion, with room links, in one click."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NotificationLink, gets: "a notification", tells: "opened"}
+  controller:
+    - {name: notificationAddress, does: "kind and ID → address, or none; gone texts"}
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "A click marks the row at once."
+  cls: none
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: ["Links open with Enter."]
+  focus: ["The target page's h1 (W01-05)."]
+  screen_reader: ["Grey rows read 'no longer available'."]
+security:
+  network: []
+  shown_text: ["Plain text."]
+  access: ["Addresses come only from the browser's list (FD-44)."]
+  device: []
+  never_log: ["Notification texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "one notification of each kind", when: "each is clicked", then: "it is marked as read and opens the address of the table, or nothing for the three text-only kinds", covers: [FR-NT-02]}
+  - {id: AC-2, given: "notifications for a deleted video, a deleted doubt and a cancelled request", when: "they show and are clicked", then: "each says it is no longer available, is grey, and opens nothing", covers: [FR-NT-07, FR-DL-08]}
+  - {id: AC-3, given: "a participant's 'video deleted' notice during the week and after it", when: "it is clicked", then: "first the read-only discussion with room links opens, later Page not found", covers: [FR-DL-12, CR-23]}
+tests:
+  unit: ["notificationAddress for every kind, unknown kind, unavailable"]
+  component: ["NotificationLink: link, grey"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["links with a screen reader"]
+fake_data: ["One notification of each kind; unavailable ones"]
+storybook: ["NotificationLink: link, gone"]
+out_of_scope: ["The target pages"]
+done_when:
+  - All acceptance criteria pass.

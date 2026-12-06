@@ -1,0 +1,416 @@
+# Fields answered by the Account service: me, profile, password change, content rights, feedback,
+# and the Super Admin pages (Customers, Vendors, Feedback, Action log, Admin home).
+# Login, sign-up, sessions and password reset are REST (contracts/openapi/account-api.yaml).
+
+
+enum AccountStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+"The logged-in user's own data."
+type Me {
+  id: UUID!
+  role: Role!
+  "Customers only."
+  username: String
+  "Customers only."
+  firstName: String
+  "Customers only."
+  lastName: String
+  "Vendors only (the channel name)."
+  vendorName: String
+  "Shown read-only on the profile (FR-PF-01, FR-PF-03)."
+  email: String!
+  "Vendors only: true until the content-rights statement is accepted (FR-VM-11)."
+  mustAcceptContentRights: Boolean!
+}
+
+type MePayload {
+  me: Me!
+}
+
+extend type Query {
+  "Profile page (customers) or account page (admins). Same as `me`, kept for clarity on the page."
+  myProfile: Me!
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @req(ids: ["FR-PF-01", "FR-PF-06"])
+
+  "Admin home counts."
+  adminHome: AdminHome!
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+
+  "Customers page (FR-CM-01, FR-CM-02). Search matches name, username or email, partly, ignoring capital letters."
+  customers(search: String, status: AccountStatus, page: Int = 1, pageSize: Int = 20): CustomerPage!
+    @cost(weight: 1, multipliers: ["pageSize"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-CM-01", "FR-CM-02"])
+    @errors(codes: ["FIELD_INVALID"])
+
+  "One customer's details: profile and status only — name, username, email, status, sign-up date, last login and the current suspension reason; no activity and no action-log entries (FR-CM-03, NFR-PR-04; decided 2026-11-22)."
+  customer(id: UUID!): Customer
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-CM-03", "NFR-PR-04"])
+
+  "Vendors page (FR-VM-01, FR-VM-02). Counts come from Video in one batched call; null if Video is down (§5.15). Removed vendors are listed only with status: REMOVED (CR-25)."
+  vendors(search: String, status: AccountStatus, page: Int = 1, pageSize: Int = 20): VendorPage!
+    @cost(weight: 1, multipliers: ["pageSize"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-01", "FR-VM-02", "CR-08", "CR-25"])
+    @errors(codes: ["FIELD_INVALID"])
+
+  "Feedback page, newest first, with filters (FR-FB-04)."
+  feedbackItems(filter: FeedbackFilter, page: Int = 1, pageSize: Int = 20): FeedbackPage!
+    @cost(weight: 1, multipliers: ["pageSize"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-FB-04"])
+
+  "One feedback item with all its fields and the customer's username (FR-FB-04)."
+  feedbackItem(id: UUID!): FeedbackItem
+    @cost(weight: 1) @timeout(ms: 2000, onTimeout: NULL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-FB-04"])
+
+  "Admin action log, newest first; optionally for one account (FR-CM-07, FR-VM-10). Kept 1 year (NFR-PR-02)."
+  actionLog(targetId: UUID, page: Int = 1, pageSize: Int = 20): ActionLogPage!
+    @cost(weight: 1, multipliers: ["pageSize"]) @timeout(ms: 2000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-CM-07", "FR-VM-10"])
+}
+
+extend type Mutation {
+  "Edit first and last name (1–50) and username (FR-SU-02 rules). A username change spreads to other services (account.renamed)."
+  updateProfile(input: UpdateProfileInput!): MePayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 10, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-PF-02", "FR-PF-08", "FR-PF-09"])
+    @errors(codes: ["FIELD_INVALID", "USERNAME_TAKEN"])
+
+  """
+  Change the password. A wrong current password counts towards the login lockout (FR-PF-04).
+  Other devices are logged out, this device stays logged in, an email is sent and reset codes are cancelled (FR-PF-05).
+  Refused while an upload is running (FR-UP-20).
+  """
+  changePassword(input: ChangePasswordInput!): ChangePasswordPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 5, windowSec: 60)
+    @auth(roles: [CUSTOMER, VENDOR, SUPER_ADMIN])
+    @req(ids: ["FR-PF-04", "FR-PF-05", "FR-PF-06", "FR-UP-20"])
+    @errors(codes: ["FIELD_INVALID", "PASSWORD_MISMATCH", "INVALID_CURRENT_PASSWORD", "ACCOUNT_LOCKED", "PASSWORD_SAME_AS_CURRENT", "UPLOAD_IN_PROGRESS"])
+
+  "Send feedback: at most 5 a day, once per double click (FR-FB-03)."
+  submitFeedback(input: SubmitFeedbackInput!): SubmitFeedbackPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 5, windowSec: 60)
+    @auth(roles: [CUSTOMER])
+    @req(ids: ["FR-FB-01", "FR-FB-02", "FR-FB-03"])
+    @errors(codes: ["FIELD_INVALID", "FEEDBACK_LIMIT"])
+
+  "Mark a feedback item Reviewed; the New count drops by 1 (FR-FB-05). Safe to repeat."
+  markFeedbackReviewed(input: FeedbackIdInput!): FeedbackPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-FB-05"])
+    @errors(codes: ["NOT_FOUND"])
+
+  "Suspend a customer with a reason. Sessions end within 1 minute (FR-LI-11). Repeating changes nothing (FR-VM-10 style)."
+  suspendCustomer(input: SuspendInput!): CustomerPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-CM-04", "FR-CM-06", "FR-CM-07", "FR-CM-08", "FR-LI-11", "NFR-SE-20"])
+    @errors(codes: ["FIELD_INVALID", "NOT_FOUND"])
+
+  "Reactivate a suspended customer, with an email (FR-CM-05). Safe to repeat."
+  reactivateCustomer(input: AccountIdInput!): CustomerPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-CM-05", "FR-CM-07"])
+    @errors(codes: ["NOT_FOUND"])
+
+  "Create a vendor (name unique incl. removed vendors, email unique across all accounts) and send a 48-hour invite link."
+  createVendor(input: CreateVendorInput!): VendorPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL) @rateLimit(max: 30, windowSec: 60)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-03", "FR-VM-10", "CR-12", "NFR-DI-01"])
+    @errors(codes: ["FIELD_INVALID", "VENDOR_NAME_TAKEN", "EMAIL_ALREADY_REGISTERED", "EMAIL_UNAVAILABLE"])
+
+  "Send a new invite link; the old one stops working (FR-VM-03)."
+  resendVendorInvite(input: AccountIdInput!): VendorPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-03"])
+    @errors(codes: ["NOT_FOUND", "INVALID_STATE", "EMAIL_UNAVAILABLE"])
+
+  "Rename a vendor; the channel name changes everywhere (FR-VM-04)."
+  renameVendor(input: RenameVendorInput!): VendorPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-04", "FR-VM-10", "CR-12"])
+    @errors(codes: ["FIELD_INVALID", "NOT_FOUND", "VENDOR_NAME_TAKEN"])
+
+  "Suspend a vendor with a reason. Their videos stay available (FR-VM-05); a running upload is stopped (FR-VM-08)."
+  suspendVendor(input: SuspendInput!): VendorPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-05", "FR-VM-08", "FR-VM-10"])
+    @errors(codes: ["FIELD_INVALID", "NOT_FOUND"])
+
+  "Reactivate a vendor, with an email (FR-VM-06)."
+  reactivateVendor(input: AccountIdInput!): VendorPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-06", "FR-VM-10"])
+    @errors(codes: ["NOT_FOUND"])
+
+  "Remove a vendor for good; typedName must equal the vendor's name (FR-VM-07). Email and name stay reserved (CR-10, CR-12)."
+  removeVendor(input: RemoveVendorInput!): VendorPayload!
+    @cost(weight: 1) @timeout(ms: 3000, onTimeout: FAIL)
+    @auth(roles: [SUPER_ADMIN])
+    @req(ids: ["FR-VM-07", "FR-VM-08", "FR-VM-10", "CR-10", "CR-12"])
+    @errors(codes: ["NOT_FOUND", "NAME_CONFIRMATION_MISMATCH"])
+}
+
+type AdminHome {
+  customerCount: Int!
+  vendorCount: Int!
+  "New feedback items (FR-FB-05)."
+  newFeedbackCount: Int!
+}
+
+type Customer {
+  id: UUID!
+  firstName: String!
+  lastName: String!
+  username: String!
+  email: String!
+  status: AccountStatus!
+  signedUpAt: DateTime!
+  lastLoginAt: DateTime
+  "Reason of the current suspension, if suspended."
+  suspensionReason: String
+  suspendedAt: DateTime
+}
+
+type CustomerPage {
+  items: [Customer!]!
+  pageInfo: OffsetPageInfo!
+}
+
+type CustomerPayload {
+  customer: Customer!
+  "False when nothing changed because the customer was already in that state (FR-CM-09): show “Already suspended”."
+  changed: Boolean!
+}
+
+enum InviteStatus {
+  SENT
+  USED
+  EXPIRED
+}
+
+type Vendor {
+  id: UUID!
+  vendorName: String!
+  email: String!
+  status: AccountStatus!
+  createdAt: DateTime!
+  "Latest invite link, while the vendor hasn't set a password yet. EXPIRED after 48 hours too (CR-25)."
+  inviteStatus: InviteStatus
+  "Reason of the current suspension, if suspended (CR-25)."
+  suspensionReason: String
+  suspendedAt: DateTime
+  "Available + Preparing videos (CR-08). Null when Video can't answer (shown as “–”)."
+  videoCount: Int
+    @timeout(ms: 1000, onTimeout: NULL)
+  "Null when Video can't answer."
+  subscriberCount: Int
+    @timeout(ms: 1000, onTimeout: NULL)
+}
+
+type VendorPage {
+  items: [Vendor!]!
+  pageInfo: OffsetPageInfo!
+}
+
+type VendorPayload {
+  vendor: Vendor!
+  "False when nothing changed (same name, already suspended, already removed; FR-VM-10)."
+  changed: Boolean!
+}
+
+enum FeedbackType {
+  PROBLEM
+  IMPROVEMENT
+}
+
+"Feedback categories (CR-15). Problems: VIDEO_PLAYBACK, UPLOAD, ACCOUNT_LOGIN, CHAT_GROUPS, DOUBTS_ANSWERS, NOTIFICATIONS, SEARCH_HOME, PERFORMANCE, OTHER. Improvements: NEW_FEATURE, VIDEOS_LEARNING, SOCIAL, DESIGN_USABILITY, PERFORMANCE, OTHER."
+enum FeedbackCategory {
+  VIDEO_PLAYBACK
+  UPLOAD
+  ACCOUNT_LOGIN
+  CHAT_GROUPS
+  DOUBTS_ANSWERS
+  NOTIFICATIONS
+  SEARCH_HOME
+  PERFORMANCE
+  OTHER
+  NEW_FEATURE
+  VIDEOS_LEARNING
+  SOCIAL
+  DESIGN_USABILITY
+}
+
+"Problems only (CR-15). LOW: a small annoyance with an easy way around it. MEDIUM: something doesn't work, but there is a way around it. HIGH: something important doesn't work, with no way around it. CRITICAL: SPARTA can't be used, or a security or privacy problem."
+enum FeedbackSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+"Improvements only (CR-15). NICE_TO_HAVE: would be pleasant. IMPORTANT: would clearly help. ESSENTIAL: needed to keep using SPARTA."
+enum FeedbackPriority {
+  NICE_TO_HAVE
+  IMPORTANT
+  ESSENTIAL
+}
+
+enum FeedbackStatus {
+  NEW
+  REVIEWED
+}
+
+input FeedbackFilter {
+  type: FeedbackType
+  category: FeedbackCategory
+  severity: FeedbackSeverity
+  priority: FeedbackPriority
+  status: FeedbackStatus
+}
+
+type FeedbackItem {
+  id: UUID!
+  customerUsername: String!
+  type: FeedbackType!
+  category: FeedbackCategory!
+  "Problems only."
+  severity: FeedbackSeverity
+  "Improvements only."
+  priority: FeedbackPriority
+  title: String!
+  description: String!
+  rating: Int
+  status: FeedbackStatus!
+  createdAt: DateTime!
+}
+
+type FeedbackPage {
+  items: [FeedbackItem!]!
+  pageInfo: OffsetPageInfo!
+}
+
+type FeedbackPayload {
+  feedback: FeedbackItem!
+}
+
+type ActionLogEntry {
+  id: UUID!
+  action: String!
+  actorName: String!
+  targetId: UUID!
+  "The name as it is now."
+  targetName: String!
+  "The name before, only for RENAME_VENDOR (CR-25)."
+  oldName: String
+  reason: String
+  at: DateTime!
+}
+
+type ActionLogPage {
+  items: [ActionLogEntry!]!
+  pageInfo: OffsetPageInfo!
+}
+
+input UpdateProfileInput {
+  "1–50 characters."
+  firstName: String!
+  "1–50 characters."
+  lastName: String!
+  "3–30 letters, digits or _; unique ignoring capital letters."
+  username: String!
+}
+
+input ChangePasswordInput {
+  currentPassword: String!
+  "FR-SU-04 rules; must differ from the current one."
+  newPassword: String!
+  newPasswordConfirm: String!
+  "This device's refresh token, so this session stays logged in."
+  refreshToken: String!
+}
+
+type ChangePasswordPayload {
+  changedAt: DateTime!
+  "New tokens for this device."
+  accessToken: String!
+  refreshToken: String!
+}
+
+input SubmitFeedbackInput {
+  idempotencyKey: UUID!
+  type: FeedbackType!
+  "Must belong to the type: a problem or an improvement category (CR-15)."
+  category: FeedbackCategory!
+  "Required for problems; must be empty for improvements."
+  severity: FeedbackSeverity
+  "Required for improvements; must be empty for problems."
+  priority: FeedbackPriority
+  "5–100 characters."
+  title: String!
+  "20–2000 characters."
+  description: String!
+  "1–5, optional."
+  rating: Int
+}
+
+type SubmitFeedbackPayload {
+  feedbackId: UUID!
+  "“Thank you for your feedback” (FR-FB-02)."
+  message: String!
+}
+
+input FeedbackIdInput {
+  feedbackId: UUID!
+}
+
+input AccountIdInput {
+  accountId: UUID!
+}
+
+input SuspendInput {
+  accountId: UUID!
+  "Required, 1–500 characters."
+  reason: String!
+}
+
+input CreateVendorInput {
+  idempotencyKey: UUID!
+  "2–50 characters; unique, including removed vendors' names (CR-12)."
+  vendorName: String!
+  email: String!
+}
+
+input RenameVendorInput {
+  accountId: UUID!
+  "2–50 characters; unique."
+  newName: String!
+}
+
+input RemoveVendorInput {
+  accountId: UUID!
+  "Must equal the vendor's current name exactly."
+  typedName: String!
+}

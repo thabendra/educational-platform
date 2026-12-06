@@ -1,0 +1,131 @@
+# W12-04 · What the owner can do
+id: W12-04
+title: "What the owner can do"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-03
+used_by:
+  - W18-04
+goal: "Rename, delete and give the group to another member."
+pages: []
+requirements:
+  functional:
+    - FR-GR-03
+    - FR-GR-04
+  non_functional: []
+  change_requests: []
+design:
+  - M12.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group owner
+  i_want: to rename or delete my group, and give it to another member
+  so_that: the group is named well, can end, and can go on without me (FR-GR-03, FR-GR-04, M12.5)
+priority: Must
+preconditions:
+  - "W12-03 (group page) is done."
+postconditions:
+  - "The owner's ⋮ menu on the group page has Rename, Make owner (in each member's menu) and Delete group."
+business_rules:
+  - "Only the owner sees these actions (myRole OWNER); the backend checks again. All wait for the backend."
+  - "Rename (FR-GR-04): a dialog with the name, 1–50 characters, Save active after a change. renameGroup {id, name}; the h1 changes."
+  - "Make owner (FR-GR-03): in a member's ⋮ menu; asks first ('Make Mia the owner? You'll be a member, and Mia can remove you.', action 'Make owner'). transferOwnership; the page loads again: the user is now a member, so Leave appears and the owner's actions disappear."
+  - "Delete group (FR-GR-04): asks first, as every destructive action, danger ('Delete Physics weekend? All its rooms and messages are deleted, and members are told. This can't be undone.', action 'Delete group'). deleteGroup; then /groups (replace) with 'Group deleted.'. Members get a notification from the backend; open rooms of members close (W12-10)."
+  - "Errors: FIELD_INVALID 'Write between 1 and 50 characters.'; FORBIDDEN → the page loads again without these actions; NOT_FOUND → Page not found."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: []
+  prototype: [C-11]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Owner's ⋮ menu: Rename, Delete group", "Member's ⋮ menu: Make owner, Remove", "Rename dialog", "Confirmations"]
+  wide: "The ⋮ next to the h1."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "Menus for the owner.", working: "The dialog's button working.", error: "Error in the dialog.", offline: "The no-network text in the dialog."}
+  texts:
+    - {where: "menu", text: "Rename · Delete group · Make owner"}
+    - {where: "make owner confirm", text: "Make Mia the owner? You'll be a member, and Mia can remove you."}
+    - {where: "delete confirm", text: "Delete Physics weekend? All its rooms and messages are deleted, and members are told. This can't be undone."}
+    - {where: "after delete", text: "Group deleted."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The owner renames the group to 'Physics club'; the h1 changes."
+    - "2. They make Mia the owner; Leave appears for them."
+    - "3. Mia deletes the group; /groups shows 'Group deleted.'"
+  alternative_flows: []
+  edge_cases:
+    - "The owner gave the group away in another tab — FORBIDDEN; the page loads again without the actions."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: OwnerMenu, gets: "the group", tells: "rename, delete"}
+    - {component: RenameDialog, gets: "current name, rules", tells: "saved"}
+  controller:
+    - {name: useOwnerActions, does: "rename, make owner, delete with confirmation and errors"}
+  data:
+    - {name: "renameGroup, transferOwnership, deleteGroup", does: "through W03-06"}
+offers:
+  - {name: RenameDialog, gets: "title, current name, save function", gives: "a rename dialog with the 1–50 rule (also used by W12-05 for rooms)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.renameGroup(input: RenameInput) : GroupPayload", when: "Save in Rename", after: "the new name", repeat: "yes (same name, same result)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.transferOwnership(input: GroupMemberInput) : GroupPayload", when: "Make owner confirmed", after: "the page loads again as a member", repeat: "yes (same result)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.deleteGroup(input: IdInput) : OkPayload", when: "Delete confirmed", after: "/groups with 'Group deleted.'", repeat: "yes (NOT_FOUND on repeat is treated as done)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: FIELD_INVALID, user_sees: "Write between 1 and 50 characters."}
+  - {code: FORBIDDEN, user_sees: "the page loads again without the owner's actions"}
+  - {code: NOT_FOUND, user_sees: "Page not found"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: none
+  inp: "Menus and dialogs open at once."
+  cls: "Dialogs lie over the page."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["⋮ with Enter; Esc closes dialogs."]
+  focus: ["Back to ⋮ after a dialog; /groups h1 after Delete."]
+  screen_reader: ["The ⋮ button is named 'Group actions'."]
+security:
+  network: []
+  shown_text: ["Names as plain text."]
+  access: ["Owner only; the backend checks."]
+  device: []
+  never_log: ["Group names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the owner and member Mia", when: "the owner makes Mia the owner and then leaves", then: "Mia is the owner and the old owner left", covers: [FR-GR-03]}
+  - {id: AC-2, given: "a group with rooms and messages", when: "the owner renames it and then deletes it", then: "the name changed, then nothing of the group remains and every member got a notification", covers: [FR-GR-04]}
+  - {id: AC-3, given: "a member", when: "they open the group", then: "there is no Rename, Make owner or Delete group", covers: [FR-GR-04]}
+tests:
+  unit: ["useOwnerActions"]
+  component: ["OwnerMenu", "RenameDialog: 0, 1, 50, 51 characters"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on the dialogs"]
+fake_data: ["A group with an owner, two members and two rooms"]
+storybook: ["RenameDialog", "Delete confirmation"]
+out_of_scope: ["Rooms (W12-05)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,101 @@
+# Template of a frontend spec. Specs are generated: write bodies_frontend/<ID>.yml and run gen_frontend.py.
+id: W00-00
+title: ""
+module: ""
+step: 0              # 0 setup · 1 base modules (M02 to M05) · 2 App shell · 3 feature modules, each alone with fake data · 4 pages that put several modules together · 5 the whole app with the real backend
+status: draft        # draft · ready · in-progress · done
+depends_on: []
+used_by: []
+goal: ""             # one sentence
+pages: []            # pages of the design that this spec creates
+requirements: {functional: [], non_functional: [], change_requests: []}
+design: []           # sections of sparta-frontend-design.html
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: ""                 # Visitor, Customer, Vendor, Super Admin, or Developer for setup and base pieces
+  i_want: ""
+  so_that: ""
+priority: Must
+preconditions: []        # what must be true before
+postconditions: []       # what is true after
+business_rules: []       # the rules, each with its requirement ID
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []          # FD-.. decisions of the frontend design
+  prototype: []          # page IDs of sparta-prototype.html that show the look
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []              # what is on the screen, from top to bottom
+  wide: ""               # from 960 px
+  narrow: ""             # from 375 px
+  states:                # every state a user can see; write "none" if it can't happen
+    loading: ""
+    empty: ""
+    filled: ""
+    working: ""          # after a click, until the answer
+    error: ""
+    offline: ""
+  texts: []              # {where: "", text: ""}, the exact words
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow: []
+  alternative_flows: []  # {name: "", steps: []}
+  edge_cases: []         # double-click, two tabs, late answers, Back, reload, session ends
+
+# ── 5. Layers (UI → controller → data) ───────────────────────────────────────
+layers:
+  ui: []                 # {component: "", gets: "", tells: ""}, never calls the backend
+  controller: []         # {name: "", does: ""}
+  data: []               # {name: "", does: ""}, only through M03
+offers: []               # what index.ts gives to others: {name: "", gets: "", gives: ""}
+places: []               # empty places that a page fills with another module
+
+# ── 6. Backend (pointers into contracts/) ────────────────────────────────────
+calls: []                # {contract: "", operation: "", when: "", after: "", repeat: ""}
+live: []                 # {topic: "", event: "", does: ""}
+announcements:
+  sends: []
+  reacts_to: []
+errors: []               # {code: "", user_sees: ""}, also "no answer"
+
+# ── 7. State: where each thing is kept ───────────────────────────────────────
+state: []                # {what: "", kept_in: "memory | address | sessionStorage | localStorage | IndexedDB", until: ""}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: ""          # SSG | SSR | CSR (design §5)
+  lcp: ""
+  inp: ""
+  cls: ""
+  size: ""               # most JavaScript this part may add, compressed
+accessibility:
+  keyboard: []
+  focus: []              # where the focus goes after opening, closing, deleting
+  screen_reader: []      # names and messages that are read out
+security:
+  network: []            # what is sent, where (body, never the address), how repeats are safe
+  shown_text: []         # text from users, shown as plain text
+  access: []             # what only the backend can check, and what the page hides for comfort
+  device: []             # what is saved on the device, and when it is deleted
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance: []           # {id: AC-1, given: "", when: "", then: "", covers: []}
+tests:
+  unit: []               # controller and data, without a browser
+  component: []          # UI in all states
+  browser: []            # a real browser against the fake backend
+  accessibility: []
+fake_data: []            # answers of the fake backend that are needed
+storybook: []            # states to show
+out_of_scope: []
+done_when: []

@@ -1,0 +1,139 @@
+# W03-08 · Notification stream
+id: W03-08
+title: "Notification stream"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-04
+used_by:
+  - W03-09
+  - W11-04
+  - W13-05
+goal: "New notices and the bell count arrive live, with a fallback that asks every 30 seconds."
+pages: []
+requirements:
+  functional:
+    - FR-NT-08
+  non_functional:
+    - NFR-PE-11
+    - NFR-SE-18
+  change_requests: []
+design:
+  - M03.7
+  - 6.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A logged-in user on any page
+  i_want: new notifications and the bell count to appear by themselves, within 30 seconds
+  so_that: I see friend requests, invitations and upload results without refreshing (FR-NT-08, NFR-PE-11)
+priority: Must
+preconditions:
+  - "W03-04 is done."
+postconditions:
+  - "base/api offers useNotificationStream({onCreated, onUpdated, onDeleted, onBell, onResync}) with one stream for each tab, and a fallback that asks for the bell count."
+business_rules:
+  - "notification-sse.yaml / A-14: GET SPARTA_PUBLIC_API_URL + /v1/notifications/stream with Accept text/event-stream and Authorization: Bearer, opened with fetch and read as a stream (not EventSource, which can't send headers). Last-Event-ID is sent after a break (6.6, NFR-SE-18: no token in the address)."
+  - "One stream for each tab of a logged-in user (M03.7), opened by the App shell after the session is known. M13 first loads the list and bell count with GraphQL, then the stream opens."
+  - "Events: bell {count}, notification.created, notification.updated, notification.deleted, resync.required; the server's 'retry' value and ': ping' comments are handled. Payloads are checked against the generated types; unknown events are ignored. The same notification id twice is dropped."
+  - "Token end (A-14): the server ends the stream when the access token ends. The tab reopens it at once with the fresh token from W03-04 and Last-Event-ID, so nothing is missed."
+  - "Other breaks: reopen after the server's retry (3 s), then with back-off up to web.live.backoff-max-sec (30 s) and jitter; at once when the browser is online again. resync.required → onResync (M13 loads the list again)."
+  - "401 UNAUTHENTICATED before streaming → renew once (W03-04) and reopen; if renewing fails the session is over (W03-05)."
+  - "429 TOO_MANY_STREAMS (M03.7) → ask this browser's hidden tabs to free a connection (as W03-07), try once more; still refused → live updates off for notifications (W03-09), the bell count is asked with GraphQL every web.notify.poll-sec (30 s) (M13.5), and the stream is tried again every web.live.too-many-retry-sec (60 s). NFR-PE-11 still holds through the 30-second fallback."
+  - "Hidden tab (FD-17): after web.live.hidden-close-min (5 min) hidden, the stream closes, except while a video plays or an upload runs (the upload popup arrives by notification, M15). Coming back reopens it with Last-Event-ID."
+  - "Session ended: the stream is aborted at once (6.6)."
+  - "NFR-RE-05: if notifications fail, the rest of SPARTA works; the bell falls back to asking."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-17]
+  prototype: [X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "Live updates off; the bell asks every 30 s.", offline: "Reopens when the network is back."}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user logs in; M13 loads the list and count; the stream opens."
+    - "2. The server sends bell {count: 3}; onBell updates the bell."
+    - "3. A friend request arrives: notification.created; onCreated puts it at the top of the loaded list."
+  alternative_flows:
+    - name: Token ends
+      steps:
+        - "The server ends the stream; the tab reopens at once with the new token and Last-Event-ID; no event is lost."
+  edge_cases:
+    - "The same notification.created after a reconnect — dropped by id."
+    - "More than 100 missed — resync.required; the list loads again."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: noticeStream, does: "open/close rules, reopen with Last-Event-ID, back-off, 429 fallback with polling"}
+  data:
+    - {name: sseReader, does: "fetch stream, event parsing, type checks, dedupe"}
+offers:
+  - {name: useNotificationStream, gets: "handlers", gives: "nothing (handlers are called)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: graphql/notification.graphqls, operation: "Query.notificationBell", when: "every 30 s while the stream is refused", after: "onBell gets the count", repeat: "yes (reading)"}
+live:
+  - {topic: "GET /v1/notifications/stream (notification-sse.yaml)", event: "bell, notification.created, notification.updated, notification.deleted, resync.required", does: "handed to M13 (W13)"}
+announcements: {sends: ["connection lost", "connection back"], reacts_to: ["session ended (abort)", "video playing", "upload started (keep open while hidden)"]}
+errors:
+  - {code: TOO_MANY_STREAMS, user_sees: "Close another SPARTA tab to get live updates. (W03-09); the bell still updates every 30 s"}
+state:
+  - {what: "the stream, last event id, seen notification ids", kept_in: "memory of the tab", until: "the tab closes or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: "The stream opens after the page's first data, never before it."
+  inp: none
+  cls: none
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["Token in the header, never in the address (6.6)."]
+  shown_text: ["Events checked against the types; shown as plain text by M13."]
+  access: ["Unknown events ignored."]
+  device: []
+  never_log: ["Tokens and notification texts."]
+configuration:
+  - web.notify.poll-sec (30)
+  - web.live.backoff-max-sec (30)
+  - web.live.too-many-retry-sec (60)
+  - web.live.hidden-close-min (5)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a user on any page", when: "a friend request is sent to them", then: "it and the new bell count appear within 30 s without refreshing", covers: [FR-NT-08, NFR-PE-11]}
+  - {id: AC-2, given: "an open stream", when: "the access token ends and the server ends the stream", then: "it is reopened at once with Last-Event-ID and no notification is missed or doubled", covers: [FR-NT-08]}
+  - {id: AC-3, given: "the stream request", when: "it is read", then: "the token is in the Authorization header and not in the address", covers: [NFR-SE-18]}
+  - {id: AC-4, given: "a 6th tab refused with TOO_MANY_STREAMS", when: "no hidden tab frees one", then: "the bell is asked every 30 s and a new notification still shows within 30 s", covers: [NFR-PE-11]}
+tests:
+  unit: ["SSE parsing", "dedupe", "reopen rules", "429 fallback with a fake clock"]
+  component: []
+  browser: ["AC-1 and AC-2 with the fake backend's stream (W00-04)"]
+  accessibility: []
+fake_data: ["Fake stream: bell, created events, end at token expiry, 429, resync.required"]
+storybook: []
+out_of_scope: ["The bell, the list and the upload popup (W13, W15)", "Showing connection state (W03-09)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,103 @@
+# NTF-05 · Friend notices with actions
+id: NTF-05
+title: "Friend notices with actions"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+used_by: []
+goal: "Friend request notices with Accept / Decline; Already handled."
+requirements:
+  functional:
+    - FR-FR-03
+    - FR-FR-04
+    - FR-NT-05
+  non_functional: []
+  change_requests:
+    - CR-23
+architecture:
+  - §5.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer"
+  i_want: "friend-request notices with Accept and Decline inside them, a notice when my request is accepted, and a notice when a friend shares a video"
+  so_that: "I can answer from the bell, and an old notice never offers buttons that no longer work (FR-FR-03, FR-FR-04, FR-NT-05, FR-WT-15)"
+priority: Must
+actors: [Customers, Engagement (engagement.* events), Notification, GraphQL (acceptFriendRequest / declineFriendRequest from the notice)]
+preconditions:
+  - "NTF-01 (notices) is done."
+postconditions:
+  - "Handlers for engagement.friend_requested, friend_accepted, friend_request_declined, friend_request_cancelled and video_shared."
+business_rules:
+  - "friend_requested → to the recipient: FRIEND_REQUEST, text \"{fromUsername} sent you a friend request.\", target FRIEND_REQUEST / from, action {kind FRIEND_REQUEST, targetId = from, state PENDING}. The buttons call acceptFriendRequest / declineFriendRequest with personId = targetId (FR-NT-05)."
+  - "friend_accepted → to the requester: FRIEND_ACCEPTED, \"{toUsername} accepted your friend request.\", target FRIEND_REQUEST / to; and the recipient's PENDING notice for that request (action_kind FRIEND_REQUEST, action_target_id = from, recipient = to) → HANDLED (\"Already handled\"), pushed as notification.updated."
+  - "friend_request_cancelled → the recipient's PENDING notice for it → HANDLED and unavailable (FR-NT-07: \"no longer available\")."
+  - "friend_request_declined → the recipient's own PENDING notice for it → HANDLED (\"Already handled\"), pushed as notification.updated, so a reload never shows the buttons again (FR-NT-05, CR-23). The sender gets no notice and no push (FR-FR-04)."
+  - "video_shared → to the friend: VIDEO_SHARED, \"{fromUsername} shared “{videoTitle}” with you.\", target VIDEO / videoId; one per share row, so a double click makes one notice (FR-NT-10, ENG-12)."
+  - "All handlers use processed_events (dedupe true) and NoticeWriter; updates touch only rows still PENDING, so repeats change nothing."
+traceability:
+  use_cases: []
+  stories: [ST-16, ST-18]
+  journeys: []
+  decisions: ["§5.14 Flow 14 (notice by SSE within 30 s, Already handled)", "FR-NT-05"]
+behaviour:
+  main_flow:
+    - "Each event → NoticeWriter or an UPDATE … SET action_state = 'HANDLED' [, unavailable = true] WHERE action_kind = 'FRIEND_REQUEST' AND action_target_id = from AND recipient_id = to AND action_state = 'PENDING'; push."
+  alternative_flows:
+    - name: Accepted from the Friends page
+      steps: ["friend_accepted still marks the notice HANDLED."]
+  edge_cases: ["A request sent again after a decline — a new event, a new notice."]
+user_messages: []
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationUpdated}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: "insert, update (notifications_action_idx)"}
+    - {name: processed_events, owner_spec: PLT-05, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: engagement.friend_requested, queue: sparta-notification--engagement-events, idempotency: "processed_events + unique key"}
+    - {event: engagement.friend_accepted, queue: sparta-notification--engagement-events, idempotency: "processed_events"}
+    - {event: engagement.friend_request_declined, queue: sparta-notification--engagement-events, idempotency: "processed_events"}
+    - {event: engagement.friend_request_cancelled, queue: sparta-notification--engagement-events, idempotency: "processed_events"}
+    - {event: engagement.video_shared, queue: sparta-notification--engagement-events, idempotency: "processed_events + unique key"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: ["event schemas"], data_classes: ["personal"], never_log: ["notice text"], threats: []}
+rate_limits: []
+resilience: [{dependency: "Notification DB", timeout: "listener timeout (PLT-05)", retry: "SQS redelivery", breaker: no, on_failure: "event comes back; DLQ after 5 (alert)", cap: CONSISTENCY}]
+consistency: {transactions: ["one per event"], races: [{case: "accepted and cancelled events out of order", solution: "both only touch PENDING rows; the first wins"}], idempotency: "processed_events"}
+caching: []
+performance: {targets: [{metric: "request → notice on the open page", target: "≤ 30 s", source: "FR-NT-08"}], expected_load: "-"}
+observability: {metrics: ["notification_notices_written_total{type}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: ["The queue is unordered: if friend_accepted, friend_request_declined or friend_request_cancelled overtakes friend_requested (rare), the notice keeps its buttons; a click then gets ALREADY_HANDLED and the web app shows \"Already handled\"."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "A sends B a request", when: "the event is handled", then: "B's notice with Accept / Decline within 30 s", covers: [FR-FR-03, FR-NT-05]}
+  - {id: AC-2, given: "B accepts", when: "friend_accepted is handled", then: "A gets FRIEND_ACCEPTED; B's notice shows Already handled", covers: [FR-FR-04, FR-NT-05]}
+  - {id: AC-3, given: "A cancels", when: "handled", then: "B's notice is handled and no longer available", covers: [FR-NT-05, FR-NT-07]}
+  - {id: AC-4, given: "a share to 2 friends", when: "handled", then: "one VIDEO_SHARED notice each", covers: [FR-WT-15, FR-NT-10]}
+  - {id: AC-5, given: "B declines on the Friends page", when: "friend_request_declined is handled", then: "B's notice is HANDLED on all tabs; A gets nothing", covers: [FR-FR-04, FR-NT-05]}
+tests:
+  unit: ["text building"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-5"]
+  contract: ["engagement.* via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: ["EventExamples"]
+local_run: ["Send a friend request between two seed customers and open the bell"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

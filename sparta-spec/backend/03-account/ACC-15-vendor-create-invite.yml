@@ -1,0 +1,205 @@
+# ACC-15 · Create a vendor and invite link
+id: ACC-15
+title: "Create a vendor and invite link"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-02
+  - PLT-04
+  - ACC-14
+  - CON-04
+used_by:
+  - ACC-16
+  - ACC-21
+  - ACC-22
+  - ACC-23
+goal: "Create a vendor with a unique name and email, and send a 48-hour set-password link."
+requirements:
+  functional:
+    - FR-VM-03
+    - FR-VM-10
+  non_functional:
+    - NFR-DI-05
+  change_requests:
+    - CR-12
+    - CR-25
+architecture:
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin (and the new vendor)
+  i_want: to create a vendor with a unique channel name and email, and have them set their own password from an emailed link
+  so_that: no password is ever chosen or seen by the admin, and each channel name stays unique forever (CR-12)
+priority: Must
+actors: [Super Admin, new vendor (and the Super Admin's own first set-up, ACC-21), Account, SES]
+preconditions:
+  - "ACC-02 (sessions), ACC-14 (action_log), PLT-04 (outbox), CON-04 (idempotency) are done."
+postconditions:
+  - "gRPC AccountService/CreateVendor and ResendVendorInvite served; REST POST /v1/invites/inspect and /v1/invites/accept served."
+  - "The vendor_invites table exists."
+business_rules:
+  - "A row can stay SENT after its 48 hours (nothing changes it at that moment). Every reply with inviteStatus shows SENT past expires_at as EXPIRED (CR-25, same rule as ACC-13)."
+  - "FR-VM-03 / CR-12: vendor name 2–50 characters (account.vendor-name.*), unique ignoring capital letters across all vendors including removed ones (users_vendor_name_uk) → VENDOR_NAME_TAKEN; email unique across all accounts (users_email_uk) → EMAIL_ALREADY_REGISTERED."
+  - "The vendor is created as role VENDOR, status INVITED, no password; account.created {userId, vendorName, role: VENDOR, username/names null} goes out (copies show INVITED, PLT-06 mapping)."
+  - "Invite link: opaque token (256 bits) in the URL https://app.sparta.example/invite#token=… (a fragment, so it never reaches server logs; the single-use invite link is one of §8.5's allowed URL tokens); only its SHA-256 is stored; valid account.vendor-invite.ttl-hours (48 h); single use."
+  - "The invite email is sent right away (the admin is waiting): if SES fails after the commit, the invite row is marked EXPIRED at once and the reply is EMAIL_UNAVAILABLE with details.vendorId, so the admin can resend; the vendor itself exists."
+  - "Resend (only while INVITED, else INVALID_STATE): every SENT row becomes EXPIRED, a new row and email; action log RESEND_INVITE."
+  - "Inspect {token}: unknown → INVITE_NOT_FOUND; used → INVITE_USED; past expires_at or EXPIRED → INVITE_EXPIRED; else {role, vendorName, emailMasked, expiresAt}."
+  - "Accept {token, password, passwordConfirm} (FR-SU-04 rules): one transaction — invite USED, users.password_hash set, status INVITED → ACTIVE (conditional), version + 1, outbox account.reactivated {userId, role} (moves copies from INVITED to ACTIVE); then a session (rememberMe false) and 200 AuthTokens. The vendor must still accept the content-rights statement before uploading (ACC-22)."
+  - "CreateVendor is idempotent (CON-04: idempotency_key in the request) and logged (CREATE_VENDOR). SUPER_ADMIN only."
+  - "The same invite mechanism serves the Super Admin's first set-up (ACC-21): role SUPER_ADMIN, no vendorName."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-40]
+  stories: [ST-14]
+  journeys: [J-2]
+  decisions: ["§8.6 vendor_invites", "§8.5 invite link", "CR-12 unique names including removed", "§8.4 invite states"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "CreateVendor {idempotency_key, vendor_name, email}: role check; idempotency (CON-04); field rules."
+    - "Transaction: INSERT users (VENDOR, INVITED, vendor_name, email); INSERT vendor_invites (SENT, token_hash, expires_at = now + 48 h); INSERT action_log CREATE_VENDOR; outbox account.created. Unique violations → VENDOR_NAME_TAKEN / EMAIL_ALREADY_REGISTERED."
+    - "After commit: send the invite email (SES, one short retry). OK → reply Vendor {…, inviteStatus SENT}. Failed → UPDATE the invite to EXPIRED; reply EMAIL_UNAVAILABLE (details.vendorId)."
+    - "Inspect and accept as in business_rules; accept compares the token hash with SELECT … FOR UPDATE on the invite row."
+  alternative_flows:
+    - name: Two accepts with one link at once
+      steps:
+        - "The row lock makes the second see USED → INVITE_USED."
+    - name: Vendor suspended or removed before accepting
+      steps:
+        - "Accept refuses: the conditional INVITED → ACTIVE update changes 0 rows → INVITE_EXPIRED (no account state is revealed beyond the link)."
+  edge_cases:
+    - "Vendor name with different capital letters than an existing one — taken."
+    - "The link opened after 48 h — INVITE_EXPIRED; the admin resends."
+    - "Password rules fail on accept — FIELD_INVALID; the link stays usable until it expires."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: VENDOR_NAME_TAKEN, text: "A channel with this name already exists."}
+  - {code: EMAIL_ALREADY_REGISTERED, text: "This email is already registered."}
+  - {code: EMAIL_UNAVAILABLE, text: "We couldn't send the email. Try again in a few minutes."}
+  - {code: INVALID_STATE, text: "This can't be done right now."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: INVITE_NOT_FOUND, text: "This link isn't valid."}
+  - {code: INVITE_USED, text: "This link has already been used. Log in instead."}
+  - {code: INVITE_EXPIRED, text: "This invitation has expired."}
+  - {code: PASSWORD_MISMATCH, text: "The passwords don't match."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Mutation.createVendor, Mutation.resendVendorInvite"}
+    - {contract: openapi/account-api.yaml, operation: inspectInvite, path: "POST /v1/invites/inspect"}
+    - {contract: openapi/account-api.yaml, operation: acceptInvite, path: "POST /v1/invites/accept"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/CreateVendor}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/ResendVendorInvite}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: vendor_invites
+      purpose: "Set-password links for vendors and the Super Admin (§8.6)."
+      columns:
+        - {name: id, type: uuid, null: false}
+        - {name: user_id, type: uuid, null: false}
+        - {name: token_hash, type: char(64), null: false}
+        - {name: status, type: varchar(16), null: false, notes: "SENT | USED | EXPIRED"}
+        - {name: expires_at, type: timestamptz, null: false}
+        - {name: used_at, type: timestamptz, null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["vendor_invites_token_hash_uk: token_hash"]
+      foreign_keys: ["vendor_invites_user_id_fk: user_id → users(id)"]
+      checks: ["vendor_invites_status_ck: status IN ('SENT','USED','EXPIRED')"]
+      indexes:
+        - {name: vendor_invites_user_status_idx, columns: "user_id, status", reason: "resend expires SENT rows; vendors list shows the latest status"}
+        - {name: vendor_invites_updated_idx, columns: updated_at, where: "status <> 'SENT'", reason: "the 30-day purge of used and expired links (ACC-23)"}
+      triggers: ["vendor_invites_set_updated_at (sparta_set_updated_at)"]
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "insert VENDOR; update on accept"}
+    - {name: action_log, owner_spec: ACC-14, access: insert}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V7__create_vendor_invites.sql"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: account.created, when: "vendor created (INVITED)", contract: asyncapi/events.yaml}
+    - {event: account.reactivated, when: "invite accepted (INVITED → ACTIVE)", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "createVendor / resend: access JWT (SUPER_ADMIN); inspect / accept: the invite token (public)"
+  authorization: ["SUPER_ADMIN for create and resend"]
+  input_validation: ["vendor name 2–50", "email format", "token 43 characters base64url", "password rules"]
+  data_classes: ["invite token: secret (hash stored)", "email: private"]
+  never_log: [invite token, password, email]
+  threats:
+    - {threat: "Link forwarded or leaked", mitigation: "48 h, single use, in the URL fragment (not sent to servers)"}
+    - {threat: "Guessing tokens", mitigation: "256 random bits; per-IP limit 10 / min on inspect and accept (GW-03)"}
+rate_limits:
+  - {scope: per IP, limit: "10 / min (inspect, accept)", reply: "429 RATE_LIMITED"}
+  - {scope: "per user, createVendor", limit: "30 / min (@rateLimit)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: SES, timeout: "about 3 s with one retry", retry: 1, breaker: yes, on_failure: "invite EXPIRED, EMAIL_UNAVAILABLE", cap: CONSISTENCY}
+  - {dependency: Account DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["create: user + invite + log + event", "accept: invite USED + password + status + event"]
+  races:
+    - {case: "same name or email created twice at once", solution: "unique indexes"}
+    - {case: "same link accepted twice", solution: "row lock FOR UPDATE"}
+  idempotency: "createVendor by idempotency key; accept single use"
+caching: []
+performance:
+  targets:
+    - {metric: "createVendor (with the email)", target: "≤ 4 s p95", source: "admin action"}
+  expected_load: "rare"
+observability:
+  metrics: ["account_vendor_invites_total{result=sent|email_failed|accepted|expired}"]
+  logs: [{event: vendor.created, level: INFO, fields: "actorId, vendorId, requestId"}]
+  alerts: []
+configuration:
+  - account.vendor-name.min-length
+  - account.vendor-name.max-length
+  - account.vendor-invite.ttl-hours
+  - account.password.min-length
+  - shared.idempotency.retention-hours
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a free name and email", when: "createVendor runs", then: "an INVITED vendor, one SENT invite, an email with the link, account.created, one log row", covers: [FR-VM-03, FR-VM-10]}
+  - {id: AC-2, given: "a removed vendor named \"Code Club\"", when: "creating \"code club\"", then: "VENDOR_NAME_TAKEN", covers: [CR-12]}
+  - {id: AC-3, given: "SES down", when: "createVendor runs", then: "EMAIL_UNAVAILABLE with vendorId; the invite is EXPIRED; resend later sends a new link", covers: [NFR-RE-06]}
+  - {id: AC-4, given: "a valid link", when: "the vendor accepts with a valid password", then: "ACTIVE, logged in, the link now gives INVITE_USED, account.reactivated sent", covers: [FR-VM-03]}
+  - {id: AC-5, given: "a link 49 h old", when: "inspected", then: "INVITE_EXPIRED", covers: [FR-VM-03]}
+  - {id: AC-6, given: "a resend", when: "the old link is used", then: "INVITE_EXPIRED", covers: []}
+  - {id: AC-7, given: "the same createVendor with the same idempotency key twice", when: "both run", then: "one vendor and the same reply", covers: [NFR-DI-02]}
+tests:
+  unit: ["token generation and hashing"]
+  integration: ["Testcontainers + LocalStack SES: AC-1 to AC-7"]
+  contract: ["proto and REST shapes"]
+  api: ["@ApiTest createVendor, resendVendorInvite, inspectInvite, acceptInvite; @AccessTest per role"]
+  security: ["token never logged"]
+  performance: []
+test_data: []
+local_run:
+  - "GraphQL as the Super Admin: mutation { createVendor(input: {idempotencyKey: \"…\", vendorName: \"Code Club\", email: \"club@example.test\"}) { vendor { id inviteStatus } } }"
+out_of_scope:
+  - "Content-rights acceptance (ACC-22); the Super Admin's first invite (ACC-21)"
+done_when:
+  - All acceptance criteria pass in CI.

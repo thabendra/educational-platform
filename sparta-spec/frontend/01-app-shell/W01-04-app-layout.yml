@@ -1,0 +1,167 @@
+# W01-04 · App layout
+id: W01-04
+title: "App layout"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W01-02
+  - W02-08
+  - W02-09
+  - W02-10
+used_by:
+  - W01-05
+  - W01-06
+  - W01-08
+  - W06-07
+  - W17-02
+goal: "Side menu, top bar and account menu for each role, the one confirm frame and the bottom messages, with empty places for the modules."
+pages: []
+requirements:
+  functional:
+    - FR-LI-10
+    - FR-LI-12
+    - FR-PF-07
+  non_functional:
+    - NFR-US-01
+    - NFR-US-06
+    - NFR-US-09
+    - NFR-CO-03
+  change_requests: []
+design:
+  - M01.7
+  - M01.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A logged-in customer, vendor or Super Admin
+  i_want: the same side menu, top bar and account menu on every page of my role, with counts and the bell in fixed places
+  so_that: I always know where I am and how to get anywhere, on a laptop or a phone (M01.7, NFR-US-01)
+priority: Must
+preconditions:
+  - "W01-02 (page checks), W02-08 (count badge, profile picture), W02-09 (the one confirm frame) and W02-10 (bottom messages) are done."
+postconditions:
+  - "The app layout of every C, V, A and X page: side menu, top bar, account menu, and the parts placed once (confirm frame, bottom messages, offline bar), with empty places that other modules fill."
+business_rules:
+  - "M01.7: one app layout for every C, V, A and X page. It stays in place while the page inside it changes (Next.js layouts keep their state)."
+  - "Side menu by role (M01.7): Customer: Home, My subscriptions, History, Liked videos, Friends, Groups, Feedback, About. Vendor: Dashboard, My videos, Upload video. Super Admin: Admin home, Customers, Vendors, Delete reasons, Feedback, Action log. The current page's item has aria-current=page. Items are links (Link, prefetch on hover, W01-01)."
+  - "Counts in the menu are places, filled by the modules that own them (design §4): Friends requests waiting (M11), Groups unread messages (M12), Feedback new items (M16). The App shell draws a CountBadge (W02-08) in a space that is always there, so a count never moves the menu (M01.12 CLS)."
+  - "Top bar: a place for the search box (customers only, M07), a place for the bell (every role, FR-NT-01, M13), and the account button with the user's ProfilePicture and name."
+  - "Account menu (an ActionMenu, W02-02): My profile (customer, /profile) or My account (vendor and Super Admin, /account); the light/dark switch (W01-06, FR-PF-07); Log out of all devices; Log out. It is the only Log out control (FR-LI-12)."
+  - "Log out (M01.11, FR-LI-10): if the user has unsent room messages (deviceStore.outbox count for this user, W03-10), confirm first: '2 messages haven't been sent. Log out and delete them?' with the danger button 'Log out' (useConfirm, W02-09). Without unsent messages, Log out isn't confirmed (M02.8). Then logout() (W03-05)."
+  - "Log out of all devices: always confirmed: 'Log out of all devices? You'll need to log in again everywhere.' (with the unsent-messages sentence added when there are some), then logoutAll() (W03-05)."
+  - "FR-UP-20: while an upload runs (announcement upload started, from any tab of this browser), both log-out items are off with the hint 'Not possible while a video is uploading.'"
+  - "Places the App shell puts once (M02.5): ConfirmHost (W02-09), BottomMessages (W02-10), the offline bar and live-off notice (W01-08). Vendor pages also have the upload progress box place (M15, FR-UP-18), on every vendor page."
+  - "The user's name and picture come from me (M01.9 data: the only call of the App shell), loaded once after the session is known and again on 'profile changed' (FR-PF-08)."
+  - "Layout (M01.7, NFR-US-09): above 60rem (960px) the side menu is always shown at a fixed width; at 60rem and below it is hidden and opens from a menu button in the top bar as a panel over the page (focus moves into it, Esc and a click outside close it, focus returns to the menu button). It closes when the page changes. On phones the search box moves to its own line under the top bar. Nothing scrolls sideways at 375px (NFR-CO-03)."
+  - "Landmarks: the side menu is <nav aria-label='Main'>, the top bar is a <header>, the page is <main id='main'>. A 'Skip to content' link is the first Tab stop (NFR-US-06)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-06, FD-09]
+  prototype: [C-01, V-01, A-01, X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Skip to content", "Side menu with count places", "Top bar: menu button (narrow), search place, bell place, account button", "Account menu", "Page", "Upload box place (vendor)", "Confirm frame, bottom messages, offline bar"]
+  wide: "Side menu on the left, top bar across the page, the page in the rest."
+  narrow: "Menu button in the top bar opens the side menu over the page; search on its own line."
+  states: {loading: "Name and picture show grey shapes until me answers; the menu is there at once.", empty: "Counts show nothing at 0.", filled: "Menu, counts, name.", working: "Log-out item working while it runs.", error: "me fails: the menu still works; the name space shows the letters fallback after a retry.", offline: "The offline bar (W01-08)."}
+  texts:
+    - {where: "skip link", text: "Skip to content"}
+    - {where: "menu button (narrow)", text: "Menu"}
+    - {where: "log out with unsent messages", text: "2 messages haven't been sent. Log out and delete them?"}
+    - {where: "log out of all devices confirm", text: "Log out of all devices? You'll need to log in again everywhere."}
+    - {where: "log-out items during an upload", text: "Not possible while a video is uploading."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer opens /home: the app layout with the customer menu, the search and bell places and the account button."
+    - "2. The Friends count arrives from M11 into its place; nothing moves."
+    - "3. The user opens the account menu and switches to light."
+  alternative_flows:
+    - name: Log out with unsent messages
+      steps:
+        - "The confirm asks; Log out deletes them and ends the session (W03-05); Cancel keeps everything."
+    - name: Phone
+      steps:
+        - "At 375px the user taps Menu, the side menu opens over the page, they tap History; it closes and History opens."
+  edge_cases:
+    - "A count of 140 — '99+' (W02-08)."
+    - "The bell module fails to load — its place stays empty; the rest works (NFR-RE-05)."
+    - "A role changes (vendor removed) — the session ends (W03-05); the layout never shows another role's menu."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: AppLayout, gets: "the role, the page", tells: "nothing"}
+    - {component: SideMenu, gets: "role, current page, counts", tells: "nothing (links)"}
+    - {component: TopBar, gets: "places, user name and picture", tells: "open menu"}
+    - {component: AccountMenu, gets: "role, upload running, unsent count", tells: "theme switch, log out, log out of all devices"}
+  controller:
+    - {name: appShell, does: "menu open state, log-out confirms, upload running flag"}
+  data:
+    - {name: me, does: "Query.me through W03-06: name, username, picture, role"}
+offers: []
+places:
+  - "Search box in the top bar (M07, customers only)"
+  - "Bell in the top bar (M13)"
+  - "Counts in the side menu: Friends (M11), Groups (M12), Feedback (M16)"
+  - "Upload progress box on every vendor page (M15)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: graphql/account.graphqls, operation: "Query.me", when: "the session is known, and on 'profile changed'", after: "name and picture in the top bar", repeat: "yes (reading)"}
+live: []
+announcements: {sends: [], reacts_to: ["profile changed", "upload started", "upload ended"]}
+errors:
+  - {code: "no answer for me", user_sees: "the letters fallback; the menu still works"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "side menu open (narrow screens)", kept_in: "memory", until: "the page changes"}
+  - {what: "upload is running", kept_in: "memory, from M15's announcements", until: "the upload ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of every SSR and CSR app page; drawn on the server for SSR pages"
+  lcp: "The layout is in the first HTML of SSR pages; the menu never waits for data."
+  inp: "Opening the menu or account menu doesn't wait for anything."
+  cls: "Menu and top bar have fixed sizes; counts appear in kept spaces (M01.12)."
+  size: "under 8 KB compressed without the modules' places"
+accessibility:
+  keyboard: ["Skip to content first; the account menu and the narrow menu panel work with keyboard only."]
+  focus: ["Narrow menu: focus in on open, back to Menu on close."]
+  screen_reader: ["Landmarks header, nav (Main), main; the current page is marked."]
+security:
+  network: []
+  shown_text: ["Name is plain text."]
+  access: ["The menu shows only the role's pages; the backend checks every call (NFR-SE-04)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "one user of each role", when: "each opens every page of their role", then: "the same side menu, top bar and account menu show on every page, with the right items for the role", covers: [NFR-US-01]}
+  - {id: AC-2, given: "a customer at 375px", when: "they use Menu, search and the account menu", then: "everything works and nothing scrolls sideways", covers: [NFR-US-09, NFR-CO-03]}
+  - {id: AC-3, given: "the account menu", when: "it is opened", then: "it has the profile or account link, the light/dark switch, Log out of all devices and Log out, and no other Log out exists", covers: [FR-LI-12, FR-PF-07]}
+  - {id: AC-4, given: "a customer with 2 unsent messages", when: "Log out is pressed and confirmed", then: "the confirm says '2 messages haven't been sent. Log out and delete them?', and after it the user is at login and the messages are gone", covers: [FR-LI-10]}
+  - {id: AC-5, given: "Log out of all devices", when: "it is chosen", then: "it is confirmed first, then every device is logged out (W03-05)", covers: [FR-LI-10]}
+  - {id: AC-6, given: "only the keyboard", when: "a user moves through the layout", then: "Skip to content is first, every item can be reached, and the narrow menu returns focus to Menu on close", covers: [NFR-US-06]}
+  - {id: AC-7, given: "the Friends count arriving after the page", when: "it arrives", then: "the layout shift is 0", covers: [NFR-US-01]}
+tests:
+  unit: ["log-out confirm decisions"]
+  component: ["AppLayout for each role with fake places", "AC-3 to AC-5"]
+  browser: ["AC-1, AC-2, AC-6, AC-7"]
+  accessibility: ["axe on each role's layout, wide and narrow"]
+fake_data: ["me for each role; a user with unsent messages in the outbox"]
+storybook: ["App layout: customer, vendor, Super Admin; wide and narrow; menu open; account menu open; upload running"]
+out_of_scope: ["Search box, bell and counts themselves (W07, W13, W11, W12, W16)", "The light/dark switch's work (W01-06)", "The upload box (W15)"]
+done_when:
+  - All acceptance criteria pass.

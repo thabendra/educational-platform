@@ -1,0 +1,157 @@
+# W07-01 · Long lists of videos
+id: W07-01
+title: "Long lists of videos"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W05-02
+  - W02-12
+used_by:
+  - W07-02
+  - W07-03
+  - W07-06
+  - W07-07
+goal: "12 more videos while scrolling, nothing twice, and Back returns to the same place."
+pages: []
+requirements:
+  functional:
+    - FR-HF-03
+    - FR-HF-07
+    - FR-HF-08
+  non_functional:
+    - NFR-PE-01
+  change_requests: []
+design:
+  - M07.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer scrolling through videos
+  i_want: more videos to appear before I reach the end, never the same one twice, and Back to bring me to the same place
+  so_that: I can browse long lists without losing my place (FR-HF-03, FR-HF-07, M07.4, FD-27)
+priority: Must
+preconditions:
+  - "W05-02 (card and grid) and W02-12 (Load more) are done."
+postconditions:
+  - "useVideoList and VideoList exist in M07; Home, the feed, search results, the channel page and the video picker use them for every long list of videos."
+business_rules:
+  - "One list piece: useVideoList(key, loadPage) reads a list with a cursor (VideoCardConnection: edges, pageInfo {endCursor, hasNextPage}); VideoList draws it with VideoGrid (W05-02) and LoadMore (W02-12)."
+  - "FR-HF-03: 12 more videos load when the end comes near (W02-12's watcher, web.ui.load-more-margin-px); the Load more button works too. When hasNextPage is false, the page's end message shows; for latest videos 'That's all the videos for now.'"
+  - "FR-HF-07: the next page is asked with after = the last endCursor, so the backend never repeats or skips a video, even when new ones are published. As a second guard, a video whose ID is already in the list is not added again."
+  - "INVALID_CURSOR (the list changed in a way the cursor can't follow): 'The list changed.' with Load again, which empties the list and starts from the top."
+  - "A next page fails: the loaded videos stay; Try again shows in the button's place (W02-12). The first page fails: the page's ErrorBox (each page decides)."
+  - "FD-27: video lists are kept web.data.video-list-keep-min (5 minutes) after their last use and are never loaded again by themselves: not when the user returns to the tab, not when the connection is back, not on Back. This differs from W03-06's default, so new videos don't move the cards (FR-HF-09)."
+  - "Back (W01-05, W02-12): within 5 minutes the same videos show at the same scroll place, without a call."
+  - "Loading new videos happens only when the user asks: a click on the page's own menu item while on it (for example Home while on Home) scrolls to the top and loads the list again from the first page (offer reloadList)."
+  - "After Unsubscribe or Unlike elsewhere, the cards stay in a loaded list until it is loaded again (M07.2)."
+  - "Cards far outside the screen are not drawn until needed: each row of the grid has CSS content-visibility auto with its height kept, so the browser skips them but the scroll place and Find in page still work."
+  - "Pointing at a card (hover or focus on its title link) loads the watch page's code early, not the video (M07.10)."
+  - "Empty: when the first page has no videos the page's empty text shows instead of the grid (FR-HF-08: 'No videos yet', 'This channel has no videos yet', and the others given by the pages)."
+  - "NFR-PE-01: the first 12 cards are usable within 2 s p95 at capacity; next pages start before the end is reached, so scrolling doesn't stop."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-19]
+  decisions: [FD-27]
+  prototype: [C-01, C-02, C-03, C-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["The grid of cards", "Load more with grey cards while loading", "End message", "Try again at the end", "'The list changed.' with Load again"]
+  wide: "The grid of W05-02."
+  narrow: "One column."
+  states: {loading: "Grey cards: two rows at first, one row at the end while loading more.", empty: "The page's empty text.", filled: "Cards.", working: "Grey row at the end.", error: "Try again at the end; first page: the page's ErrorBox.", offline: "Loaded cards stay; Try again at the end."}
+  texts:
+    - {where: "end of latest videos", text: "That's all the videos for now."}
+    - {where: "list changed", text: "The list changed."}
+    - {where: "list changed, button", text: "Load again"}
+    - {where: "screen reader after loading", text: "12 more videos loaded"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Home shows 12 latest videos; the user scrolls; 600px before the end 12 more load."
+    - "2. They open the 40th video and press Back."
+    - "3. The same 48 cards show with the 40th at the same place; no call is made."
+  alternative_flows:
+    - name: Published while scrolling
+      steps:
+        - "A new video is published; the next page continues from the cursor; nothing repeats or is skipped. The new video appears after a click on Home."
+    - name: Cursor no longer works
+      steps:
+        - "INVALID_CURSOR — 'The list changed.' with Load again; it starts from the top."
+  edge_cases:
+    - "Back after 6 minutes — the list is gone; it loads again from the top."
+    - "Network gone while loading more — Try again at the end; the cards stay."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VideoList, gets: "the list state, empty text, end text, card button", tells: "load more, try again, load again"}
+  controller:
+    - {name: useVideoList, does: "pages with the cursor, the ID guard, INVALID_CURSOR, the FD-27 keep rules, reloadList"}
+  data:
+    - {name: "loadPage (given by each page)", does: "one call for the next 12 through useRead's list form (W03-06)"}
+offers:
+  - {name: "useVideoList(key, loadPage)", gets: "a list key and a page loader", gives: "videos, hasMore, loadMore, reloadList, error"}
+  - {name: VideoList, gets: "the useVideoList result, empty and end texts, an optional card button", gives: "the list"}
+places:
+  - "Each card's button place (W05-02): given through VideoList by the page."
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Try again at the end of the list"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "loaded pages of each list", kept_in: "store (W03-06), list form", until: "5 minutes unused, Load again, a menu reload, or the session ends"}
+  - {what: "the scroll place", kept_in: "memory (W01-05)", until: "the tab closes or reloads"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "the first page on the server for SSR pages, later pages in the browser"
+  lcp: "The first row's pictures load first (W05-02)."
+  inp: "Adding 12 cards draws only the new rows; rows far away are skipped."
+  cls: "New cards are added below; rows keep their height when skipped."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Load more is a real button after the last card."]
+  focus: ["Focus stays where it is when more cards load."]
+  screen_reader: ["'12 more videos loaded' is read politely; the end message is read once."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: ["Nothing stored."]
+  never_log: []
+configuration:
+  - web.data.video-list-keep-min (5)
+  - web.ui.load-more-margin-px (600)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "60 latest videos", when: "the user scrolls to the end", then: "they load 12 at a time and 'That's all the videos for now.' shows after the 60th", covers: [FR-HF-03]}
+  - {id: AC-2, given: "a video published while the user scrolls", when: "the next pages load", then: "no card appears twice and none is skipped", covers: [FR-HF-07]}
+  - {id: AC-3, given: "a list whose first page is empty", when: "the page opens", then: "the page's empty text shows instead of the grid", covers: [FR-HF-08]}
+  - {id: AC-4, given: "the user scrolled to the 40th video", when: "they open it and press Back within 5 minutes", then: "the same card is at the same place and no call is made", covers: []}
+  - {id: AC-5, given: "Home at capacity on 10 Mbit/s", when: "it opens", then: "the first 12 cards are usable within 2 s p95", covers: [NFR-PE-01]}
+  - {id: AC-6, given: "a next page answering INVALID_CURSOR", when: "it loads", then: "'The list changed.' with Load again, which starts from the top", covers: [FR-HF-07]}
+  - {id: AC-7, given: "the tab hidden for 3 minutes", when: "it is shown again", then: "the list is not loaded again", covers: []}
+tests:
+  unit: ["useVideoList with fake pages: cursor, ID guard, end, INVALID_CURSOR, keep time"]
+  component: ["VideoList: loading, filled, end, error, list changed"]
+  browser: ["AC-1 to AC-4, AC-6, AC-7 with the fake backend", "AC-5 in the speed test"]
+  accessibility: ["axe on a long list", "Load more with the keyboard"]
+fake_data: ["60 videos; a video published between pages; INVALID_CURSOR"]
+storybook: ["VideoList: loading, filled, end, error, list changed"]
+out_of_scope: ["Each page's call and texts (W07-02 to W07-08, W10)"]
+done_when:
+  - All acceptance criteria pass.

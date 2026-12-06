@@ -1,0 +1,226 @@
+# PLT-06 · Copy tables and resync
+id: PLT-06
+title: "Copy tables and resync"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-05
+  - PLT-07
+  - CON-02
+used_by:
+  - VID-01
+  - VID-19
+  - ENG-01
+  - CHT-01
+  - PLT-13
+goal: "Read-only copies of another service's data, updated only by newer versions, plus a resync job to fill or repair them."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-DI-08
+    - NFR-DI-09
+    - NFR-PR-01
+  change_requests: []
+architecture:
+  - §7.1
+  - §8.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of a service that shows another service's data (names, titles, channel names)
+  i_want: a local read-only copy that events keep current, plus a job that fills or repairs it from the owner
+  so_that: my service answers from its own database even when the owner is down, and the copy is never older than about a minute
+priority: Must
+actors: [Video (vendor_copy), Engagement and Chat (user_copy, video_copy), Account and Video (owners), the resync job]
+preconditions:
+  - "PLT-05 is done (listener base; copy handlers use dedupe = false)."
+  - "PLT-07 is done (scheduled jobs with a leader lock)."
+  - "CON-02 is done: AccountSyncService/ListAccountsForSync and VideoSyncService/ListVideosForSync exist in the protos."
+postconditions:
+  - "libs/platform-copy exists: CopyTable definitions, the version-checked upsert, the resync job, the copy trigger function and the lag metric."
+  - "Each feature spec that owns a copy (VID-01, VID-19, ENG-01, CHT-01) only declares the table, its field groups and which events fill them."
+business_rules:
+  - "§8.3: a copy holds only the fields the service uses, plus a version per source and updated_at. Only the listener and the resync job write it; feature code only reads it."
+  - "An upsert applies only a newer version (WHERE copy.version < new). Late, repeated or out-of-order events change nothing; an update that arrives before the create still creates the row."
+  - "Every event that feeds a copy carries all fields of its field group (§8.3), so a single event can always build the row."
+  - "A field group is a set of columns from one source with its own version column. vendor_copy has two groups: name (from Account, name_version) and subscribers (from Engagement, subs_version). video_copy has two: video (from Video, version) and channel name (from Account, channel_name_version)."
+  - "A delete keeps the row with status DELETED (the \"marked gone\" record of §5.10 and §5.13); it is never removed by the copy library. The service's retention spec purges old DELETED rows."
+  - "Copies contain public data only, never email (NFR-PR-01, NFR-PR-03)."
+  - "Copy tables use the trigger function sparta_copy_set_updated_at() (sets updated_at only), not PLT-03's sparta_set_updated_at(): a copy row with two field groups changes one group's version at a time, which the common trigger would refuse."
+  - "§7.1: a new or rebuilt copy is filled once by the resync job, which pages through the owner's sync call; then events keep it current."
+  - "The resync job runs: (1) at start-up, when the copy table is empty; (2) every week at shared.copy.resync-weekly-cron, as a repair; (3) on demand from the management port. It runs on one pod at a time (leader lock, PLT-07)."
+  - "Resync uses the same upsert as events, so it can run while events arrive, and a resync row never overwrites a newer event."
+  - "Resync never deletes copy rows that the owner no longer returns; deletions only come through events (and their DELETED rows)."
+  - "NFR-DI-09: a change reaches the copy within 1 minute in normal operation; the lag is measured on every applied event."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [§7.1 copies start with a resync, §8.3 copy tables, "§8.3 CAP per feature (content fails open)", §8.8 vendor_copy, §8.9 and §8.10 user_copy and video_copy]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The feature spec declares a CopyTable: table name, key column, field groups (columns + version column + source), and a status column if the copy has one."
+    - "2. An event arrives through a @SpartaListener with dedupe = false (PLT-05)."
+    - "3. The handler maps the payload to the field group's values and calls copies.apply(table, group, key, values, version)."
+    - "4. The library runs one statement: INSERT INTO <table> (key, group columns, group version) VALUES (…) ON CONFLICT (key) DO UPDATE SET <group columns> = EXCLUDED.…, <group version> = EXCLUDED.<group version> WHERE <table>.<group version> < EXCLUDED.<group version>."
+    - "5. 1 row changed → applied; 0 rows → the copy already had this or a newer version (ignored, counted as stale)."
+    - "6. It records copy_apply_lag_seconds = now() − the envelope's occurredAt."
+  alternative_flows:
+    - name: Resync (start-up when empty, weekly, or on demand)
+      steps:
+        - "Take the job lease <service>.resync-<table with - instead of _> (for example engagement.resync-user-copy, PLT-07); if another pod holds it, do nothing."
+        - "Call the owner's sync method with after_id empty and page_size shared.copy.resync-page-size."
+        - "For each item, copies.apply with the item's version, in one transaction per page."
+        - "Wait shared.copy.resync-pause-ms, then ask for the next page with next_after_id; stop when it is empty."
+        - "Log the totals: rows read, applied, already newer."
+    - name: Owner down during resync
+      steps:
+        - "The call fails after its retries (client-policies.yaml, RETRY_LATER); the job stops, keeps what it applied, logs WARN, and runs again at its next turn. Pages are not remembered: the next run starts from the beginning (safe, because applying is idempotent)."
+    - name: Delete event
+      steps:
+        - "The handler applies the group with status DELETED and the event's version; other columns keep their last values (needed to show \"no longer available\" items)."
+    - name: A new copied field is added later
+      steps:
+        - "A migration adds the nullable column; the owner's event and sync item already carry it (add-only, §7.1); an on-demand resync fills it for old rows (§8.15)."
+  edge_cases:
+    - "Update before create (for example account.renamed before account.created reaches the copy) — the upsert inserts the row; the later create has a lower or equal version and is ignored."
+    - "The same version twice — the WHERE … < … makes the second a no-op."
+    - "A group update for a row that doesn't exist yet (subscribers before the vendor's name) — the row is inserted with the other group's columns NULL and its version 0; those columns are nullable for this reason."
+    - "Resync reads version 7 while an event with version 8 was applied a moment before — 7 < 8, so the resync row is ignored."
+    - "A REMOVED account or DELETED video in the sync page — applied as status DELETED, same as the event."
+    - "A rename (channel_name_version 5) is applied to Video's vendor_copy, then a video is published with channelName B and channelNameVersion 5; a late rename with version 4 reaches Engagement afterwards — 4 < 5, ignored."
+    - "VideoSyncService returns only AVAILABLE and DELETED videos — videos still uploading or preparing are never copied (they are not visible to other services)."
+user_messages: []
+
+# ── 4. API (pointers into contracts/, never copies) ──────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []        # the owners implement the sync methods in their own specs (ACC: account sync, VID: video sync), using this spec's paging rules
+  grpc_calls:
+    - {method: sparta.account.v1.AccountSyncService/ListAccountsForSync, policy: "client-policies.yaml (callers video, engagement, chat)", on_failure: RETRY_LATER}
+    - {method: sparta.video.v1.VideoSyncService/ListVideosForSync, policy: "client-policies.yaml (callers engagement, chat)", on_failure: RETRY_LATER}
+  sync_paging_rules:
+    - "Rows in primary-key order (UUIDv7 id), WHERE id > after_id ORDER BY id LIMIT page_size."
+    - "page_size default 500, at most 1000; next_after_id = the last id of the page, or empty when fewer than page_size rows came back."
+    - "The owner answers from its own database; a page is one read, no locks."
+  management_endpoint:
+    - {path: "POST /actuator/resync/{table}", port: management, use: "start a resync now; 202 if started, 409 if one is already running"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []        # each copy table is created by the feature spec that owns it (VID-01, ENG-01, CHT-01)
+  uses_tables: []
+  migrations:
+    - "libs/platform-copy: db/copy/V0_4__sparta_copy_set_updated_at.sql — CREATE OR REPLACE FUNCTION sparta_copy_set_updated_at() RETURNS trigger: NEW.updated_at := now(); RETURN NEW."
+  copy_table_rules:
+    - "Primary key = the owner's id (user_id, video_id, vendor_id); no foreign keys (§8.2)."
+    - "One bigint NOT NULL DEFAULT 0 version column per field group, named version (main group) or <group>_version."
+    - "Columns of a group that can arrive after another group are nullable."
+    - "status varchar(16) where the copy keeps one (INVITED | ACTIVE | SUSPENDED | DELETED for users; AVAILABLE | DELETED for videos)."
+    - "Status mapping from Account: INVITED → INVITED, ACTIVE → ACTIVE, SUSPENDED → SUSPENDED, REMOVED → DELETED. From events: account.created → ACTIVE (or INVITED for a vendor not yet set up), account.suspended → SUSPENDED, account.reactivated → ACTIVE, account.removed → DELETED."
+    - "updated_at timestamptz NOT NULL DEFAULT now(); trigger <table>_set_updated_at uses sparta_copy_set_updated_at(); no created_at (not useful in a copy)."
+  copies_in_sparta:
+    - {table: vendor_copy, service: Video, groups: ["name: channel_name, status, rights_accepted (Account, name_version)", "subscribers: subscribers (Engagement engagement.counts, subs_version)"], spec: "VID-01, VID-19"}
+    - {table: user_copy, service: "Engagement, Chat", groups: ["user: username, first_name, last_name, role, status (Account, version)"], spec: "ENG-01, CHT-01"}
+    - {table: video_copy, service: "Engagement, Chat", groups: ["video: vendor_id, status, title (Video, version)", "channel: channel_name (Account, channel_name_version), applied to every row WHERE vendor_id = ?"], spec: "ENG-01, CHT-01"}
+  group_by_foreign_key: "The channel group of video_copy is keyed by vendor_id, not the row key: UPDATE video_copy SET channel_name = ?, channel_name_version = ? WHERE vendor_id = ? AND channel_name_version < ?. No insert (a channel name alone makes no video row). New rows get channel_name and channel_name_version from video.published (fields channelName, channelNameVersion = Video's vendor_copy.name_version), so a late, older account.renamed can never overwrite a newer name."
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []           # each owning feature spec lists its events: account.created, account.renamed, account.suspended, account.reactivated, account.removed, video.published, video.updated, video.deleted, engagement.counts
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "CopyTable.builder(\"user_copy\").key(\"user_id\").group(\"user\", \"version\", cols…).statusColumn(\"status\").build() — declared by the feature spec"
+  - "Copies.apply(CopyTable t, String group, UUID key, Map<String,Object> values, long version): boolean applied"
+  - "Copies.applyByColumn(CopyTable t, String group, String column, UUID value, Map<String,Object> values, long version): int rows — for groups keyed by another column (video_copy channel)"
+  - "ResyncJob.register(CopyTable t, SyncSource source) — source wraps the owner's gRPC sync call and maps an item to (group, key, values, version)"
+security:
+  authentication: "gRPC between services through the mesh (mutual TLS, A-17), with x-request-id metadata"
+  authorization: ["the owner's sync service accepts calls only from the listed callers (service identity from the mesh)"]
+  input_validation: []
+  data_classes: ["public only (usernames, names, channel names, titles); email is never in a copy or a sync item (NFR-PR-01)"]
+  never_log: []
+  threats:
+    - {threat: "Another service reads private data through the sync call", mitigation: "sync items have no private fields; callers limited by mesh identity"}
+    - {threat: "A resync overloads the owner", mitigation: "500 rows per page, 50 ms pause, one pod at a time, weekly at 03:00 UTC"}
+rate_limits: []
+resilience:
+  - {dependency: owner's sync call, timeout: 5 s, retry: "3 tries, 1 s apart", breaker: "no (a single background caller)", on_failure: "stop the run, keep what was applied, try again next turn", cap: "AVAILABILITY (the copy keeps serving its last values)"}
+  - {dependency: own PostgreSQL, timeout: "statement timeout (PLT-01)", retry: "event comes back (PLT-05); resync next turn", breaker: no, on_failure: "nothing applied", cap: CONSISTENCY}
+consistency:
+  transactions: ["one upsert per event (its own transaction from PLT-05)", "one transaction per resync page"]
+  races:
+    - {case: "event and resync write the same row", solution: "both use the version-checked upsert; the newer version wins"}
+    - {case: "two events for one row out of order", solution: "version check"}
+    - {case: "two pods start a resync", solution: "leader lock; the second does nothing"}
+  idempotency: "applying the same version again changes nothing"
+caching: []
+performance:
+  targets:
+    - {metric: owner change to copy updated, target: "≤ 1 min (normally a few seconds)", source: NFR-DI-09}
+    - {metric: full resync of 10,000 users, target: "≤ 2 min", source: "§8.13 sizes, NFR-CAP-01"}
+  expected_load: "a few copy events per second; one weekly resync per copy"
+observability:
+  metrics:
+    - "copy_apply_total{table, group, result=applied|stale}"
+    - "copy_apply_lag_seconds{table} (histogram)"
+    - "copy_resync_rows_total{table, result=applied|stale}"
+    - "copy_resync_last_success_timestamp{table}"
+  logs:
+    - {event: copy.resync_started, level: INFO, fields: "table, reason=empty|weekly|manual"}
+    - {event: copy.resync_finished, level: INFO, fields: "table, read, applied, stale, durationMs"}
+    - {event: copy.resync_failed, level: WARN, fields: "table, page, error"}
+  alerts: ["copy_apply_lag_seconds p95 above shared.copy.lag-alert-sec for 5 minutes (NFR-DI-09, PLT-17)", "no successful resync for 8 days"]
+configuration:
+  - shared.copy.resync-page-size
+  - shared.copy.resync-pause-ms
+  - shared.copy.resync-weekly-cron
+  - shared.copy.lag-alert-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A copy can be up to about a minute behind the owner (NFR-DI-09); features that must be exact call the owner instead (§8.3, fail closed)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an empty test copy", when: "an event with version 3 is applied", then: "the row exists with version 3", covers: [NFR-DI-09]}
+  - {id: AC-2, given: "a row at version 5", when: "events with versions 4 and 5 arrive", then: "nothing changes; both are counted as stale", covers: ["§8.3"]}
+  - {id: AC-3, given: "an event with version 6 arrives before the create (version 1)", when: "both are applied", then: "the row has version 6's values", covers: ["§8.3"]}
+  - {id: AC-4, given: "a two-group copy with only the subscribers group set", when: "the name group arrives", then: "both groups are present, each with its own version", covers: []}
+  - {id: AC-5, given: "a channel rename with channel_name_version 4 for a vendor with 3 video rows", when: "it is applied", then: "all 3 rows have the new name; a later version 3 changes none", covers: [FR-VM-04]}
+  - {id: AC-6, given: "a delete event", when: "it is applied", then: "the row stays with status DELETED and its other columns unchanged", covers: [NFR-DI-08]}
+  - {id: AC-7, given: "an empty copy and an owner stub with 1,234 rows", when: "the service starts", then: "the resync fills all 1,234 rows in pages of 500 (3 calls)", covers: ["§7.1"]}
+  - {id: AC-8, given: "a row already at version 8 from an event", when: "resync brings version 7", then: "the row keeps version 8", covers: []}
+  - {id: AC-9, given: "two pods", when: "both try to resync the same table", then: "only one runs it", covers: []}
+  - {id: AC-10, given: "the owner stub fails on page 2", when: "the resync runs", then: "page 1 stays applied, a WARN is logged, and the next run completes", covers: []}
+  - {id: AC-11, given: "POST /actuator/resync/user_copy while a resync runs", when: "it is called", then: "409, and no second run starts", covers: []}
+  - {id: AC-12, given: "an event with occurredAt 90 s ago", when: "it is applied", then: "copy_apply_lag_seconds records about 90", covers: [NFR-DI-09]}
+  - {id: AC-14, given: "a video row created from video.published with channelNameVersion 5", when: "account.renamed with version 4 arrives late", then: "channel_name keeps the newer name", covers: [FR-VM-04]}
+  - {id: AC-13, given: "ListAccountsForSync's reply", when: "it is checked", then: "it has no email field (proto contract test)", covers: [NFR-PR-01]}
+tests:
+  unit: ["upsert SQL built for one-group, two-group and by-column copies"]
+  integration: ["Testcontainers PostgreSQL with a test copy table; in-process gRPC stub of the owner's sync service built from the same .proto (A-30): AC-1 to AC-12"]
+  contract: ["AccountSyncItem and VideoSyncItem fields match the copied fields of the account.* and video.* events in events.yaml", "AC-13"]
+  api: []
+  security: []
+  performance: ["resync of 10,000 rows against a stub in ≤ 2 min"]
+test_data: ["test table test_copy (id, name, name_version, score, score_version, status, updated_at)"]
+local_run:
+  - "./gradlew :libs:platform-copy:test"
+  - "On kind (after ENG-01): kubectl port-forward deploy/engagement 8081 and curl -X POST localhost:8081/actuator/resync/user_copy"
+out_of_scope:
+  - "The copy tables themselves and their event handlers (VID-01, VID-19, ENG-01, CHT-01)"
+  - "Serving the sync calls: ACC-04 serves AccountSyncService/ListAccountsForSync (same fields as account.created), VID-07 serves VideoSyncService/ListVideosForSync (same fields as video.published), both following sync_paging_rules"
+  - "Purging old DELETED copy rows (ENG-14, CHT-19, VID-24)"
+done_when:
+  - All acceptance criteria pass in CI.
+  - The library README shows the CopyTable declaration for user_copy as the example.

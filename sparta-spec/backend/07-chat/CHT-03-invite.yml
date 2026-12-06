@@ -1,0 +1,152 @@
+# CHT-03 · Invite a friend
+id: CHT-03
+title: "Invite a friend"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-02
+  - CON-02
+used_by:
+  - CHT-04
+goal: "Invite with the friend check over gRPC and the 20-place limit."
+requirements:
+  functional:
+    - FR-GR-02
+  non_functional:
+    - NFR-RE-05
+    - NFR-DI-06
+  change_requests:
+    - CR-03
+architecture:
+  - §5.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Group owner"
+  i_want: "to invite a friend to my group"
+  so_that: "only my friends can join, and the group never goes over 20 places (FR-GR-02, CR-03)"
+priority: Must
+actors: [Group owner, GraphQL (Mutation.inviteToGroup), Chat, Engagement (FriendService/AreFriends), Notification (chat.invite_created)]
+preconditions:
+  - "CHT-02 (groups) and CON-02 (AreFriends contract) are done."
+postconditions:
+  - "Table group_invites; gRPC ChatService/InviteToGroup served; chat.invite_created sent."
+business_rules:
+  - "Owner only: a member gets FORBIDDEN, a non-member NOT_FOUND (FR-GR-12)."
+  - "The invitee must be in user_copy as a CUSTOMER with status ACTIVE and not the owner → else NOT_FOUND."
+  - "§5.9 cheap checks first, in Chat's own database: already a member → ALREADY_MEMBER; a PENDING invite for this person → ALREADY_INVITED; members + pending_invites ≥ chat.group.max-places (20) → GROUP_FULL. Only then the gRPC call."
+  - "Friend check: FriendService/AreFriends(owner, invitee), deadline 1,000 ms, 2 attempts, circuit breaker (client-policies.yaml FAIL_CLOSED; the breaker opens after 5 failures in a row for 30 s, platform-grpc-client defaults). false → NOT_FRIENDS; failure or open breaker → FRIEND_CHECK_UNAVAILABLE, nothing saved. Never a guessed yes (NFR-RE-05)."
+  - "Then one transaction (no gRPC call inside it): UPDATE groups SET pending_invites = pending_invites + 1 WHERE id = ? AND members + pending_invites < :maxPlaces (chat.group.max-places) → 0 rows → GROUP_FULL; INSERT group_invites (status PENDING, invited_by = owner, expires_at = now() + chat.invite.expiry-days (7)); outbox chat.invite_created {inviteId, groupId, groupName, ownerUsername, invitee}."
+  - "A pending invite takes a place (CR-03). The partial unique index (group_id, invitee_id) WHERE status = 'PENDING' catches two invites at the same moment → ALREADY_INVITED (rolled back); a person can be invited again after a decline, expiry or invalid invite."
+  - "Notification shows the notice with Accept and Decline inside it (FR-NT-05)."
+  - "A suspended owner has no valid token and can't invite (FR-CM-08)."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.9 Flow 10 (cheap checks, AreFriends fail closed, invite + outbox)", "CR-03"]
+behaviour:
+  main_flow:
+    - "1. Load the group and caller's role; check the invitee in user_copy."
+    - "2. Cheap checks (member, pending invite, places)."
+    - "3. AreFriends."
+    - "4. The transaction above; return GroupInvite {id, invitee, PENDING, expiresAt}."
+  alternative_flows:
+    - name: Engagement down
+      steps: ["FRIEND_CHECK_UNAVAILABLE; chatting and everything else keep working."]
+    - name: Two invites filling the last place at once
+      steps: ["The conditional update lets one through; the other gets GROUP_FULL."]
+  edge_cases: ["15 members and 5 pending — GROUP_FULL (CR-03 example)."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: GROUP_FULL, text: "This group is full (20 places, including invitations)."}
+  - {code: NOT_FRIENDS, text: "You can only do this with friends."}
+  - {code: ALREADY_MEMBER, text: "They're already in this group."}
+  - {code: ALREADY_INVITED, text: "They already have an invitation."}
+  - {code: FRIEND_CHECK_UNAVAILABLE, text: "We couldn't check your friends. Try again in a moment."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Mutation.inviteToGroup}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/InviteToGroup}
+  grpc_calls:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: FriendService/AreFriends, policy: "client-policies.yaml (1 s, 2 attempts, FAIL_CLOSED)"}
+database:
+  owns_tables:
+    - name: group_invites
+      purpose: "Invitations to a group (§8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7"}
+        - {name: group_id, type: uuid, null: false}
+        - {name: invitee_id, type: uuid, null: false}
+        - {name: invited_by, type: uuid, null: false}
+        - {name: status, type: varchar(16), null: false, notes: "PENDING | ACCEPTED | DECLINED | EXPIRED | INVALID (§8.4)"}
+        - {name: expires_at, type: timestamptz, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["group_invites_pending_uk (group_id, invitee_id) WHERE status = 'PENDING'"]
+      foreign_keys: ["group_invites_group_fk: group_id → groups(id) ON DELETE CASCADE"]
+      checks: ["group_invites_status_ck: status IN ('PENDING','ACCEPTED','DECLINED','EXPIRED','INVALID')"]
+      indexes:
+        - {name: group_invites_expiry_idx, columns: "expires_at", where: "status = 'PENDING'", reason: "hourly expiry job (CHT-04)"}
+        - {name: group_invites_invitee_idx, columns: "invitee_id", where: "", reason: "my invites"}
+        - {name: group_invites_closed_idx, columns: "updated_at", where: "status <> 'PENDING'", reason: "30-day purge (CHT-19)"}
+      triggers: ["group_invites_set_updated_at (sparta_set_updated_at, PLT-03)"]
+  uses_tables:
+    - {name: groups, owner_spec: CHT-02, access: update}
+    - {name: group_members, owner_spec: CHT-02, access: read}
+    - {name: user_copy, owner_spec: CHT-01, access: read}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V3__create_group_invites.sql"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.invite_created, when: "invite saved", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER, group owner"]
+  input_validation: ["groupId and friendId UUIDs"]
+  data_classes: ["private group content"]
+  never_log: []
+  threats: [{threat: "Inviting strangers by guessing ids", mitigation: "server-side AreFriends, fail closed (NFR-SE-04)"}]
+rate_limits: [{scope: per user, limit: "general 100 / min (gateway)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Engagement AreFriends", timeout: "1 s", retry: "2 attempts", breaker: "yes (5 failures → open 30 s)", on_failure: "FRIEND_CHECK_UNAVAILABLE (fail closed)", cap: CONSISTENCY}]
+consistency:
+  transactions: ["place counter + invite + outbox"]
+  races: [{case: "last place taken twice", solution: "conditional UPDATE"}, {case: "same person invited twice", solution: "partial unique index"}]
+  idempotency: "a repeat returns ALREADY_INVITED"
+caching: []
+performance: {targets: [{metric: "InviteToGroup", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "-"}
+observability: {metrics: ["chat_invites_total{result=sent|full|not_friends|check_unavailable|already}"], logs: [], alerts: []}
+configuration:
+  - chat.group.max-places
+  - chat.invite.expiry-days
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an owner and a friend", when: "inviteToGroup", then: "a PENDING invite expiring in 7 days, pending_invites +1, chat.invite_created sent", covers: [FR-GR-02]}
+  - {id: AC-2, given: "a non-friend", when: "invited", then: "NOT_FRIENDS, nothing saved", covers: [FR-GR-02, NFR-SE-04]}
+  - {id: AC-3, given: "15 members and 5 pending", when: "a new invite", then: "GROUP_FULL with no gRPC call", covers: [CR-03]}
+  - {id: AC-4, given: "Engagement stopped", when: "inviting", then: "FRIEND_CHECK_UNAVAILABLE; after 5 failures the next calls fail at once", covers: [NFR-RE-05]}
+  - {id: AC-5, given: "19 places used and two parallel invites", when: "they run", then: "one PENDING, one GROUP_FULL", covers: [NFR-DI-06]}
+  - {id: AC-6, given: "a member who isn't owner", when: "inviting", then: "FORBIDDEN", covers: []}
+tests:
+  unit: ["check order"]
+  integration: ["Testcontainers PostgreSQL + GrpcStub for AreFriends: AC-1 to AC-6"]
+  contract: ["chat.invite_created via EventContract; AreFriends GrpcStub matches the proto"]
+  api: ["@ApiTest inviteToGroup; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Make two customers friends, create a group, then inviteToGroup in GraphQL"]
+out_of_scope: ["Answering and expiry (CHT-04)"]
+done_when: ["All acceptance criteria pass in CI."]

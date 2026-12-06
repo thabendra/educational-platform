@@ -1,0 +1,159 @@
+# W01-07 · When the backend says no
+id: W01-07
+title: "When the backend says no"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W01-02
+  - W03-03
+  - W02-10
+used_by:
+  - W09-08
+goal: "Page not found, no access, content that is gone, and one broken part never breaks the page."
+pages:
+  - X-03
+requirements:
+  functional:
+    - FR-LI-05
+    - FR-LI-11
+    - FR-GR-08
+    - FR-GR-12
+    - FR-DL-06
+    - FR-DL-10
+    - FR-DL-11
+    - FR-DL-12
+  non_functional:
+    - NFR-US-03
+  change_requests: []
+design:
+  - M01.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user who opens something that is gone, not theirs, or broken
+  i_want: a clear page or message that says what happened and where to go, and the rest of the page to keep working
+  so_that: I'm never stuck on an empty or broken screen, and private content stays hidden (M01.6, NFR-US-03)
+priority: Must
+preconditions:
+  - "W01-02 (page checks), W03-03 (error kinds) and W02-10 (messages, error box) are done."
+postconditions:
+  - "The App shell turns refusals that come with a page's data into the right screen, and every module place has its own error boundary."
+business_rules:
+  - "M01.6: some refusals come only after the page asks for its data. A page's module gives the App shell the ApiError (W03-03) with refusePage(error); the shell decides the screen."
+  - "NOT_FOUND → Page not found (X-03): 'Page not found' with 'The page you're looking for doesn't exist or isn't available.' and a link to the user's home (or /login for a visitor). It is the same screen for a group, room or video that isn't the user's as for one that doesn't exist, so nobody can tell whether it exists (FR-GR-08, FR-GR-12, CR-16). The answer status is 404 also on SSR pages (Next.js notFound()), and the tab title is 'Page not found · SPARTA'."
+  - "VIDEO_UNAVAILABLE → on the watch page: 'This video is unavailable' with a link home (FR-DL-06). The page's other parts are not drawn."
+  - "Deleted video's discussion (FR-DL-10, FR-DL-11): /discussion/:id opens read-only for people who took part during the week (the page and M09/M12 draw it); for anyone else the backend answers NOT_FOUND → Page not found. After the week (FR-DL-12) the backend answers NOT_FOUND for everyone → Page not found, so the notification's link no longer opens anything."
+  - "FORBIDDEN → the user's own home with 'You don't have access to that page' (as check 5 of W01-02)."
+  - "UNAUTHENTICATED → nothing yet: W03-02 renews once and tries again."
+  - "SESSION_EXPIRED, REFRESH_TOKEN_REUSED, ACCOUNT_SUSPENDED → W03-05 ends the session; login with its reason. ACCOUNT_SUSPENDED shows 'Your account is suspended.' and has no next (FR-LI-05, FR-LI-11). At login itself, M06 shows the same text (FR-LI-05)."
+  - "One broken part never breaks the page (design §4, NFR-RE-05 through NFR-US-03): every module place in a page is wrapped in an error boundary. A part that throws while drawing, or whose code can't load, shows an ErrorBox in its own place ('This part couldn't load.' with Try again, which draws it again); the rest of the page keeps working. A part whose data fails shows its own ErrorBox (module specs)."
+  - "Whole page fails (Next.js error.tsx in each route group): 'Something went wrong' with Try again and a link home; the app layout stays, so the menu still works. The request ID is shown if there is one."
+  - "Code that can't load after a new release (ChunkLoadError): the page reloads once by itself (W00-08's reload-once); if it fails again, the message 'SPARTA was updated. Reload the page.' with a Reload button."
+  - "All texts are plain, say what happened and what to do next, and have no technical code (NFR-US-03)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-08]
+  prototype: [X-03, C-05, C-12, C-14]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Page not found: heading, sentence, link home", "Video unavailable on the watch page", "Error box in a part's place", "Whole-page error with Try again"]
+  wide: "Inside the app layout (or the visitor layout for a visitor), centred in the page area."
+  narrow: "The same, full width."
+  states: {loading: none, empty: none, filled: none, working: "Try again working.", error: "As listed.", offline: "Parts show the no-network text in their ErrorBox."}
+  texts:
+    - {where: "not found heading", text: "Page not found"}
+    - {where: "not found sentence", text: "The page you're looking for doesn't exist or isn't available."}
+    - {where: "not found link", text: "Go to your home page"}
+    - {where: "watch page", text: "This video is unavailable"}
+    - {where: "other role or forbidden", text: "You don't have access to that page"}
+    - {where: "a part fails", text: "This part couldn't load."}
+    - {where: "whole page fails", text: "Something went wrong"}
+    - {where: "new release", text: "SPARTA was updated. Reload the page."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer opens /room/99 of a group they're not in."
+    - "2. The room module's first call answers NOT_FOUND; it calls refusePage."
+    - "3. Page not found shows, exactly as for /room/does-not-exist."
+  alternative_flows:
+    - name: Doubts fail on the watch page
+      steps:
+        - "The doubts panel throws while drawing; its boundary shows 'This part couldn't load.' with Try again; the video still plays."
+  edge_cases:
+    - "Two parts refuse with different codes — the first page-level refusal wins; part errors stay in their places."
+    - "Try again while offline — the ErrorBox shows the no-network text."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: NotFoundPage, gets: "the role", tells: "nothing"}
+    - {component: PartBoundary, gets: "the part", tells: "try again"}
+    - {component: PageErrorScreen, gets: "the error", tells: "try again"}
+  controller:
+    - {name: refusePage, does: "maps ApiError codes to Page not found, home with message, unavailable video, or W03-05"}
+  data: []
+offers:
+  - {name: refusePage, gets: "an ApiError from a page's main data", gives: "nothing (the shell changes the screen)"}
+  - {name: PartBoundary, gets: "a module's part", gives: "the part, or its ErrorBox"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "Page not found"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable"}
+  - {code: FORBIDDEN, user_sees: "home with 'You don't have access to that page'"}
+  - {code: ACCOUNT_SUSPENDED, user_sees: "login with 'Your account is suspended.'"}
+  - {code: "SESSION_EXPIRED, REFRESH_TOKEN_REUSED", user_sees: "login with the reason (W03-05)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR pages answer 404 from the server; CSR pages show it in the browser"
+  lcp: none
+  inp: none
+  cls: "An ErrorBox takes the size of its part."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: []
+  focus: ["Page not found: focus on its h1. A part's ErrorBox doesn't take focus."]
+  screen_reader: ["Page-level refusals have an h1; part errors are read politely."]
+security:
+  network: []
+  shown_text: ["Fixed texts only; never server text."]
+  access: ["Not found and not allowed look the same for private content (FR-GR-12)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer who isn't a member", when: "they open a real room link and a made-up room link", then: "both screens and both answers (404) are exactly the same", covers: [FR-GR-08, FR-GR-12]}
+  - {id: AC-2, given: "a deleted video", when: "its old /watch link is opened", then: "'This video is unavailable' shows", covers: [FR-DL-06]}
+  - {id: AC-3, given: "a deleted video's discussion during the week", when: "a participant and a non-participant open the notification link", then: "the participant sees it read-only and the other sees Page not found", covers: [FR-DL-10, FR-DL-11]}
+  - {id: AC-4, given: "the same link after the week", when: "the participant opens it", then: "Page not found", covers: [FR-DL-12]}
+  - {id: AC-5, given: "a suspended user's next call", when: "it answers ACCOUNT_SUSPENDED", then: "login says 'Your account is suspended.' with no next", covers: [FR-LI-05, FR-LI-11]}
+  - {id: AC-6, given: "the doubts panel throwing while drawing", when: "the watch page shows", then: "the video plays and only the panel shows 'This part couldn't load.'", covers: [NFR-US-03]}
+  - {id: AC-7, given: "every refusal screen", when: "its text is read", then: "it says what happened and what to do, with no technical code", covers: [NFR-US-03]}
+tests:
+  unit: ["refusePage mapping"]
+  component: ["PartBoundary with a throwing part", "NotFoundPage for each role and a visitor"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on Page not found and the error screens"]
+fake_data: ["NOT_FOUND for a room, VIDEO_UNAVAILABLE, a discussion for a participant and not, ACCOUNT_SUSPENDED"]
+storybook: ["Page not found (customer, visitor)", "Part error box", "Whole-page error", "New release message"]
+out_of_scope: ["The read-only discussion page itself (W09, W12, W18)"]
+done_when:
+  - All acceptance criteria pass.

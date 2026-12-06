@@ -1,0 +1,86 @@
+# VID-22 · Raw file clean-up
+id: VID-22
+title: "Raw file clean-up"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-07
+  - PLT-07
+used_by: []
+goal: "Delete the raw upload 7 days after the video becomes Available."
+requirements:
+  functional: []
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: the raw upload deleted 7 days after its video became Available
+  so_that: storage doesn't grow by about 8 TB a year, while there is still time to reprocess after a Worker bug (§8.11)
+priority: Should
+actors: [Video (daily job), S3]
+preconditions:
+  - "VID-07 (published_at), PLT-07 (jobs) are done."
+postconditions:
+  - "Daily job video.purge-raw."
+business_rules:
+  - "§8.11: AVAILABLE videos with published_at older than video.raw.retention-days-after-available (7) and raw_deleted_at NULL → delete raw/{id}/source.mp4 (the thumbnail raw file too) and set raw_deleted_at = now()."
+  - "A REJECTED video keeps its raw file until the vendor deletes it (CR-09); deleted videos lose it in VID-16's job."
+  - "Batches of 100 videos per run step; a failed delete is retried the next day."
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.11 raw kept 7 days", "§8.13 sizing"]
+behaviour:
+  main_flow:
+    - "@SpartaJob(name = video.purge-raw, cron = shared.purge.daily-cron): SELECT id FROM videos WHERE status = 'AVAILABLE' AND raw_deleted_at IS NULL AND published_at < now() - 7 days LIMIT 100; for each delete the objects; UPDATE raw_deleted_at, version + 1; repeat until none or shouldStop()."
+  alternative_flows: []
+  edge_cases: ["A raw object already missing — counts as deleted."]
+user_messages: []
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables: [{name: videos, owner_spec: VID-02, access: "read; update raw_deleted_at"}]
+  migrations: ["V9__videos_raw_purge_idx.sql: CREATE INDEX videos_raw_purge_idx ON videos (published_at) WHERE status = 'AVAILABLE' AND raw_deleted_at IS NULL"]
+redis: []
+storage: [{bucket: sparta-raw, key: "raw/{id}/source.mp4, raw/{id}/thumbnail.*", access: delete}]
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: S3, timeout: "2 s", retry: "next day", breaker: no, on_failure: "row stays for the next run", cap: AVAILABILITY}]
+consistency: {transactions: ["one update per video"], races: [], idempotency: "safe twice"}
+caching: []
+performance: {targets: [{metric: "daily run", target: "≤ 5 min", source: "5–6 uploads a day"}], expected_load: "-"}
+observability: {metrics: ["job_rows_deleted_total{job=video.purge-raw}"], logs: [], alerts: ["job-overdue (PLT-17)"]}
+configuration: [video.raw.retention-days-after-available, shared.purge.daily-cron]
+accepted_risks: ["After 7 days a video can't be reprocessed from its original file."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a video AVAILABLE for 8 days", when: "the job runs", then: "its raw file is gone and raw_deleted_at set", covers: [NFR-PR-02]}
+  - {id: AC-2, given: "a video AVAILABLE for 6 days and a REJECTED video", when: "the job runs", then: "both raw files stay", covers: [CR-09]}
+tests:
+  unit: []
+  integration: ["LocalStack S3 + back-dated rows: AC-1, AC-2"]
+  contract: []
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["curl -X POST localhost:8081/actuator/jobs/video.purge-raw/run (port-forward)"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

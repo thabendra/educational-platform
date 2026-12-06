@@ -1,0 +1,138 @@
+# W00-02 · Import rules and code checks
+id: W00-02
+title: "Import rules and code checks"
+module: "Setup"
+step: 0
+status: "ready"
+depends_on:
+  - W00-01
+used_by:
+  - W00-07
+  - W01-01
+goal: "A forbidden import between modules or layers, or server code in the browser, fails the build."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-11
+  change_requests:
+    - CR-27
+design:
+  - "4 The rules"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of the web app
+  i_want: the build to refuse code that breaks the rules of the design
+  so_that: the modules stay independent and server code never reaches the browser, without anyone having to remember the rules
+priority: Must
+preconditions:
+  - "W00-01 is done."
+postconditions:
+  - "npm run lint checks code (ESLint, with the Next.js rules) and styles (Stylelint). A broken rule fails the command and the pipeline (W00-07)."
+business_rules:
+  - "Design section 4, rule 1: a feature module (src/modules/*) never imports another feature module."
+  - "Rule 2: from outside a module, only its index.ts may be imported (no deep imports such as @modules/friends/ui/Picker)."
+  - "Rule 3: base modules (src/base/*) never import feature modules, src/app or src/server. The UI kit (base/ui) imports no other module at all. base/video may import base/ui and base/api. base/player may import base/ui and base/api."
+  - "Layers (design section 3): inside a module, ui/ may import controller/ and base/ui, never data/. controller/ may import data/. data/ may import base/api only. Nothing imports upward (data/ never imports ui/)."
+  - "src/app may import every module, but only through index.ts, and src/server."
+  - "Server code (CR-27, design 6.12): only src/app (pages, layouts, route handlers), the middleware and src/server itself may import src/server. Every file in src/server imports 'server-only', so a browser import also fails the build. Modules and base modules never import @server."
+  - "Browser code: every .tsx file in src/modules and src/base starts with 'use client'. A page or layout in src/app has no 'use client'; it draws the modules' components."
+  - "Environment (NFR-MA-06): process.env is used only in src/settings/server.ts. NEXT_PUBLIC_ anything is not allowed, because Next.js would build the value into the files and the same image runs in every environment."
+  - "FD-10 / M03.15: fetch, XMLHttpRequest, WebSocket, EventSource, localStorage, sessionStorage and indexedDB may be used only inside base/api (browser) and src/server (fetch only). Modules that keep something on the device use the storage helper of base/api (W03-10). Exceptions, each named in the rule with its spec: XMLHttpRequest in modules/upload/data (FD-51, W15-03); localStorage in the light/dark script and the theme code of base/ui (FD-05, W01-06); localStorage for the volume in modules/player/data/volume.ts (M04.14, W04-03); sessionStorage in the reload-once code of src/app (W00-08); everything in src/test (W00-04)."
+  - "6.12: document.cookie fails the lint everywhere. The session cookie is HttpOnly, and no other cookie is made by our code."
+  - "M02.12: a colour code (#…, rgb(), hsl()) outside src/base/ui/tokens fails Stylelint. Sizes of corners and spaces come from the tokens too."
+  - "6.7: dangerouslySetInnerHTML, innerHTML, outerHTML, insertAdjacentHTML, document.write, eval and new Function fail the lint everywhere. Text from users is always shown as plain text. The one allowed inline script (light/dark, W01-06) is a fixed text in src/app, never built from data."
+  - "6.8 / CR-27: the style prop of JSX is refused everywhere. The CSP has no unsafe-inline, so a style='…' attribute in HTML made by the web server would be blocked. A value that must change while running is set after the page has loaded, through a ref (element.style.setProperty), which the CSP allows, or with a CSS class."
+  - "NFR-US-02: alert, confirm and prompt are refused (no-alert). Messages and confirmations use the UI kit (W02-09, W02-10)."
+  - "6.9 / NFR-PR-07: console.log is not allowed in src (only console.warn and console.error, which W03-03 wraps so no private data is printed)."
+  - "Other rules: the Next.js core-web-vitals rules, TypeScript no explicit any, no floating promises, exhaustive switch over error kinds, React hooks rules, jsx-a11y recommended rules, import sorting."
+  - "The rules are written once in web/eslint.config.mjs with a short comment that names the design rule. A rule may be switched off for one line only, with a comment saying why (eslint-comments/require-description)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-06, FD-09, FD-10, FD-12, FD-59, CR-27]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts:
+    - {where: "lint message for a forbidden import", text: "Feature modules never import each other. Put both in a page in src/app (design section 4)."}
+    - {where: "lint message for a deep import", text: "Import only from the module's index.ts (design section 4)."}
+    - {where: "lint message for fetch outside base/api", text: "Network calls go through the API client (FD-10)."}
+    - {where: "lint message for @server in browser code", text: "Server code never goes to the browser. Pass data from the page in src/app (design 6.12)."}
+    - {where: "lint message for NEXT_PUBLIC_", text: "Environment values come from /config.js, so one image fits every environment (W00-01)."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. eslint-plugin-boundaries defines the element types: app, server, feature (src/modules/*), base-ui, base-api, base-player, base-video, settings, test; and the layers ui, controller, data inside a module."
+    - "2. Its rules allow exactly the imports of business_rules. Everything else is an error."
+    - "3. no-restricted-globals, no-restricted-properties and no-restricted-syntax block the browser features, document.cookie, process.env, NEXT_PUBLIC_ and HTML insertions of business_rules, with the exceptions listed by folder."
+    - "4. A small local rule checks 'use client' at the top of every .tsx in src/modules and src/base, and 'server-only' in every file of src/server."
+    - "5. Stylelint with stylelint-config-standard and a declaration-property-value rule: colour values only as var(--…)."
+    - "6. A test folder web/lint-fixtures has one small wrong file for every rule. A test runs ESLint on it and expects each error, so a rule can't stop working without notice."
+  alternative_flows: []
+  edge_cases:
+    - "Test files (*.test.ts, *.stories.tsx) may import private files of their own module, never of another module."
+    - "Generated files (W00-03) are not linted, but they may only be imported by base/api, src/server and the data/ folders."
+    - "A server-only value is needed in the browser (for example the contact email) — it is a public setting in /config.js, never a direct import."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers: {ui: [], controller: [], data: []}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed: {rendering: none, lcp: none, inp: none, cls: none, size: "no runtime code"}
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["jsx-a11y catches missing labels, alt texts and click handlers on elements that aren't buttons."]
+security:
+  network: ["Only base/api and src/server may open a network connection (and the upload's XMLHttpRequest)."]
+  shown_text: ["HTML insertion and eval fail the lint (6.7)."]
+  access: ["Server code and secrets can't reach the browser files (6.12)."]
+  device: ["Browser storage only in base/api and the light/dark code (6.9); document.cookie nowhere."]
+  never_log: ["console.log is refused."]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "Lint can't see everything (for example a module that builds an import path at run time). Code review, the folder rule in W00-01 and the 'server-only' package cover the rest."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "modules/watch imports @modules/friends", when: "npm run lint runs", then: "it fails with the text for a forbidden import", covers: [NFR-MA-11]}
+  - {id: AC-2, given: "a ui/ file imports from ../data", when: "lint runs", then: "it fails", covers: []}
+  - {id: AC-3, given: "fetch is called in modules/library", when: "lint runs", then: "it fails with the FD-10 text", covers: []}
+  - {id: AC-4, given: "a CSS Module with color: #fff", when: "lint runs", then: "Stylelint fails", covers: []}
+  - {id: AC-5, given: "dangerouslySetInnerHTML anywhere", when: "lint runs", then: "it fails", covers: []}
+  - {id: AC-6, given: "modules/auth imports @server/session", when: "lint and build run", then: "lint fails with the 6.12 text, and the build fails because of 'server-only'", covers: [CR-27]}
+  - {id: AC-7, given: "process.env.NEXT_PUBLIC_API in a module, and document.cookie in base/api", when: "lint runs", then: "both fail", covers: [CR-27]}
+  - {id: AC-8, given: "style={{color: 'red'}} in a ui/ file, and window.confirm in a controller", when: "lint runs", then: "both fail", covers: [CR-27]}
+  - {id: AC-9, given: "the lint-fixtures folder", when: "the lint test runs", then: "every expected error is found", covers: []}
+tests:
+  unit: ["the lint test over web/lint-fixtures"]
+  component: []
+  browser: []
+  accessibility: []
+fake_data: []
+storybook: []
+out_of_scope: ["Running lint in CI (W00-07)"]
+done_when:
+  - All acceptance criteria pass.

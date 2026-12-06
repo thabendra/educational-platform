@@ -1,0 +1,145 @@
+# W15-07 · Finishing
+id: W15-07
+title: "Finishing"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W15-04
+used_by:
+  - W15-08
+goal: "The end of an upload is reported once and rightly, also after a lost answer."
+pages: []
+requirements:
+  functional:
+    - FR-UP-16
+  non_functional:
+    - NFR-DI-10
+    - NFR-US-03
+  change_requests:
+    - CR-24
+design:
+  - M15.12
+  - M15.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor at the end of an upload
+  i_want: the upload's end reported once and rightly, also when the last answer gets lost
+  so_that: I never upload a finished video again or miss that it worked (FR-UP-16, CR-24, M15.12)
+priority: Must
+preconditions:
+  - "W15-04 (the box) is done."
+postconditions:
+  - "A complete upload becomes a Preparing video in My videos, with one popup in the uploading tab."
+business_rules:
+  - "Finishing starts only when the thumbnail and all parts are stored. The box shows 'Finishing…' without buttons."
+  - "completeUpload (POST /v1/uploads/{uploadId}/complete, X-Upload-Token) with parts [{partNumber, etag, sizeBytes}] in order. Its own time limit: web.upload.complete-timeout-sec (30 s)."
+  - "CR-24: the answer is lost — the same call is sent again; for 10 minutes the backend gives the same reply, so a finished upload never looks like a failed one. If the call still can't get through, getUpload decides (COMPLETED → finished)."
+  - "NFR-DI-10: the backend checks parts 1..n with no gap and the total size. PARTS_MISMATCH → resumeUpload gives partsStored, the missing parts are sent again and complete is tried once more. After that: 'The uploaded parts don't match the file. Please upload again.' with Close."
+  - "UPLOAD_NOT_ACTIVE (paused or being cancelled) → the box follows that state."
+  - "UPLOAD_ENDED, UPLOAD_NOT_FOUND, UPLOAD_CREDENTIAL_INVALID → as W15-05 says."
+  - "FR-UP-16 popup: in the uploading tab only: a dialog (W02-09) 'Uploaded successfully' with the text '‘Intro’ is being prepared. We'll add a notification when customers can watch it.' and OK. If another dialog is open, a bottom message 'Uploaded successfully' instead, so nothing the vendor does is closed. The notification entry comes from the backend."
+  - "The live popup event (UPLOAD_DONE) also comes to every tab through the stream: the uploading tab ignores it (it already showed its popup); the others show the bottom message 'Uploaded successfully'. The same notification ID shows once."
+  - "Then the state goes back to none ('upload ended'); My videos and the dashboard load again (W14-01, W14-02)."
+  - "NFR-US-03: every end text says what happened and what to do; no codes."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01]
+  decisions: []
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Finishing… in the box", "Uploaded popup", "Bottom message in other tabs"]
+  wide: "Small dialog."
+  narrow: "The dialog fills the width."
+  states: {loading: none, empty: none, filled: "The popup.", working: "Finishing…", error: "The parts text with Close.", offline: "Finishing… stays; the call is sent again when the network is back."}
+  texts:
+    - {where: "finishing", text: "Finishing…"}
+    - {where: "popup title", text: "Uploaded successfully"}
+    - {where: "popup", text: "‘Intro’ is being prepared. We'll add a notification when customers can watch it."}
+    - {where: "parts mismatch", text: "The uploaded parts don't match the file. Please upload again."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The last part is stored; 'Finishing…' shows."
+    - "2. The backend answers; the popup shows and My videos has the video as Preparing."
+  alternative_flows:
+    - name: Lost answer
+      steps:
+        - "The network goes away exactly at the end — after it is back the call is repeated; the popup shows and the list has one video."
+  edge_cases:
+    - "PARTS_MISMATCH — the missing parts are sent again and it finishes."
+    - "A dialog is open in the uploading tab — a bottom message instead of the popup."
+    - "Another tab — only the bottom message."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: UploadedDialog, gets: "title", tells: "ok"}
+  controller:
+    - {name: uploadFinish, does: "when to finish, its time limit, repeat, PARTS_MISMATCH once, popup or bottom message, ignore the own live popup"}
+  data:
+    - {name: "completeUpload, resumeUpload, getUpload (REST)", does: "through W03-02 with X-Upload-Token"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/uploads/{uploadId}/complete (completeUpload)", when: "thumbnail and all parts stored", after: "the popup; the state goes to none", repeat: "yes (same reply for 10 minutes)"}
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/uploads/{uploadId}/resume (resumeUpload)", when: "PARTS_MISMATCH", after: "missing parts sent, complete once more", repeat: "yes (safe)"}
+  - {contract: "openapi/video-api.yaml", operation: "GET /v1/uploads/{uploadId} (getUpload)", when: "complete can't get through", after: "finished or ended", repeat: "yes (a read)"}
+live:
+  - {topic: "notification stream (A-14)", event: popup, does: "other tabs show 'Uploaded successfully'; the uploading tab ignores it"}
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: PARTS_MISMATCH, user_sees: "sent again once; then 'The uploaded parts don't match the file. Please upload again.'"}
+  - {code: UPLOAD_NOT_ACTIVE, user_sees: "the box follows the state"}
+  - {code: UPLOAD_ENDED, user_sees: "as W15-05"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "popup shown for this upload", kept_in: "memory", until: "the upload ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: none
+  cls: "The popup lies over the page."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["OK closes the popup; Esc too."]
+  focus: ["Back where it was after OK."]
+  screen_reader: ["The popup is an alert dialog; the bottom message is read politely."]
+security:
+  network: ["The upload token only in X-Upload-Token."]
+  shown_text: ["The title as plain text."]
+  access: []
+  device: []
+  never_log: ["The upload token", "ETags"]
+configuration:
+  - web.upload.complete-timeout-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a complete upload in tab A and another tab B", when: "it finishes", then: "tab A shows the popup once, tab B shows 'Uploaded successfully', and the notification list has the entry", covers: [FR-UP-16]}
+  - {id: AC-2, given: "the network cut exactly at the end", when: "it comes back", then: "the popup shows, no error showed, and My videos has exactly one new video", covers: [CR-24]}
+  - {id: AC-3, given: "an upload with pauses, breaks and one PARTS_MISMATCH", when: "the stored file is compared with the original", then: "it is identical", covers: [NFR-DI-10]}
+  - {id: AC-4, given: "each end of an upload", when: "the texts are reviewed", then: "each says what happened and what to do, with no technical codes", covers: [NFR-US-03]}
+tests:
+  unit: ["uploadFinish: repeat, getUpload, PARTS_MISMATCH once, popup or bottom message"]
+  component: ["UploadedDialog"]
+  browser: ["AC-1 to AC-3 with the fake backend and fake stream", "AC-4 in the error-path review"]
+  accessibility: ["axe on the popup"]
+fake_data: ["A lost complete answer; one PARTS_MISMATCH; a popup event in two tabs"]
+storybook: ["UploadedDialog"]
+out_of_scope: ["The notification list (W13)"]
+done_when:
+  - All acceptance criteria pass.

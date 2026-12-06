@@ -1,0 +1,142 @@
+# W15-04 · Progress box
+id: W15-04
+title: "Progress box"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W15-03
+  - W02-11
+used_by:
+  - W15-05
+  - W15-06
+  - W15-07
+goal: "The box shows every state of the upload on all vendor pages."
+pages: []
+requirements:
+  functional:
+    - FR-UP-08
+    - FR-UP-18
+    - FR-PR-09
+  non_functional: []
+  change_requests: []
+design:
+  - M15.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor with an upload running
+  i_want: one small box on every vendor page that shows the upload and its buttons
+  so_that: I can keep working and still see and control the upload (FR-UP-08, FR-UP-18, M15.8)
+priority: Must
+preconditions:
+  - "W15-03 (engine) and W02-11 (progress bar) are done."
+postconditions:
+  - "UploadBox sits in the app layout's upload place (W01-04), below on the right, on every vendor page of the uploading tab."
+business_rules:
+  - "One state machine (uploadState): Uploading, Paused, No network, Finishing, Deleting, Failed, and none. The box is always in exactly one state, and all buttons follow from it."
+  - "Uploading: title, ProgressBar (W02-11) and '42 %', Pause and Cancel."
+  - "Paused: the time left of the 20 minutes, Resume and Cancel (W15-05)."
+  - "No network: 'No network. Waiting to continue.' and the time left of the 10 minutes, Cancel (W15-05)."
+  - "Finishing: 'Finishing…' without buttons (W15-07)."
+  - "Deleting: the blocking dialog 'Deleting the video…' over the whole page (W15-06)."
+  - "Failed: what happened and what to do, with Close."
+  - "FR-UP-08: the percent comes from the engine; at most 99 % until everything is stored; the bar changes at most 2 times a second and redraws only itself."
+  - "FR-UP-18 / FD-49: the state lives in the app layout, so moving between vendor pages, other tabs and other programs don't stop it."
+  - "FR-PR-09: a finished upload's video preparing doesn't block a new upload; the box disappears after finishing."
+  - "Announcements (W03-01, cross-tab): 'upload started' when the state leaves none; 'upload ended' when it comes back to none (finished, cancelled, failed and closed). A paused upload counts as running."
+  - "On a phone the box uses almost the whole width at the bottom."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01]
+  decisions: [FD-49]
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title", "Progress bar with percent", "State text and countdown", "Buttons for the state"]
+  wide: "A 360 px box below on the right, over the page."
+  narrow: "Almost the whole width at the bottom."
+  states: {loading: none, empty: "No box.", filled: "Uploading with the bar.", working: "Finishing… without buttons.", error: "Failed with Close.", offline: "No network. Waiting to continue."}
+  texts:
+    - {where: "percent", text: "42 %"}
+    - {where: "no network", text: "No network. Waiting to continue."}
+    - {where: "finishing", text: "Finishing…"}
+    - {where: "paused", text: "Paused · deleted in 18:20 if not resumed"}
+    - {where: "buttons", text: "Pause · Resume · Cancel · Close"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The upload starts; the box shows the title and 0 %."
+    - "2. The vendor opens five other pages; the box stays and the percent rises."
+    - "3. At the end 'Finishing…' shows, then the box disappears."
+  alternative_flows:
+    - name: Failed
+      steps:
+        - "The upload fails — the box says what happened with Close; Close removes it."
+  edge_cases:
+    - "A part is sent again — the percent may fall a little and follows the real value."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: UploadBox, gets: "state, title, percent, time left, failure text", tells: "pause, resume, cancel, close"}
+  controller:
+    - {name: uploadState, does: "the one state, allowed buttons per state, announcements, throttled percent"}
+  data: []
+offers:
+  - {name: UploadBox, gets: "nothing", gives: "the box for the app layout's upload place (W01-04)"}
+  - {name: uploadState, gets: "nothing", gives: "state and actions (used by W15-05 to W15-08)"}
+places:
+  - "Pause and Resume (W15-05)"
+  - "Cancel and its dialogs (W15-06)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: ["upload started", "upload ended"], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "upload state, title, percent", kept_in: "memory of the app layout", until: "the upload ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser, vendor pages only"
+  lcp: "Never holds back a page; a small separate download only for vendors."
+  inp: "The bar redraws at most 2 times a second and only itself."
+  cls: "The box lies over the page and moves nothing."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["The buttons with Tab; the box is a region named 'Upload'."]
+  focus: ["Stays where it was when the state changes; Close gives it back to the page's main heading."]
+  screen_reader: ["The progress is read at every 25 %, not at every change; state changes are read politely."]
+security:
+  network: []
+  shown_text: ["The title as plain text."]
+  access: ["Vendors only."]
+  device: []
+  never_log: ["The title"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an upload running", when: "the box is watched", then: "the percent rises from 0 % and the box shows exactly one state with its buttons", covers: [FR-UP-08]}
+  - {id: AC-2, given: "an upload at 50 %", when: "the vendor opens five other pages, another tab and another program", then: "the upload goes on and the box stays", covers: [FR-UP-18]}
+  - {id: AC-3, given: "one video Preparing", when: "the vendor opens Upload", then: "the form works and a new upload starts", covers: [FR-PR-09]}
+tests:
+  unit: ["uploadState: every state, buttons per state, announcements"]
+  component: ["UploadBox in each state, wide and narrow"]
+  browser: ["AC-1 to AC-3 with the fake backend and fake S3"]
+  accessibility: ["axe on the box", "screen reader hears 25 % steps"]
+fake_data: ["A fake upload that can enter each state"]
+storybook: ["UploadBox: each state, narrow"]
+out_of_scope: ["What each button does (W15-05, W15-06)"]
+done_when:
+  - All acceptance criteria pass.

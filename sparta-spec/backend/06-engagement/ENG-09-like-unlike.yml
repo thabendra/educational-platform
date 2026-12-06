@@ -1,0 +1,161 @@
+# ENG-09 · Like, unlike and Undo
+id: ENG-09
+title: "Like, unlike and Undo"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-01
+  - ENG-07
+used_by:
+  - ENG-10
+  - ENG-11
+  - ENG-13
+goal: "Set-state like and unlike with a 5-second Undo."
+requirements:
+  functional:
+    - FR-WT-13
+    - FR-LK-02
+    - FR-LK-05
+  non_functional:
+    - NFR-PE-07
+  change_requests:
+    - CR-22
+architecture:
+  - §5.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to like and unlike a video, undo an unlike for 5 seconds, and always see the right count
+  so_that: liking is instant and safe from double clicks and two devices (FR-WT-13, FR-LK-02, FR-LK-05)
+priority: Must
+actors: [Customer, GraphQL (likeVideo, unlikeVideo, watch page), Engagement]
+preconditions:
+  - "ENG-01 (video_copy) and ENG-07 (count_dirty) are done."
+postconditions:
+  - "Tables likes and video_counters; gRPC EngagementService/Like, Unlike and GetLikeStates served; the hourly purge of unliked rows registered."
+business_rules:
+  - "§5.13: set a state, never toggle. Like on a unique (user_id, video_id) key; the counter moves only when a row really changed, in the same transaction (video_counters.likes ± 1 with version + 1, never below 0, and a count_dirty (VIDEO, videoId) row for ENG-11)."
+  - "Only an AVAILABLE video can be liked: the like transaction reads its video_copy row with SELECT … FOR SHARE; missing or DELETED → VIDEO_UNAVAILABLE. ENG-13 marks the copy DELETED with a row lock before deleting likes, so a like can't slip in between and leave an orphan (NFR-DI-08)."
+  - "FR-LK-02 unlike: a soft delete (unliked_at = now()); the count drops at once and the entry disappears from the Liked list."
+  - "Undo: a like within engagement.likes.undo-sec (10) of the unlike clears unliked_at and keeps liked_at, so the video returns to the same place in the list; a like after that sets liked_at = now() (top of the list). The web app shows Undo for 5 s; the other 5 s are for the pause before sending and the network (CR-22)."
+  - "Unlike works for any video id (a deleted video simply has no row); it never returns VIDEO_UNAVAILABLE."
+  - "The reply carries likedByMe and the true likeCount (0 when no counter row). GetLikeStates(ids, at most 100) gives both per video for the watch page and cards (the watch page reads Engagement directly, §5.13)."
+  - "FR-LK-07: no call returns who liked a video; only the count."
+  - "Hourly purge (engagement.likes.unliked-purge-interval-min, one pod, PLT-07): DELETE likes WHERE unliked_at < now() − undo window, in batches of shared.purge.batch-size."
+  - "A suspended customer's likes still count (FR-CM-08)."
+  - "Caller: x-user-role CUSTOMER for Like and Unlike (else FORBIDDEN); GetLikeStates for any logged-in role (likedByMe false for non-customers). ≤ 1 s p95 (NFR-PE-07)."
+traceability:
+  use_cases: []
+  stories: [ST-05, ST-21]
+  journeys: []
+  decisions: ["§5.13 Flow 15 (set-state, soft delete with Undo, marked-gone record, totals)", "§8.9 likes and video_counters"]
+behaviour:
+  main_flow:
+    - "Like: SELECT status FROM video_copy WHERE video_id = ? FOR SHARE (AVAILABLE?); INSERT INTO likes (user_id, video_id, liked_at) VALUES (?, ?, now()) ON CONFLICT (user_id, video_id) DO UPDATE SET liked_at = CASE WHEN likes.unliked_at > now() - make_interval(secs => :undoSec) THEN likes.liked_at ELSE now() END, unliked_at = NULL WHERE likes.unliked_at IS NOT NULL; (:undoSec = engagement.likes.undo-sec); 1 row changed → counter + 1, version + 1, count_dirty upsert; return the state."
+    - "Unlike: UPDATE likes SET unliked_at = now() WHERE user_id = ? AND video_id = ? AND unliked_at IS NULL; 1 row → counter − 1 (WHERE likes > 0), version + 1, count_dirty; return the state."
+  alternative_flows:
+    - name: Engagement down
+      steps: ["GraphQL's breaker opens; the button goes back to its old state; the watch page shows Video's copy of the count and a neutral button (content fails open, §5.13)."]
+  edge_cases:
+    - "Double click on Like — the second call changes 0 rows; count +1 once."
+    - "Phone and laptop at once — the key lets one change win; both show the same state after reload."
+    - "Undo after 11 s — a fresh like at the top."
+user_messages:
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Mutation.likeVideo}
+    - {contract: graphql/engagement.graphqls, operation: Mutation.unlikeVideo}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/Like}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/Unlike}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/GetLikeStates}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: likes
+      purpose: "One row per customer and video; unliked_at hides it (§8.9)."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: video_id, type: uuid, null: false}
+        - {name: liked_at, type: timestamptz, null: false, default: now()}
+        - {name: unliked_at, type: timestamptz, null: true}
+      primary_key: [user_id, video_id]
+      unique: []
+      foreign_keys: []
+      checks: []
+      indexes:
+        - {name: likes_user_liked_idx, columns: "user_id, liked_at DESC, video_id", where: "unliked_at IS NULL", reason: "Liked list newest first (FR-LK-01, ENG-10)"}
+        - {name: likes_video_idx, columns: "video_id", where: "", reason: "clean-up on video.deleted (ENG-13) and recount (ENG-11)"}
+        - {name: likes_unliked_idx, columns: "unliked_at", where: "unliked_at IS NOT NULL", reason: "hourly purge"}
+      triggers: []
+    - name: video_counters
+      purpose: "Like totals per video with a version (§5.13)."
+      columns:
+        - {name: video_id, type: uuid, null: false}
+        - {name: likes, type: integer, null: false, default: "0"}
+        - {name: version, type: bigint, null: false, default: "0"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [video_id]
+      unique: []
+      foreign_keys: []
+      checks: ["video_counters_nonneg_ck: likes >= 0"]
+      indexes: []
+      triggers: ["video_counters_set_updated_at (sparta_copy_set_updated_at, PLT-06)"]
+  uses_tables:
+    - {name: video_copy, owner_spec: ENG-01, access: "read FOR SHARE"}
+    - {name: count_dirty, owner_spec: ENG-07, access: upsert}
+  migrations:
+    - "V4__create_likes_video_counters.sql"
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER (like, unlike)", "any logged-in role (states)"]
+  input_validation: ["videoId a UUID", "ids ≤ 100"]
+  data_classes: ["who liked what is private (FR-LK-07)"]
+  never_log: []
+  threats: []
+rate_limits: [{scope: per user, limit: "likeVideo / unlikeVideo 60 / min each (GraphQL)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency:
+  transactions: ["like row + counter + dirty mark"]
+  races:
+    - {case: "double click / two devices", solution: "primary key; counter only on a changed row"}
+    - {case: "like while the video is deleted", solution: "copy row FOR SHARE vs ENG-13's lock"}
+  idempotency: "set-state"
+caching: []
+performance:
+  targets: [{metric: "like", target: "≤ 1 s p95 (aim ≤ 100 ms)", source: NFR-PE-07}]
+  expected_load: "1,000 viewers at peak; one popular video can get many likes in a few seconds (one counter row, short locks)"
+observability: {metrics: ["engagement_likes_total{action, result=changed|repeat|undo|unavailable}"], logs: [], alerts: []}
+configuration:
+  - engagement.likes.undo-sec
+  - engagement.likes.unliked-purge-interval-min
+  - shared.purge.batch-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a video with 10 likes", when: "a customer likes, then unlikes", then: "11 then 10; likedByMe true then false", covers: [FR-WT-13]}
+  - {id: AC-2, given: "a double click on Like", when: "both run", then: "one row, count +1 once", covers: [FR-LK-05, NFR-DI-02]}
+  - {id: AC-3, given: "an unlike", when: "Like within 10 s", then: "liked_at unchanged (same place in the list), count back", covers: [FR-LK-02]}
+  - {id: AC-4, given: "an unlike", when: "Like after 11 s", then: "liked_at = now (top of the list)", covers: [FR-LK-02]}
+  - {id: AC-5, given: "a video DELETED in the copy, or never published", when: "Like", then: "VIDEO_UNAVAILABLE, nothing written", covers: [NFR-DI-08]}
+  - {id: AC-6, given: "likes and a video.deleted handled at the same moment (100 runs)", when: "both run", then: "never a like row left for the deleted video", covers: [NFR-DI-08]}
+  - {id: AC-7, given: "unliked rows older than 10 s", when: "the hourly purge runs", then: "they are gone; current likes untouched", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-7, AC-2 and AC-6 with parallel threads"]
+  contract: ["proto"]
+  api: ["@ApiTest likeVideo, unlikeVideo; @AccessTest per role"]
+  security: []
+  performance: ["PLT-15 watch scenario with likes"]
+test_data: []
+local_run: ["GraphQL: mutation { likeVideo(input: {videoId: \"…\"}) { likedByMe likeCount } }"]
+out_of_scope: ["Liked list (ENG-10); totals to Video (ENG-11); clean-up (ENG-13)"]
+done_when: ["All acceptance criteria pass in CI."]

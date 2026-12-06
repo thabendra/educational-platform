@@ -1,0 +1,91 @@
+# WRK-04 · Thumbnail processing
+id: WRK-04
+title: "Thumbnail processing"
+service: "Processing worker"
+layer: 1
+status: "ready"
+depends_on:
+  - WRK-01
+used_by: []
+goal: "Convert the uploaded thumbnail to the standard versioned JPG."
+requirements:
+  functional:
+    - BR-UP-03
+  non_functional: []
+  change_requests:
+    - CR-14
+architecture:
+  - §8.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor and customers
+  i_want: the uploaded thumbnail checked and turned into one standard image
+  so_that: every card looks right, loads fast, and no hidden data from the original image leaks
+priority: Must
+actors: [Worker]
+preconditions:
+  - "WRK-01 (job) is done."
+postconditions:
+  - "thumbnails/{videoId}/1.jpg in sparta-media, or a REJECTED reason."
+business_rules:
+  - "BR-UP-03 / CR-14: the uploaded file must really be a JPG or PNG (magic bytes, then decoded) of at most 2 MB (video.upload.thumbnail-max-bytes) → else THUMBNAIL_INVALID; missing in S3 (the browser never uploaded it) → THUMBNAIL_MISSING."
+  - "Output: JPG, scaled to fit within worker.thumbnail.width × 9/16 (1280 × 720) keeping its aspect ratio (no upscaling), quality worker.thumbnail.jpeg-quality (85), all metadata (EXIF, GPS) removed."
+  - "Versioned key thumbnails/{videoId}/{version}.jpg with version 1 (a later change would get a new key, so caches never serve an old one, §8.11); Cache-Control public, max-age=31536000, immutable."
+  - "Done first (cheap): a bad thumbnail rejects the job before any encoding."
+  - "Decoding runs in the same sandbox as FFmpeg (WRK-02); images larger than 10,000 × 10,000 pixels are refused (decompression bombs)."
+traceability:
+  use_cases: [UC-11]
+  stories: [ST-01]
+  journeys: []
+  decisions: ["§8.11 thumbnails unsigned, versioned keys"]
+behaviour:
+  main_flow:
+    - "HEAD raw/{id}/thumbnail.{jpg|png} (the key from the job); missing → THUMBNAIL_MISSING."
+    - "GET (≤ 2 MB, else THUMBNAIL_INVALID); check magic bytes; read dimensions without decoding; > 10,000 px → THUMBNAIL_INVALID; decode; scale; encode JPG 85 without metadata."
+    - "PUT thumbnails/{id}/1.jpg (Content-Type image/jpeg); return the key for meta.json."
+  alternative_flows: []
+  edge_cases: ["A PNG with transparency — flattened on white."]
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage:
+  - {bucket: sparta-raw, key: "raw/{id}/thumbnail.*", access: read}
+  - {bucket: sparta-media, key: "thumbnails/{id}/1.jpg", access: write}
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["the whole spec"]
+  data_classes: ["image metadata removed (privacy)"]
+  never_log: []
+  threats:
+    - {threat: "Image bombs or script-in-image", mitigation: "size and pixel limits, re-encoding drops everything but pixels"}
+rate_limits: []
+resilience: [{dependency: S3, timeout: "SDK", retry: "SDK", breaker: no, on_failure: "attempt fails → retry rule", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [], idempotency: "same key overwritten"}
+caching: []
+performance: {targets: [{metric: "thumbnail step", target: "≤ 5 s", source: "-"}], expected_load: "-"}
+observability: {metrics: ["worker_rejected_total{reason}"], logs: [], alerts: []}
+configuration:
+  - video.upload.thumbnail-max-bytes
+  - worker.thumbnail.width
+  - worker.thumbnail.jpeg-quality
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a 3000×2000 PNG with GPS EXIF", when: "processed", then: "a 1080×720 JPG without metadata at thumbnails/{id}/1.jpg", covers: [BR-UP-03]}
+  - {id: AC-2, given: "a renamed .exe, a 3 MB JPG, a 20,000 px PNG", when: "processed", then: "THUMBNAIL_INVALID each", covers: [NFR-SE-07, CR-14]}
+  - {id: AC-3, given: "no thumbnail in S3", when: "processed", then: "THUMBNAIL_MISSING", covers: []}
+tests:
+  unit: ["scaling and metadata stripping"]
+  integration: ["LocalStack S3 with sample images: AC-1 to AC-3"]
+  contract: []
+  api: []
+  security: ["PLT-16 bad-file corpus images"]
+  performance: []
+test_data: ["sample images in test resources"]
+local_run: ["./gradlew :services:worker:test --tests *Thumbnail*"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

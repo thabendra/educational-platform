@@ -1,0 +1,223 @@
+# PLT-05 · Processed events and listener base
+id: PLT-05
+title: "Processed events and listener base"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-03
+  - PLT-07
+used_by:
+  - PLT-06
+  - VID-01
+  - VID-07
+  - NTF-01
+goal: "A listener base that ignores duplicate events with processed_events in the same transaction as the work."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-DI-02
+    - NFR-RE-07
+    - NFR-CO-08
+  change_requests: []
+architecture:
+  - §8.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of a service that listens to events (Video, Engagement, Chat, Notification)
+  i_want: a listener base that takes messages from my queues and runs my handler exactly once per event, even when an event arrives twice
+  so_that: a repeated event never sends a second notice, counts twice or breaks data
+priority: Must
+actors: [Video, Engagement, Chat, Notification (listeners), Worker (jobs queue only), AWS SQS (LocalStack locally)]
+preconditions:
+  - "PLT-03 is done (Ids, SpartaException, lenient JSON mapper)."
+  - "PLT-07 is done (batched purge base), used to delete old processed_events rows."
+postconditions:
+  - "libs/platform-listener exists: the listener container setup, the @SpartaListener handler contract, the processed_events table migration and its purge."
+  - "A handler written by a feature spec runs at most once per eventId and consumer; the queue message is deleted only after the handler's transaction committed."
+business_rules:
+  - "§8.3: each listening service has its own processed_events table (consumer, event_id, event_type, processed_at) with key (consumer, event_id). Account and the Worker have none."
+  - "consumer = the queue address (for example sparta-notification--video-events): one handler per event type per queue."
+  - "The first statement of the handler's transaction is INSERT INTO processed_events … ON CONFLICT DO NOTHING. 1 row → run the handler in the same transaction. 0 rows → a duplicate: skip and delete the message."
+  - "The SQS message is deleted only after COMMIT. If the handler throws, the transaction rolls back (including the processed_events row) and the message is not deleted; SQS gives it again after the visibility timeout."
+  - "Work outside the database (SSE push, Redis publish, an email) runs after commit through afterCommit callbacks, and must be safe to miss or repeat (§8.3)."
+  - "Handlers that are naturally safe to repeat (versioned copies, set a status) may set dedupe = false: no processed_events row. Video's sparta-results handler is one (§5.2, conditional update WHERE PREPARING)."
+  - "After maxReceiveCount failed tries (5 for event queues, 3 for jobs) SQS moves the message to the queue's DLQ (events.yaml). Nothing is ever deleted unprocessed, except the cases in edge_cases."
+  - "Messages arrive with raw delivery (no SNS wrapper, events.yaml rawMessageDelivery: true): the body is the Envelope; queue messages (sparta-jobs, sparta-results) are their channel's own message."
+  - "Events are read with the lenient mapper (unknown fields ignored, NFR-CO-08)."
+  - "Batch size and concurrency per queue come from x-consumer in events.yaml (events 10 / 5, jobs 1 / 1, results 10 / 2); shared.listener.* gives the defaults."
+  - "processed_events rows are kept shared.processed-events.retention-days (15), longer than any message can live (14 days, §8.3)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [§8.3 processed events, §7.1 at least once, A-15, A-24 (tracing)]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. At start-up the service registers one container per queue it listens to (Spring Cloud AWS SQS, long polling shared.listener.wait-time-sec), with that queue's batch size and concurrency, manual acknowledgement."
+    - "2. A message arrives: the base reads attributes type, schemaVersion, eventId, traceparent; continues the trace; puts requestId (from the envelope) and eventId in the log context."
+    - "3. It finds the handler for (queue, type). No handler → see edge cases."
+    - "4. It parses the body with the lenient mapper into the handler's payload class (generated from events.yaml by CON-01)."
+    - "5. BEGIN; INSERT INTO processed_events (consumer, event_id, event_type) VALUES (…) ON CONFLICT DO NOTHING."
+    - "6. 1 row → call handler.handle(envelope, payload) inside the same transaction; 0 rows → skip (duplicate), log DEBUG."
+    - "7. COMMIT; run the afterCommit callbacks; delete the message (acknowledge)."
+    - "Each message of a received batch gets its own transaction and its own acknowledgement; one failing message never rolls back or holds back the others."
+  alternative_flows:
+    - name: Handler throws
+      steps:
+        - "ROLLBACK (the processed_events row goes too); the message is not deleted."
+        - "Log WARN with eventId, type, receive count and the error; when the receive count reaches the queue's maxReceiveCount, log ERROR \"moving to DLQ\"."
+        - "SQS gives the message again after the visibility timeout (60 s); after the last try it goes to the DLQ, which raises an alert (PLT-17)."
+    - name: Database down
+      steps:
+        - "The transaction can't start; the message is not deleted and comes back later. The container slows down: after 3 failures in a row it pauses polling for shared.listener.pause-on-failure-sec."
+    - name: Handler takes long
+      steps:
+        - "The handler has shared.listener.handler-timeout-sec (45 s, below the 60 s visibility timeout), set as the Spring transaction timeout, so the next statement after 45 s fails and the transaction rolls back; each statement also has the 5 s statement timeout (PLT-01). The message comes back. Long work must be split (for example NTF-04 sends 500 notices per message)."
+        - "Only the Worker uses a visibility heartbeat (every 5 min, events.yaml); it is WRK-01's job, using Visibility.extend() from this library."
+    - name: Shutdown
+      steps:
+        - "Containers stop polling; running handlers get shared.listener.stop-timeout-sec to finish; unfinished messages come back to the queue (nothing is lost)."
+  edge_cases:
+    - "A type with no handler in this service (filter policy changed, or a new …v2 type) — log WARN and delete the message; it can never be handled here."
+    - "A body that isn't valid JSON or misses a required envelope field — log ERROR and leave it: after the tries it lands in the DLQ for a person to look at."
+    - "schemaVersion higher than the handler knows, same type — process it (fields are only ever added, unknown ones are ignored)."
+    - "Two copies of one event handled at the same moment on two pods — both INSERT the same key; the second waits on the first's lock. When the first commits, the second gets 0 rows and skips; if it rolls back, the second does the work. If the first runs longer than the 5 s statement timeout, the second's INSERT times out, rolls back and its message comes back later (then it is a skip)."
+    - "Duplicate arrives after 15 days — impossible (SQS keeps messages at most 14 days); the retention is chosen for this."
+    - "The afterCommit work fails (Redis down) — log WARN; the event stays processed; the feature specs say how that work catches up (for example clients reload on reconnect)."
+user_messages: []
+
+# ── 4. API (pointers into contracts/, never copies) ──────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  consumes_from:
+    - {contract: asyncapi/events.yaml, queues: "the 10 consumer queues sparta-<listener>--<sender>-events", body: Envelope}
+    - {contract: asyncapi/events.yaml, queues: "sparta-jobs (Worker), sparta-results (Video)", body: "the channel's own message"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: processed_events
+      purpose: "Events already handled, per consumer, so duplicates are skipped (§8.3). In the databases of Video, Engagement, Chat and Notification."
+      columns:
+        - {name: consumer, type: varchar(80), null: false, notes: "the queue address"}
+        - {name: event_id, type: uuid, null: false}
+        - {name: event_type, type: varchar(64), null: false}
+        - {name: processed_at, type: timestamptz, null: false, default: now()}
+      primary_key: [consumer, event_id]
+      unique: []
+      foreign_keys: []
+      checks: []
+      indexes:
+        - {name: processed_events_processed_at_idx, columns: processed_at, reason: "the 15-day purge"}
+      triggers: []
+      storage_settings: "autovacuum_vacuum_scale_factor = 0.02 (many inserts and daily deletes)"
+  uses_tables: []
+  migrations:
+    - "libs/platform-listener: db/listener/V0_3__create_processed_events.sql (a listening service adds classpath:db/listener to its Flyway locations)"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []           # each feature spec lists the events its handlers take
+  work_queues:
+    - {queue: sparta-jobs, role: receive, notes: "Worker, dedupe false (the job is safe to repeat, WRK-01)"}
+    - {queue: sparta-results, role: receive, notes: "Video, dedupe false (conditional update, §5.2)"}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "@SpartaListener(queue = \"sparta-notification--video-events\", type = \"video.published\", dedupe = true) on a method handle(Envelope e, VideoPublished p)"
+  - "The method runs inside the transaction opened by the base; it must not open its own."
+  - "AfterCommit.run(Runnable) — registers work that runs only after a successful commit"
+  - "Visibility.extend(Message, Duration) — for the Worker's heartbeat only"
+  - "Start-up check: every @SpartaListener queue and type must exist in events.yaml (the generated list from CON-01); otherwise the service refuses to start."
+security:
+  authentication: "AWS IAM role of the service (local: test credentials)"
+  authorization: ["IAM: sqs:ReceiveMessage, DeleteMessage and ChangeMessageVisibility only on the service's own queues (§8.5)"]
+  input_validation: ["envelope fields required; payload parsed into generated classes"]
+  data_classes: ["payloads hold public data and ids only"]
+  never_log: [payload contents]
+  threats:
+    - {threat: "A fake message in a queue", mitigation: "queue policy accepts only its topic (SourceArn) and the service's IAM role; nobody else can send"}
+    - {threat: "Poison message blocks the queue", mitigation: "standard queues don't block; it goes to the DLQ after the tries"}
+rate_limits: []
+resilience:
+  - {dependency: SQS, timeout: "long poll 20 s", retry: "container keeps polling", breaker: no, on_failure: "WARN; messages wait in the queue", cap: AVAILABILITY}
+  - {dependency: own PostgreSQL, timeout: "statement timeout (PLT-01)", retry: "the message comes back", breaker: "pause polling after 3 failures in a row", on_failure: "messages wait in the queue", cap: CONSISTENCY}
+consistency:
+  transactions: ["processed_events row + the handler's changes, in one transaction"]
+  races:
+    - {case: "the same event on two pods at once", solution: "primary key on (consumer, event_id); the second waits, then skips"}
+    - {case: "crash after commit, before delete", solution: "the message comes back; processed_events makes it a skip"}
+  idempotency: "eventId per consumer; the outbox gives the same eventId on every resend (PLT-04)"
+caching: []
+performance:
+  targets:
+    - {metric: event sent to handler committed, target: "≤ 2 s p95 with the queue near empty", source: "§7 (\"a few seconds\")"}
+    - {metric: de-duplication cost, target: "one primary-key insert per message", source: "§8.3"}
+  expected_load: "a few events per second in year 1; bursts on vendor removal"
+observability:
+  metrics:
+    - "listener_messages_total{queue, type, result=ok|duplicate|failed|no_handler}"
+    - "listener_handle_seconds{queue, type} (histogram)"
+  logs:
+    - {event: listener.failed, level: WARN, fields: "queue, type, eventId, receiveCount, error"}
+    - {event: listener.to_dlq, level: ERROR, fields: "queue, type, eventId"}
+    - {event: listener.no_handler, level: WARN, fields: "queue, type, eventId"}
+  alerts: ["any message in a DLQ; oldest message older than 5 min in a consumer queue (events.yaml x-queue-defaults, PLT-17)"]
+  tracing: "the listener span continues the trace from the traceparent attribute (child span); if the event is older than shared.observability.trace-link-after-sec it starts a new trace with a span link instead (PLT-08) (NFR-MA-01)"
+configuration:
+  - shared.listener.wait-time-sec
+  - shared.listener.batch-size
+  - shared.listener.concurrency
+  - shared.listener.handler-timeout-sec
+  - shared.listener.stop-timeout-sec
+  - shared.listener.pause-on-failure-sec
+  - shared.processed-events.retention-days
+  - shared.purge.batch-size
+  - shared.observability.trace-link-after-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["Work outside the database after commit can be missed if the pod dies at that moment (§8.3: it must be safe to miss)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a test handler that inserts a row", when: "one event arrives", then: "one row, one processed_events row, and the message is deleted", covers: [NFR-DI-02]}
+  - {id: AC-2, given: "the same event sent 3 times", when: "all are received", then: "the handler ran once; listener_messages_total shows 1 ok and 2 duplicate", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "a handler that throws twice, then works", when: "the event arrives", then: "no processed_events row after the failures; after the third try one row and one handler effect", covers: [NFR-RE-07]}
+  - {id: AC-4, given: "a handler that always throws", when: "the event arrives", then: "after 5 tries the message is in the DLQ, and an ERROR log says so", covers: [NFR-RE-07]}
+  - {id: AC-5, given: "the same event delivered to two listener instances at the same moment", when: "both handle it", then: "the handler's effect happens once", covers: [NFR-DI-02]}
+  - {id: AC-6, given: "an afterCommit callback and a handler that throws", when: "the event is handled", then: "the callback did not run", covers: []}
+  - {id: AC-7, given: "a message whose type has no handler", when: "it arrives", then: "it is deleted and a WARN is logged", covers: []}
+  - {id: AC-8, given: "an event with an extra unknown field", when: "it arrives", then: "it is handled normally", covers: [NFR-CO-08]}
+  - {id: AC-9, given: "a handler with dedupe = false", when: "an event arrives twice", then: "the handler runs twice and no processed_events row is written", covers: []}
+  - {id: AC-10, given: "processed_events rows older than 15 days", when: "the purge runs", then: "they are deleted in batches; newer rows stay", covers: [NFR-PR-02]}
+  - {id: AC-11, given: "a @SpartaListener for a queue that is not in events.yaml", when: "the service starts", then: "start-up fails naming the queue", covers: []}
+  - {id: AC-12, given: "an event sent with traceparent T", when: "it is handled", then: "the handler's logs carry the envelope's requestId and the span is a child of T", covers: [NFR-MA-01]}
+tests:
+  unit: ["handler lookup by (queue, type)", "receive-count to DLQ logging"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS with a redrive policy: AC-1 to AC-12, the outbox of PLT-04 as the sender for AC-2 and AC-12"]
+  contract: ["every handler's payload class comes from events.yaml (CON-01)"]
+  api: []
+  security: ["IAM policy of each service (PLT-10) allows receive only on its own queues"]
+  performance: ["1,000 events through one queue at concurrency 5 handled in ≤ 30 s"]
+test_data: ["test queue sparta-test--events with DLQ sparta-test--events-dlq, maxReceiveCount 5, created by the test itself"]
+local_run:
+  - "./gradlew :libs:platform-listener:test"
+out_of_scope:
+  - "Copy tables and resync (PLT-06), which use this base with dedupe = false"
+  - "Creating queues, subscriptions, filters and DLQs (PLT-12)"
+  - "DLQ redrive tooling and alerts (PLT-17)"
+  - "The Worker's job handling and heartbeat (WRK-01)"
+done_when:
+  - All acceptance criteria pass in CI.
+  - The library README shows one complete handler example.

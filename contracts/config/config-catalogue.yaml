@@ -1,0 +1,1531 @@
+# SPARTA config catalogue: every tunable value with its default, unit, environment variable and source.
+catalogue: SPARTA configuration
+version: 1
+rules:
+- 'Every tunable number lives here (NFR-MA-09). Code reads it from Spring config: sparta.<service>.<key>, or the environment variable shown.'
+- Defaults are the decided values; changing one needs no code change, only a config change through the pipeline (NFR-MA-05).
+- Secrets (keys, passwords) are never here; they come from Secrets Manager (§8.5).
+- Values marked TO FILL must be completed before the spec that uses them is built.
+settings:
+  shared:
+    service.http-port:
+      default: 8080
+      unit: port
+      env: SPARTA_SERVICE_HTTP_PORT
+      source: PLT-01
+    observability.trace-sample-ratio:
+      default: 1.0
+      unit: ratio
+      env: SPARTA_OBSERVABILITY_TRACE_SAMPLE_RATIO
+      source: PLT-08 (all traces in year 1)
+    observability.metric-export-interval-sec:
+      default: 30
+      unit: s
+      env: SPARTA_OBSERVABILITY_METRIC_EXPORT_INTERVAL_SEC
+      source: PLT-08
+    observability.log-retention-days:
+      default: 30
+      unit: days
+      env: SPARTA_OBSERVABILITY_LOG_RETENTION_DAYS
+      source: NFR-PR-02
+    observability.trace-retention-days:
+      default: 7
+      unit: days
+      env: SPARTA_OBSERVABILITY_TRACE_RETENTION_DAYS
+      source: PLT-08
+    observability.metric-retention-days:
+      default: 15
+      unit: days
+      env: SPARTA_OBSERVABILITY_METRIC_RETENTION_DAYS
+      source: PLT-08 (local Prometheus)
+    observability.trace-link-after-sec:
+      default: 300
+      unit: s
+      env: SPARTA_OBSERVABILITY_TRACE_LINK_AFTER_SEC
+      source: PLT-08, PLT-05
+    service.grpc-port:
+      default: 9090
+      unit: port
+      env: SPARTA_SERVICE_GRPC_PORT
+      source: PLT-01
+    service.management-port:
+      default: 8081
+      unit: port
+      env: SPARTA_SERVICE_MANAGEMENT_PORT
+      source: PLT-01
+    service.shutdown-grace-sec:
+      default: 20
+      unit: s
+      env: SPARTA_SERVICE_SHUTDOWN_GRACE_SEC
+      source: PLT-01, NFR-RE-04
+    service.prestop-sleep-sec:
+      default: 5
+      unit: s
+      env: SPARTA_SERVICE_PRESTOP_SLEEP_SEC
+      source: PLT-01
+    service.max-request-bytes:
+      default: 1048576
+      unit: bytes
+      env: SPARTA_SERVICE_MAX_REQUEST_BYTES
+      source: common.yaml x-transport-policy
+    service.db-pool-size:
+      default: 10
+      unit: connections
+      env: SPARTA_SERVICE_DB_POOL_SIZE
+      source: PLT-01, §8.13
+    service.db-connect-timeout-ms:
+      default: 2000
+      unit: ms
+      env: SPARTA_SERVICE_DB_CONNECT_TIMEOUT_MS
+      source: PLT-01
+    service.db-statement-timeout-ms:
+      default: 5000
+      unit: ms
+      env: SPARTA_SERVICE_DB_STATEMENT_TIMEOUT_MS
+      source: PLT-01
+    service.job-statement-timeout-ms:
+      default: 60000
+      unit: ms
+      env: SPARTA_SERVICE_JOB_STATEMENT_TIMEOUT_MS
+      source: PLT-01, PLT-07
+    service.redis-command-timeout-ms:
+      default: 200
+      unit: ms
+      env: SPARTA_SERVICE_REDIS_COMMAND_TIMEOUT_MS
+      source: PLT-01, §6.2
+    outbox.poll-interval-ms:
+      default: 200
+      unit: ms
+      env: SPARTA_OUTBOX_POLL_INTERVAL_MS
+      source: A-15
+    outbox.batch-size:
+      default: 100
+      unit: rows
+      env: SPARTA_OUTBOX_BATCH_SIZE
+      source: §8.3
+    outbox.publish-timeout-ms:
+      default: 2000
+      unit: ms
+      env: SPARTA_OUTBOX_PUBLISH_TIMEOUT_MS
+      source: PLT-04
+    outbox.lease-sec:
+      default: 30
+      unit: s
+      env: SPARTA_OUTBOX_LEASE_SEC
+      source: PLT-04
+    outbox.retry-backoff-max-ms:
+      default: 5000
+      unit: ms
+      env: SPARTA_OUTBOX_RETRY_BACKOFF_MAX_MS
+      source: PLT-04
+    outbox.alert-age-sec:
+      default: 60
+      unit: s
+      env: SPARTA_OUTBOX_ALERT_AGE_SEC
+      source: PLT-04, NFR-MA-02
+    outbox.max-payload-bytes:
+      default: 65536
+      unit: bytes
+      env: SPARTA_OUTBOX_MAX_PAYLOAD_BYTES
+      source: events.yaml (64 KB)
+    outbox.published-retention-days:
+      default: 7
+      unit: days
+      env: SPARTA_OUTBOX_PUBLISHED_RETENTION_DAYS
+      source: §8.12
+    processed-events.retention-days:
+      default: 15
+      unit: days
+      env: SPARTA_PROCESSED_EVENTS_RETENTION_DAYS
+      source: §8.3
+    copy.resync-page-size:
+      default: 500
+      unit: rows
+      env: SPARTA_COPY_RESYNC_PAGE_SIZE
+      source: PLT-06
+    copy.resync-pause-ms:
+      default: 50
+      unit: ms
+      env: SPARTA_COPY_RESYNC_PAUSE_MS
+      source: PLT-06 (between pages, to stay light on the owner)
+    copy.resync-weekly-cron:
+      default: 0 0 3 * * SUN
+      unit: cron (UTC)
+      env: SPARTA_COPY_RESYNC_WEEKLY_CRON
+      source: PLT-06
+    copy.lag-alert-sec:
+      default: 60
+      unit: s
+      env: SPARTA_COPY_LAG_ALERT_SEC
+      source: NFR-DI-09
+    listener.wait-time-sec:
+      default: 20
+      unit: s
+      env: SPARTA_LISTENER_WAIT_TIME_SEC
+      source: events.yaml x-queue-defaults
+    listener.batch-size:
+      default: 10
+      unit: messages
+      env: SPARTA_LISTENER_BATCH_SIZE
+      source: events.yaml x-consumer
+    listener.concurrency:
+      default: 5
+      unit: messages
+      env: SPARTA_LISTENER_CONCURRENCY
+      source: events.yaml x-consumer
+    listener.handler-timeout-sec:
+      default: 45
+      unit: s
+      env: SPARTA_LISTENER_HANDLER_TIMEOUT_SEC
+      source: PLT-05 (below the 60 s visibility timeout)
+    listener.stop-timeout-sec:
+      default: 15
+      unit: s
+      env: SPARTA_LISTENER_STOP_TIMEOUT_SEC
+      source: PLT-05, PLT-01 shutdown grace
+    listener.pause-on-failure-sec:
+      default: 10
+      unit: s
+      env: SPARTA_LISTENER_PAUSE_ON_FAILURE_SEC
+      source: PLT-05
+    purge.batch-size:
+      default: 1000
+      unit: rows
+      env: SPARTA_PURGE_BATCH_SIZE
+      source: §8.12
+    purge.pause-ms:
+      default: 100
+      unit: ms
+      env: SPARTA_PURGE_PAUSE_MS
+      source: PLT-07
+    purge.daily-cron:
+      default: 0 0 2 * * *
+      unit: cron (UTC)
+      env: SPARTA_PURGE_DAILY_CRON
+      source: PLT-07, §8.12
+    purge.max-run-minutes:
+      default: 60
+      unit: min
+      env: SPARTA_PURGE_MAX_RUN_MINUTES
+      source: PLT-07
+    jobs.lease-sec:
+      default: 60
+      unit: s
+      env: SPARTA_JOBS_LEASE_SEC
+      source: PLT-07
+    jobs.renew-every-sec:
+      default: 20
+      unit: s
+      env: SPARTA_JOBS_RENEW_EVERY_SEC
+      source: PLT-07
+    jobs.start-jitter-max-sec:
+      default: 300
+      unit: s
+      env: SPARTA_JOBS_START_JITTER_MAX_SEC
+      source: PLT-07, §6.3
+    grpc.default-deadline-ms:
+      default: 1000
+      unit: ms
+      env: SPARTA_GRPC_DEFAULT_DEADLINE_MS
+      source: §4.3, client-policies.yaml
+    grpc.retry.max-attempts:
+      default: 2
+      unit: calls
+      env: SPARTA_GRPC_RETRY_MAX_ATTEMPTS
+      source: client-policies.yaml
+    grpc.retry.backoff-ms:
+      default: 100
+      unit: ms
+      env: SPARTA_GRPC_RETRY_BACKOFF_MS
+      source: client-policies.yaml
+    grpc.breaker.consecutive-failures:
+      default: 5
+      unit: calls
+      env: SPARTA_GRPC_BREAKER_CONSECUTIVE_FAILURES
+      source: §5.9
+    grpc.breaker.open-sec:
+      default: 30
+      unit: s
+      env: SPARTA_GRPC_BREAKER_OPEN_SEC
+      source: §5.9
+    grpc.bulkhead.max-concurrent:
+      default: 50
+      unit: calls
+      env: SPARTA_GRPC_BULKHEAD_MAX_CONCURRENT
+      source: client-policies.yaml
+    idempotency.retention-hours:
+      default: 24
+      unit: h
+      env: SPARTA_IDEMPOTENCY_RETENTION_HOURS
+      source: §11.1
+    cursor.hmac-key-rotation-days:
+      default: 90
+      unit: days
+      env: SPARTA_CURSOR_HMAC_KEY_ROTATION_DAYS
+      source: §8.5
+  gateway:
+    timeout-ms:
+      default: 10000
+      unit: ms
+      env: SPARTA_GATEWAY_TIMEOUT_MS
+      source: §11.1
+    max-body-bytes:
+      default: 1048576
+      unit: bytes
+      env: SPARTA_GATEWAY_MAX_BODY_BYTES
+      source: §11.1
+    rate-limit.per-user-per-min:
+      default: 100
+      unit: requests
+      env: SPARTA_GATEWAY_RATE_LIMIT_PER_USER_PER_MIN
+      source: NFR-SE-06
+    rate-limit.per-ip-public-per-min:
+      default: 60
+      unit: requests
+      env: SPARTA_GATEWAY_RATE_LIMIT_PER_IP_PUBLIC_PER_MIN
+      source: NFR-SE-06
+    cors.allowed-origins:
+      default:
+      - https://app.sparta.example
+      unit: list
+      env: SPARTA_GATEWAY_CORS_ALLOWED_ORIGINS
+      source: §11.1 (local adds http://localhost:3000, CR-27)
+    trusted-proxy-hops:
+      default: 1
+      unit: hops
+      env: SPARTA_GATEWAY_TRUSTED_PROXY_HOPS
+      source: GW-01 (the ALB or ingress-nginx)
+    web-server.key-secret:
+      default: sparta/shared/web-gateway-key
+      unit: '-'
+      env: SPARTA_GATEWAY_WEB_SERVER_KEY_SECRET
+      source: 'GW-01 (CR-27: trust X-Forwarded-For from the web server)'
+    jwks.refresh-min-interval-sec:
+      default: 30
+      unit: s
+      env: SPARTA_GATEWAY_JWKS_REFRESH_MIN_INTERVAL_SEC
+      source: GW-02
+    jwt.clock-skew-sec:
+      default: 5
+      unit: s
+      env: SPARTA_GATEWAY_JWT_CLOCK_SKEW_SEC
+      source: GW-02
+    jwt.max-lifetime-sec:
+      default: 900
+      unit: s
+      env: SPARTA_GATEWAY_JWT_MAX_LIFETIME_SEC
+      source: GW-02, NFR-SE-15
+    rate-limit.public-form-per-ip-per-min:
+      default: 10
+      unit: requests
+      env: SPARTA_GATEWAY_RATE_LIMIT_PUBLIC_FORM_PER_IP_PER_MIN
+      source: account-api.yaml x-rate-limit (password reset, invites)
+    rate-limit.vendor-action-per-user-per-min:
+      default: 10
+      unit: requests
+      env: SPARTA_GATEWAY_RATE_LIMIT_VENDOR_ACTION_PER_USER_PER_MIN
+      source: video-api.yaml x-rate-limit (start upload, delete)
+    rate-limit.part-urls-per-upload-per-min:
+      default: 60
+      unit: requests
+      env: SPARTA_GATEWAY_RATE_LIMIT_PART_URLS_PER_UPLOAD_PER_MIN
+      source: video-api.yaml x-rate-limit
+    rate-limit.redis-timeout-ms:
+      default: 50
+      unit: ms
+      env: SPARTA_GATEWAY_RATE_LIMIT_REDIS_TIMEOUT_MS
+      source: GW-03
+    jwks.cache-sec:
+      default: 300
+      unit: s
+      env: SPARTA_GATEWAY_JWKS_CACHE_SEC
+      source: §8.5
+  account:
+    jwt.publish-ahead-sec:
+      default: 600
+      unit: s
+      env: SPARTA_ACCOUNT_JWT_PUBLISH_AHEAD_SEC
+      source: ACC-01 (more than gateway.jwks.cache-sec)
+    secrets.refresh-sec:
+      default: 300
+      unit: s
+      env: SPARTA_ACCOUNT_SECRETS_REFRESH_SEC
+      source: ACC-01
+    token.access-ttl-sec:
+      default: 60
+      unit: s
+      env: SPARTA_ACCOUNT_TOKEN_ACCESS_TTL_SEC
+      source: §5.5, NFR-SE-15
+    session.idle-ttl-sec:
+      default: 1800
+      unit: s
+      env: SPARTA_ACCOUNT_SESSION_IDLE_TTL_SEC
+      source: FR-LI-06
+    session.remember-me-ttl-sec:
+      default: 2592000
+      unit: s
+      env: SPARTA_ACCOUNT_SESSION_REMEMBER_ME_TTL_SEC
+      source: FR-LI-06
+    session.refresh-repeat-sec:
+      default: 30
+      unit: s
+      env: SPARTA_ACCOUNT_SESSION_REFRESH_REPEAT_SEC
+      source: NFR-SE-17, CR-17
+    jwt.key-rotation-days:
+      default: 90
+      unit: days
+      env: SPARTA_ACCOUNT_JWT_KEY_ROTATION_DAYS
+      source: §8.5
+    password.min-length:
+      default: 8
+      unit: chars
+      env: SPARTA_ACCOUNT_PASSWORD_MIN_LENGTH
+      source: FR-SU-04
+    password.max-length:
+      default: 128
+      unit: chars
+      env: SPARTA_ACCOUNT_PASSWORD_MAX_LENGTH
+      source: §11.1
+    password.argon2.memory-kib:
+      default: 19456
+      unit: KiB
+      env: SPARTA_ACCOUNT_PASSWORD_ARGON2_MEMORY_KIB
+      source: NFR-SE-01 (OWASP minimum for Argon2id)
+    password.argon2.iterations:
+      default: 2
+      unit: ''
+      env: SPARTA_ACCOUNT_PASSWORD_ARGON2_ITERATIONS
+      source: NFR-SE-01
+    password.argon2.parallelism:
+      default: 1
+      unit: ''
+      env: SPARTA_ACCOUNT_PASSWORD_ARGON2_PARALLELISM
+      source: NFR-SE-01
+    name.max-length:
+      default: 50
+      unit: chars
+      env: SPARTA_ACCOUNT_NAME_MAX_LENGTH
+      source: FR-PF-02
+    username.pattern:
+      default: ^[A-Za-z0-9_]{3,30}$
+      unit: regex
+      env: SPARTA_ACCOUNT_USERNAME_PATTERN
+      source: FR-SU-02
+    vendor-name.min-length:
+      default: 2
+      unit: chars
+      env: SPARTA_ACCOUNT_VENDOR_NAME_MIN_LENGTH
+      source: FR-VM-03
+    vendor-name.max-length:
+      default: 50
+      unit: chars
+      env: SPARTA_ACCOUNT_VENDOR_NAME_MAX_LENGTH
+      source: FR-VM-03
+    code.length:
+      default: 6
+      unit: digits
+      env: SPARTA_ACCOUNT_CODE_LENGTH
+      source: FR-SU-06
+    code.ttl-sec:
+      default: 600
+      unit: s
+      env: SPARTA_ACCOUNT_CODE_TTL_SEC
+      source: FR-SU-06, FR-FP-03
+    code.resend-cooldown-sec:
+      default: 60
+      unit: s
+      env: SPARTA_ACCOUNT_CODE_RESEND_COOLDOWN_SEC
+      source: FR-SU-07
+    code.per-email-per-hour:
+      default: 5
+      unit: codes
+      env: SPARTA_ACCOUNT_CODE_PER_EMAIL_PER_HOUR
+      source: FR-SU-14 (shared with reset)
+    code.resends-per-signup:
+      default: 5
+      unit: resends
+      env: SPARTA_ACCOUNT_CODE_RESENDS_PER_SIGNUP
+      source: FR-SU-15
+    code.wrong-tries:
+      default: 5
+      unit: tries
+      env: SPARTA_ACCOUNT_CODE_WRONG_TRIES
+      source: FR-SU-08
+    signup.pending-ttl-hours:
+      default: 24
+      unit: h
+      env: SPARTA_ACCOUNT_SIGNUP_PENDING_TTL_HOURS
+      source: FR-SU-10
+    signup.username-hold-sec:
+      default: 600
+      unit: s
+      env: SPARTA_ACCOUNT_SIGNUP_USERNAME_HOLD_SEC
+      source: §5.8
+    signup.per-ip-per-min:
+      default: 10
+      unit: requests
+      env: SPARTA_ACCOUNT_SIGNUP_PER_IP_PER_MIN
+      source: account-api.yaml
+    login.per-ip-per-min:
+      default: 20
+      unit: requests
+      env: SPARTA_ACCOUNT_LOGIN_PER_IP_PER_MIN
+      source: account-api.yaml
+    login.max-failures:
+      default: 5
+      unit: tries
+      env: SPARTA_ACCOUNT_LOGIN_MAX_FAILURES
+      source: FR-LI-03
+    login.lock-sec:
+      default: 900
+      unit: s
+      env: SPARTA_ACCOUNT_LOGIN_LOCK_SEC
+      source: FR-LI-03
+    reset.token-ttl-sec:
+      default: 600
+      unit: s
+      env: SPARTA_ACCOUNT_RESET_TOKEN_TTL_SEC
+      source: FR-FP-12
+    vendor-invite.ttl-hours:
+      default: 48
+      unit: h
+      env: SPARTA_ACCOUNT_VENDOR_INVITE_TTL_HOURS
+      source: FR-VM-03
+    feedback.per-day:
+      default: 5
+      unit: items
+      env: SPARTA_ACCOUNT_FEEDBACK_PER_DAY
+      source: FR-FB-03
+    feedback.title-length:
+      default: 5-100
+      unit: chars
+      env: SPARTA_ACCOUNT_FEEDBACK_TITLE_LENGTH
+      source: FR-FB-01
+    feedback.description-length:
+      default: 20-2000
+      unit: chars
+      env: SPARTA_ACCOUNT_FEEDBACK_DESCRIPTION_LENGTH
+      source: FR-FB-01
+    feedback.problem-categories:
+      default:
+      - VIDEO_PLAYBACK
+      - UPLOAD
+      - ACCOUNT_LOGIN
+      - CHAT_GROUPS
+      - DOUBTS_ANSWERS
+      - NOTIFICATIONS
+      - SEARCH_HOME
+      - PERFORMANCE
+      - OTHER
+      unit: list
+      env: SPARTA_ACCOUNT_FEEDBACK_PROBLEM_CATEGORIES
+      source: FR-FB-01, CR-15
+    feedback.improvement-categories:
+      default:
+      - NEW_FEATURE
+      - VIDEOS_LEARNING
+      - SOCIAL
+      - DESIGN_USABILITY
+      - PERFORMANCE
+      - OTHER
+      unit: list
+      env: SPARTA_ACCOUNT_FEEDBACK_IMPROVEMENT_CATEGORIES
+      source: FR-FB-01, CR-15
+    feedback.severities:
+      default:
+      - LOW
+      - MEDIUM
+      - HIGH
+      - CRITICAL
+      unit: list
+      env: SPARTA_ACCOUNT_FEEDBACK_SEVERITIES
+      source: FR-FB-01, CR-15
+    feedback.priorities:
+      default:
+      - NICE_TO_HAVE
+      - IMPORTANT
+      - ESSENTIAL
+      unit: list
+      env: SPARTA_ACCOUNT_FEEDBACK_PRIORITIES
+      source: FR-FB-01, CR-15
+    suspension.reason-max-length:
+      default: 500
+      unit: chars
+      env: SPARTA_ACCOUNT_SUSPENSION_REASON_MAX_LENGTH
+      source: account.graphqls
+    retention.action-log-days:
+      default: 365
+      unit: days
+      env: SPARTA_ACCOUNT_RETENTION_ACTION_LOG_DAYS
+      source: NFR-PR-02
+    retention.feedback-days:
+      default: 365
+      unit: days
+      env: SPARTA_ACCOUNT_RETENTION_FEEDBACK_DAYS
+      source: NFR-PR-02
+    retention.invite-links-days:
+      default: 30
+      unit: days
+      env: SPARTA_ACCOUNT_RETENTION_INVITE_LINKS_DAYS
+      source: §8.12
+    admin-list.page-size:
+      default: 20
+      unit: rows
+      env: SPARTA_ACCOUNT_ADMIN_LIST_PAGE_SIZE
+      source: §5.15
+  video:
+    delete.job-interval-sec:
+      default: 10
+      unit: s
+      env: SPARTA_VIDEO_DELETE_JOB_INTERVAL_SEC
+      source: VID-16
+    delete.retry-backoff-sec:
+      default:
+      - 60
+      - 300
+      unit: list (s)
+      env: SPARTA_VIDEO_DELETE_RETRY_BACKOFF_SEC
+      source: VID-16 (wait before attempt 2 and 3)
+    upload.max-file-bytes:
+      default: 4294967296
+      unit: bytes
+      env: SPARTA_VIDEO_UPLOAD_MAX_FILE_BYTES
+      source: BR-UP-01
+    upload.title-max-length:
+      default: 100
+      unit: chars
+      env: SPARTA_VIDEO_UPLOAD_TITLE_MAX_LENGTH
+      source: CR-14
+    upload.description-max-length:
+      default: 5000
+      unit: chars
+      env: SPARTA_VIDEO_UPLOAD_DESCRIPTION_MAX_LENGTH
+      source: CR-14
+    upload.thumbnail-max-bytes:
+      default: 2097152
+      unit: bytes
+      env: SPARTA_VIDEO_UPLOAD_THUMBNAIL_MAX_BYTES
+      source: CR-14
+    upload.thumbnail-types:
+      default:
+      - image/jpeg
+      - image/png
+      unit: list
+      env: SPARTA_VIDEO_UPLOAD_THUMBNAIL_TYPES
+      source: CR-14
+    upload.accepted-heights:
+      default:
+      - 1080
+      - 720
+      - 480
+      - 360
+      - 240
+      unit: px (exact heights, landscape)
+      env: SPARTA_VIDEO_UPLOAD_ACCEPTED_HEIGHTS
+      source: BR-PR-02, BR-PR-03
+    upload.part-min-bytes:
+      default: 5242880
+      unit: bytes
+      env: SPARTA_VIDEO_UPLOAD_PART_MIN_BYTES
+      source: CR-02
+    upload.part-max-bytes:
+      default: 52428800
+      unit: bytes
+      env: SPARTA_VIDEO_UPLOAD_PART_MAX_BYTES
+      source: CR-02
+    upload.target-part-sec:
+      default: 15
+      unit: s
+      env: SPARTA_VIDEO_UPLOAD_TARGET_PART_SEC
+      source: CR-02
+    upload.max-parallel-parts:
+      default: 4
+      unit: parts
+      env: SPARTA_VIDEO_UPLOAD_MAX_PARALLEL_PARTS
+      source: §5.1
+    upload.part-url-ttl-sec:
+      default: 900
+      unit: s
+      env: SPARTA_VIDEO_UPLOAD_PART_URL_TTL_SEC
+      source: §8.5
+    upload.credential-idle-sec:
+      default: 900
+      unit: s
+      env: SPARTA_VIDEO_UPLOAD_CREDENTIAL_IDLE_SEC
+      source: NFR-SE-15
+    upload.credential-max-hours:
+      default: 24
+      unit: h
+      env: SPARTA_VIDEO_UPLOAD_CREDENTIAL_MAX_HOURS
+      source: A-12
+    upload.ended-credential-ttl-sec:
+      default: 600
+      unit: s
+      env: SPARTA_VIDEO_UPLOAD_ENDED_CREDENTIAL_TTL_SEC
+      source: CR-24
+    upload.manual-pause-delete-min:
+      default: 20
+      unit: min
+      env: SPARTA_VIDEO_UPLOAD_MANUAL_PAUSE_DELETE_MIN
+      source: FR-UP-11
+    upload.network-silent-delete-min:
+      default: 10
+      unit: min
+      env: SPARTA_VIDEO_UPLOAD_NETWORK_SILENT_DELETE_MIN
+      source: FR-UP-12
+    upload.sweeper-interval-sec:
+      default: 60
+      unit: s
+      env: SPARTA_VIDEO_UPLOAD_SWEEPER_INTERVAL_SEC
+      source: §5.1
+    delete.max-attempts:
+      default: 3
+      unit: attempts
+      env: SPARTA_VIDEO_DELETE_MAX_ATTEMPTS
+      source: FR-UP-15
+    raw.retention-days-after-available:
+      default: 7
+      unit: days
+      env: SPARTA_VIDEO_RAW_RETENTION_DAYS_AFTER_AVAILABLE
+      source: §8.11
+    stream.cookie-ttl-sec:
+      default: 60
+      unit: s
+      env: SPARTA_VIDEO_STREAM_COOKIE_TTL_SEC
+      source: NFR-SE-20
+    stream.renew-after-sec:
+      default: 40
+      unit: s
+      env: SPARTA_VIDEO_STREAM_RENEW_AFTER_SEC
+      source: NFR-SE-21
+    stream.per-user-per-min:
+      default: 10
+      unit: requests
+      env: SPARTA_VIDEO_STREAM_PER_USER_PER_MIN
+      source: video-api.yaml
+    watch.position-save-interval-sec:
+      default: 10
+      unit: s
+      env: SPARTA_VIDEO_WATCH_POSITION_SAVE_INTERVAL_SEC
+      source: FR-RS-01
+    watch.min-watch-sec:
+      default: 10
+      unit: s
+      env: SPARTA_VIDEO_WATCH_MIN_WATCH_SEC
+      source: FR-RS-03, FR-HI-01
+    watch.resume-retention-days:
+      default: 7
+      unit: days
+      env: SPARTA_VIDEO_WATCH_RESUME_RETENTION_DAYS
+      source: FR-RS-04
+    history.retention-days:
+      default: 90
+      unit: days
+      env: SPARTA_VIDEO_HISTORY_RETENTION_DAYS
+      source: FR-HI-06
+    history.page-size:
+      default: 15
+      unit: rows
+      env: SPARTA_VIDEO_HISTORY_PAGE_SIZE
+      source: FR-HI-08
+    views.threshold:
+      default: 0.75
+      unit: ratio
+      env: SPARTA_VIDEO_VIEWS_THRESHOLD
+      source: FR-RS-07
+    views.window-hours:
+      default: 24
+      unit: h
+      env: SPARTA_VIDEO_VIEWS_WINDOW_HOURS
+      source: FR-RS-07
+    home.page-size:
+      default: 12
+      unit: cards
+      env: SPARTA_VIDEO_HOME_PAGE_SIZE
+      source: FR-HF-03
+    home.subscriptions-max:
+      default: 12
+      unit: cards
+      env: SPARTA_VIDEO_HOME_SUBSCRIPTIONS_MAX
+      source: FR-HF-02
+    search.suggestions-max:
+      default: 10
+      unit: titles
+      env: SPARTA_VIDEO_SEARCH_SUGGESTIONS_MAX
+      source: FR-HF-04
+    search.channels-max:
+      default: 3
+      unit: channels
+      env: SPARTA_VIDEO_SEARCH_CHANNELS_MAX
+      source: FR-HF-04
+    my-videos.page-size:
+      default: 20
+      unit: rows
+      env: SPARTA_VIDEO_MY_VIDEOS_PAGE_SIZE
+      source: FR-VL-08, CR-14
+    dashboard.top-videos:
+      default: 5
+      unit: videos
+      env: SPARTA_VIDEO_DASHBOARD_TOP_VIDEOS
+      source: FR-VD-03
+    feed.l1-cache-sec:
+      default: 5
+      unit: s
+      env: SPARTA_VIDEO_FEED_L1_CACHE_SEC
+      source: §5.11
+    feed.redis-fresh-sec:
+      default: 10
+      unit: s
+      env: SPARTA_VIDEO_FEED_REDIS_FRESH_SEC
+      source: §5.11
+    feed.redis-keep-sec:
+      default: 60
+      unit: s
+      env: SPARTA_VIDEO_FEED_REDIS_KEEP_SEC
+      source: §5.11
+    feed.lock-ttl-ms:
+      default: 3000
+      unit: ms
+      env: SPARTA_VIDEO_FEED_LOCK_TTL_MS
+      source: §5.11
+    feed.wait-poll-ms:
+      default: 50
+      unit: ms
+      env: SPARTA_VIDEO_FEED_WAIT_POLL_MS
+      source: §5.11
+    feed.wait-max-ms:
+      default: 500
+      unit: ms
+      env: SPARTA_VIDEO_FEED_WAIT_MAX_MS
+      source: §5.11
+    retention.processing-jobs-days:
+      default: 30
+      unit: days
+      env: SPARTA_VIDEO_RETENTION_PROCESSING_JOBS_DAYS
+      source: §8.12
+  engagement:
+    find-people.max-chars:
+      default: 50
+      unit: chars
+      env: SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_CHARS
+      source: ENG-02
+    list.page-size:
+      default: 20
+      unit: items
+      env: SPARTA_ENGAGEMENT_LIST_PAGE_SIZE
+      source: engagement.graphqls defaults
+    list.max-page-size:
+      default: 50
+      unit: items
+      env: SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE
+      source: CON-04
+    liked.page-size:
+      default: 12
+      unit: videos
+      env: SPARTA_ENGAGEMENT_LIKED_PAGE_SIZE
+      source: FR-LK-01
+    subscribers.max-page-size:
+      default: 500
+      unit: users
+      env: SPARTA_ENGAGEMENT_SUBSCRIBERS_MAX_PAGE_SIZE
+      source: §8.7
+    counts.batch-size:
+      default: 100
+      unit: items
+      env: SPARTA_ENGAGEMENT_COUNTS_BATCH_SIZE
+      source: §5.13
+    counts.recount-batch-size:
+      default: 500
+      unit: items
+      env: SPARTA_ENGAGEMENT_COUNTS_RECOUNT_BATCH_SIZE
+      source: §5.13
+    friends.max:
+      default: 500
+      unit: friends
+      env: SPARTA_ENGAGEMENT_FRIENDS_MAX
+      source: FR-FR-10
+    friends.pending-sent-max:
+      default: 50
+      unit: requests
+      env: SPARTA_ENGAGEMENT_FRIENDS_PENDING_SENT_MAX
+      source: FR-FR-10
+    friends.declined-wait-days:
+      default: 7
+      unit: days
+      env: SPARTA_ENGAGEMENT_FRIENDS_DECLINED_WAIT_DAYS
+      source: FR-FR-09
+    find-people.min-chars:
+      default: 3
+      unit: chars
+      env: SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS
+      source: FR-FR-02
+    find-people.max-results:
+      default: 20
+      unit: people
+      env: SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_RESULTS
+      source: engagement.graphqls
+    subscriptions.max:
+      default: 1000
+      unit: channels
+      env: SPARTA_ENGAGEMENT_SUBSCRIPTIONS_MAX
+      source: FR-SB-06
+    likes.undo-sec:
+      default: 10
+      unit: s
+      env: SPARTA_ENGAGEMENT_LIKES_UNDO_SEC
+      source: FR-LK-02, CR-22
+    likes.unliked-purge-interval-min:
+      default: 60
+      unit: min
+      env: SPARTA_ENGAGEMENT_LIKES_UNLIKED_PURGE_INTERVAL_MIN
+      source: §8.12
+    counts.job-interval-sec:
+      default: 5
+      unit: s
+      env: SPARTA_ENGAGEMENT_COUNTS_JOB_INTERVAL_SEC
+      source: §5.13
+    counts.recount-cron:
+      default: 0 0 3 * * *
+      unit: cron (UTC)
+      env: SPARTA_ENGAGEMENT_COUNTS_RECOUNT_CRON
+      source: §5.13
+    share.max-friends:
+      default: 20
+      unit: friends
+      env: SPARTA_ENGAGEMENT_SHARE_MAX_FRIENDS
+      source: engagement.graphqls
+    retention.shares-days:
+      default: 90
+      unit: days
+      env: SPARTA_ENGAGEMENT_RETENTION_SHARES_DAYS
+      source: §8.12
+  chat:
+    jwks.cache-sec:
+      default: 300
+      unit: s
+      env: SPARTA_CHAT_JWKS_CACHE_SEC
+      source: CHT-08 (as the gateway)
+    jwks.refresh-min-interval-sec:
+      default: 30
+      unit: s
+      env: SPARTA_CHAT_JWKS_REFRESH_MIN_INTERVAL_SEC
+      source: CHT-08
+    list.page-size:
+      default: 20
+      unit: items
+      env: SPARTA_CHAT_LIST_PAGE_SIZE
+      source: chat.graphqls defaults
+    list.max-page-size:
+      default: 50
+      unit: items
+      env: SPARTA_CHAT_LIST_MAX_PAGE_SIZE
+      source: CON-04
+    messages.page-size:
+      default: 50
+      unit: messages
+      env: SPARTA_CHAT_MESSAGES_PAGE_SIZE
+      source: chat.graphqls
+    messages.max-page-size:
+      default: 100
+      unit: messages
+      env: SPARTA_CHAT_MESSAGES_MAX_PAGE_SIZE
+      source: chat.proto GetRoomRequest
+    answers.page-size:
+      default: 20
+      unit: answers
+      env: SPARTA_CHAT_ANSWERS_PAGE_SIZE
+      source: chat.graphqls
+    report.reason-max-length:
+      default: 500
+      unit: chars
+      env: SPARTA_CHAT_REPORT_REASON_MAX_LENGTH
+      source: chat.graphqls ReportPostInput
+    discussion.participants-per-event:
+      default: 1000
+      unit: user ids
+      env: SPARTA_CHAT_DISCUSSION_PARTICIPANTS_PER_EVENT
+      source: CHT-17 (SNS 256 KB limit)
+    doubts.newest-open-limit:
+      default: 5
+      unit: doubts
+      env: SPARTA_CHAT_DOUBTS_NEWEST_OPEN_LIMIT
+      source: FR-VD-02
+    group.max-places:
+      default: 20
+      unit: places
+      env: SPARTA_CHAT_GROUP_MAX_PLACES
+      source: FR-GR-02, CR-03
+    group.name-max-length:
+      default: 50
+      unit: chars
+      env: SPARTA_CHAT_GROUP_NAME_MAX_LENGTH
+      source: FR-GR-01
+    invite.expiry-days:
+      default: 7
+      unit: days
+      env: SPARTA_CHAT_INVITE_EXPIRY_DAYS
+      source: CR-03
+    invite.expiry-job-interval-min:
+      default: 60
+      unit: min
+      env: SPARTA_CHAT_INVITE_EXPIRY_JOB_INTERVAL_MIN
+      source: §5.9
+    room.max-videos:
+      default: 20
+      unit: videos
+      env: SPARTA_CHAT_ROOM_MAX_VIDEOS
+      source: CR-04
+    room.name-max-length:
+      default: 50
+      unit: chars
+      env: SPARTA_CHAT_ROOM_NAME_MAX_LENGTH
+      source: CR-04
+    text.max-length:
+      default: 1000
+      unit: chars
+      env: SPARTA_CHAT_TEXT_MAX_LENGTH
+      source: FR-GR-08, FR-PD-01
+    unread.cap:
+      default: 100
+      unit: count
+      env: SPARTA_CHAT_UNREAD_CAP
+      source: §8.10
+    read-only.days:
+      default: 7
+      unit: days
+      env: SPARTA_CHAT_READ_ONLY_DAYS
+      source: FR-DL-10
+    doubt-events.retention-hours:
+      default: 24
+      unit: h
+      env: SPARTA_CHAT_DOUBT_EVENTS_RETENTION_HOURS
+      source: §8.10
+    helpful.batch-sec:
+      default: 2
+      unit: s
+      env: SPARTA_CHAT_HELPFUL_BATCH_SEC
+      source: §5.12
+    ws.auth-timeout-sec:
+      default: 10
+      unit: s
+      env: SPARTA_CHAT_WS_AUTH_TIMEOUT_SEC
+      source: chat-websocket.yaml
+    ws.reauth-grace-sec:
+      default: 30
+      unit: s
+      env: SPARTA_CHAT_WS_REAUTH_GRACE_SEC
+      source: chat-websocket.yaml
+    ws.ping-interval-sec:
+      default: 25
+      unit: s
+      env: SPARTA_CHAT_WS_PING_INTERVAL_SEC
+      source: chat-websocket.yaml
+    ws.idle-close-sec:
+      default: 60
+      unit: s
+      env: SPARTA_CHAT_WS_IDLE_CLOSE_SEC
+      source: chat-websocket.yaml
+    ws.max-frame-bytes:
+      default: 8192
+      unit: bytes
+      env: SPARTA_CHAT_WS_MAX_FRAME_BYTES
+      source: chat-websocket.yaml
+    ws.send-rate-per-10s:
+      default: 10
+      unit: messages
+      env: SPARTA_CHAT_WS_SEND_RATE_PER_10S
+      source: NFR-SE-06
+    ws.send-rate-close-at:
+      default: 20
+      unit: messages
+      env: SPARTA_CHAT_WS_SEND_RATE_CLOSE_AT
+      source: chat-websocket.yaml
+    ws.max-topics:
+      default: 50
+      unit: topics
+      env: SPARTA_CHAT_WS_MAX_TOPICS
+      source: chat-websocket.yaml
+    ws.max-sockets-per-user:
+      default: 5
+      unit: sockets
+      env: SPARTA_CHAT_WS_MAX_SOCKETS_PER_USER
+      source: chat-websocket.yaml
+    ws.catch-up-max:
+      default: 200
+      unit: events
+      env: SPARTA_CHAT_WS_CATCH_UP_MAX
+      source: chat-websocket.yaml
+    retention.group-invites-days:
+      default: 30
+      unit: days
+      env: SPARTA_CHAT_RETENTION_GROUP_INVITES_DAYS
+      source: §8.12
+    retention.reports-days:
+      default: 90
+      unit: days
+      env: SPARTA_CHAT_RETENTION_REPORTS_DAYS
+      source: §8.12
+  notification:
+    retention.days:
+      default: 90
+      unit: days
+      env: SPARTA_NOTIFICATION_RETENTION_DAYS
+      source: FR-NT-09
+    fan-out.page-size:
+      default: 500
+      unit: recipients
+      env: SPARTA_NOTIFICATION_FAN_OUT_PAGE_SIZE
+      source: §8.7
+    list.page-size:
+      default: 20
+      unit: rows
+      env: SPARTA_NOTIFICATION_LIST_PAGE_SIZE
+      source: notification.graphqls
+    list.page-size-max:
+      default: 50
+      unit: rows
+      env: SPARTA_NOTIFICATION_LIST_PAGE_SIZE_MAX
+      source: notification.proto
+    sse.ping-interval-sec:
+      default: 20
+      unit: s
+      env: SPARTA_NOTIFICATION_SSE_PING_INTERVAL_SEC
+      source: notification-sse.yaml
+    sse.retry-ms:
+      default: 3000
+      unit: ms
+      env: SPARTA_NOTIFICATION_SSE_RETRY_MS
+      source: notification-sse.yaml
+    sse.catch-up-max:
+      default: 100
+      unit: events
+      env: SPARTA_NOTIFICATION_SSE_CATCH_UP_MAX
+      source: notification-sse.yaml
+    sse.catch-up-max-age-hours:
+      default: 24
+      unit: h
+      env: SPARTA_NOTIFICATION_SSE_CATCH_UP_MAX_AGE_HOURS
+      source: notification-sse.yaml
+    sse.max-streams-per-user:
+      default: 5
+      unit: streams
+      env: SPARTA_NOTIFICATION_SSE_MAX_STREAMS_PER_USER
+      source: notification-sse.yaml
+    sse.routing-ttl-sec:
+      default: 60
+      unit: s
+      env: SPARTA_NOTIFICATION_SSE_ROUTING_TTL_SEC
+      source: §8.7
+  graphql:
+    max-query-bytes:
+      default: 10240
+      unit: bytes
+      env: SPARTA_GRAPHQL_MAX_QUERY_BYTES
+      source: bff-api.yaml, NFR-SE-06
+    max-depth:
+      default: 8
+      unit: levels
+      env: SPARTA_GRAPHQL_MAX_DEPTH
+      source: common.graphqls, NFR-SE-06
+    max-cost:
+      default: 1000
+      unit: points
+      env: SPARTA_GRAPHQL_MAX_COST
+      source: common.graphqls @cost
+    request-timeout-sec:
+      default: 10
+      unit: s
+      env: SPARTA_GRAPHQL_REQUEST_TIMEOUT_SEC
+      source: bff-api.yaml
+    introspection-enabled:
+      default: false
+      unit: flag
+      env: SPARTA_GRAPHQL_INTROSPECTION_ENABLED
+      source: common.graphqls (true locally and in tests)
+    dataloader.max-batch:
+      default: 100
+      unit: ids
+      env: SPARTA_GRAPHQL_DATALOADER_MAX_BATCH
+      source: common.proto IdsRequest
+    rate-limit.redis-timeout-ms:
+      default: 50
+      unit: ms
+      env: SPARTA_GRAPHQL_RATE_LIMIT_REDIS_TIMEOUT_MS
+      source: BFF-01 (as GW-03)
+  web:
+    session.cookie-name:
+      default: __Host-sparta-session
+      unit: '-'
+      env: SPARTA_WEB_SESSION_COOKIE_NAME
+      source: W03-11 (CR-27)
+    session.remember-me-days:
+      default: 30
+      unit: days
+      env: SPARTA_WEB_SESSION_REMEMBER_ME_DAYS
+      source: FR-LI-06 (W03-11)
+    session.token-reuse-min-left-sec:
+      default: 15
+      unit: s
+      env: SPARTA_WEB_SESSION_TOKEN_REUSE_MIN_LEFT_SEC
+      source: 'W03-11: a cached access token is given out only with at least this much life left'
+    session.renew-lock-ms:
+      default: 10000
+      unit: ms
+      env: SPARTA_WEB_SESSION_RENEW_LOCK_MS
+      source: W03-11 (one renewal at a time per session)
+    ssr.data-timeout-ms:
+      default: 1500
+      unit: ms
+      env: SPARTA_WEB_SSR_DATA_TIMEOUT_MS
+      source: 'W00-08: slower SSR data -> the page is sent without it and the browser loads it'
+    static.cache-sec:
+      default: 31536000
+      unit: s
+      env: SPARTA_WEB_STATIC_CACHE_SEC
+      source: W00-08 (/_next/static, hashed names)
+    ui.spinner-delay-ms:
+      default: 1000
+      unit: ms
+      env: SPARTA_WEB_UI_SPINNER_DELAY_MS
+      source: NFR-US-02, M02.2 (W02-02)
+    ui.counter-from-percent:
+      default: 90
+      unit: '%'
+      env: SPARTA_WEB_UI_COUNTER_FROM_PERCENT
+      source: M02.4 text box counter (W02-03)
+    ui.search-pause-ms:
+      default: 300
+      unit: ms
+      env: SPARTA_WEB_UI_SEARCH_PAUSE_MS
+      source: M02.4 search box (W02-05)
+    ui.time-refresh-sec:
+      default: 60
+      unit: s
+      env: SPARTA_WEB_UI_TIME_REFRESH_SEC
+      source: M02.4 short times update every minute (W02-08)
+    ui.toast-success-ms:
+      default: 5000
+      unit: ms
+      env: SPARTA_WEB_UI_TOAST_SUCCESS_MS
+      source: M02.2 (W02-10)
+    ui.toast-max-visible:
+      default: 3
+      unit: messages
+      env: SPARTA_WEB_UI_TOAST_MAX_VISIBLE
+      source: M02.4 (W02-10)
+    ui.motion-max-ms:
+      default: 300
+      unit: ms
+      env: SPARTA_WEB_UI_MOTION_MAX_MS
+      source: M02.9 (W02-01)
+    ui.load-more-margin-px:
+      default: 600
+      unit: px
+      env: SPARTA_WEB_UI_LOAD_MORE_MARGIN_PX
+      source: M02.4 Load more starts before the end (W02-12)
+    ui.choice-send-pause-ms:
+      default: 500
+      unit: ms
+      env: SPARTA_WEB_UI_CHOICE_SEND_PAUSE_MS
+      source: 'M05.5: Like and Subscribe send the last choice after this pause (W05-03, W05-04)'
+    data.own-choice-wins-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_DATA_OWN_CHOICE_WINS_SEC
+      source: 'M05.6: the user''s own like or subscription wins over newly loaded data this long (W05-03, W05-04)'
+    data.video-list-keep-min:
+      default: 5
+      unit: min
+      env: SPARTA_WEB_DATA_VIDEO_LIST_KEEP_MIN
+      source: 'FD-27: video lists are kept this long and never loaded again by themselves (W07-01)'
+    data.suggestions-keep-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_DATA_SUGGESTIONS_KEEP_SEC
+      source: 'M07.9: search suggestions for a text are reused this long (W07-04)'
+    player.start-height:
+      default: 480
+      unit: px height
+      env: SPARTA_WEB_PLAYER_START_HEIGHT
+      source: 'M04.7: automatic quality starts here for a fast first frame (W04-04)'
+    player.buffer-ahead-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_PLAYER_BUFFER_AHEAD_SEC
+      source: 'FD-32: the player loads at most this far ahead (W04-02, W04-05)'
+    player.buffer-behind-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_PLAYER_BUFFER_BEHIND_SEC
+      source: 'M04.14: loaded pieces kept behind the position (W04-04)'
+    player.paused-access-min:
+      default: 5
+      unit: min
+      env: SPARTA_WEB_PLAYER_PAUSED_ACCESS_MIN
+      source: 'M04.8: access is renewed this long while paused, then stops (W04-02)'
+    player.retry-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_PLAYER_RETRY_SEC
+      source: 'M04.9: try loading again this often on network problems (W04-05)'
+    player.failure-after-min:
+      default: 5
+      unit: min
+      env: SPARTA_WEB_PLAYER_FAILURE_AFTER_MIN
+      source: 'FR-WT-08: loading longer than this shows Network connection failure (W04-05)'
+    player.min-watch-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_PLAYER_MIN_WATCH_SEC
+      source: 'FR-RS-03: the first save comes after this much real playing (W04-06)'
+    player.save-every-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_PLAYER_SAVE_EVERY_SEC
+      source: 'FR-RS-01: save the position this often while playing (W04-06)'
+    player.save-min-gap-sec:
+      default: 4
+      unit: s
+      env: SPARTA_WEB_PLAYER_SAVE_MIN_GAP_SEC
+      source: 'M04.10: at most one save this often, under the backend limit of 20 a minute (W04-06)'
+    player.resume-note-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_PLAYER_RESUME_NOTE_SEC
+      source: 'FR-RS-05: how long Resumed from mm:ss · Start over shows (W04-06)'
+    player.unsaved-max-age-min:
+      default: 5
+      unit: min
+      env: SPARTA_WEB_PLAYER_UNSAVED_MAX_AGE_MIN
+      source: 'M04.10, FD-33: an unsent position older than this is dropped after leaving the video (W04-06)'
+    player.controls-hide-sec:
+      default: 3
+      unit: s
+      env: SPARTA_WEB_PLAYER_CONTROLS_HIDE_SEC
+      source: 'M04.6: in fullscreen the controls hide after this long without movement (W04-03)'
+    api.timeout-ms:
+      default: 12000
+      unit: ms
+      env: SPARTA_WEB_API_TIMEOUT_MS
+      source: 'M03.4: a little longer than the backend''s 10 s (W03-02)'
+    api.read-retries:
+      default: 2
+      unit: tries
+      env: SPARTA_WEB_API_READ_RETRIES
+      source: 'M03.5, 6.5: reading calls after no network or 502/503/504 (W03-03)'
+    api.change-retries:
+      default: 2
+      unit: tries
+      env: SPARTA_WEB_API_CHANGE_RETRIES
+      source: 'M03.5: only changes marked safe to repeat, same Idempotency-Key (W03-03)'
+    api.renew-before-sec:
+      default: 15
+      unit: s
+      env: SPARTA_WEB_API_RENEW_BEFORE_SEC
+      source: 'M03.6: a visible tab renews this long before the access token ends (W03-04)'
+    api.renew-now-below-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_API_RENEW_NOW_BELOW_SEC
+      source: 'M03.4: a call renews first when the token has less than this left (W03-04)'
+    activity.write-every-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_ACTIVITY_WRITE_EVERY_SEC
+      source: 'M03.11: last activity time written to localStorage at most this often (W03-04)'
+    data.fresh-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_DATA_FRESH_SEC
+      source: M03.9 (W03-06)
+    data.forget-unused-min:
+      default: 5
+      unit: min
+      env: SPARTA_WEB_DATA_FORGET_UNUSED_MIN
+      source: M03.9 (W03-06)
+    live.hidden-close-min:
+      default: 5
+      unit: min
+      env: SPARTA_WEB_LIVE_HIDDEN_CLOSE_MIN
+      source: FD-17, M03.7 (W03-07, W03-08)
+    live.backoff-max-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_LIVE_BACKOFF_MAX_SEC
+      source: M03.7, chat-websocket.yaml (W03-07)
+    live.ping-sec:
+      default: 25
+      unit: s
+      env: SPARTA_WEB_LIVE_PING_SEC
+      source: chat-websocket.yaml heartbeat (W03-07)
+    live.slow-down-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_LIVE_SLOW_DOWN_SEC
+      source: 'M03.7: wait after close 4008 (W03-07)'
+    live.too-many-retry-sec:
+      default: 60
+      unit: s
+      env: SPARTA_WEB_LIVE_TOO_MANY_RETRY_SEC
+      source: 'M03.7: try again after TOO_MANY_STREAMS / 4029 (W03-07, W03-08)'
+    chat.read-mark-gap-sec:
+      default: 2
+      unit: s
+      env: SPARTA_WEB_CHAT_READ_MARK_GAP_SEC
+      source: 'M12.8: the newest seen message is told at most this often (W12-06)'
+    chat.rate-limited-wait-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_CHAT_RATE_LIMITED_WAIT_SEC
+      source: 'M12.9: a message refused with RATE_LIMITED is sent again after this (W12-07)'
+    chat.auto-send-hours:
+      default: 24
+      unit: h
+      env: SPARTA_WEB_CHAT_AUTO_SEND_HOURS
+      source: 'FR-GR-14: after this a waiting message is no longer sent by itself (W12-08)'
+    chat.unsent-keep-days:
+      default: 7
+      unit: days
+      env: SPARTA_WEB_CHAT_UNSENT_KEEP_DAYS
+      source: 'FR-GR-14: unsent messages are deleted from the device after this (W12-08, W03-10)'
+    upload.rights-retry-sec:
+      default: 10
+      unit: s
+      env: SPARTA_WEB_UPLOAD_RIGHTS_RETRY_SEC
+      source: 'M15.4: Upload is tried again this long after accepting the statement (W15-01)'
+    upload.part-target-sec:
+      default: 15
+      unit: s
+      env: SPARTA_WEB_UPLOAD_PART_TARGET_SEC
+      source: 'CR-02: the next part''s size takes about this long to send (W15-03)'
+    upload.fast-mbit:
+      default: 10
+      unit: Mbit/s
+      env: SPARTA_WEB_UPLOAD_FAST_MBIT
+      source: 'M15.7: above this speed 3 parts go at once, below it 1 (W15-03)'
+    upload.parallel-parts:
+      default: 3
+      unit: parts
+      env: SPARTA_WEB_UPLOAD_PARALLEL_PARTS
+      source: 'M15.7, FD-52: parts sent at once on a fast line (W15-03)'
+    upload.part-stall-sec:
+      default: 60
+      unit: s
+      env: SPARTA_WEB_UPLOAD_PART_STALL_SEC
+      source: 'M15.10: a part that gets no further this long is sent again (W15-05)'
+    upload.retry-max-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_UPLOAD_RETRY_MAX_SEC
+      source: 'M15.10: the longest wait between tries without network (W15-05)'
+    upload.complete-timeout-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_UPLOAD_COMPLETE_TIMEOUT_SEC
+      source: 'M15.12: the time limit of the finishing call (W15-07)'
+    upload.cancel-wait-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_UPLOAD_CANCEL_WAIT_SEC
+      source: 'M15.11: Cancel gives up waiting for the backend after this (W15-06)'
+    upload.max-hours:
+      default: 24
+      unit: h
+      env: SPARTA_WEB_UPLOAD_MAX_HOURS
+      source: 'M15.15: an upload older than this has expired (W15-05)'
+    info.contact-email:
+      default: ''
+      unit: email
+      env: SPARTA_WEB_INFO_CONTACT_EMAIL
+      source: 'M17.2: the public contact email in Privacy; empty until the release, then the text points only to Feedback (W17-03)'
+    notify.poll-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_NOTIFY_POLL_SEC
+      source: 'M03.7, M13.5: bell count fallback without the stream (W03-08)'
+    offline.bar-delay-ms:
+      default: 2000
+      unit: ms
+      env: SPARTA_WEB_OFFLINE_BAR_DELAY_MS
+      source: 'M03.12: offline bar only after this long offline (W03-09)'
+    session.lost-answer-retry-sec:
+      default: 30
+      unit: s
+      env: SPARTA_WEB_SESSION_LOST_ANSWER_RETRY_SEC
+      source: 'CR-17: the web server repeats a lost renewal once within this time (W03-11)'
+  worker:
+    max-attempts:
+      default: 3
+      unit: receives
+      env: SPARTA_WORKER_MAX_ATTEMPTS
+      source: FR-PR-05, FR-PR-06 (WRK-06)
+    ladder.video-kbps:
+      default:
+      - 5000
+      - 2800
+      - 1400
+      - 800
+      - 400
+      unit: kbps
+      env: SPARTA_WORKER_LADDER_VIDEO_KBPS
+      source: WRK-03 (same order as ladder.heights)
+    cmaf.keyframe-sec:
+      default: 2
+      unit: s
+      env: SPARTA_WORKER_CMAF_KEYFRAME_SEC
+      source: A-16
+    encode.preset:
+      default: veryfast
+      unit: '-'
+      env: SPARTA_WORKER_ENCODE_PRESET
+      source: WRK-03
+    encode.stall-timeout-min:
+      default: 10
+      unit: min
+      env: SPARTA_WORKER_ENCODE_STALL_TIMEOUT_MIN
+      source: BR-PR-04 (no overall limit)
+    thumbnail.width:
+      default: 1280
+      unit: px
+      env: SPARTA_WORKER_THUMBNAIL_WIDTH
+      source: WRK-04
+    thumbnail.jpeg-quality:
+      default: 85
+      unit: '-'
+      env: SPARTA_WORKER_THUMBNAIL_JPEG_QUALITY
+      source: WRK-04
+    concurrency:
+      default: 1
+      unit: jobs
+      env: SPARTA_WORKER_CONCURRENCY
+      source: events.yaml
+    visibility-heartbeat-sec:
+      default: 300
+      unit: s
+      env: SPARTA_WORKER_VISIBILITY_HEARTBEAT_SEC
+      source: events.yaml
+    s3.parallel-puts:
+      default: 32
+      unit: requests
+      env: SPARTA_WORKER_S3_PARALLEL_PUTS
+      source: §5.2
+    ladder.heights:
+      default:
+      - 1080
+      - 720
+      - 480
+      - 360
+      - 240
+      unit: px
+      env: SPARTA_WORKER_LADDER_HEIGHTS
+      source: FR-PR-01, BR-PR-01
+    cmaf.segment-sec:
+      default: 4
+      unit: s
+      env: SPARTA_WORKER_CMAF_SEGMENT_SEC
+      source: A-16
+    audio.bitrate-kbps:
+      default: 128
+      unit: kbps
+      env: SPARTA_WORKER_AUDIO_BITRATE_KBPS
+      source: D-14 (one audio quality)

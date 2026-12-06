@@ -1,0 +1,138 @@
+# W11-05 · Friend picker
+id: W11-05
+title: "Friend picker"
+module: "M11 Friends"
+step: 3
+status: "ready"
+depends_on:
+  - W11-01
+used_by:
+  - W18-02
+  - W18-04
+goal: "A part in which other pages let the user choose friends."
+pages: []
+requirements:
+  functional:
+    - FR-WT-15
+    - FR-GR-02
+  non_functional: []
+  change_requests: []
+design:
+  - M11.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer sharing a video or inviting to a group
+  i_want: to pick friends from a searchable list, with the ones I chose always in view
+  so_that: I send to the right people quickly and only to friends (FR-WT-15, FR-GR-02, M11.8)
+priority: Must
+preconditions:
+  - "W11-01 (friends list) is done."
+postconditions:
+  - "FriendPicker is a part other pages put into their dialogs (Share W08-02, invite W12)."
+business_rules:
+  - "M11.3: FriendPicker gets the most that can be chosen and who can't be chosen with the reason (for example 'already a member'); it gives back the chosen friends (PersonCards). It doesn't know what happens with them."
+  - "FR-WT-15 / FR-GR-02: only the user's friends are offered: myFriends(search, first: 20), newest friends first, 20 more while scrolling. Non-friends can't be chosen because they aren't in the list; the backend checks the friendship again on Share and on invitations (M11.13)."
+  - "Search in the backend after web.ui.search-pause-ms (300 ms), at most 50 characters; late answers are thrown away; not in the address."
+  - "Each friend is a row (PersonRow, W11-01) with a checkbox. Chosen friends show at the top as chips with ✕, and they stay there during a search (M11.2), so a search for a third friend keeps the first two."
+  - "Who can't be chosen: their checkbox is off with the reason under the name ('Already a member', 'Invitation sent')."
+  - "At the limit, the other checkboxes are off with 'You can choose up to 20 friends.' (the number is the page's limit: 20 for Share, the free places for a group)."
+  - "Closing the dialog forgets the choice (M11.8)."
+  - "No friends: 'You have no friends on SPARTA yet.' with 'Find people' (opens /friends?tab=find). The page around it may show its own text (W08-02)."
+  - "Errors: the list fails → ErrorBox with Try again inside the picker; the dialog stays."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-16]
+  decisions: []
+  prototype: [C-05, C-11]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Chosen friends as chips with ✕", "Search box", "Friends with checkboxes", "Limit note"]
+  wide: "Inside the page's dialog; the list scrolls inside the dialog."
+  narrow: "The dialog fills the screen; the chips wrap."
+  states: {loading: "Grey rows.", empty: "You have no friends on SPARTA yet.", filled: "Rows with checkboxes.", working: none, error: "ErrorBox with Try again in the picker.", offline: "Chosen friends stay; a first load shows the no-network text."}
+  texts:
+    - {where: "placeholder", text: "Search your friends"}
+    - {where: "limit", text: "You can choose up to 20 friends."}
+    - {where: "reasons", text: "Already a member · Invitation sent"}
+    - {where: "nothing found", text: "Nobody matches ‘ravi’"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Share dialog opens with the picker; the newest 20 friends show."
+    - "2. The customer chooses Ravi and Mia; they move to the chips at the top."
+    - "3. They search 'joh' and choose John; all three are chosen."
+  alternative_flows:
+    - name: Group invitation
+      steps:
+        - "Members show 'Already a member' and can't be chosen; the limit is the group's free places."
+  edge_cases:
+    - "The 21st friend for Share — off with the limit text."
+    - "Dialog closed and opened again — nobody chosen."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: FriendPicker, gets: "max, not choosable with reasons", tells: "the chosen friends"}
+  controller:
+    - {name: useFriendPicker, does: "chosen friends, limit, search, pages"}
+  data:
+    - {name: myFriends, does: "through W03-06 (shared with W11-01)"}
+offers:
+  - {name: FriendPicker, gets: "max, notChoosable [{personId, reason}], onChange", gives: "the chosen PersonCards (used by W08-02 and W12)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Query.myFriends(search, first: 20, after) : FriendConnection", when: "the picker opens, search, scrolling", after: "rows with checkboxes", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "chosen friends", kept_in: "memory", until: "the dialog closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Choosing redraws one row and the chips."
+  cls: "The chips area grows above the search box; the list keeps its place."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Space chooses; ✕ on a chip removes it; Tab moves through chips, box and rows."]
+  focus: ["Removing a chip moves focus to the next chip or the box."]
+  screen_reader: ["Rows are checkboxes named with the person; '3 of 20 chosen' and the limit are read politely; reasons are the checkbox's description."]
+security:
+  network: []
+  shown_text: ["Names as plain text."]
+  access: ["The picker isn't a protection; the backend checks friendship again."]
+  device: []
+  never_log: ["Names"]
+configuration:
+  - web.ui.search-pause-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the Share dialog", when: "the customer chooses 2 friends and searches for a third", then: "only friends are offered, all 3 are chosen and the first 2 stay at the top during the search", covers: [FR-WT-15]}
+  - {id: AC-2, given: "a group invitation with 3 members and 17 free places", when: "the picker opens", then: "members can't be chosen with 'Already a member', and the 18th choice is off with the limit text", covers: [FR-GR-02]}
+  - {id: AC-3, given: "a non-friend's ID sent to Share by hand", when: "the backend answers", then: "it refuses, whatever the browser sent", covers: [FR-WT-15]}
+tests:
+  unit: ["useFriendPicker: limit, chips during search, forget on close"]
+  component: ["FriendPicker: loading, empty, limit, reasons"]
+  browser: ["AC-1 and AC-2 inside the Share dialog and the invite dialog", "AC-3 against the fake backend"]
+  accessibility: ["axe on the picker", "keyboard only"]
+fake_data: ["45 friends; a group with 3 members and one pending invitation"]
+storybook: ["FriendPicker: empty, some chosen, at the limit, with reasons"]
+out_of_scope: ["What is done with the chosen friends (W08-02, W12)"]
+done_when:
+  - All acceptance criteria pass.

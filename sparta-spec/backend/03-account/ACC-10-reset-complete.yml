@@ -1,0 +1,166 @@
+# ACC-10 · Password reset: set new password
+id: ACC-10
+title: "Password reset: set new password"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-09
+  - ACC-02
+  - PLT-04
+used_by:
+  - ACC-12
+goal: "Set the new password, clear the lockout, end all sessions except an upload in progress, send the email."
+requirements:
+  functional:
+    - FR-FP-05
+    - FR-FP-06
+    - FR-FP-07
+    - FR-FP-08
+    - FR-FP-09
+    - FR-FP-13
+    - FR-FP-14
+    - FR-FP-15
+  non_functional:
+    - NFR-DI-05
+  change_requests: []
+architecture:
+  - §5.16
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Someone with a valid reset token
+  i_want: to set a new password and be logged in on this device
+  so_that: I'm back in, every other device is logged out, and I'm told by email that my password changed
+priority: Must
+actors: [Customer, Vendor, Super Admin, Account, SES (through the outbox)]
+preconditions:
+  - "ACC-09 (reset token), ACC-02 (sessions), PLT-04 (outbox with email destination) are done."
+postconditions:
+  - "POST /v1/password-resets/{resetId}/complete served."
+business_rules:
+  - "FR-FP-05: new password by the sign-up rules (FR-SU-04: at least 8 characters with an uppercase letter, a lowercase letter and a digit; at most 128), confirmation must match (PASSWORD_MISMATCH), must differ from the current one (PASSWORD_SAME_AS_CURRENT, checked by verifying it against the current hash)."
+  - "FR-FP-12: the reset token must be valid (10 min, single use) → otherwise 401 RESET_TOKEN_INVALID (\"Please start again\")."
+  - "FR-FP-14: the account must still be ACTIVE → SUSPENDED gives 403 ACCOUNT_SUSPENDED; REMOVED gives 404 RESET_NOT_FOUND."
+  - "One transaction: new Argon2id hash, version + 1, outbox email:password_changed (FR-FP-08)."
+  - "After commit: clear the lockout (DEL fail:{e}, lock:{e}, FR-FP-07); delete reset:{e}, reset_id and reset_tok (FR-FP-13); end all sessions (FR-FP-06, including Remember me); create a new session for this device and return 200 AuthTokens (lands on the role's home)."
+  - "FR-FP-15: an upload in progress continues, because it uses its own upload credential (A-12); the uploading tab's session is gone, so that tab is logged out when the upload ends."
+  - "FR-FP-09: every role."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-03]
+  stories: [ST-11]
+  journeys: []
+  decisions: ["§5.16 Flow 16 notes (complete, one transaction)", "E-1 (let the upload finish)", "A-12 upload credential"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/password-resets/{resetId}/complete {resetToken, newPassword, newPasswordConfirm}; field rules (FIELD_INVALID), mismatch (PASSWORD_MISMATCH)."
+    - "2. GETDEL reset_tok:{hash} (single use); missing or its resetId ≠ the path's → 401 RESET_TOKEN_INVALID."
+    - "3. Load the user; REMOVED → 404 RESET_NOT_FOUND; SUSPENDED → 403 ACCOUNT_SUSPENDED."
+    - "4. Argon2id verify newPassword against the current hash → equal → 400 PASSWORD_SAME_AS_CURRENT (the token is restored for the rest of its life so the person can try another password)."
+    - "5. Transaction: UPDATE users SET password_hash = new, version = version + 1; outbox email:password_changed {to: email, name}."
+    - "6. After commit: clear lockout and reset keys; SessionService.endAll(userId); create(userId, role, rememberMe false) → 200 AuthTokens."
+  alternative_flows:
+    - name: Account Redis down after commit
+      steps:
+        - "The password is changed but the sessions couldn't be ended: reply 503 and log ERROR. Old sessions still die at their next refresh, because ACC-02 refuses any session created before users.password_changed_at."
+  edge_cases:
+    - "Reset token used twice (double click) — GETDEL makes the second RESET_TOKEN_INVALID; the web app ignores it after the first success."
+    - "Same password as current — refused, and the token stays usable until it expires."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: PASSWORD_MISMATCH, text: "The passwords don't match."}
+  - {code: PASSWORD_SAME_AS_CURRENT, text: "Choose a password different from your current one."}
+  - {code: RESET_TOKEN_INVALID, text: "Please start again."}
+  - {code: ACCOUNT_SUSPENDED, text: "Your account is suspended."}
+  - {code: RESET_NOT_FOUND, text: "This reset has expired. Please start again."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: completePasswordReset, path: "POST /v1/password-resets/{resetId}/complete"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "update password_hash, password_changed_at"}
+    - {name: outbox, owner_spec: PLT-04, access: "insert (email:password_changed)"}
+  migrations:
+    - "V3__users_password_changed_at.sql: ALTER TABLE users ADD COLUMN password_changed_at timestamptz NULL (set on every password change, ACC-10 and ACC-12)"
+redis:
+  - {key: "reset_tok:{hash}", value: "-", ttl: "-", written_by: "GETDEL here", notes: "single use"}
+  - {key: "fail:{e}, lock:{e}, reset:{e}, reset_id:{resetId}", value: "-", ttl: "-", written_by: "deleted here"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: "email:password_changed (outbox, not an event)", when: "after the password changes", contract: "Account email templates"}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "reset token in the body (public route)"
+  authorization: []
+  input_validation: ["password rules FR-SU-04", "confirmation"]
+  data_classes: ["passwords and tokens: secret"]
+  never_log: [password, reset token]
+  threats:
+    - {threat: "Old sessions survive a reset", mitigation: "endAll after commit, plus password_changed_at checked by ACC-02 as a backstop"}
+rate_limits:
+  - {scope: per IP, limit: "general 60 / min (GW-03)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "statement 5 s", retry: none, breaker: no, on_failure: "503 (token restored)", cap: CONSISTENCY}
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+consistency:
+  transactions: ["password hash + password_changed_at + outbox email row"]
+  races:
+    - {case: "two completes with one token", solution: "GETDEL: one wins"}
+  idempotency: "single-use token"
+caching: []
+performance:
+  targets:
+    - {metric: "complete", target: "≤ 1 s p95 (two Argon2id operations)", source: NFR-PE-07}
+  expected_load: "low"
+observability:
+  metrics: ["account_reset_completed_total{result}"]
+  logs: [{event: password.reset, level: INFO, fields: "userId, requestId"}]
+  alerts: ["email-failed (PLT-17)"]
+configuration:
+  - account.password.min-length
+  - account.password.max-length
+  - account.reset.token-ttl-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a valid reset token and a new password", when: "complete is called", then: "200 with tokens; login works with the new password; the email password_changed is in the outbox", covers: [FR-FP-05, FR-FP-08]}
+  - {id: AC-2, given: "the user logged in on a phone with Remember me", when: "the reset completes on a laptop", then: "the phone's refresh fails", covers: [FR-FP-06]}
+  - {id: AC-3, given: "a locked email", when: "the reset completes", then: "login works at once", covers: [FR-FP-07]}
+  - {id: AC-4, given: "a reset token 11 minutes old", when: "complete is called", then: "401 RESET_TOKEN_INVALID", covers: [FR-FP-12]}
+  - {id: AC-5, given: "the account suspended after the code", when: "complete is called", then: "403 ACCOUNT_SUSPENDED", covers: [FR-FP-14]}
+  - {id: AC-6, given: "the current password as the new one", when: "complete is called", then: "400 PASSWORD_SAME_AS_CURRENT and the token still works for another try", covers: [FR-FP-05]}
+  - {id: AC-7, given: "a vendor uploading on another tab (Video stub with an active upload credential)", when: "they reset", then: "the reset succeeds; the upload's credential still works", covers: [FR-FP-15]}
+tests:
+  unit: ["password rules"]
+  integration: ["Testcontainers: AC-1 to AC-7"]
+  contract: ["reply matches AuthTokens"]
+  api: ["REST Assured: every status"]
+  security: ["passwords and tokens never logged"]
+  performance: []
+test_data: []
+local_run:
+  - "curl -X POST localhost:8080/v1/password-resets/<id>/complete -d '{\"resetToken\":\"…\",\"newPassword\":\"…\",\"newPasswordConfirm\":\"…\"}'"
+out_of_scope:
+  - "Change password from the profile (ACC-12)"
+done_when:
+  - All acceptance criteria pass in CI.

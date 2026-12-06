@@ -1,0 +1,106 @@
+# BFF-06 · Social page queries
+id: BFF-06
+title: "Social page queries"
+service: "GraphQL layer (BFF)"
+layer: 2
+status: "ready"
+depends_on:
+  - BFF-01
+used_by: []
+goal: "Friends, groups, rooms, Liked and History pages."
+requirements:
+  functional:
+    - FR-FR-01
+    - FR-GR-05
+    - FR-LK-01
+    - FR-HI-01
+  non_functional: []
+  change_requests:
+    - CR-23
+architecture:
+  - §7.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer"
+  i_want: "my Friends, Groups, Rooms, Liked, My subscriptions and History pages, each in one request"
+  so_that: "these pages load fast even though their data lives in several services (FR-FR-01, FR-GR-05, FR-LK-01, FR-SB-01, FR-HI-01)"
+priority: Must
+actors: [Customer, GraphQL, Engagement, Chat, Video, Notification]
+preconditions:
+  - "BFF-01 is done; ENG-05, ENG-07, ENG-10, CHT-02, CHT-06, CHT-09, VID-11 (history), VID-13 (cards), VID-15 (channels) and NTF-01 serve their calls."
+postconditions:
+  - "Resolvers for Query.myFriends, friendRequests, findPeople, myGroups, myInvitations, group, room, roomMessages, roomPicker, discussion, likedVideos, mySubscriptions, watchHistory, notifications and notificationBell."
+business_rules:
+  - "Engagement and Chat lists already carry PersonCards and room data: myFriends, friendRequests, findPeople → Engagement; myGroups, myInvitations, group, room, roomMessages, roomPicker → Chat; notifications, notificationBell → Notification. One call each, cursors passed through."
+  - "likedVideos (FR-LK-01): Engagement ListLiked returns video ids and likedAt; the cards come from one Video GetVideoCards for the page's ids (DataLoader). A card Video doesn't return (deleted a moment ago) is dropped from the page; the page cursor stays Engagement's."
+  - "mySubscriptions (FR-SB-01): Engagement ListMySubscriptions returns channel ids and subscribedAt; channel name, subscriber count and number of available videos come from one Video GetChannels for the page's ids (VID-15). A channel Video doesn't return (removed) is dropped (FR-SB-05)."
+  - "Those second calls are part of the page (2,000 ms, FAIL): without the cards there is nothing useful to show, so the page shows its error state with retry."
+  - "watchHistory (FR-HI-01) → Video ListHistory (cards included)."
+  - "Room.videos, Message.sender and Group.members come from Chat's own copies (no extra calls)."
+  - "discussion → Chat GetDiscussion (2,000 ms, NULL). Discussion.myRooms → Chat ListMyRoomsForVideo, 1,000 ms, EMPTY on failure, only when the field is asked for; always empty for a vendor, without a call (CR-23). A room member whose notice says the video was deleted reaches the read-only room through it (FR-DL-11)."
+  - "CUSTOMER only, except discussion (also VENDOR), and notifications and notificationBell (every role)."
+traceability:
+  use_cases: []
+  stories: [ST-08, ST-16, ST-17, ST-20, ST-21]
+  journeys: []
+  decisions: ["§6.4 DataLoader", "§8.1 ownership map (Liked list split between Engagement and Video)"]
+behaviour:
+  main_flow:
+    - "likedVideos: ListLiked; GetVideoCards(ids); join in order; drop missing."
+    - "mySubscriptions: ListMySubscriptions; GetChannels(ids); join; drop missing."
+    - "Others: one call each."
+  alternative_flows:
+    - name: Video down
+      steps: ["Liked and My subscriptions fail with SERVICE_UNAVAILABLE; Friends and Groups pages are unaffected."]
+  edge_cases: ["An empty Liked list — no Video call; the web app shows its empty message (FR-LK-06)."]
+user_messages:
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: "Query.myFriends, friendRequests, findPeople, likedVideos, mySubscriptions"}
+    - {contract: graphql/chat.graphqls, operation: "Query.myGroups, myInvitations, group, room, roomMessages, roomPicker, discussion"}
+    - {contract: graphql/video.graphqls, operation: Query.watchHistory}
+    - {contract: graphql/notification.graphqls, operation: "Query.notifications, notificationBell"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: "EngagementService/ListFriends, ListFriendRequests, FindPeople, ListLiked, ListMySubscriptions", policy: "queries (2 s)"}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: "ChatService/ListMyGroups, ListMyInvitations, GetGroup, GetRoom, ListRoomMessages, GetRoomPicker, GetDiscussion", policy: "queries (2 s)"}
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListMyRoomsForVideo, policy: "crossServiceFields (1 s, fail open)"}
+    - {contract: proto/sparta/video/v1/video.proto, method: "VideoService/GetVideoCards, GetChannels, ListHistory", policy: "queries (2 s)"}
+    - {contract: proto/sparta/notification/v1/notification.proto, method: "NotificationService/ListNotifications, GetBell", policy: "queries (2 s)"}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "gateway JWT", authorization: ["CUSTOMER (discussion: also VENDOR; notifications: every role)"], input_validation: ["schema types"], data_classes: ["private lists of the caller"], never_log: ["search text"], threats: []}
+rate_limits: [{scope: per user, limit: "findPeople 30 / min (@rateLimit)", reply: "RATE_LIMITED"}]
+resilience:
+  - {dependency: "each owning service", timeout: "2 s", retry: 1, breaker: yes, on_failure: "that page fails; other pages unaffected", cap: AVAILABILITY}
+consistency: {transactions: [], races: [{case: "video deleted between the two calls", solution: "missing cards dropped"}], idempotency: "reads"}
+caching: []
+performance: {targets: [{metric: "Liked page of 12", target: "≤ 500 ms p95 (two calls)", source: "NFR-PE-01"}], expected_load: "-"}
+observability: {metrics: ["graphql_request_seconds{operation}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "12 liked videos", when: "likedVideos runs", then: "one ListLiked and one GetVideoCards with 12 ids; order kept", covers: [FR-LK-01]}
+  - {id: AC-2, given: "one liked video deleted between the calls", when: "run", then: "11 cards, no error", covers: [FR-LK-04]}
+  - {id: AC-3, given: "20 subscriptions", when: "mySubscriptions runs", then: "one ListMySubscriptions and one GetChannels; name, subscribers and available videos shown", covers: [FR-SB-01]}
+  - {id: AC-4, given: "friends, groups and history pages", when: "run", then: "one call each to the owner", covers: [FR-FR-01, FR-GR-05, FR-HI-01]}
+  - {id: AC-5, given: "a deleted video in its read-only week, with a room only for it", when: "a member and the vendor ask for discussion with myRooms", then: "the member gets the READ_ONLY room; the vendor an empty list without a call", covers: [FR-DL-11]}
+tests:
+  unit: []
+  integration: ["GraphQL with GrpcStub services: AC-1 to AC-5 (call counts asserted)"]
+  contract: ["stubs from contracts-test"]
+  api: ["@ApiTest per query; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: query Liked { likedVideos(first: 12) { edges { node { video { title } likedAt } } } }"]
+out_of_scope: ["The services' list logic"]
+done_when: ["All acceptance criteria pass in CI."]

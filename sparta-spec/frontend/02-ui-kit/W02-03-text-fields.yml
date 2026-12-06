@@ -1,0 +1,142 @@
+# W02-03 · Text fields
+id: W02-03
+title: "Text fields"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-01
+used_by:
+  - W02-04
+  - W02-05
+  - W02-06
+goal: "Field, text box, large text box, password box and code box."
+pages: []
+requirements:
+  functional:
+    - FR-SU-04
+    - FR-SU-05
+  non_functional:
+    - NFR-US-05
+    - NFR-SE-07
+  change_requests: []
+design:
+  - "M02.4 Forms"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user who types something
+  i_want: text boxes with a visible label, a hint and a clear error next to them, and password and code boxes that are easy to use
+  so_that: I can fill forms quickly, also with a password manager or by pasting a code, and I always know what is wrong (FR-SU-05)
+priority: Must
+preconditions:
+  - "W02-01 is done."
+postconditions:
+  - "@base/ui offers Field, TextBox, LargeTextBox, PasswordBox and CodeBox, with stories of all states."
+business_rules:
+  - "Field (M02.4) wraps every input: label always visible above it (never only a placeholder), an optional hint below the label, and the error below the input. The input is joined to its label (for/id) and to its hint and error (aria-describedby); with an error it has aria-invalid=true (NFR-US-05)."
+  - "The space for the hint is always kept; an error pushes only what is below it (M02.9). The error starts with a small danger icon, so colour is never the only sign."
+  - "The UI kit knows no rules (M02.7). The module gives the error text; the form helper (W02-06) decides when it shows."
+  - "TextBox and LargeTextBox (a growing text area, 3 lines at first, at most 12 lines high, then it scrolls inside): states empty, filled, focus, error, off and read-only. The module gives the most characters allowed; the box doesn't let the user type more (maxLength). A counter '980 / 1000' appears when web.ui.counter-from-percent (90 %) of the limit is used, and screen readers hear it only when the limit is reached."
+  - "PasswordBox (FR-SU-04): a text box with a Show / Hide button inside it (an IconButton with aria-pressed). It shows the password only while the user wants; it goes back to hidden when the form is sent. autocomplete is current-password for login and new-password for new passwords, so password managers work. The UI kit doesn't check strength; the module gives the rules."
+  - "M02.10: a password box and a code box are emptied when their form is sent or closed. They never keep a value in any storage."
+  - "CodeBox (FR-SU-06): one box, not six, with the number of digits from the module (6). inputmode numeric, autocomplete one-time-code (phones offer the code from the email or SMS), letter spacing so it looks like separate digits. Pasting '123 456' or '123-456' keeps only the digits. When the last digit is typed, it says 'complete', so the module may send at once."
+  - "NFR-SE-07: values are plain text in and out. A value with HTML in it stays text."
+  - "Text boxes are 16px or bigger, so phones don't zoom in when a box gets focus."
+  - "All are client components and work with React Hook Form through a ref (W02-06)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-12, FD-13]
+  prototype: [P-01, P-02, P-03, P-06]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Label", "Hint (optional)", "Input with --inp corners and a --field border", "Counter near the limit", "Error with icon"]
+  wide: "Fields are as wide as their form, at most 560px for single-line boxes."
+  narrow: "Fields are full width."
+  states: {loading: none, empty: "Label and empty box; a placeholder only as an example, never as the label.", filled: "The value.", working: "Read-only while the form is sending (W02-06).", error: "Danger border, icon and error text under the box.", offline: none}
+  texts:
+    - {where: "password box button", text: "Show password / Hide password"}
+    - {where: "counter", text: "980 / 1000"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The module puts an input inside a Field with label, hint and error."
+    - "2. The user types; the input tells the form helper the new value."
+    - "3. The form helper gives an error text, or none, back to the Field."
+  alternative_flows:
+    - name: Paste a code
+      steps:
+        - "The user pastes '123 456' into the CodeBox; it keeps 123456 and says 'complete'."
+  edge_cases:
+    - "Typing past the limit — nothing more is typed; the counter shows 1000 / 1000 and screen readers hear it."
+    - "A password manager fills the box — the form helper gets the value as if it was typed."
+    - "Letters pasted into the CodeBox — only the digits are kept."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Field, gets: "label, hint, error, the input", tells: "nothing"}
+    - {component: TextBox / LargeTextBox, gets: "value, most characters, off, read-only", tells: "new value, leaving the box"}
+    - {component: PasswordBox, gets: "value, autocomplete kind", tells: "new value, leaving the box"}
+    - {component: CodeBox, gets: "number of digits, value", tells: "new value, complete"}
+  controller: []
+  data: []
+offers:
+  - {name: "Field, TextBox, LargeTextBox, PasswordBox, CodeBox", gets: "see layers", gives: "the pieces"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "is the password shown", kept_in: "memory of the piece", until: "the form is sent or closed"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of every page with a form (SSG forms too)"
+  lcp: none
+  inp: "Typing redraws only this input and its counter."
+  cls: "The hint space is kept; the large text box grows down only."
+  size: "under 5 KB compressed"
+accessibility:
+  keyboard: ["Tab reaches every box and the Show button."]
+  focus: []
+  screen_reader: ["Label, hint and error are read with the box. The Show button says if the password is shown."]
+security:
+  network: []
+  shown_text: ["Values are plain text (NFR-SE-07)."]
+  access: []
+  device: ["Password and code values are never saved; they are emptied after sending or closing (M02.10)."]
+  never_log: ["Values of password and code boxes."]
+configuration:
+  - web.ui.counter-from-percent (90)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a Field with label, hint and error", when: "a screen reader reaches the box", then: "it reads the label, the hint and the error, and the box is marked invalid", covers: [NFR-US-05, FR-SU-05]}
+  - {id: AC-2, given: "a PasswordBox", when: "Show password is pressed, then the form is sent", then: "the password is visible, then hidden again and the box is empty", covers: [FR-SU-04]}
+  - {id: AC-3, given: "a CodeBox of 6 digits", when: "'123 456' is pasted", then: "the value is 123456 and it says complete", covers: []}
+  - {id: AC-4, given: "a LargeTextBox with a limit of 1000", when: "900 characters are typed, then 1100", then: "the counter appears at 900, typing stops at 1000, and 1000 / 1000 is read out", covers: []}
+  - {id: AC-5, given: "the value <b>Nimal</b><img src=x onerror=alert(1)>", when: "it is typed and shown back", then: "it is shown exactly as typed and nothing runs", covers: [NFR-SE-07]}
+  - {id: AC-6, given: "a text box on a phone (375px)", when: "it gets focus", then: "the page doesn't zoom", covers: []}
+tests:
+  unit: ["CodeBox paste cleaning"]
+  component: ["all states of each box", "AC-1 to AC-5"]
+  browser: ["AC-6 in WebKit at 375px", "a password manager fill (autocomplete attributes present)"]
+  accessibility: ["axe on every story"]
+fake_data: []
+storybook: ["Field: with hint, with error", "TextBox: empty, filled, focus, error, off, read-only", "LargeTextBox: counter near the limit", "PasswordBox: hidden, shown", "CodeBox: empty, half, complete, error"]
+out_of_scope: ["When an error shows and the form rules (W02-06)", "Password strength rules (W06)"]
+done_when:
+  - All acceptance criteria pass.

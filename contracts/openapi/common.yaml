@@ -1,0 +1,355 @@
+openapi: 3.1.0
+info:
+  title: SPARTA shared API components
+  version: 1.0.0
+  description: |
+    Shared pieces used by every SPARTA REST API (account-api.yaml, video-api.yaml).
+    Conventions (sparta-architecture.html §11.1):
+    - JSON fields are camelCase; ids are UUIDv7 strings; times are ISO-8601 UTC ending in Z;
+      durations are whole seconds (…Sec); sizes are bytes (…Bytes); enums are UPPER_SNAKE.
+    - A missing field means "not asked for"; null means "there is none".
+    - Text is trimmed at both ends, control characters are refused, length counts characters.
+    - Every reply carries X-Request-Id and Cache-Control: no-store (except JWKS).
+    - Errors always use the Error schema; `code` comes from the error catalogue (CON-03).
+    Transport policy (components.x-transport-policy) applies to every endpoint unless an operation sets its own
+    x-timeout-ms or x-rate-limit: gateway timeout 10 s, body ≤ 1 MB, CORS for the web domain only, security headers on every reply.
+paths: {}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access JWT (RS256, about 1 minute; claims sub, role, exp only, NFR-SE-19), checked by the gateway with the JWKS keys.
+    uploadCredential:
+      type: apiKey
+      in: header
+      name: X-Upload-Token
+      description: Opaque credential for one upload only (A-12). 15-minute sliding expiry, extended by each part-url request, 24 h at most (NFR-SE-15).
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Optional request id (UUID). The gateway creates one when missing and returns it on every reply (NFR-MA-01).
+      schema: {type: string, format: uuid}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-made UUID. A retry with the same key within 24 h returns the same reply and does the work once (NFR-DI-02).
+      schema: {type: string, format: uuid}
+  headers:
+    X-Request-Id:
+      description: The request id, for tracing (NFR-MA-01).
+      schema: {type: string, format: uuid}
+    RateLimit-Limit:
+      description: Requests allowed in the current window.
+      schema: {type: integer}
+    RateLimit-Remaining:
+      description: Requests left in the current window.
+      schema: {type: integer}
+    Retry-After:
+      description: Seconds to wait before trying again (on 429).
+      schema: {type: integer}
+    Cache-Control:
+      description: API data is personal, so nothing is cached (§11.1).
+      schema:
+        type: string
+        examples:
+          - no-store
+    Strict-Transport-Security:
+      description: HTTPS only, for a year, including subdomains.
+      schema:
+        type: string
+        examples:
+          - max-age=31536000; includeSubDomains
+    X-Content-Type-Options:
+      description: Browsers must not guess content types.
+      schema:
+        type: string
+        examples:
+          - nosniff
+    Referrer-Policy:
+      description: Never send page addresses to other sites.
+      schema:
+        type: string
+        examples:
+          - no-referrer
+    Content-Security-Policy:
+      description: API replies are data, never pages or scripts.
+      schema:
+        type: string
+        examples:
+          - default-src 'none'; frame-ancestors 'none'
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+      description: UUIDv7 (§8.2).
+      examples: ["0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61"]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable code from the error catalogue. Clients rely on this, not on the message.
+              examples: ["USERNAME_TAKEN"]
+            message:
+              type: string
+              description: Plain English, safe to show to the user.
+              examples: ["This username is already taken."]
+            field:
+              type: [string, "null"]
+              description: The request field that caused the error, if any.
+              examples: ["username"]
+            requestId:
+              $ref: '#/components/schemas/Uuid'
+            details:
+              type: object
+              additionalProperties: true
+              description: Extra data for some codes, e.g. retryAfterSec, triesLeft.
+    Role:
+      type: string
+      enum: [CUSTOMER, VENDOR, SUPER_ADMIN]
+    Home:
+      type: string
+      enum: [CUSTOMER_DASHBOARD, VENDOR_DASHBOARD, ADMIN_HOME, CONTENT_RIGHTS]
+      description: Where the web app sends the user after login (FR-LI-04). CONTENT_RIGHTS for a vendor who hasn't accepted the statement yet (FR-VM-11).
+    UserSummary:
+      type: object
+      required: [id, role]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        role: {$ref: '#/components/schemas/Role'}
+        username:
+          type: [string, "null"]
+          description: Customers only.
+        firstName:
+          type: [string, "null"]
+          description: Customers only.
+        lastName:
+          type: [string, "null"]
+          description: Customers only.
+        vendorName:
+          type: [string, "null"]
+          description: Vendors only (the channel name).
+    AuthTokens:
+      type: object
+      required: [accessToken, accessTokenExpiresInSec, refreshToken, refreshTokenExpiresInSec, user, home]
+      properties:
+        accessToken:
+          type: string
+          description: Keep in memory only, never in storage (§8.5).
+        accessTokenExpiresInSec:
+          type: integer
+          examples: [60]
+        refreshToken:
+          type: string
+          description: Opaque. Rotated on every refresh. The web app never keeps it in the browser - its web server keeps it (CR-27, §8.5); a mobile app keeps it in secure storage.
+        refreshTokenExpiresInSec:
+          type: integer
+          description: 1800 (30 min idle) or 2592000 (30 days with Remember me, customers only).
+          examples: [1800]
+        user: {$ref: '#/components/schemas/UserSummary'}
+        home: {$ref: '#/components/schemas/Home'}
+    Password:
+      type: string
+      minLength: 8
+      maxLength: 128
+      pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$'
+      description: At least 8 characters with an uppercase letter, a lowercase letter and a digit (FR-SU-04). 128 at most, to keep hashing cheap.
+      writeOnly: true
+    Code6:
+      type: string
+      pattern: '^\d{6}$'
+      description: A 6-digit code (FR-SU-06); pasting works.
+      examples: ["482913"]
+  responses:
+    BadRequest:
+      description: A field is invalid. Codes FIELD_INVALID, PASSWORD_MISMATCH, or an endpoint-specific 400 code.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/X-Request-Id'}
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: {code: FIELD_INVALID, message: "Username must be 3–30 letters, digits or _.", field: username, requestId: "0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61"}}
+    Unauthenticated:
+      description: No access JWT, or it has expired. Code UNAUTHENTICATED. The web app refreshes and retries once.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+    Forbidden:
+      description: The caller's role may not do this (FR-LI-09). Code FORBIDDEN.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+    NotFound:
+      description: Not found, or not yours (the two look the same, NFR-PR-03).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+    RateLimited:
+      description: Too many requests. Code RATE_LIMITED (gateway limit, NFR-SE-06) unless the endpoint lists its own 429 codes.
+      headers:
+        Retry-After: {$ref: '#/components/headers/Retry-After'}
+        RateLimit-Limit: {$ref: '#/components/headers/RateLimit-Limit'}
+        RateLimit-Remaining: {$ref: '#/components/headers/RateLimit-Remaining'}
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    PayloadTooLarge:
+      description: Request body over 1 MB. Code PAYLOAD_TOO_LARGE.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+    ServerError:
+      description: A bug. Code INTERNAL_ERROR, with the requestId for support.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+    GatewayTimeout:
+      description: The gateway gave up waiting (timeout). Code GATEWAY_TIMEOUT.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+        Strict-Transport-Security:
+          $ref: '#/components/headers/Strict-Transport-Security'
+        X-Content-Type-Options:
+          $ref: '#/components/headers/X-Content-Type-Options'
+        Referrer-Policy:
+          $ref: '#/components/headers/Referrer-Policy'
+        Content-Security-Policy:
+          $ref: '#/components/headers/Content-Security-Policy'
+  x-transport-policy:
+    timeoutMs: 10000
+    timeoutReply: 504 with code GATEWAY_TIMEOUT
+    maxBodyBytes: 1048576
+    cors:
+      allowedOrigins:
+        - https://app.sparta.example
+        - http://localhost:3000
+      allowedMethods:
+        - GET
+        - POST
+        - DELETE
+      allowedHeaders:
+        - Authorization
+        - Content-Type
+        - Idempotency-Key
+        - X-Request-Id
+        - X-Upload-Token
+      exposedHeaders:
+        - X-Request-Id
+        - RateLimit-Limit
+        - RateLimit-Remaining
+        - Retry-After
+      allowCredentials: false
+      maxAgeSec: 600
+    securityHeaders:
+      - Strict-Transport-Security
+      - X-Content-Type-Options
+      - Referrer-Policy
+      - Content-Security-Policy
+      - Cache-Control
+    generalRateLimits:
+      perUser: 100 per minute (NFR-SE-06, tunable)
+      perIpPublic: 60 per minute on public endpoints

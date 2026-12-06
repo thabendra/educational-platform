@@ -1,0 +1,150 @@
+# W07-06 · Search results
+id: W07-06
+title: "Search results"
+module: "M07 Discovery"
+step: 3
+status: "ready"
+depends_on:
+  - W07-01
+  - W07-04
+  - W05-04
+used_by: []
+goal: "Channels and videos that match the text."
+pages:
+  - C-03
+requirements:
+  functional:
+    - FR-HF-04
+    - FR-HF-06
+    - FR-HF-08
+  non_functional:
+    - NFR-PE-06
+  change_requests: []
+design:
+  - M07.3
+  - M07.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer who searched
+  i_want: matching channels first, then matching videos, newest first
+  so_that: I can follow a channel or open a video straight from the results (FR-HF-04, M07.3)
+priority: Must
+preconditions:
+  - "W07-01 (long lists), W07-04 (search box) and W05-04 (Subscribe) are done."
+postconditions:
+  - "/search?q= (C-03) shows the results of one search call, drawn on the server on the first load."
+business_rules:
+  - "One call (M07.3): search(text: q, first: 12) gives up to 3 channels and the first 12 videos; more videos with search(text, after) through useVideoList (W07-01)."
+  - "FR-HF-04: heading 'Results for “java”'. First up to 3 channels: the channel's round picture (letters, W02-08), its name as a link to /channel/[id], SubscriberCount and SubscribeButton (W05-04; each Channel goes through putChannel). Then the videos, newest first."
+  - "The text comes from ?q= (W01-01: 1 to 100 characters, spaces at both ends removed). A missing or empty q makes no call and shows 'Search for videos and channels.' (FR-HF-08: an empty search does nothing). FIELD_INVALID is treated the same."
+  - "FR-HF-08: no channels and no videos shows 'No videos or channels match “java”'. Only channels: the channels and 'No videos match “java”'."
+  - "FR-HF-06: only what the backend sends: available videos and channels of vendors who weren't removed."
+  - "Each search is a new address (push, W01-05); Back returns to the earlier results from the store (FD-27)."
+  - "Errors: SERVICE_UNAVAILABLE shows the ErrorBox 'Search couldn't load.' with Try again; RATE_LIMITED the catalogue text with Try again."
+  - "SSR (CR-27): the first load is drawn on the server with getServerSession."
+  - "NFR-PE-06: results within 1.5 s p95."
+  - "The text is shown as text only; a prepared link can't run a script (M07.11)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-19]
+  decisions: [FD-27]
+  prototype: [C-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["h1 'Results for “java”'", "Up to 3 channel rows with Subscribe", "Videos with Load more"]
+  wide: "Channel rows over the grid."
+  narrow: "Channel rows stacked; Subscribe under the name."
+  states: {loading: "Grey channel rows and cards.", empty: "No videos or channels match “java”", filled: "Channels and videos.", working: none, error: "Search couldn't load. Try again", offline: "The ErrorBox with the no-network text."}
+  texts:
+    - {where: "heading", text: "Results for “java”"}
+    - {where: "nothing found", text: "No videos or channels match “java”"}
+    - {where: "channels only", text: "No videos match “java”"}
+    - {where: "no text", text: "Search for videos and channels."}
+    - {where: "error", text: "Search couldn't load."}
+    - {where: "end", text: "That's all the videos for “java”."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer searches 'java'; /search?q=java opens with 'Java Lanka' and 12 videos."
+    - "2. They press Subscribe on 'Java Lanka'; it changes at once (W05-04)."
+    - "3. They scroll; more videos load."
+  alternative_flows:
+    - name: Nothing found
+      steps:
+        - "'qqq' — 'No videos or channels match “qqq”'."
+  edge_cases:
+    - "/search?q=<script>alert(1)</script> — the text shows; nothing runs."
+    - "The same channel shown twice on the page (row and watch link) — both buttons change together."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: SearchResultsPage, gets: "q, the result", tells: "try again"}
+    - {component: ChannelRow, gets: "a Channel", tells: "nothing (link and Subscribe)"}
+  controller:
+    - {name: useSearchResults, does: "reads search, fills channel states, continues videos with useVideoList"}
+  data:
+    - {name: search, does: "the query through W03-06"}
+    - {name: loadSearchOnServer, does: "the same on the web server for SSR"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.search(text, first: 12, after) : SearchResult", when: "the page opens with a q, unless kept; near the end for more videos", after: "channels and videos show", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: FIELD_INVALID, user_sees: "Search for videos and channels."}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (W07-01)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Search couldn't load. (Try again)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the search text", kept_in: "address ?q=", until: "the user leaves the page"}
+  - {what: "the results", kept_in: "store, kept 5 minutes (FD-27)", until: "5 minutes unused"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load, CSR after"
+  lcp: "The first card's picture or the first channel row."
+  inp: "Subscribe changes in the same frame (W05-04)."
+  cls: "Grey rows and cards in the final sizes."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Channel name then Subscribe in each row."]
+  focus: ["Focus to the h1 on open."]
+  screen_reader: ["Channels and videos are two sections with headings."]
+security:
+  network: []
+  shown_text: ["The search text as text only."]
+  access: ["Customers only."]
+  device: []
+  never_log: ["Search text"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "channels 'Java Lanka' and 'Learn JAVA' and videos titled '…java…'", when: "'java' is searched", then: "up to 3 channels with Subscribe come first, then the videos newest first", covers: [FR-HF-04]}
+  - {id: AC-2, given: "a prepared video titled 'java tips' and a removed vendor's channel 'Java Old'", when: "'java' is searched", then: "neither appears", covers: [FR-HF-06]}
+  - {id: AC-3, given: "'qqq', an empty search and only spaces", when: "each is tried", then: "'No videos or channels match “qqq”', and the empty ones make no call", covers: [FR-HF-08]}
+  - {id: AC-4, given: "search at capacity", when: "a search is made", then: "results show within 1.5 s p95", covers: [NFR-PE-06]}
+  - {id: AC-5, given: "/search?q=<script>alert(1)</script>", when: "it opens", then: "the text shows and nothing runs", covers: [FR-HF-04]}
+tests:
+  unit: ["useSearchResults: no q, channels only, nothing found"]
+  component: ["SearchResultsPage in every state", "ChannelRow"]
+  browser: ["AC-1 to AC-3, AC-5 with the fake backend", "AC-4 in the speed test"]
+  accessibility: ["axe on the results"]
+fake_data: ["Channels and videos for 'java'; a prepared video; a removed vendor"]
+storybook: ["SearchResultsPage: channels and videos, channels only, nothing, error"]
+out_of_scope: ["The search box (W07-04)", "Subscribe (W05-04)"]
+done_when:
+  - All acceptance criteria pass.

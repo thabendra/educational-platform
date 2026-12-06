@@ -1,0 +1,164 @@
+# ACC-11 · Profile view and edit
+id: ACC-11
+title: "Profile view and edit"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-02
+  - PLT-04
+  - CON-02
+used_by:
+  - ACC-22
+goal: "Show and edit names and username; a rename sends account.renamed."
+requirements:
+  functional:
+    - FR-PF-01
+    - FR-PF-02
+    - FR-PF-03
+    - FR-PF-06
+    - FR-PF-07
+    - FR-PF-08
+    - FR-PF-09
+  non_functional:
+    - NFR-DI-11
+  change_requests: []
+architecture:
+  - §5.16
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer (and any role for viewing)
+  i_want: to see my profile and change my first name, last name and username
+  so_that: my new username shows everywhere straight away and the old one becomes free
+priority: Must
+actors: [Customer, Vendor, Super Admin (view only), Account, GraphQL, Video / Chat / Engagement (copies via account.renamed)]
+preconditions:
+  - "ACC-02 (sessions), PLT-04 (outbox), CON-02 (AccountService proto) are done."
+postconditions:
+  - "gRPC AccountService/GetMe and UpdateProfile served (GraphQL me, myProfile, updateProfile)."
+business_rules:
+  - "FR-PF-01: the profile shows first name, last name, username and email (email read-only); FR-PF-06: vendors and the Super Admin see only their name / channel name and email and can change only their password (ACC-12)."
+  - "FR-PF-02: first and last name 1–50 characters (account.name.max-length), username 3–30 letters, digits or _ (account.username.pattern), unique ignoring capital letters."
+  - "FR-PF-03: the email can't be changed (not in the input)."
+  - "FR-PF-09: two saves on two devices — the last save wins for names (no version check); the username is checked at save time by the unique index: the second identical name gets USERNAME_TAKEN."
+  - "FR-PF-08 / Flow 17: one transaction updates the row and writes account.renamed {userId, username, firstName, lastName, vendorName: null, role} with aggregateVersion = the new row version; the old username is free at once; copies update WHERE version < new (PLT-06)."
+  - "Only CUSTOMER may call UpdateProfile (FORBIDDEN otherwise; GraphQL @auth checks first, Account checks again, NFR-SE-04)."
+  - "A username that is held by a pending sign-up (username:{name} in Redis) also counts as taken (it is reserved for 10 minutes, FR-SU-15)."
+  - "Saving unchanged values writes nothing and sends no event."
+  - "Me also returns mustAcceptContentRights for vendors (ACC-22)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-27]
+  stories: [ST-12]
+  journeys: []
+  decisions: ["§5.16 Flow 17 notes (a changed username spreads)", "§8.3 copies", "§7.2 account.renamed"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "GetMe: load the user by x-user-id; reply Me {id, role, username?, firstName?, lastName?, vendorName?, email, mustAcceptContentRights}."
+    - "UpdateProfile {firstName, lastName, username}: role check; text rules (CON-04) and field rules; compare with current; nothing changed → return Me."
+    - "Username changed: check the Redis hold username:{lower(new)} (held by a sign-up → USERNAME_TAKEN)."
+    - "Transaction: UPDATE users SET names, username, version = version + 1; outbox account.renamed. Unique violation users_username_uk → USERNAME_TAKEN."
+    - "Reply Me (the new values at once)."
+  alternative_flows:
+    - name: Account DB down
+      steps:
+        - "UNAVAILABLE → GraphQL SERVICE_UNAVAILABLE; nothing saved."
+  edge_cases:
+    - "Only capital letters changed in the username (John → john) — allowed; the unique index (lower) sees the same user."
+    - "A rename and then a quick second rename — two events with versions n and n+1; copies keep the newest (PLT-06)."
+    - "Suspended user — has no valid token (ACC-02), can't call."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: USERNAME_TAKEN, text: "This username is already taken."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/common.graphqls, operation: "Query.me"}
+    - {contract: graphql/account.graphqls, operation: "Query.myProfile, Mutation.updateProfile"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/GetMe}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/UpdateProfile}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "read; update names, username"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis:
+  - {key: "username:{lower(username)}", value: signupId, ttl: "-", written_by: "ACC-03 (read here)"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: account.renamed, when: "names or username changed", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → GraphQL → gRPC metadata"
+  authorization: ["GetMe: any role, own data only", "UpdateProfile: CUSTOMER only"]
+  input_validation: ["names 1–50", "username pattern"]
+  data_classes: ["email: private (only to the person)", "username and names: public-to-members (PLT-18)"]
+  never_log: [email, names]
+  threats: []
+rate_limits:
+  - {scope: "per user, updateProfile", limit: "10 / min (@rateLimit, BFF-01)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "statement 5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["users row + outbox account.renamed"]
+  races:
+    - {case: "two people take the same username at once", solution: "unique index; the second gets USERNAME_TAKEN"}
+    - {case: "same user saves on two devices", solution: "last save wins (no version check), both raise the version"}
+  idempotency: "saving the same values again changes nothing"
+caching: []
+performance:
+  targets:
+    - {metric: "updateProfile", target: "≤ 1 s p95", source: NFR-PE-07}
+    - {metric: "new username visible in other services", target: "≤ 1 min (normally seconds)", source: "FR-PF-08, NFR-DI-09"}
+  expected_load: "low"
+observability:
+  metrics: ["account_profile_updated_total{renamed=true|false}"]
+  logs: [{event: profile.updated, level: INFO, fields: "userId, usernameChanged, requestId"}]
+  alerts: []
+configuration:
+  - account.name.max-length
+  - account.username.pattern
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["GraphQL and Caffeine caches may show the old name for 5–10 s elsewhere (§5.16, accepted as \"straight away\")."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer", when: "they read their profile", then: "names, username and email are returned", covers: [FR-PF-01]}
+  - {id: AC-2, given: "a new free username", when: "they save it", then: "Me shows it, account.renamed with the new version is in the outbox, and the old name can be taken by another user", covers: [FR-PF-02, FR-PF-08]}
+  - {id: AC-3, given: "two users saving the same new username at once", when: "both save", then: "one succeeds, the other gets USERNAME_TAKEN", covers: [FR-PF-09, NFR-DI-01]}
+  - {id: AC-4, given: "two saves of different names on two devices", when: "both run", then: "the later values remain", covers: [FR-PF-09]}
+  - {id: AC-5, given: "a vendor", when: "they call updateProfile", then: "FORBIDDEN", covers: [FR-PF-06, NFR-SE-04]}
+  - {id: AC-6, given: "a username held by a pending sign-up", when: "a customer saves it", then: "USERNAME_TAKEN", covers: [FR-SU-15]}
+tests:
+  unit: ["field rules"]
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-6; outbox row checked with EventContract"]
+  contract: ["gRPC messages from account.proto; GraphQL mapping tested in BFF-06"]
+  api: ["@ApiTest for me, myProfile, updateProfile; @AccessTest per role"]
+  security: ["AC-5"]
+  performance: []
+test_data: ["demo customers"]
+local_run:
+  - "GraphQL: mutation { updateProfile(input: {firstName: \"A\", lastName: \"B\", username: \"new_name\"}) { me { username } } }"
+out_of_scope:
+  - "Copies updating in other services (VID-01, ENG-01, CHT-01); vendor rename by the Super Admin (ACC-16)"
+done_when:
+  - All acceptance criteria pass in CI.

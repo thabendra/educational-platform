@@ -1,0 +1,128 @@
+# W02-07 · Boxes, lists and tables
+id: W02-07
+title: "Boxes, lists and tables"
+module: "M02 UI kit"
+step: 1
+status: "ready"
+depends_on:
+  - W02-02
+used_by:
+  - W01-03
+  - W14-02
+  - W16-01
+goal: "Box, list, list row and a table that becomes boxes below 960 px."
+pages: []
+requirements:
+  functional:
+    - FR-CM-01
+    - FR-VL-08
+  non_functional:
+    - NFR-US-09
+    - NFR-CO-03
+  change_requests: []
+design:
+  - "M02.4 Showing things"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user, and especially the vendor and the Super Admin with their lists
+  i_want: boxes, lists and tables that look the same everywhere and are easy to read on a phone too
+  so_that: long lists never need sideways scrolling (NFR-US-09, NFR-CO-03)
+priority: Must
+preconditions:
+  - "W02-02 is done (rows have buttons and ⋮ menus)."
+postconditions:
+  - "@base/ui offers Box, List, ListRow and Table, with stories of all states."
+business_rules:
+  - "Box (M02.4): --surface background, --r-lg corners, --lift shadow in light (none in dark, as the prototype), padding --s-6 (--s-4 on narrow). Optional title with a heading level given by the module (h2 or h3), so the page's heading order stays right."
+  - "List and ListRow: a list (<ul>) of rows. A row has an optional picture on the left (profile picture or video picture), text in the middle (a main line and up to two quiet lines), and actions on the right. On narrow screens the actions move below the text (M02.4). A row that opens something has one main link (the title), never a click handler on the whole row, so screen readers read one link and not the whole row."
+  - "Table (FR-CM-01, FR-VL-08): a real <table> with <th scope='col'> headers on wide screens. The module gives the columns (name, how to draw the cell, optional alignment) and the rows. Below 960px each row becomes a small box: every cell shows its column name before its value, and the actions go to the end of the box. This is done with CSS only (data-label on each cell), so the screen reader still reads a table."
+  - "A table never scrolls sideways (NFR-CO-03). Long values (emails, names) wrap; numbers are right-aligned on wide screens."
+  - "A Table has a caption for screen readers (for example 'Customers'), given by the module, shown or hidden."
+  - "Empty, loading and error states are not drawn by these pieces: the module puts an empty message (W02-10), grey rows (W02-11) or an error box in their place. Paging is W02-12."
+  - "Row actions: at most two visible buttons, more go into the ⋮ menu of the row (W02-02)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-12]
+  prototype: [A-02, V-02, C-08]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Box with optional title", "List rows: picture, text, actions", "Table: caption, header row, rows with actions"]
+  wide: "Table with columns; list rows with actions on the right."
+  narrow: "Each table row is a box with labels; list row actions go below the text."
+  states: {loading: none, empty: none, filled: "Rows.", working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The module gives columns and rows (or list items)."
+    - "2. The piece draws them; on narrow screens CSS changes the layout, the HTML stays the same."
+  alternative_flows: []
+  edge_cases:
+    - "An email of 80 characters in a cell — it wraps; the table never gets wider than the screen."
+    - "A row is removed — the others close the gap (the module removes it from the rows)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: Box, gets: "title, heading level, content", tells: "nothing"}
+    - {component: List / ListRow, gets: "picture, main link or text, quiet lines, actions", tells: "nothing"}
+    - {component: Table, gets: "caption, columns, rows, actions per row", tells: "nothing"}
+  controller: []
+  data: []
+offers:
+  - {name: "Box, List, ListRow, Table", gets: "see layers", gives: "the pieces"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "part of SSR and CSR pages; no JavaScript is needed to draw them"
+  lcp: none
+  inp: "Rows are plain HTML; a long list draws in steps (the module pages it, W02-12)."
+  cls: "Pictures in rows have fixed sizes."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Only links and buttons in rows get focus, not the rows."]
+  focus: []
+  screen_reader: ["Tables keep table meaning on narrow screens; captions name them; each row has one main link."]
+security:
+  network: []
+  shown_text: ["Cells and rows show plain text."]
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the customers table with name, username, email, status, sign-up date and last login", when: "it is shown at 1440px", then: "it is a table with six column headers", covers: [FR-CM-01]}
+  - {id: AC-2, given: "the same table", when: "it is shown at 375px", then: "each row is a box with labelled values, there is no sideways scrolling, and a screen reader still reads a table", covers: [NFR-US-09, NFR-CO-03]}
+  - {id: AC-3, given: "a list row with two actions", when: "it is shown at 375px", then: "the actions are below the text", covers: [NFR-US-09]}
+  - {id: AC-4, given: "a list of 20 videos with page buttons (W02-12)", when: "it is shown", then: "it uses the Table on wide screens and boxes on narrow ones", covers: [FR-VL-08]}
+  - {id: AC-5, given: "a row with a 120-character email", when: "it is shown at 375px", then: "the email wraps inside the box", covers: [NFR-CO-03]}
+tests:
+  unit: []
+  component: ["Table and List with sample rows"]
+  browser: ["AC-2 and AC-5 at 375px, measuring that the page is not wider than the screen"]
+  accessibility: ["axe on every story", "table semantics at 375px"]
+fake_data: []
+storybook: ["Box: with and without title", "List: rows with picture, quiet lines and actions, narrow", "Table: customers sample, wide and narrow, long values"]
+out_of_scope: ["Empty, loading and error states (W02-10, W02-11)", "Page buttons and Load more (W02-12)"]
+done_when:
+  - All acceptance criteria pass.

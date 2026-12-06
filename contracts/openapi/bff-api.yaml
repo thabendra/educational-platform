@@ -1,0 +1,148 @@
+openapi: 3.1.0
+info:
+  title: SPARTA GraphQL endpoint (HTTP contract)
+  version: 1.0.0
+  description: |
+    The HTTP side of the GraphQL layer (BFF, A-10). The schema itself — types, fields, @auth, @errors,
+    @cost, @rateLimit, @timeout — is in contracts/graphql/*.graphqls. This file covers what a schema can't:
+    headers, size and time limits, rate limits, transport errors and security headers.
+    Follows the GraphQL-over-HTTP style: request errors (the query can't run at all) use 4xx;
+    field errors (some fields failed) return 200 with data plus errors[] (partial results).
+    Shared pieces and the transport policy: common.yaml.
+servers:
+  - url: https://api.sparta.example
+    description: AWS (scripted, not deployed, CR-01)
+  - url: http://localhost:8080
+    description: local kind cluster (§9.3)
+tags:
+  - name: graphql
+paths:
+  /v1/graphql:
+    post:
+      tags: [graphql]
+      operationId: graphql
+      summary: Run a GraphQL query or mutation
+      description: |
+        Limits checked before running (NFR-SE-06): query text ≤ 10 KB, depth ≤ 8, cost ≤ 1,000
+        (each field's @cost; list fields multiplied by first/last/pageSize), at most 1 operation per request.
+        Introspection is off in production. Each field's own @timeout says how long GraphQL waits for the
+        service behind it (gRPC deadline); the whole request times out at 10 s.
+        Subscriptions are not used: live updates come over the chat WebSocket and SSE.
+      x-requirements: [NFR-SE-06, NFR-SE-04, NFR-CO-08, NFR-PE-01, NFR-MA-01]
+      x-timeout-ms: 10000
+      x-rate-limit: {perUser: "100 per minute (general, NFR-SE-06)", perField: "see @rateLimit in the schema"}
+      x-graphql-limits:
+        maxQueryBytes: 10240
+        maxDepth: 8
+        maxCost: 1000
+        maxOperationsPerRequest: 1
+        introspection: "off in production, on locally"
+      x-error-codes:
+        "400": [GRAPHQL_PARSE_FAILED, GRAPHQL_VALIDATION_FAILED, QUERY_TOO_DEEP, QUERY_TOO_COSTLY, QUERY_TOO_LARGE, OPERATION_NAME_REQUIRED]
+        "401": [UNAUTHENTICATED]
+        "413": [PAYLOAD_TOO_LARGE]
+        "429": [RATE_LIMITED]
+        "504": [GATEWAY_TIMEOUT]
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GraphQLRequest'}
+            example:
+              operationName: WatchPage
+              query: "query WatchPage($id: UUID!) { video(id: $id) { id title likeCount likedByMe } }"
+              variables: {id: "0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61"}
+      responses:
+        "200":
+          description: |
+            The query ran. `data` holds the result; `errors` lists fields that failed, each with
+            extensions.code from the catalogue and the path of the field (partial results, A-10).
+          headers:
+            X-Request-Id: {$ref: './common.yaml#/components/headers/X-Request-Id'}
+            RateLimit-Limit: {$ref: './common.yaml#/components/headers/RateLimit-Limit'}
+            RateLimit-Remaining: {$ref: './common.yaml#/components/headers/RateLimit-Remaining'}
+            Cache-Control: {$ref: './common.yaml#/components/headers/Cache-Control'}
+            Strict-Transport-Security: {$ref: './common.yaml#/components/headers/Strict-Transport-Security'}
+            X-Content-Type-Options: {$ref: './common.yaml#/components/headers/X-Content-Type-Options'}
+            Referrer-Policy: {$ref: './common.yaml#/components/headers/Referrer-Policy'}
+            Content-Security-Policy: {$ref: './common.yaml#/components/headers/Content-Security-Policy'}
+          content:
+            application/graphql-response+json:
+              schema: {$ref: '#/components/schemas/GraphQLResponse'}
+              example:
+                data: {video: {id: "0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61", title: Intro to Java, likeCount: 42, likedByMe: null}}
+                errors:
+                  - message: "Likes are unavailable right now."
+                    path: [video, likedByMe]
+                    extensions: {code: SERVICE_UNAVAILABLE, requestId: "0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61"}
+        "400":
+          description: The request can't run (bad syntax, unknown field, too deep, too costly, too long). No data.
+          headers:
+            X-Request-Id: {$ref: './common.yaml#/components/headers/X-Request-Id'}
+          content:
+            application/graphql-response+json:
+              schema: {$ref: '#/components/schemas/GraphQLResponse'}
+        "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
+        "413": {$ref: './common.yaml#/components/responses/PayloadTooLarge'}
+        "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        "500": {$ref: './common.yaml#/components/responses/ServerError'}
+        "504": {$ref: './common.yaml#/components/responses/GatewayTimeout'}
+components:
+  schemas:
+    GraphQLRequest:
+      type: object
+      additionalProperties: false
+      required: [query, operationName]
+      properties:
+        query:
+          type: string
+          maxLength: 10240
+        operationName:
+          type: string
+          description: Required, so logs and metrics name every operation (NFR-MA-03).
+        variables:
+          type: object
+          additionalProperties: true
+    GraphQLError:
+      type: object
+      required: [message, extensions]
+      properties:
+        message:
+          type: string
+          description: Plain English, safe to show.
+        path:
+          type: array
+          items: {type: [string, integer]}
+        locations:
+          type: array
+          items:
+            type: object
+            properties:
+              line: {type: integer}
+              column: {type: integer}
+        extensions:
+          type: object
+          required: [code, requestId]
+          properties:
+            code:
+              type: string
+              description: From the error catalogue (CON-03); same codes as REST.
+            requestId: {$ref: './common.yaml#/components/schemas/Uuid'}
+            field:
+              type: [string, "null"]
+              description: For input errors, the input field.
+            details:
+              type: object
+              additionalProperties: true
+    GraphQLResponse:
+      type: object
+      properties:
+        data:
+          type: [object, "null"]
+          additionalProperties: true
+        errors:
+          type: array
+          items: {$ref: '#/components/schemas/GraphQLError'}

@@ -1,0 +1,194 @@
+# SPARTA backend specs: index and build order
+# Build from layer 0 upwards; a spec starts only when everything in depends_on is done.
+# Other services are replaced by stubs that follow the contracts (01-contracts).
+project: SPARTA
+scope: backend
+total_specs: 134
+layers:
+  0: foundation (platform + contracts)
+  1: inside one service (other services stubbed)
+  2: GraphQL page queries
+  3: integration on the kind cluster
+packets:
+  - folder: 00-platform
+    prefix: PLT
+    name: "Platform (shared foundation)"
+    specs:
+      - {id: PLT-01, file: PLT-01-service-template.yml, title: "Service template", layer: 0, depends_on: []}
+      - {id: PLT-02, file: PLT-02-local-environment.yml, title: "Local environment", layer: 0, depends_on: [PLT-01]}
+      - {id: PLT-03, file: PLT-03-common-columns-ids-errors.yml, title: "Common columns, IDs and error format", layer: 0, depends_on: [PLT-01]}
+      - {id: PLT-04, file: PLT-04-outbox-relay.yml, title: "Outbox and relay", layer: 0, depends_on: [PLT-03, PLT-02, PLT-07]}
+      - {id: PLT-05, file: PLT-05-processed-events-listener.yml, title: "Processed events and listener base", layer: 0, depends_on: [PLT-03, PLT-07]}
+      - {id: PLT-06, file: PLT-06-copy-tables-resync.yml, title: "Copy tables and resync", layer: 0, depends_on: [PLT-05, PLT-07, CON-02]}
+      - {id: PLT-07, file: PLT-07-jobs-leader-lock-purge.yml, title: "Scheduled jobs, leader lock and batched purge", layer: 0, depends_on: [PLT-03]}
+      - {id: PLT-08, file: PLT-08-observability.yml, title: "Observability", layer: 0, depends_on: [PLT-01]}
+      - {id: PLT-09, file: PLT-09-ci-pipeline-template.yml, title: "CI pipeline template", layer: 0, depends_on: [PLT-01, PLT-02]}
+      - {id: PLT-10, file: PLT-10-aws-infrastructure-terraform.yml, title: "AWS infrastructure with Terraform", layer: 0, depends_on: [PLT-02]}
+      - {id: PLT-11, file: PLT-11-kubernetes-platform.yml, title: "Kubernetes platform", layer: 0, depends_on: [PLT-10, PLT-01, PLT-08]}
+      - {id: PLT-12, file: PLT-12-messaging-topology.yml, title: "Messaging topology", layer: 0, depends_on: [PLT-10, CON-01]}
+      - {id: PLT-13, file: PLT-13-seed-data.yml, title: "Seed data", layer: 0, depends_on: [PLT-02, PLT-03, PLT-06]}
+      - {id: PLT-14, file: PLT-14-backups-restore-drill.yml, title: "Backups and restore drill", layer: 0, depends_on: [PLT-10, PLT-02, PLT-13]}
+      - {id: PLT-15, file: PLT-15-load-capacity-tests.yml, title: "Load and capacity tests", layer: 3, depends_on: [INT-01, INT-06, PLT-13]}
+      - {id: PLT-16, file: PLT-16-security-hardening-review.yml, title: "Security hardening and review", layer: 3, depends_on: [PLT-11, GW-02, PLT-09, PLT-13]}
+      - {id: PLT-17, file: PLT-17-monitoring-dashboards-alerts.yml, title: "Monitoring dashboards and alerts", layer: 0, depends_on: [PLT-08, PLT-11, PLT-10, PLT-12]}
+      - {id: PLT-18, file: PLT-18-privacy-data-inventory.yml, title: "Privacy data inventory", layer: 0, depends_on: [PLT-03, CON-01]}
+  - folder: 01-contracts
+    prefix: CON
+    name: "Contracts between services"
+    specs:
+      - {id: CON-01, file: CON-01-event-schemas.yml, title: "Event envelope and schemas", layer: 0, depends_on: [PLT-03]}
+      - {id: CON-02, file: CON-02-grpc-protos.yml, title: "gRPC contracts", layer: 0, depends_on: [PLT-01, PLT-03]}
+      - {id: CON-03, file: CON-03-error-codes.yml, title: "Error code catalogue", layer: 0, depends_on: [PLT-03]}
+      - {id: CON-04, file: CON-04-api-conventions.yml, title: "API conventions", layer: 0, depends_on: [PLT-03, CON-03, PLT-07]}
+  - folder: 02-gateway
+    prefix: GW
+    name: "API gateway"
+    specs:
+      - {id: GW-01, file: GW-01-routing.yml, title: "Routing", layer: 1, depends_on: [PLT-01, PLT-08, PLT-11, CON-04]}
+      - {id: GW-02, file: GW-02-jwt-check.yml, title: "JWT check", layer: 1, depends_on: [GW-01, CON-03]}
+      - {id: GW-03, file: GW-03-rate-limits.yml, title: "Rate limits", layer: 1, depends_on: [GW-01, GW-02]}
+      - {id: GW-04, file: GW-04-websocket-sse.yml, title: "WebSocket pinning and SSE", layer: 1, depends_on: [GW-01, GW-02, GW-03]}
+  - folder: 03-account
+    prefix: ACC
+    name: "Account service"
+    specs:
+      - {id: ACC-01, file: ACC-01-signing-keys-jwks.yml, title: "Signing keys and JWKS", layer: 1, depends_on: [PLT-03, PLT-01]}
+      - {id: ACC-02, file: ACC-02-sessions-refresh.yml, title: "Sessions and refresh rotation", layer: 1, depends_on: [ACC-01, PLT-04]}
+      - {id: ACC-03, file: ACC-03-signup-start.yml, title: "Start sign-up", layer: 1, depends_on: [PLT-04, CON-01, CON-03, CON-04]}
+      - {id: ACC-04, file: ACC-04-signup-verify.yml, title: "Verify sign-up code", layer: 1, depends_on: [ACC-03, ACC-02, CON-02]}
+      - {id: ACC-05, file: ACC-05-signup-resend.yml, title: "Resend sign-up code", layer: 1, depends_on: [ACC-03]}
+      - {id: ACC-06, file: ACC-06-login-lockout.yml, title: "Login and lockout", layer: 1, depends_on: [ACC-02, ACC-03]}
+      - {id: ACC-07, file: ACC-07-logout.yml, title: "Logout and log out of all devices", layer: 1, depends_on: [ACC-02, CON-02]}
+      - {id: ACC-08, file: ACC-08-reset-request.yml, title: "Password reset: request", layer: 1, depends_on: [ACC-03, ACC-06]}
+      - {id: ACC-09, file: ACC-09-reset-verify.yml, title: "Password reset: verify code", layer: 1, depends_on: [ACC-08]}
+      - {id: ACC-10, file: ACC-10-reset-complete.yml, title: "Password reset: set new password", layer: 1, depends_on: [ACC-09, ACC-02, PLT-04]}
+      - {id: ACC-11, file: ACC-11-profile.yml, title: "Profile view and edit", layer: 1, depends_on: [ACC-02, PLT-04, CON-02]}
+      - {id: ACC-12, file: ACC-12-change-password.yml, title: "Change password", layer: 1, depends_on: [ACC-06, ACC-07, ACC-10]}
+      - {id: ACC-13, file: ACC-13-customers-admin-list.yml, title: "Customers and Vendors lists (Super Admin)", layer: 1, depends_on: [ACC-02, ACC-03, CON-02, CON-04]}
+      - {id: ACC-14, file: ACC-14-suspend-customer.yml, title: "Suspend and reactivate a customer", layer: 1, depends_on: [ACC-13, ACC-02, PLT-04]}
+      - {id: ACC-15, file: ACC-15-vendor-create-invite.yml, title: "Create a vendor and invite link", layer: 1, depends_on: [ACC-02, PLT-04, ACC-14, CON-04]}
+      - {id: ACC-16, file: ACC-16-vendor-rename-suspend.yml, title: "Rename, suspend and reactivate a vendor", layer: 1, depends_on: [ACC-15, ACC-14]}
+      - {id: ACC-17, file: ACC-17-vendor-remove.yml, title: "Remove a vendor", layer: 1, depends_on: [ACC-16]}
+      - {id: ACC-18, file: ACC-18-action-log.yml, title: "Action log", layer: 1, depends_on: [ACC-14]}
+      - {id: ACC-19, file: ACC-19-feedback-submit.yml, title: "Submit feedback", layer: 1, depends_on: [ACC-02, ACC-03]}
+      - {id: ACC-20, file: ACC-20-feedback-admin.yml, title: "Feedback page and admin home (Super Admin)", layer: 1, depends_on: [ACC-19, ACC-13]}
+      - {id: ACC-21, file: ACC-21-superadmin-bootstrap.yml, title: "Super Admin bootstrap", layer: 1, depends_on: [ACC-15]}
+      - {id: ACC-22, file: ACC-22-content-rights.yml, title: "Content-rights acceptance", layer: 1, depends_on: [ACC-15, ACC-11]}
+      - {id: ACC-23, file: ACC-23-retention-jobs.yml, title: "Account retention jobs", layer: 1, depends_on: [ACC-14, ACC-15, ACC-19, PLT-07]}
+  - folder: 04-video
+    prefix: VID
+    name: "Video service"
+    specs:
+      - {id: VID-01, file: VID-01-vendor-copy-listener.yml, title: "Vendor copy listener", layer: 1, depends_on: [PLT-06, CON-01, PLT-05]}
+      - {id: VID-02, file: VID-02-upload-start-credential.yml, title: "Start upload and upload credential", layer: 1, depends_on: [VID-01, PLT-04, CON-04, CON-02]}
+      - {id: VID-03, file: VID-03-upload-part-urls.yml, title: "Upload part URLs (adaptive)", layer: 1, depends_on: [VID-02]}
+      - {id: VID-04, file: VID-04-upload-complete.yml, title: "Complete upload", layer: 1, depends_on: [VID-03, PLT-04, CON-01]}
+      - {id: VID-05, file: VID-05-upload-pause-resume-cancel.yml, title: "Pause, resume and cancel upload", layer: 1, depends_on: [VID-03]}
+      - {id: VID-06, file: VID-06-upload-sweeper.yml, title: "Upload sweeper", layer: 1, depends_on: [VID-05, PLT-07, VID-01]}
+      - {id: VID-07, file: VID-07-processing-dispatch-results.yml, title: "Processing dispatch and results", layer: 1, depends_on: [VID-04, CON-01, PLT-05, VID-01]}
+      - {id: VID-08, file: VID-08-vendor-video-list.yml, title: "Vendor video list and search", layer: 1, depends_on: [VID-07]}
+      - {id: VID-09, file: VID-09-vendor-dashboard.yml, title: "Vendor dashboard", layer: 1, depends_on: [VID-08, VID-19]}
+      - {id: VID-10, file: VID-10-watch-stream-access.yml, title: "Watch data and stream access", layer: 1, depends_on: [VID-07, VID-01]}
+      - {id: VID-11, file: VID-11-resume-history.yml, title: "Resume positions and watch history", layer: 1, depends_on: [VID-10]}
+      - {id: VID-12, file: VID-12-views.yml, title: "View counting", layer: 1, depends_on: [VID-10, VID-11]}
+      - {id: VID-13, file: VID-13-home-latest-cache.yml, title: "Home: Latest videos with cache", layer: 1, depends_on: [VID-07, VID-01, CON-04]}
+      - {id: VID-14, file: VID-14-subscriptions-feed.yml, title: "Home: From your subscriptions", layer: 1, depends_on: [VID-13, CON-02]}
+      - {id: VID-15, file: VID-15-search-channel-page.yml, title: "Search and channel page", layer: 1, depends_on: [VID-13]}
+      - {id: VID-16, file: VID-16-delete-video.yml, title: "Delete a video", layer: 1, depends_on: [VID-07, PLT-07, VID-11, VID-12]}
+      - {id: VID-17, file: VID-17-delete-again.yml, title: "Delete again", layer: 1, depends_on: [VID-16]}
+      - {id: VID-18, file: VID-18-removed-vendor-videos.yml, title: "Removed vendor's videos", layer: 1, depends_on: [VID-16, VID-01]}
+      - {id: VID-19, file: VID-19-counts-copy-listener.yml, title: "Like and subscriber counts listener", layer: 1, depends_on: [PLT-06, CON-01]}
+      - {id: VID-20, file: VID-20-grpc-get-video-summary.yml, title: "gRPC GetVideoSummary", layer: 1, depends_on: [CON-02, VID-07]}
+      - {id: VID-21, file: VID-21-grpc-get-vendor-stats.yml, title: "gRPC GetVendorStats", layer: 1, depends_on: [CON-02, VID-19]}
+      - {id: VID-22, file: VID-22-raw-cleanup.yml, title: "Raw file clean-up", layer: 1, depends_on: [VID-07, PLT-07]}
+      - {id: VID-23, file: VID-23-reported-reasons.yml, title: "Reported delete reasons page", layer: 1, depends_on: [VID-16, VID-01]}
+      - {id: VID-24, file: VID-24-retention-jobs.yml, title: "Video retention jobs", layer: 1, depends_on: [VID-11, VID-12, VID-04, PLT-07]}
+  - folder: 05-worker
+    prefix: WRK
+    name: "Processing worker"
+    specs:
+      - {id: WRK-01, file: WRK-01-job-consumer.yml, title: "Job consumer", layer: 1, depends_on: [PLT-01, CON-01]}
+      - {id: WRK-02, file: WRK-02-probe-validate.yml, title: "Probe and validate", layer: 1, depends_on: [WRK-01]}
+      - {id: WRK-03, file: WRK-03-encode-cmaf.yml, title: "Encode CMAF ladder", layer: 1, depends_on: [WRK-02]}
+      - {id: WRK-04, file: WRK-04-thumbnail.yml, title: "Thumbnail processing", layer: 1, depends_on: [WRK-01]}
+      - {id: WRK-05, file: WRK-05-parallel-segment-upload.yml, title: "Parallel segment upload", layer: 1, depends_on: [WRK-03]}
+      - {id: WRK-06, file: WRK-06-results-retries-dlq.yml, title: "Results, retries and DLQ", layer: 1, depends_on: [WRK-05]}
+  - folder: 06-engagement
+    prefix: ENG
+    name: "Engagement service"
+    specs:
+      - {id: ENG-01, file: ENG-01-copy-listeners.yml, title: "User and video copy listeners", layer: 1, depends_on: [PLT-06, CON-01]}
+      - {id: ENG-02, file: ENG-02-find-people.yml, title: "Find people", layer: 1, depends_on: [ENG-01, ENG-03]}
+      - {id: ENG-03, file: ENG-03-friend-request-send.yml, title: "Send a friend request", layer: 1, depends_on: [ENG-01, PLT-04]}
+      - {id: ENG-04, file: ENG-04-friend-request-answer.yml, title: "Accept, decline or cancel a request", layer: 1, depends_on: [ENG-03]}
+      - {id: ENG-05, file: ENG-05-friends-list-remove.yml, title: "Friends list and remove friend", layer: 1, depends_on: [ENG-04]}
+      - {id: ENG-06, file: ENG-06-grpc-are-friends.yml, title: "gRPC AreFriends", layer: 1, depends_on: [ENG-04, CON-02]}
+      - {id: ENG-07, file: ENG-07-subscribe.yml, title: "Subscribe and My subscriptions", layer: 1, depends_on: [ENG-01, ENG-03, PLT-04]}
+      - {id: ENG-08, file: ENG-08-grpc-subscriptions.yml, title: "gRPC GetSubscribedChannels and ListSubscribers", layer: 1, depends_on: [ENG-07, CON-02]}
+      - {id: ENG-09, file: ENG-09-like-unlike.yml, title: "Like, unlike and Undo", layer: 1, depends_on: [ENG-01, ENG-07]}
+      - {id: ENG-10, file: ENG-10-liked-list.yml, title: "Liked videos list and search", layer: 1, depends_on: [ENG-09]}
+      - {id: ENG-11, file: ENG-11-counts-job-recount.yml, title: "Counts job and nightly recount", layer: 1, depends_on: [ENG-09, ENG-07, PLT-07]}
+      - {id: ENG-12, file: ENG-12-share-video.yml, title: "Share a video", layer: 1, depends_on: [ENG-05]}
+      - {id: ENG-13, file: ENG-13-cleanup-listeners.yml, title: "Clean-up on delete and removal", layer: 1, depends_on: [ENG-09, ENG-07, ENG-12]}
+      - {id: ENG-14, file: ENG-14-retention-jobs.yml, title: "Engagement retention jobs", layer: 1, depends_on: [ENG-04, ENG-12, PLT-07]}
+  - folder: 07-chat
+    prefix: CHT
+    name: "Discussion and chat service"
+    specs:
+      - {id: CHT-01, file: CHT-01-copy-listeners.yml, title: "User and video copy listeners", layer: 1, depends_on: [PLT-06, CON-01]}
+      - {id: CHT-02, file: CHT-02-groups.yml, title: "Create, rename and delete groups", layer: 1, depends_on: [CHT-01, PLT-04]}
+      - {id: CHT-03, file: CHT-03-invite.yml, title: "Invite a friend", layer: 1, depends_on: [CHT-02, CON-02]}
+      - {id: CHT-04, file: CHT-04-invite-answer-expire.yml, title: "Accept, decline and expire invites", layer: 1, depends_on: [CHT-03, PLT-07]}
+      - {id: CHT-05, file: CHT-05-members.yml, title: "Leave, remove members and ownership", layer: 1, depends_on: [CHT-04]}
+      - {id: CHT-06, file: CHT-06-rooms.yml, title: "Rooms", layer: 1, depends_on: [CHT-02, CON-02]}
+      - {id: CHT-07, file: CHT-07-room-videos.yml, title: "Add and remove room videos", layer: 1, depends_on: [CHT-06, CON-02]}
+      - {id: CHT-08, file: CHT-08-websocket-auth.yml, title: "WebSocket connect and auth", layer: 1, depends_on: [CHT-01]}
+      - {id: CHT-09, file: CHT-09-messages.yml, title: "Room messages", layer: 1, depends_on: [CHT-08, CHT-06]}
+      - {id: CHT-10, file: CHT-10-unread.yml, title: "Unread markers", layer: 1, depends_on: [CHT-09]}
+      - {id: CHT-11, file: CHT-11-reconnect-catchup.yml, title: "Reconnect catch-up", layer: 1, depends_on: [CHT-09]}
+      - {id: CHT-12, file: CHT-12-doubts-ask-list-live.yml, title: "Public doubts: ask, list, live", layer: 1, depends_on: [CHT-08, CHT-01]}
+      - {id: CHT-13, file: CHT-13-answers.yml, title: "Answers and Channel badge", layer: 1, depends_on: [CHT-12]}
+      - {id: CHT-14, file: CHT-14-solution-helpful.yml, title: "Solution and Helpful", layer: 1, depends_on: [CHT-13]}
+      - {id: CHT-15, file: CHT-15-posts-edit-delete-report.yml, title: "Edit, delete, report and remove posts", layer: 1, depends_on: [CHT-13]}
+      - {id: CHT-16, file: CHT-16-make-public.yml, title: "Make public", layer: 1, depends_on: [CHT-09, CHT-12]}
+      - {id: CHT-17, file: CHT-17-video-deleted-handling.yml, title: "Deleted video handling", layer: 1, depends_on: [CHT-07, CHT-12, CHT-15, PLT-07]}
+      - {id: CHT-18, file: CHT-18-grpc-doubt-counts.yml, title: "gRPC doubt counts", layer: 1, depends_on: [CHT-14, CON-02]}
+      - {id: CHT-19, file: CHT-19-retention-jobs.yml, title: "Chat retention jobs", layer: 1, depends_on: [CHT-09, CHT-04, CHT-12, CHT-15, PLT-07]}
+  - folder: 08-notification
+    prefix: NTF
+    name: "Notification service"
+    specs:
+      - {id: NTF-01, file: NTF-01-notices-store-list.yml, title: "Store and list notices", layer: 1, depends_on: [PLT-05, PLT-03]}
+      - {id: NTF-02, file: NTF-02-sse-stream.yml, title: "SSE stream", layer: 1, depends_on: [NTF-01]}
+      - {id: NTF-03, file: NTF-03-bell-count.yml, title: "Bell count", layer: 1, depends_on: [NTF-01, NTF-02]}
+      - {id: NTF-04, file: NTF-04-new-video-fanout.yml, title: "New video fan-out", layer: 1, depends_on: [NTF-01, NTF-08, CON-02]}
+      - {id: NTF-05, file: NTF-05-friend-notices.yml, title: "Friend notices with actions", layer: 1, depends_on: [NTF-01]}
+      - {id: NTF-06, file: NTF-06-group-doubt-notices.yml, title: "Group and doubt notices", layer: 1, depends_on: [NTF-01]}
+      - {id: NTF-07, file: NTF-07-upload-video-notices.yml, title: "Upload and video notices", layer: 1, depends_on: [NTF-01, NTF-02]}
+      - {id: NTF-08, file: NTF-08-unavailable-marking.yml, title: "No longer available marking", layer: 1, depends_on: [NTF-01]}
+      - {id: NTF-09, file: NTF-09-purge-removed.yml, title: "90-day purge and removed accounts", layer: 1, depends_on: [NTF-01, NTF-02, NTF-08, PLT-07]}
+  - folder: 09-graphql
+    prefix: BFF
+    name: "GraphQL layer (BFF)"
+    specs:
+      - {id: BFF-01, file: BFF-01-schema-auth-dataloader.yml, title: "Schema skeleton, auth context and DataLoader", layer: 1, depends_on: [PLT-01, CON-02]}
+      - {id: BFF-02, file: BFF-02-home-search.yml, title: "Home and search queries", layer: 2, depends_on: [BFF-01]}
+      - {id: BFF-03, file: BFF-03-watch-page.yml, title: "Watch page query", layer: 2, depends_on: [BFF-01]}
+      - {id: BFF-04, file: BFF-04-vendor-pages.yml, title: "Vendor page queries", layer: 2, depends_on: [BFF-01]}
+      - {id: BFF-05, file: BFF-05-admin-pages.yml, title: "Admin page queries", layer: 2, depends_on: [BFF-01]}
+      - {id: BFF-06, file: BFF-06-social-pages.yml, title: "Social page queries", layer: 2, depends_on: [BFF-01]}
+  - folder: 10-integration
+    prefix: INT
+    name: "Integration (cross-service flows)"
+    specs:
+      - {id: INT-01, file: INT-01-upload-to-watch.yml, title: "Upload to watch", layer: 3, depends_on: [VID-10, WRK-06, NTF-04]}
+      - {id: INT-02, file: INT-02-delete-cascade.yml, title: "Delete cascade", layer: 3, depends_on: [INT-01, VID-16, ENG-13, CHT-17, NTF-08]}
+      - {id: INT-03, file: INT-03-remove-vendor.yml, title: "Remove a vendor", layer: 3, depends_on: [INT-01, ACC-17, VID-18, ENG-13]}
+      - {id: INT-04, file: INT-04-suspend-user.yml, title: "Suspend a user", layer: 3, depends_on: [INT-01, ACC-14, CHT-08, NTF-02, VID-10]}
+      - {id: INT-05, file: INT-05-invite-to-group.yml, title: "Invite to a group", layer: 3, depends_on: [INT-01, CHT-04, ENG-06, NTF-06]}
+      - {id: INT-06, file: INT-06-home-feed.yml, title: "Home feed with subscriptions", layer: 3, depends_on: [INT-01, VID-14, ENG-08, BFF-02]}
+      - {id: INT-07, file: INT-07-live-doubt.yml, title: "Live doubt and notice", layer: 3, depends_on: [INT-01, CHT-13, NTF-06]}
+# Requirements covered only by the frontend specs (written later).
+frontend_only: [FR-AB-01, FR-AB-02, FR-AB-03, FR-WT-03, FR-WT-04, FR-WT-05, FR-WT-06, FR-WT-07, FR-WT-08, FR-WT-09, FR-WT-12, FR-UP-18, FR-LI-08, FR-GR-14, FR-HF-10, NFR-US-01, NFR-US-02, NFR-US-03, NFR-US-04, NFR-US-05, NFR-US-06, NFR-US-07, NFR-US-08, NFR-US-09, NFR-CO-01, NFR-CO-02, NFR-CO-03, NFR-CO-04, NFR-CO-07]
+# Every spec points into ../../contracts/ for API shapes, events, protos, error texts and config keys.
+contracts: {openapi: contracts/openapi, graphql: contracts/graphql, asyncapi: contracts/asyncapi, proto: contracts/proto, errors: contracts/errors/error-catalogue.yaml, config: contracts/config/config-catalogue.yaml}

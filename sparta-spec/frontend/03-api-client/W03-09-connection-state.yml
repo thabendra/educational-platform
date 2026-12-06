@@ -1,0 +1,132 @@
+# W03-09 · Connection state
+id: W03-09
+title: "Connection state"
+module: "M03 API client"
+step: 1
+status: "ready"
+depends_on:
+  - W03-07
+  - W03-08
+used_by:
+  - W01-08
+goal: "The app knows if it is online, offline, or online without live updates."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-US-03
+    - NFR-RE-05
+  change_requests: []
+design:
+  - M03.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every logged-in user
+  i_want: SPARTA to know and tell me when I'm offline or have no live updates, and to recover by itself
+  so_that: I'm never confused by a page that silently stopped updating, and a lost connection never logs me out (M03.2, M03.7)
+priority: Must
+preconditions:
+  - "W03-07 and W03-08 are done."
+postconditions:
+  - "base/api offers useConnection(): online | offline | liveOff (with which part: chat, notifications or both)."
+business_rules:
+  - "Three states (M03.3): online; offline (the browser says it's offline, or calls fail with no-network and a small check doesn't answer); liveOff (online, but chat or notifications can't be live: refused for too many tabs, or a mistake close code)."
+  - "Offline is decided from navigator.onLine plus evidence: after an offline event, or 2 no-network failures in a row, it is offline; it is online again after an online event followed by one successful call or a successful reconnect of a live connection (navigator.onLine alone isn't trusted)."
+  - "Announcements (design §4): 'connection lost' when offline starts, 'connection back' when it ends. M01 shows or hides the offline bar, M12 sends waiting messages, W03-06 loads old data again."
+  - "M03.12 CLS: the App shell's offline bar appears only after web.offline.bar-delay-ms (2 s) offline, so a short break doesn't flash. It lies over the page and moves nothing. Text: 'You're offline. SPARTA will reconnect by itself.' When back: the bar disappears and a short polite 'Back online' is read by screen readers."
+  - "liveOff text (M03.7): 'Close another SPARTA tab to get live updates.' shown by the App shell as a small notice under the top bar while it lasts; it goes away by itself when the connection works again."
+  - "M03.2: a lost connection never logs the user out and never ends the session (W03-04 keeps trying)."
+  - "NFR-US-03: the texts say what happened and what will happen next; no technical words."
+  - "NFR-RE-05: liveOff for chat or notifications changes nothing else: watching, login and other pages keep working."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-17]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: "The App shell shows the offline bar after 2 s."}
+  texts:
+    - {where: "offline bar (App shell)", text: "You're offline. SPARTA will reconnect by itself."}
+    - {where: "screen reader when back", text: "Back online"}
+    - {where: "live updates off (App shell)", text: "Close another SPARTA tab to get live updates."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Wi-Fi drops; the browser fires offline; the state is offline and 'connection lost' is announced."
+    - "2. After 2 s the bar shows."
+    - "3. Wi-Fi is back; live connections reconnect; the state is online and 'connection back' is announced; the bar goes."
+  alternative_flows:
+    - name: Too many tabs
+      steps:
+        - "W03-07 or W03-08 reports refused; the state is liveOff for that part; the notice shows; when it works again, it goes."
+  edge_cases:
+    - "A 1-second break — no bar."
+    - "navigator.onLine says online but calls fail — offline after 2 failures."
+    - "Offline and liveOff at once — only the offline bar shows."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: connectionState, does: "online/offline from events and evidence, liveOff from W03-07 and W03-08, announcements"}
+  data: []
+offers:
+  - {name: useConnection, gets: "nothing", gives: "online | offline | liveOff(parts), and since when"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: ["connection lost", "connection back"], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "online or offline, liveOff parts", kept_in: "memory", until: "refresh"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser only"
+  lcp: none
+  inp: none
+  cls: "The bar lies over the page and appears only after 2 s."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: ["Showing the bar never moves focus."]
+  screen_reader: ["The bar's text is read politely when it appears; 'Back online' when it goes."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration:
+  - web.offline.bar-delay-ms (2000)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a logged-in page", when: "the network is off for 2 minutes and comes back", then: "the bar appears after 2 s, nobody is logged out, and after it comes back the bar goes and missed messages arrive", covers: [NFR-US-03, NFR-RE-05]}
+  - {id: AC-2, given: "a 1-second break", when: "it happens", then: "no bar appears", covers: []}
+  - {id: AC-3, given: "a 6th tab with chat and notifications refused", when: "the room page is open", then: "'Close another SPARTA tab to get live updates.' shows, the video still plays, and after another tab closes the notice goes", covers: [NFR-US-03, NFR-RE-05]}
+tests:
+  unit: ["state changes from events and evidence", "announcements once per change"]
+  component: []
+  browser: ["AC-1 and AC-2 with Playwright's offline mode", "AC-3 with six pages"]
+  accessibility: ["the bar is read politely"]
+fake_data: []
+storybook: []
+out_of_scope: ["Drawing the bar and notice (W01-08)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,124 @@
+# W00-05 · Test setup
+id: W00-05
+title: "Test setup"
+module: "Setup"
+step: 0
+status: "ready"
+depends_on:
+  - W00-04
+used_by:
+  - W00-07
+goal: "One way to test logic, pieces and pages, with an accessibility check in each page test."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-10
+    - NFR-US-05
+    - NFR-SE-07
+  change_requests:
+    - CR-27
+design:
+  - M02.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of the web app
+  i_want: one simple way to test logic, single pieces and whole pages, with an accessibility check built in
+  so_that: each spec's acceptance criteria become automatic tests, as in the backend
+priority: Must
+preconditions:
+  - "W00-04 is done (tests use the fake backend)."
+postconditions:
+  - "npm test runs unit and component tests. npm run test:browser runs browser tests. Both write a report that the pipeline shows (W00-07)."
+business_rules:
+  - "Three kinds of tests, named in every spec's tests part:"
+  - "  unit — controller and data code without a browser page, and the web server's code in src/server: Vitest in Node with the fake handlers (MSW for Node). Files *.test.ts next to the code. Server code that needs Redis (the session lock, W03-11) uses a real Redis from Testcontainers, as the backend tests do (A-30)."
+  - "  component — one UI part in all its states: Vitest with Testing Library in jsdom. Files *.test.tsx. Tests find elements by role and name, as a screen reader would, never by CSS class."
+  - "  browser — a real browser against the built app, its web server and the fake backend server (W00-04): Playwright with Chromium, Firefox and WebKit (Safari's engine). Files in web/e2e, one folder per module."
+  - "Accessibility: every browser test calls checkA11y() after each new state (axe-core through @axe-core/playwright). A serious or critical finding fails the test (NFR-US-05). Component tests run axe too (vitest-axe)."
+  - "NFR-MA-10 (as the backend): line coverage of controller/ and data/ folders and of src/server ≥ 70 % (Vitest coverage with v8). ui/ folders are covered by component and Storybook tests and are not counted."
+  - "Each acceptance criterion of a spec has one test whose name starts with its spec and AC id, for example 'W10-03 AC-2 Undo brings the video back'. A script lists criteria without a test and fails the pipeline, like the backend's coverage script."
+  - "Browser tests run on the production build: next build, then next start with SPARTA_FAKE=1 and the fake server, so SSG, SSR, the session cookie and the headers are exactly what users get (CR-27). The CSP and the other headers come from the web server itself (W00-08), with local addresses. A CSP error in the browser console fails the test (M02.12, FD-11)."
+  - "Time: tests never wait with fixed sleeps. Fake timers in unit tests; in browser tests the fake backend's scenarios and Playwright's clock control (page.clock) make 30 minutes of idle or a 5-minute buffer instant."
+  - "Device storage in tests: fake-indexeddb in unit tests; each browser test gets a fresh browser context, so nothing leaks between tests."
+  - "Several tabs: browser tests open several pages in one context, so they share storage and BroadcastChannel as real tabs do (needed by M03, M12, M15)."
+  - "Phones: browser tests that a spec marks narrow also run at 375 × 812 with touch (Playwright device iPhone 13 and Pixel 7)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-14, CR-27]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: []
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Vitest config with two projects: node (unit) and jsdom (component), both with the MSW server started and reset in setup files."
+    - "2. Playwright config with the three browsers, a webServer that builds the app once and starts next start and the fake server, traces and screenshots kept only for failed tests."
+    - "3. Helpers in src/test: renderWithApp (puts a component inside the providers of the app: router, query store, theme), loginAs(role) for browser tests (logs in through the real /session/login route against the fake backend, so the browser gets the real cookie), useScenario(name), pushLive(event), checkA11y(), cookiesOf(page)."
+    - "4. One sample test of each kind, so the setup is proven before any module exists."
+  alternative_flows: []
+  edge_cases:
+    - "A test that fails only sometimes — it is fixed or removed, never retried silently. Playwright retries are 0 locally and 1 in CI, and a test that needed a retry is listed in the report as flaky."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers: {ui: [], controller: [], data: []}
+offers:
+  - {name: "test helpers", gets: "role, scenario, events", gives: "renderWithApp, loginAs, useScenario, pushLive, checkA11y"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed: {rendering: none, lcp: none, inp: none, cls: none, size: "0 bytes in the production build"}
+accessibility:
+  keyboard: ["Browser tests for keyboard use press keys (Tab, Enter, Space, arrows, Esc), never click."]
+  focus: ["A helper expects the focused element by role and name."]
+  screen_reader: ["Tests find elements by role and accessible name."]
+security:
+  network: []
+  shown_text: ["A shared test text with HTML in it (<b>Nimal</b><img src=x onerror=alert(1)>) is used in the fake world, so every page shows that user text stays text."]
+  access: []
+  device: ["A helper reads all browser storage and cookies after log out, for the tests of 6.9 and 6.12."]
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "WebKit in Playwright is close to Safari but not the same. Real Safari on an iPhone is checked by hand in W19-05."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the sample tests", when: "npm test and npm run test:browser run", then: "all pass in the three browsers", covers: [NFR-MA-10]}
+  - {id: AC-2, given: "a page with an image without alt text", when: "its browser test calls checkA11y", then: "the test fails and names the element", covers: [NFR-US-05]}
+  - {id: AC-3, given: "controller and data code with 60 % coverage", when: "npm test runs with coverage", then: "it fails the 70 % limit", covers: [NFR-MA-10]}
+  - {id: AC-4, given: "a spec with AC-1 to AC-3 and tests only for AC-1 and AC-2", when: "the criteria script runs", then: "it names the missing AC-3", covers: []}
+  - {id: AC-5, given: "a browser test with page.clock", when: "it moves the clock 30 minutes", then: "it takes less than a second", covers: []}
+  - {id: AC-6, given: "a page part that adds an inline style block", when: "its browser test runs", then: "the CSP blocks it, and the test fails on the console error", covers: [NFR-SE-07]}
+  - {id: AC-7, given: "loginAs(customer) in a browser test", when: "cookiesOf(page) is read", then: "there is exactly one cookie, __Host-sparta-session, HttpOnly, and page JavaScript can't read it", covers: [CR-27]}
+tests:
+  unit: ["criteria script on sample spec files"]
+  component: ["the sample component test"]
+  browser: ["the sample browser test, also at 375 px"]
+  accessibility: ["AC-2"]
+fake_data: ["the HTML test text in world.ts"]
+storybook: []
+out_of_scope: ["Storybook tests (W00-06)", "Running tests in CI (W00-07)"]
+done_when:
+  - All acceptance criteria pass.

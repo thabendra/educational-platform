@@ -1,0 +1,120 @@
+# NTF-07 · Upload and video notices
+id: NTF-07
+title: "Upload and video notices"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+  - NTF-02
+used_by: []
+goal: "Upload success popup, rejected and auto-deleted notices, reported deletes."
+requirements:
+  functional:
+    - FR-UP-16
+    - FR-UP-17
+    - FR-DL-03
+    - FR-PR-06
+    - FR-PR-07
+    - FR-NT-11
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.1
+  - §5.2
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Vendor (and the Super Admin)"
+  i_want: "an Uploaded successfully popup, notices when my video is available, rejected or auto-deleted, and the Super Admin told about reported delete reasons"
+  so_that: "I know what happened to every upload, and the Super Admin sees reasons vendors chose to report (FR-UP-16, FR-UP-17, FR-PR-06, FR-PR-07, FR-DL-03, FR-NT-11)"
+priority: Must
+actors: [Vendors, Super Admin, Video (video.* events), Account (account.created), Notification]
+preconditions:
+  - "NTF-01 (notices) is done."
+postconditions:
+  - "Table admin_copy; handlers for video.upload_completed, video.published (vendor part), video.rejected, video.upload_auto_deleted, video.deleted (reported part) and account.created."
+business_rules:
+  - "video.upload_completed → vendor: UPLOAD_DONE, \"“{title}” uploaded successfully. It's being prepared now.\", target VIDEO / videoId, popup true: a popup event plus the notice (FR-UP-16, FR-NT-06; the only popup)."
+  - "video.published → vendor: VIDEO_AVAILABLE, \"“{title}” is now available to customers.\", target VIDEO, no popup (FR-PR-07). (The subscribers' notices are NTF-04, in the same handler.)"
+  - "video.rejected → vendor: UPLOAD_REJECTED, \"“{title}” couldn't be published: {reason}\", where reason is Video's plain text (VID-07, NFR-US-03), covering both REJECTED and FAILED (FR-PR-06); target VIDEO (the rejected video stays in the vendor's list until deleted; a FAILED one is unavailable at once because it was deleted)."
+  - "video.upload_auto_deleted → vendor, list only (FR-UP-17): rule NETWORK_10_MIN → UPLOAD_AUTO_DELETED \"Failed to upload “{fileName}”: the connection was lost for more than 10 minutes.\"; rule MANUAL_PAUSE_20_MIN → \"Successfully deleted “{fileName}”: it was paused for more than 20 minutes.\" No target."
+  - "video.deleted with reported = true (FR-DL-03, FR-NT-11) → every ACTIVE Super Admin in admin_copy: DELETE_REPORTED, \"A vendor deleted “{title}” and reported a reason: {reason}\", target CHANNEL / vendorId, category REPORTS. With reported = false nobody is told (FR-DL-09). (NTF-08 handles the unavailable marking of the same event.)"
+  - "admin_copy: account.created with role SUPER_ADMIN adds a row; NTF-07 adds to NTF-02's account.suspended / reactivated handlers: they update its status. Only the Super Admin is kept (Notification has no other copy and needs no names)."
+  - "Handlers use processed_events (dedupe true) and NoticeWriter."
+traceability:
+  use_cases: []
+  stories: [ST-01, ST-02, ST-04, ST-14]
+  journeys: []
+  decisions: ["§5.1 upload done popup", "§5.2 rejected / failed notice", "FR-NT-06 popup only for upload success"]
+behaviour:
+  main_flow:
+    - "Each event → the vendor's (or Super Admin's) notice via NoticeWriter; push (and popup for UPLOAD_DONE)."
+  alternative_flows: []
+  edge_cases: ["An upload completed and published within seconds — both notices, in their own order of arrival."]
+user_messages: []
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: popup}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: admin_copy
+      purpose: "The Super Admin account(s), for DELETE_REPORTED."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: status, type: varchar(16), null: false, default: "'ACTIVE'", notes: "ACTIVE | SUSPENDED"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [user_id]
+      unique: []
+      foreign_keys: []
+      checks: ["admin_copy_status_ck: status IN ('ACTIVE','SUSPENDED')"]
+      indexes: []
+      triggers: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: insert}
+    - {name: processed_events, owner_spec: PLT-05, access: insert}
+  migrations:
+    - "V2__create_admin_copy.sql"
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: video.upload_completed, queue: sparta-notification--video-events, idempotency: "processed_events + unique key"}
+    - {event: video.published, queue: sparta-notification--video-events, idempotency: "unique key (with NTF-04)"}
+    - {event: video.rejected, queue: sparta-notification--video-events, idempotency: "processed_events + unique key"}
+    - {event: video.upload_auto_deleted, queue: sparta-notification--video-events, idempotency: "processed_events + unique key"}
+    - {event: video.deleted, queue: sparta-notification--video-events, idempotency: "processed_events + unique key (with NTF-08)"}
+    - {event: account.created, queue: sparta-notification--account-events, idempotency: "processed_events"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: ["event schemas"], data_classes: ["delete reasons: the vendor's and, if reported, the Super Admin's only"], never_log: ["reasons"], threats: []}
+rate_limits: []
+resilience: [{dependency: "Notification DB", timeout: "listener timeout (PLT-05)", retry: "SQS redelivery", breaker: no, on_failure: "event comes back; DLQ after 5 (alert)", cap: CONSISTENCY}]
+consistency: {transactions: ["one per event"], races: [], idempotency: "processed_events"}
+caching: []
+performance: {targets: [{metric: "upload done → popup", target: "≤ 30 s (typical seconds)", source: "NFR-PE-11"}], expected_load: "-"}
+observability: {metrics: ["notification_notices_written_total{type}", "notification_popups_total"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an upload completes", when: "handled", then: "a popup and an UPLOAD_DONE notice for the vendor", covers: [FR-UP-16]}
+  - {id: AC-2, given: "both auto-delete rules", when: "handled", then: "Failed to upload / Successfully deleted in the list, no popup", covers: [FR-UP-17]}
+  - {id: AC-3, given: "a FAILED result", when: "video.rejected is handled", then: "the plain reason in the vendor's list", covers: [FR-PR-06]}
+  - {id: AC-4, given: "a published video", when: "handled", then: "the vendor's VIDEO_AVAILABLE notice, no popup", covers: [FR-PR-07]}
+  - {id: AC-5, given: "a delete with reported true, and one with false", when: "handled", then: "the Super Admin gets one DELETE_REPORTED; nothing for the second", covers: [FR-DL-03, FR-NT-11, FR-DL-09]}
+tests:
+  unit: ["texts per event"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-5"]
+  contract: ["video.* and account.created via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: ["EventExamples"]
+local_run: ["Upload a demo clip as the seed vendor and watch the popup"]
+out_of_scope: ["Subscribers' notices (NTF-04); unavailable marking (NTF-08)"]
+done_when: ["All acceptance criteria pass in CI."]

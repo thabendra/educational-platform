@@ -1,0 +1,150 @@
+# WRK-01 · Job consumer
+id: WRK-01
+title: "Job consumer"
+service: "Processing worker"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-01
+  - CON-01
+used_by:
+  - WRK-02
+  - WRK-04
+goal: "Take processing jobs from the queue; safe to repeat, master manifest written last."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-RE-07
+  change_requests: []
+architecture:
+  - §5.2
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Processing Worker
+  i_want: to take one processing job at a time, keep it while I work, and never lose or double it
+  so_that: every completed upload is prepared exactly once in effect, even when pods crash or scale (NFR-RE-07)
+priority: Must
+actors: [Worker pods (0–10, KEDA), SQS sparta-jobs, S3]
+preconditions:
+  - "PLT-01 (template; Worker image with FFmpeg via EXTRA_PACKAGES), CON-01 (process.video), PLT-12 (sparta-jobs) are done."
+postconditions:
+  - "services/worker: a Spring Boot app with no HTTP API (management port only), no database and no Redis; one consumer of sparta-jobs."
+  - "The job pipeline (WRK-02 to WRK-06) runs per message in a local temp folder."
+business_rules:
+  - "events.yaml x-consumer: batch size 1, concurrency 1 per pod (worker.concurrency); KEDA scales 0–10 pods on queue length including in-flight messages (PLT-11)."
+  - "The Worker does not use PLT-05's transactional listener (it has no database and runs far longer than 45 s): it uses Spring Cloud AWS SQS with manual acknowledgement and PLT-05's Visibility.extend for the heartbeat."
+  - "Heartbeat: every worker.visibility-heartbeat-sec (300 s) the message's visibility is set to 900 s again, so a long encode never reappears to another pod (BR-PR-04: no time limit)."
+  - "Done marker (§5.2): streams/{videoId}/master.m3u8 and streams/{videoId}/meta.json are written last. A job whose marker already exists skips straight to reporting DONE from meta.json (covers a crash between writing and reporting)."
+  - "Deleted while preparing (FR-PR-03): before the work and before each rendition the Worker checks that raw/{videoId}/source.mp4 still exists (HEAD); 404 → stop, delete local files and the message, send no result (Video already handles the delete)."
+  - "Temp space: the raw file and outputs go to an emptyDir volume of 20 GiB (Helm value, raw ≤ 4 GB plus renditions), wiped after each job."
+  - "The message is deleted only after the result is sent (WRK-06), so no job is lost (NFR-RE-07)."
+  - "Shutdown (scale-in or rollout): stop the heartbeat, set the message's visibility to 0 so another pod takes it at once, delete temp files, exit; the job restarts from the beginning (outputs are overwritten; idempotent)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-11]
+  stories: [ST-02]
+  journeys: [J-2]
+  decisions: ["§5.2 Flow 2 (idempotent worker, heartbeat, no lost jobs)", "A-16 CMAF", "§9.2 worker 0–10 by KEDA"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Receive one message (long poll 20 s); parse process.video {jobId, videoId, attempt, rawKey, thumbnailKey}; receiveCount from ApproximateReceiveCount; start the heartbeat."
+    - "2. receiveCount above worker.max-attempts (3) → report FAILED at once without processing (WRK-06), so a job that crashes pods can't loop."
+    - "3. Done marker exists → WRK-06 reports DONE from meta.json."
+    - "4. HEAD raw; download raw to temp (S3 streaming GET, checksum compared with the object's ETag)."
+    - "5. WRK-04 thumbnail, WRK-02 probe, WRK-03 encode with WRK-05 upload, then meta.json and the master manifests."
+    - "6. WRK-06 sends the result, then deletes the message; stop the heartbeat; wipe temp."
+  alternative_flows:
+    - name: Any unexpected error
+      steps:
+        - "WRK-06's retry rule: visibility 0 (comes back at once, silently, BR-PR-05)."
+  edge_cases:
+    - "A malformed message — log ERROR, leave it (it reaches the DLQ after 5 receives; alert)."
+    - "Two pods with the same job (heartbeat missed by a long GC pause) — both write the same keys; Video's conditional publish keeps the result single."
+user_messages: []
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  consumes_from:
+    - {contract: asyncapi/events.yaml, channel: jobsQueue, message: processVideo}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage:
+  - {bucket: sparta-raw, key: "raw/{videoId}/source.mp4, raw/{videoId}/thumbnail.*", access: "read (HEAD, GET)"}
+  - {bucket: sparta-media, key: "streams/{videoId}/meta.json, master.m3u8, manifest.mpd", access: "read (done marker), write (WRK-05)"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes:
+    - {event: process.video, queue: sparta-jobs, idempotency: "done marker in S3; Video's conditional publish"}
+  work_queues:
+    - {queue: sparta-jobs, role: receive}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "Worker IAM role (PLT-10): read sparta-raw, write sparta-media, receive sparta-jobs, send sparta-results"
+  authorization: []
+  input_validation: ["message parsed into the generated class", "keys must match raw/{videoId}/… (no other keys accepted)"]
+  data_classes: ["vendor content (public once published)"]
+  never_log: []
+  threats:
+    - {threat: "A crafted file attacks FFmpeg", mitigation: "WRK-02 sandbox rules: no network protocols, non-root read-only container, temp only, resource limits"}
+rate_limits: []
+resilience:
+  - {dependency: "S3", timeout: "SDK defaults with retries", retry: "SDK (3)", breaker: no, on_failure: "attempt fails → retry rule", cap: AVAILABILITY}
+  - {dependency: "SQS", timeout: "-", retry: "SDK", breaker: no, on_failure: "message reappears after visibility", cap: AVAILABILITY}
+consistency:
+  transactions: []
+  races: [{case: "duplicate delivery", solution: "done marker + Video's conditional publish"}]
+  idempotency: "outputs overwritten; result handled once by Video"
+caching: []
+performance:
+  targets:
+    - {metric: "1 hour of 1080p prepared", target: "about the encode time of the ladder on a c6i.2xlarge (no fixed limit, BR-PR-04)", source: "BR-PR-04"}
+    - {metric: "job picked up after complete", target: "≤ 3 min when scaled to 0 (node start), ≤ 30 s when a pod is up", source: "PLT-11"}
+  expected_load: "5–6 uploads a day; 50 at peak (NFR-CAP-05)"
+observability:
+  metrics: ["worker_jobs_total{outcome}", "worker_job_seconds{step=download|probe|encode|upload} (histogram)", "worker_heartbeats_total"]
+  logs:
+    - {event: job.started, level: INFO, fields: "jobId, videoId, receiveCount"}
+    - {event: job.stopped_raw_missing, level: INFO, fields: "jobId, videoId"}
+  alerts: ["jobs-backlog older than 30 min; dlq-not-empty on sparta-jobs-dlq (PLT-17)"]
+configuration:
+  - worker.concurrency
+  - worker.visibility-heartbeat-sec
+  - worker.max-attempts
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A job interrupted by scale-in or a crash starts again from the beginning."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a job for a 30-minute 720p demo clip", when: "the Worker runs", then: "outputs in sparta-media, one DONE result, the job message deleted", covers: [NFR-RE-07]}
+  - {id: AC-2, given: "the Worker killed mid-encode", when: "another pod takes the job", then: "it completes and one DONE result arrives", covers: [NFR-RE-07]}
+  - {id: AC-3, given: "the done marker already written", when: "the job is delivered again", then: "no encoding, DONE sent again from meta.json", covers: []}
+  - {id: AC-4, given: "the raw file deleted during encoding", when: "the next rendition starts", then: "the Worker stops, sends nothing and deletes the message", covers: [FR-PR-03]}
+  - {id: AC-5, given: "an encode of 40 minutes", when: "it runs", then: "the message never becomes visible to another pod (heartbeats every 5 min)", covers: [BR-PR-04]}
+  - {id: AC-6, given: "a message received the 4th time", when: "the Worker gets it", then: "FAILED is sent at once without processing", covers: [FR-PR-06]}
+tests:
+  unit: ["receive-count rule", "done-marker logic"]
+  integration: ["LocalStack S3 + SQS with small generated clips (FFmpeg test source): AC-1 to AC-6"]
+  contract: ["process.video and processing.result via EventContract"]
+  api: []
+  security: []
+  performance: ["encode time of the demo clips recorded in PLT-15"]
+test_data: ["FFmpeg-generated test clips (PLT-13 tools)"]
+local_run: ["scripts/local/deploy.sh worker, then upload a demo clip (PLT-13)"]
+out_of_scope: ["Probe (WRK-02), encode (WRK-03), thumbnail (WRK-04), upload (WRK-05), results (WRK-06)"]
+done_when: ["All acceptance criteria pass in CI."]

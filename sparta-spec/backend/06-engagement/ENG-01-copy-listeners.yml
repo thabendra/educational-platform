@@ -1,0 +1,188 @@
+# ENG-01 · User and video copy listeners
+id: ENG-01
+title: "User and video copy listeners"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-06
+  - CON-01
+used_by:
+  - ENG-02
+  - ENG-03
+  - ENG-07
+  - ENG-09
+goal: "Keep user_copy and video_copy current from account and video events."
+requirements:
+  functional:
+    - FR-FR-02
+    - FR-LK-03
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Engagement service
+  i_want: my own small copy of the people and videos I work with, kept current from Account's and Video's events
+  so_that: Find people, friend lists, likes and subscriptions work without calling another service on every request (§8.9, FR-FR-02, FR-LK-03)
+priority: Must
+actors: [Engagement, Account (account.* events, ListAccountsForSync), Video (video.* events, ListVideosForSync)]
+preconditions:
+  - "PLT-06 (copy tables and resync) and CON-01 (event schemas) are done."
+postconditions:
+  - "Tables user_copy and video_copy in the Engagement database, filled by listeners and the resync job, read by ENG-02 to ENG-13."
+business_rules:
+  - "§8.3 / PLT-06: only the listener and the resync job write a copy; feature code only reads it. Every apply is WHERE copy.version < new (listener dedupe = false, version check)."
+  - "user_copy holds every role (customers, vendors, Super Admin): customers for Find people and friend lists, vendors for subscriptions (the channel and its name), the Super Admin only so it can be filtered out. Fields: username, first_name, last_name (customers), vendor_name (vendors, the channel name), role, status, version."
+  - "Status mapping: account.created → ACTIVE for every role (Engagement treats an invited vendor like an active one, so INVITED from the resync is stored as ACTIVE too); account.suspended → SUSPENDED; account.reactivated → ACTIVE; account.removed → DELETED (row kept as the marked-gone record); account.content_rights_accepted is ignored (Engagement doesn't use it)."
+  - "account.renamed updates username, first_name, last_name and vendor_name; for a vendor it also updates video_copy.channel_name of all that vendor's rows WHERE channel_name_version < new (one UPDATE, at most a few hundred rows)."
+  - "video_copy holds only AVAILABLE and DELETED videos (§5.13): video.published → AVAILABLE with vendor_id, title, channel_name and channel_name_version; video.updated → title (no sender in v1, handled anyway); video.deleted → DELETED (the marked-gone record against the like race, §5.13). A video that isn't in the copy is not Available."
+  - "video_copy has two field groups (PLT-06): the video group (status, title, vendor_id; version from Video) and the channel-name group (channel_name; channel_name_version, Account's version). video.published carries both; account.renamed only the second."
+  - "Resync (PLT-06): user_copy from AccountSyncService/ListAccountsForSync (all roles; REMOVED rows become DELETED), video_copy from VideoSyncService/ListVideosForSync; at start-up when the table is empty and weekly. The same upsert as events."
+  - "Copies hold public data only, never email (NFR-PR-01). DELETED rows are kept (a few thousand small rows); they block late events and late likes."
+  - "pg_trgm is enabled in this spec's first migration (CREATE EXTENSION IF NOT EXISTS pg_trgm), for the search indexes here and in ENG-10."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-16, ST-21]
+  journeys: []
+  decisions: ["§8.3 copies", "§8.9 Engagement tables", "§5.13 video copy and marked-gone record", "§5.16 Flow 17 renames spread"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Account listener (queue sparta-engagement--account-events): map the event to a user_copy upsert WHERE version < aggregateVersion; for a VENDOR rename also update video_copy.channel_name."
+    - "2. Video listener (queue sparta-engagement--video-events): map to a video_copy upsert of the video group WHERE version < aggregateVersion; video.published also sets the channel-name group WHERE channel_name_version < channelNameVersion."
+    - "3. Resync job (PLT-06) pages through both sync calls with the same upserts."
+  alternative_flows:
+    - name: Event arrives before the create
+      steps: ["The upsert creates the row with the fields it has (PLT-06 rule)."]
+    - name: Late video.published after video.deleted
+      steps: ["Its version is lower than the DELETED row's, so nothing changes."]
+  edge_cases:
+    - "A vendor renamed before any of their videos is published — video.published later carries the new name and its version."
+    - "Video.deleted for a video never published — a DELETED row is created (harmless)."
+user_messages: []
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountSyncService/ListAccountsForSync, policy: "client-policies.yaml (RETRY_LATER)"}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoSyncService/ListVideosForSync, policy: "client-policies.yaml (RETRY_LATER)"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: user_copy
+      purpose: "Copy of Account's public user data (§8.9)."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: role, type: varchar(16), null: true, notes: "CUSTOMER | VENDOR | SUPER_ADMIN"}
+        - {name: status, type: varchar(16), null: true, notes: "ACTIVE | SUSPENDED | DELETED"}
+        - {name: username, type: varchar(30), null: true, notes: "customers"}
+        - {name: first_name, type: varchar(50), null: true}
+        - {name: last_name, type: varchar(50), null: true}
+        - {name: vendor_name, type: varchar(50), null: true, notes: "vendors: the channel name"}
+        - {name: version, type: bigint, null: false, default: "0"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [user_id]
+      unique: []
+      foreign_keys: []
+      checks: ["user_copy_role_ck: role IS NULL OR role IN ('CUSTOMER','VENDOR','SUPER_ADMIN')", "user_copy_status_ck: status IS NULL OR status IN ('ACTIVE','SUSPENDED','DELETED')"]
+      indexes:
+        - {name: user_copy_username_trgm_idx, columns: "lower(username) gin_trgm_ops", where: "role = 'CUSTOMER' AND status = 'ACTIVE'", reason: "Find people (FR-FR-02); admins and suspended customers can never match"}
+        - {name: user_copy_fullname_trgm_idx, columns: "lower(coalesce(first_name,'') || ' ' || coalesce(last_name,'')) gin_trgm_ops", where: "role = 'CUSTOMER' AND status = 'ACTIVE'", reason: "Find people by name (FR-FR-02)"}
+        - {name: user_copy_vendor_name_trgm_idx, columns: "lower(vendor_name) gin_trgm_ops", where: "role = 'VENDOR'", reason: "My subscriptions search (FR-SB-01)"}
+      triggers: ["user_copy_set_updated_at (sparta_copy_set_updated_at, PLT-06)"]
+    - name: video_copy
+      purpose: "Copy of Video's AVAILABLE and DELETED videos plus Account's channel name (§8.9)."
+      columns:
+        - {name: video_id, type: uuid, null: false}
+        - {name: vendor_id, type: uuid, null: true}
+        - {name: status, type: varchar(16), null: true, notes: "AVAILABLE | DELETED"}
+        - {name: title, type: varchar(100), null: true}
+        - {name: version, type: bigint, null: false, default: "0"}
+        - {name: channel_name, type: varchar(50), null: true}
+        - {name: channel_name_version, type: bigint, null: false, default: "0"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [video_id]
+      unique: []
+      foreign_keys: []
+      checks: ["video_copy_status_ck: status IS NULL OR status IN ('AVAILABLE','DELETED')"]
+      indexes:
+        - {name: video_copy_vendor_idx, columns: "vendor_id", where: "", reason: "channel rename updates"}
+        - {name: video_copy_title_trgm_idx, columns: "lower(title) gin_trgm_ops", where: "status = 'AVAILABLE'", reason: "Liked search by title (FR-LK-03, ENG-10)"}
+        - {name: video_copy_channel_trgm_idx, columns: "lower(channel_name) gin_trgm_ops", where: "status = 'AVAILABLE'", reason: "Liked search by channel (FR-LK-03, ENG-10)"}
+      triggers: ["video_copy_set_updated_at (sparta_copy_set_updated_at, PLT-06)"]
+  uses_tables:
+    - {name: processed_events, owner_spec: PLT-05, access: "not used (dedupe false)"}
+  migrations:
+    - "V1__create_user_copy_video_copy.sql (with CREATE EXTENSION IF NOT EXISTS pg_trgm)"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes:
+    - {event: account.created, queue: sparta-engagement--account-events, idempotency: "version check"}
+    - {event: account.renamed, queue: sparta-engagement--account-events, idempotency: "version check"}
+    - {event: account.suspended, queue: sparta-engagement--account-events, idempotency: "version check"}
+    - {event: account.reactivated, queue: sparta-engagement--account-events, idempotency: "version check"}
+    - {event: account.removed, queue: sparta-engagement--account-events, idempotency: "version check (ENG-13 adds the subscription clean-up)"}
+    - {event: video.published, queue: sparta-engagement--video-events, idempotency: "version check"}
+    - {event: video.updated, queue: sparta-engagement--video-events, idempotency: "version check"}
+    - {event: video.deleted, queue: sparta-engagement--video-events, idempotency: "version check (ENG-13 adds the likes and shares clean-up)"}
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["events parsed into the generated classes (CON-01)"]
+  data_classes: ["public (names, usernames, titles); no email"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience:
+  - {dependency: "Account / Video sync calls", timeout: "5 s", retry: "3 (reads)", breaker: no, on_failure: "the resync stops and runs at its next turn", cap: AVAILABILITY}
+consistency:
+  transactions: ["one upsert per event"]
+  races: [{case: "events out of order", solution: "WHERE version < new per field group"}]
+  idempotency: "version check"
+caching: []
+performance:
+  targets:
+    - {metric: "event to copy", target: "≤ 1 min (normally seconds)", source: NFR-DI-09}
+  expected_load: "a few hundred account and video events a day"
+observability:
+  metrics: ["sparta_copy_lag_seconds{copy=user_copy|video_copy} (PLT-06)"]
+  logs: []
+  alerts: []
+configuration:
+  - shared.copy.resync-weekly-cron
+accepted_risks: ["A name change can take a few seconds to show in Engagement lists (§5.16 Flow 17)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "account.created for a customer", when: "handled", then: "user_copy row ACTIVE with names, no email", covers: [FR-FR-02, NFR-PR-01]}
+  - {id: AC-2, given: "account.renamed v3 then a late v2", when: "both handled", then: "the v3 names stay", covers: [NFR-DI-09]}
+  - {id: AC-3, given: "a vendor rename", when: "handled", then: "user_copy.vendor_name and every video_copy.channel_name of that vendor change", covers: [FR-LK-03, FR-SB-05]}
+  - {id: AC-4, given: "video.published then video.deleted", when: "handled", then: "video_copy DELETED; a late video.published changes nothing", covers: [NFR-DI-08]}
+  - {id: AC-5, given: "an empty Engagement database", when: "the service starts", then: "the resync fills both copies from the sync calls", covers: [NFR-DI-09]}
+tests:
+  unit: ["event → upsert mapping"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-5; sync calls via GrpcStub"]
+  contract: ["account.* and video.* via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: ["EventExamples from contracts-test"]
+local_run: ["Create a customer in the local stack, then SELECT * FROM user_copy in the Engagement database"]
+out_of_scope: ["Clean-up of likes, shares and subscriptions (ENG-13)"]
+done_when: ["All acceptance criteria pass in CI."]

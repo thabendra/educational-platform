@@ -1,0 +1,150 @@
+# W04-05 · States and errors
+id: W04-05
+title: "States and errors"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W04-02
+  - W04-04
+used_by:
+  - W04-08
+goal: "Loading, network lost, unavailable and deleted while watching."
+pages: []
+requirements:
+  functional:
+    - FR-WT-08
+    - FR-WT-09
+    - FR-WT-10
+    - FR-DL-07
+  non_functional:
+    - NFR-PE-03
+  change_requests: []
+design:
+  - M04.5
+  - M04.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A viewer
+  i_want: the player to tell me clearly when it is loading, when the network failed and when a video is gone, and to continue by itself when it can
+  so_that: I'm never stuck guessing what is wrong (FR-WT-08, FR-WT-09, M04.5, M04.9)
+priority: Must
+preconditions:
+  - "W04-02 (access) and W04-04 (quality) are done."
+postconditions:
+  - "The player is always in exactly one state, and every problem leads to a known state and message."
+business_rules:
+  - "States (M04.5): loading (picture or last frame, spinner, 'Loading…'); waiting for a click (first frame, big Play); playing; paused (last frame, big Play); ended (seek bar at the end, big Play); connection failure (black, 'Network connection failure'); unavailable (black, 'This video is unavailable' and the page's link); broken ('Something went wrong. Try again.' with a button); too old ('Your browser can't play this video. Please update it.'). All buttons follow from the state."
+  - "Network slow or gone (FR-WT-08): the loaded part plays, then 'Loading…'. The player tries again every web.player.retry-sec (10 s) and at once when the browser says the network is back."
+  - "FR-WT-08: after web.player.failure-after-min (5 min) of loading, it pauses, the frame turns black and shows 'Network connection failure'. It keeps trying."
+  - "FR-WT-09: when the network is back it continues by itself from the same position. If the user pressed Pause during the problem, it stays paused."
+  - "FR-WT-10: opening a deleted or unpublished video: the page shows 'This video is unavailable' (W01-07 for the page; the player shows the same if its own access call refuses first)."
+  - "FR-DL-07: a video deleted while watched: the next access renewal is refused; the loaded part (up to 30 s) plays, then 'This video is unavailable' with the page's link ('Back to home' or 'Back to My videos'). The player announces 'video stopped' and tells the page 'unavailable'."
+  - "RATE_LIMITED: waits as long as the server says; the loaded part keeps playing."
+  - "Session ended: the player stops at once; the App shell opens login."
+  - "A piece that can't be shown (decode error): the player starts again once at the same position; still broken → 'Something went wrong. Try again.' with Try again."
+  - "No Media Source and no native HLS: 'Your browser can't play this video. Please update it.'"
+  - "NFR-PE-03: short network breaks are covered by the 30 s loaded ahead."
+  - "Messages lie over the video; the 16:9 space never changes."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-04, ST-05]
+  decisions: [FD-32]
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Messages over the 16:9 frame"]
+  wide: "Centred over the video."
+  narrow: "The same, smaller text."
+  states: {loading: "Loading…", empty: none, filled: "Playing.", working: none, error: "Network connection failure / This video is unavailable / Something went wrong / Your browser can't play this video", offline: "Loading…, then Network connection failure."}
+  texts:
+    - {where: "loading", text: "Loading…"}
+    - {where: "network", text: "Network connection failure"}
+    - {where: "unavailable", text: "This video is unavailable"}
+    - {where: "unavailable link", text: "Back to home · Back to My videos"}
+    - {where: "broken", text: "Something went wrong. Try again."}
+    - {where: "old browser", text: "Your browser can't play this video. Please update it."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The network goes for 1 minute; the loaded 30 s play, then 'Loading…'."
+    - "2. It comes back; the video continues at the same place by itself."
+  alternative_flows:
+    - name: Six minutes offline
+      steps:
+        - "After 5 minutes of loading: black 'Network connection failure'; when the network is back it continues at the same position."
+    - name: Deleted while watching
+      steps:
+        - "The vendor deletes the video — the loaded part plays, then 'This video is unavailable' with Back to home."
+  edge_cases:
+    - "Paused during the failure — stays paused when the network is back."
+    - "A broken piece twice — 'Something went wrong. Try again.'"
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: PlayerMessage, gets: "state, page link", tells: "try again"}
+  controller:
+    - {name: playerMachine, does: "the states and their changes, retries, the 5-minute limit, the user's pause wish"}
+  data:
+    - {name: "engine errors", does: "maps hls.js and media errors to network, refused, broken"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: ["video stopped"], reacts_to: ["connection lost", "connection back", "session ended"]}
+errors:
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable (after the loaded part)"}
+  - {code: RATE_LIMITED, user_sees: "nothing; it waits"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "player state and the time loading started", kept_in: "memory", until: "the player closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Try again reacts at once."
+  cls: "Messages lie over the video."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Try again and the page link are buttons/links reachable with Tab."]
+  focus: ["Focus doesn't move by itself."]
+  screen_reader: ["Network connection failure and unavailable are read at once; Loading… politely."]
+security:
+  network: []
+  shown_text: ["Fixed texts only."]
+  access: []
+  device: []
+  never_log: []
+configuration:
+  - web.player.retry-sec (10)
+  - web.player.failure-after-min (5)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a playing video", when: "the network is off for 6 minutes", then: "after 5 minutes of loading the frame is black with 'Network connection failure'", covers: [FR-WT-08]}
+  - {id: AC-2, given: "the network off for 1 minute and for 6 minutes", when: "it comes back", then: "both times the video continues by itself at the same position", covers: [FR-WT-09]}
+  - {id: AC-3, given: "a deleted video's watch link", when: "it opens", then: "'This video is unavailable'", covers: [FR-WT-10]}
+  - {id: AC-4, given: "a customer watching", when: "the vendor deletes the video", then: "the loaded part plays, then 'This video is unavailable'", covers: [FR-DL-07]}
+  - {id: AC-5, given: "steady 5 Mbit/s with short 10 s breaks", when: "stall time is measured", then: "it is under 1 % of watch time", covers: [NFR-PE-03]}
+tests:
+  unit: ["playerMachine: every state change, the 5-minute limit with a fake clock, pause wish"]
+  component: ["PlayerMessage for every state"]
+  browser: ["AC-1 to AC-4 with Playwright offline mode and the fake backend", "AC-5 from player statistics"]
+  accessibility: ["axe on each message"]
+fake_data: ["Access refused with VIDEO_UNAVAILABLE after 1 minute; a broken piece"]
+storybook: ["PlayerMessage: loading, network failure, unavailable, broken, old browser"]
+out_of_scope: ["The page-level unavailable screen (W01-07)"]
+done_when:
+  - All acceptance criteria pass.

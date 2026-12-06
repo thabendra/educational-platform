@@ -1,0 +1,122 @@
+# NTF-06 · Group and doubt notices
+id: NTF-06
+title: "Group and doubt notices"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+used_by:
+  - INT-05
+  - INT-07
+goal: "Notices for invites, removals, group deletion, doubts, answers and reports."
+requirements:
+  functional:
+    - FR-GR-10
+    - FR-PD-05
+    - FR-PD-10
+    - FR-DL-11
+    - FR-DL-12
+  non_functional: []
+  change_requests:
+    - CR-21
+architecture:
+  - §5.9
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer or vendor"
+  i_want: "notices for group invites (with Accept and Decline), removals, deleted groups, doubts on my videos, answers to my doubts, reports, and deleted-video discussions"
+  so_that: "I learn about the things that matter to me in groups and public doubts, but never about every chat message (FR-GR-10, FR-PD-05, FR-PD-10, FR-DL-11, FR-DL-12)"
+priority: Must
+actors: [Customers, Vendors, Chat (chat.* events), Notification]
+preconditions:
+  - "NTF-01 (notices) is done."
+postconditions:
+  - "Handlers for 12 chat.* events (chat.doubt_deleted is NTF-08)."
+business_rules:
+  - "invite_created → invitee: GROUP_INVITE, \"{ownerUsername} invited you to the group “{groupName}”.\", target GROUP / groupId, action {GROUP_INVITE, targetId = inviteId, PENDING}; the buttons call acceptInvite / declineInvite with the invite id (FR-NT-05)."
+  - "member_joined, invite_declined → the invitee's invite notice → HANDLED. invite_expired → HANDLED, unavailable, and its text becomes \"Your invitation to “{groupName}” has expired.\" (the only text that changes after writing, so the notice says why the buttons are gone, §5.9)."
+  - "member_removed → the person: MEMBER_REMOVED, \"You were removed from the group “{groupName}”.\", target GROUP (opens nothing: unavailable at once)."
+  - "group_deleted → every listed member: GROUP_DELETED, \"The group “{groupName}” was deleted.\" (unavailable); and every older notice with target GROUP / groupId becomes unavailable, and PENDING invite notices HANDLED (FR-NT-07)."
+  - "doubt_created → vendorId: DOUBT_ASKED, \"New public doubt on “{videoTitle}”.\", target DOUBT / doubtId (FR-PD-05)."
+  - "answer_created → asker: DOUBT_ANSWERED, \"{authorName} answered your doubt.\", target DOUBT / doubtId (Chat already skips answers by the asker)."
+  - "post_reported → vendorId: POST_REPORTED, \"A post on your video was reported.\", target DOUBT / doubtId, so the notice opens the doubt with the reported post (category DOUBTS) (FR-PD-10, CR-21)."
+  - "doubt_deleted is handled by NTF-08 (no longer available)."
+  - "discussion_readonly → each participant: DISCUSSION_READONLY, \"“{videoTitle}” was deleted. Its discussion is read-only until {date}.\", target VIDEO / videoId; the link opens the read-only discussion during the week (FR-DL-11). An event may be one of several chunks (CHT-17); each chunk has its own event id, so each person gets one notice."
+  - "discussion_deleted → each participant: DISCUSSION_DELETED, \"The discussion of “{videoTitle}” was deleted.\" (unavailable); and their DISCUSSION_READONLY notices for that video become unavailable (FR-DL-12)."
+  - "FR-GR-10 / FR-NT-06: no notice for chat messages; Chat sends no event for them."
+  - "Handlers use processed_events (dedupe true) and NoticeWriter."
+traceability:
+  use_cases: []
+  stories: [ST-07, ST-08, ST-18]
+  journeys: []
+  decisions: ["§5.9 invite notices", "§5.12 doubt notices", "§5.7 deleted-video discussions"]
+behaviour:
+  main_flow:
+    - "Each event → NoticeWriter for the recipients, or an UPDATE on matching rows; push."
+  alternative_flows:
+    - name: Chunked participants
+      steps: ["Each chunk is handled on its own; the unique key keeps one notice per person even if chunks are redelivered."]
+  edge_cases: ["A vendor among the participants (they answered) — gets the read-only notice too."]
+user_messages: []
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationUpdated}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: "insert, update"}
+    - {name: processed_events, owner_spec: PLT-05, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: chat.invite_created, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+    - {event: chat.invite_declined, queue: sparta-notification--chat-events, idempotency: "processed_events"}
+    - {event: chat.invite_expired, queue: sparta-notification--chat-events, idempotency: "processed_events"}
+    - {event: chat.member_joined, queue: sparta-notification--chat-events, idempotency: "processed_events"}
+    - {event: chat.member_removed, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+    - {event: chat.group_deleted, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+    - {event: chat.doubt_created, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+    - {event: chat.answer_created, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+    - {event: chat.post_reported, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+    - {event: chat.discussion_readonly, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+    - {event: chat.discussion_deleted, queue: sparta-notification--chat-events, idempotency: "processed_events + unique key"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: ["event schemas"], data_classes: ["personal; group names are private to members"], never_log: ["notice text"], threats: []}
+rate_limits: []
+resilience: [{dependency: "Notification DB", timeout: "listener timeout (PLT-05)", retry: "SQS redelivery", breaker: no, on_failure: "event comes back; DLQ after 5 (alert)", cap: CONSISTENCY}]
+consistency: {transactions: ["one per event"], races: [{case: "repeats", solution: "updates touch only PENDING rows"}], idempotency: "processed_events"}
+caching: []
+performance: {targets: [{metric: "event → notice", target: "≤ 30 s", source: "NFR-PE-11"}], expected_load: "-"}
+observability: {metrics: ["notification_notices_written_total{type}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: ["The queue is unordered: if member_joined, invite_declined or invite_expired overtakes invite_created (rare), the notice keeps its buttons; a click then gets ALREADY_HANDLED or INVITE_EXPIRED and the web app shows it."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an invite", when: "invite_created, then member_joined", then: "a notice with Accept / Decline, then Already handled", covers: [FR-NT-05, FR-GR-02]}
+  - {id: AC-2, given: "an expired invite", when: "invite_expired", then: "the text says expired, buttons off", covers: [CR-03]}
+  - {id: AC-3, given: "a group deleted with 3 members", when: "handled", then: "3 GROUP_DELETED notices; older group notices unavailable", covers: [FR-GR-04, FR-NT-07]}
+  - {id: AC-4, given: "a doubt and an answer", when: "handled", then: "the vendor gets DOUBT_ASKED, the asker DOUBT_ANSWERED", covers: [FR-PD-05]}
+  - {id: AC-5, given: "100 chat messages", when: "sent", then: "no notices", covers: [FR-GR-10]}
+  - {id: AC-6, given: "a deleted video's discussion", when: "readonly then deleted are handled", then: "each participant gets both; the first becomes unavailable", covers: [FR-DL-11, FR-DL-12]}
+  - {id: AC-7, given: "a reported answer", when: "post_reported is handled", then: "the vendor's notice has target DOUBT and the answer's doubt", covers: [FR-PD-10]}
+tests:
+  unit: ["texts per event"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-7"]
+  contract: ["chat.* via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: ["EventExamples"]
+local_run: ["Invite a seed customer to a group and open their bell"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

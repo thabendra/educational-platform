@@ -1,0 +1,167 @@
+# W06-04 · Forgot password: email and code
+id: W06-04
+title: "Forgot password: email and code"
+module: "M06 Auth and account"
+step: 3
+status: "ready"
+depends_on:
+  - W06-03
+used_by:
+  - W06-05
+goal: "A code is asked for and checked, without showing who has an account."
+pages:
+  - P-04
+  - P-05
+requirements:
+  functional:
+    - FR-FP-01
+    - FR-FP-02
+    - FR-FP-03
+    - FR-FP-04
+    - FR-FP-09
+    - FR-FP-10
+    - FR-FP-11
+  non_functional: []
+  change_requests: []
+design:
+  - M06.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A user of any role who forgot their password
+  i_want: to ask for a code by email and type it in
+  so_that: I can set a new password, and nobody can use this page to find out who has an account (FR-FP-01, FR-FP-02, M06.7)
+priority: Must
+preconditions:
+  - "W06-03 (CodeStep) is done."
+postconditions:
+  - "/forgot (P-04) asks for a code and /forgot/code (P-05) checks it; the reset token is kept in memory and /forgot/new opens."
+business_rules:
+  - "FR-FP-01: 'Forgot password?' on login opens /forgot: one Email box (autocomplete username), the button 'Send code' and a link back to Log in."
+  - "FR-FP-09: the same pages for every role; nothing depends on the role."
+  - "Sending: startPasswordReset through the call door (W03-02 rest). It always answers 202 ResetStarted {resetId, codeExpiresInSec, resendAfterSec} after about the same time (FR-FP-02)."
+  - "FR-FP-02 / FR-FP-10: the page always shows 'If an account exists for this email, we've sent a code.' and opens the code step, the same for an account, an unknown email, a suspended or removed account and an unfinished sign-up. Nothing on the screen or in timing differs (M06.7)."
+  - "The hidden email (M06.11): the backend gives none for a reset, so the page makes it from what the user typed (first letter, *** and the domain). The started reset {resetId, emailMasked, codeEndsAt, resendAt} is saved with deviceStore.draft('reset') (sessionStorage, FD-21)."
+  - "/forgot/code without a started reset opens /forgot with replace."
+  - "FR-FP-03: the code step is CodeStep (W06-03) with reset texts: 6 digits, works 10 minutes, Resend after 60 s from the clock, 5 wrong codes make it stop working; the limit of 5 codes an hour is shared with sign-up. It also says 'No email? Check your spam folder, or check that the address is right.' and 'Use another email' goes back to /forgot."
+  - "Checking the code: verifyPasswordReset through W03-02 (no session yet). Answer ResetToken {resetToken, resetTokenExpiresInSec}. The token is kept only in the module's memory with its end time (never in storage or the address, NFR-SE-18); the started reset is deleted; /forgot/new opens with replace."
+  - "FR-FP-04: a newer request (any tab or device) cancels the earlier code: CODE_REPLACED shows 'This code is no longer valid. Use the latest one.'"
+  - "FR-FP-11: CODE_ALREADY_USED shows 'This code has already been used.' with a link to start again."
+  - "CODE_INVALID shows 'That code isn't right. N tries left.'; CODE_EXPIRED 'This code has expired. Request a new one.'; RESET_NOT_FOUND 'This reset has expired. Please start again.' with a link to /forgot."
+  - "Resend: resendPasswordResetCode; RESEND_TOO_SOON counts down; CODE_LIMIT 'Too many codes requested. Try again in an hour.'. The answer is the same whether or not the account exists."
+  - "Lost answer of Send code: 'Can't reach SPARTA. Try again.'; the user may press again (a new request only cancels the older code)."
+  - "SSG (FD-24) for /forgot: Send code is off until the code is ready. /forgot/code is CSR."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-11]
+  decisions: [FD-21, FD-23, FD-24]
+  prototype: [P-04, P-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["/forgot: heading, Email, Send code, Log in link", "/forgot/code: CodeStep with reset texts and the spam hint"]
+  wide: "In the visitor box."
+  narrow: "The same."
+  states: {loading: "/forgot static; /forgot/code grey lines until the started reset is read.", empty: "Empty box.", filled: none, working: "Button working; box read-only.", error: "Message above the box.", offline: "Can't reach SPARTA. Try again."}
+  texts:
+    - {where: "heading", text: "Forgot your password?"}
+    - {where: "button", text: "Send code"}
+    - {where: "after sending", text: "If an account exists for this email, we've sent a code."}
+    - {where: "spam hint", text: "No email? Check your spam folder, or check that the address is right."}
+    - {where: "replaced", text: "This code is no longer valid. Use the latest one."}
+    - {where: "used", text: "This code has already been used."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The user types their email and presses Send code."
+    - "2. /forgot/code opens with the same sentence and the hidden email."
+    - "3. They type the code; verifyPasswordReset gives a reset token; /forgot/new opens."
+  alternative_flows:
+    - name: Two requests
+      steps:
+        - "Requested on the laptop, then on the phone — the laptop's code gets 'This code is no longer valid. Use the latest one.'"
+  edge_cases:
+    - "An invented email — exactly the same pages and timing; no code ever arrives."
+    - "/forgot/code reloaded — still works (sessionStorage)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ForgotEmailForm, gets: "nothing", tells: "submit"}
+    - {component: "CodeStep (W06-03)", gets: "reset texts and times", tells: "continue, resend, go back"}
+  controller:
+    - {name: useResetStart, does: "sends the email, makes the hidden email, saves the started reset"}
+    - {name: useResetCode, does: "checks the code, keeps the reset token in memory, maps errors"}
+    - {name: resetMemory, does: "the reset token and its end time, in memory only"}
+  data:
+    - {name: "startPasswordReset, verifyPasswordReset, resendPasswordResetCode", does: "the three REST calls through W03-02"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/account-api.yaml", operation: "POST /v1/password-resets (startPasswordReset)", when: "Send code with a valid email", after: "the started reset is saved; /forgot/code opens", repeat: "yes by the user; it only replaces the older code"}
+  - {contract: "openapi/account-api.yaml", operation: "POST /v1/password-resets/{resetId}/verify (verifyPasswordReset)", when: "Continue with 6 digits", after: "the reset token is kept in memory; /forgot/new opens", repeat: "no"}
+  - {contract: "openapi/account-api.yaml", operation: "POST /v1/password-resets/{resetId}/resend (resendPasswordResetCode)", when: "Resend", after: "the stored times are updated", repeat: "no"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: CODE_INVALID, user_sees: "That code isn't right. N tries left."}
+  - {code: CODE_EXPIRED, user_sees: "This code has expired. Request a new one."}
+  - {code: CODE_REPLACED, user_sees: "This code is no longer valid. Use the latest one."}
+  - {code: CODE_ALREADY_USED, user_sees: "This code has already been used."}
+  - {code: RESET_NOT_FOUND, user_sees: "This reset has expired. Please start again."}
+  - {code: RESEND_TOO_SOON, user_sees: "Resend counts down"}
+  - {code: CODE_LIMIT, user_sees: "Too many codes requested. Try again in an hour."}
+  - {code: FIELD_INVALID, user_sees: "Check this field. (at the email)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the started reset (ID, hidden email, times)", kept_in: "sessionStorage through deviceStore.draft('reset')", until: "the code is accepted, started again, or the tab closes"}
+  - {what: "the reset token and its end time", kept_in: "memory", until: "the new password is set, 10 minutes pass, or reload"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSG for /forgot, CSR for /forgot/code"
+  lcp: "The heading and box of /forgot are in the static HTML."
+  inp: "Typing redraws one field."
+  cls: "Message place kept."
+  size: "under 4 KB compressed besides CodeStep"
+accessibility:
+  keyboard: ["Enter sends."]
+  focus: ["The code box on open and after a wrong code."]
+  screen_reader: ["The sentence after sending is read politely."]
+security:
+  network: ["The reset token never travels in an address."]
+  shown_text: ["The same text for every email."]
+  access: ["A logged-in user is sent away (W01-02)."]
+  device: ["No code or reset token stored."]
+  never_log: ["Code", "Reset token", "Email"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the login page", when: "Forgot password? is clicked", then: "/forgot asks for the email", covers: [FR-FP-01]}
+  - {id: AC-2, given: "a real email and an invented one", when: "each is sent", then: "the pages, texts and timing are the same", covers: [FR-FP-02]}
+  - {id: AC-3, given: "the code step", when: "a wrong code 5 times, Resend before and after 60 s, and a 6th code in an hour are tried", then: "they behave as in sign-up and the hour limit counts sign-up codes too", covers: [FR-FP-03]}
+  - {id: AC-4, given: "a second request on another device", when: "the first code is sent", then: "'This code is no longer valid. Use the latest one.'", covers: [FR-FP-04]}
+  - {id: AC-5, given: "a customer, a vendor and the Super Admin", when: "each resets", then: "each gets to the new password step", covers: [FR-FP-09]}
+  - {id: AC-6, given: "a suspended account, a removed account and an unfinished sign-up's email", when: "each asks for a code", then: "the same message shows and the fake mail box gets no code", covers: [FR-FP-10]}
+  - {id: AC-7, given: "the same right code on two devices", when: "the second device sends it after the first set a password", then: "'This code has already been used.'", covers: [FR-FP-11]}
+  - {id: AC-8, given: "a whole reset", when: "storage, history and reports are read", then: "no code or reset token is in them", covers: [FR-FP-02]}
+tests:
+  unit: ["hidden email from the typed text", "error mapping"]
+  component: ["ForgotEmailForm", "CodeStep with reset texts"]
+  browser: ["AC-1 to AC-8 with the fake backend"]
+  accessibility: ["axe on both pages"]
+fake_data: ["Accounts of each role, a suspended, a removed, an unfinished sign-up's email; replaced and used codes"]
+storybook: ["ForgotEmailForm", "CodeStep with reset texts"]
+out_of_scope: ["The new password (W06-05)"]
+done_when:
+  - All acceptance criteria pass.

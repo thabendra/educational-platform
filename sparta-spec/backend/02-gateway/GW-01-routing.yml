@@ -1,0 +1,200 @@
+# GW-01 · Routing
+id: GW-01
+title: "Routing"
+service: "API gateway"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-01
+  - PLT-08
+  - PLT-11
+  - CON-04
+used_by:
+  - GW-02
+  - GW-03
+  - GW-04
+goal: "Route REST to Account and Video, page queries to GraphQL, WebSocket to Chat and SSE to Notification."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-RE-02
+    - NFR-RE-05
+    - NFR-MA-01
+  change_requests:
+    - CR-27
+architecture:
+  - §4
+  - A-10
+  - A-20
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The web app (and every client)
+  i_want: one public API address that sends each request to the right service with the shared headers, limits and error replies
+  so_that: services stay private, every request gets a request id and the same safety rules, and deployments cause no visible downtime (NFR-RE-02)
+priority: Must
+actors: [Browser (web app), ALB (AWS) / ingress-nginx (local), Gateway pods, Account, Video, GraphQL, Chat, Notification]
+preconditions:
+  - "PLT-01 (convention plugin, Dockerfile, chart; the gateway uses Spring Cloud Gateway on WebFlux, not the MVC parts), PLT-08 (telemetry), PLT-11 (ingress / ALB controller, allowed calls) are done."
+postconditions:
+  - "services/gateway runs Spring Cloud Gateway with a route table generated from the contracts (deploy/gateway/routes.generated.yaml, by scripts/ci/gen-gateway-routes.py)."
+  - "Its chart owns the one Ingress: ingress-nginx locally (localhost:8080), the ALB on AWS (api.<domain>, created by the Load Balancer Controller, DNS by ExternalDNS)."
+business_rules:
+  - "A-20: the gateway is the only public entry for API traffic; every other Service is cluster-internal (PLT-11)."
+  - "Routes come only from the contracts: every REST operation in openapi/*.yaml, POST /v1/graphql (bff-api.yaml), GET /v1/chat/ws (chat-websocket.yaml) and GET /v1/notifications/stream (notification-sse.yaml). A path or method not in the contracts never reaches a service: unknown path → 404 NOT_FOUND, known path with another method → 405 METHOD_NOT_ALLOWED (with Allow)."
+  - "Targets: /.well-known/jwks.json, /v1/signups/**, /v1/auth/**, /v1/password-resets/**, /v1/invites/** → account:8080; /v1/uploads/**, /v1/videos/** → video:8080; /v1/graphql → graphql:8080; /v1/chat/ws → chat:8080 (WebSocket, GW-04); /v1/notifications/stream → notification:8080 (SSE, GW-04)."
+  - "Request id (NFR-MA-01): take X-Request-Id if it is a valid UUID, else make a UUIDv7; send it to the service and return it on every reply, including the gateway's own errors."
+  - "Identity headers: the gateway always removes X-User-Id, X-Role and X-Token-Exp sent by the client, and sets them only from a JWT it checked (GW-02). Services trust only these headers from the gateway (the mesh lets only the gateway call their HTTP port, PLT-11)."
+  - "Client IP: taken from X-Forwarded-For, trusting only the hop added by the ALB / ingress (gateway.trusted-proxy-hops = 1); sent on as X-Forwarded-For with that single address; used for per-IP limits (GW-03)."
+  - "Web server calls (CR-27): the web server (W03-11) calls the gateway inside the cluster, not through the ALB. Its requests carry X-Sparta-Web-Key. If that key equals the secret sparta/shared/web-gateway-key (constant-time compare), the client IP is the last address the web server put in X-Forwarded-For. With a missing or wrong key the header is ignored and the normal rule applies; a wrong key is logged as gateway.web_key_invalid. The key header is removed before routing."
+  - "Limits from common.yaml x-transport-policy: request body ≤ gateway.max-body-bytes (1 MB) → 413 PAYLOAD_TOO_LARGE; response timeout gateway.timeout-ms (10 s) per route, or the operation's x-timeout-ms (complete upload 30 s) → 504 GATEWAY_TIMEOUT; no timeout for the WebSocket and SSE routes (GW-04)."
+  - "No retries at the gateway: most operations are POSTs; the client retries with its Idempotency-Key (CON-04)."
+  - "A target with no ready pod or refusing the connection → 503 SERVICE_UNAVAILABLE in the Error shape."
+  - "Reply headers on every reply: X-Request-Id, Cache-Control: no-store (JWKS: public, max-age=300), and the security headers of PLT-16 (HSTS, X-Content-Type-Options, Referrer-Policy, CSP default-src 'none'; frame-ancestors 'none'). Hop-by-hop headers and Server are removed."
+  - "CORS: only gateway.cors.allowed-origins (https://app.sparta.example on AWS; http://localhost:3000 added locally, the Next.js dev server, CR-27); methods GET, POST, DELETE; the allowed and exposed headers of x-transport-policy; no credentials, except the stream-access route, which answers Access-Control-Allow-Credentials: true for the exact allowed origin (A-35, VID-10); preflight cached 600 s."
+  - "The gateway's own errors use the Error shape and catalogue codes (CON-03); errors from services pass through unchanged."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: [J-1, J-2, J-3, J-4, J-5]
+  decisions: ["A-10 (REST for auth and upload, GraphQL for pages)", "A-20 (gateway inside the cluster behind an ALB)", "§4 containers", "common.yaml x-transport-policy"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. ALB (AWS, HTTPS, WAF) or ingress-nginx (local) sends the request to a gateway pod on :8080."
+    - "2. Request-id filter, then client-IP resolution, then removal of identity headers."
+    - "3. CORS: preflight (OPTIONS) is answered by the gateway; other requests from a disallowed Origin get no CORS headers (the browser blocks them)."
+    - "4. Route match by path and method from routes.generated.yaml; no match → 404 / 405."
+    - "5. Body size check (Content-Length, and a streaming limit for chunked bodies)."
+    - "6. JWT check for routes that need it (GW-02), then rate limits (GW-03)."
+    - "7. Proxy to the target Service through the mesh; the per-route timeout applies."
+    - "8. On the way back: add X-Request-Id, Cache-Control, the security headers; write one access log line."
+  alternative_flows:
+    - name: Target down
+      steps:
+        - "Connection refused or no endpoints → 503 SERVICE_UNAVAILABLE; the metric gateway_upstream_errors_total{route} rises; other routes keep working (NFR-RE-05: chat or notification down doesn't touch login or watching)."
+    - name: Target slow
+      steps:
+        - "After the route timeout → 504 GATEWAY_TIMEOUT; the connection to the service is cancelled."
+    - name: Rolling update of the gateway (NFR-RE-02)
+      steps:
+        - "New pod ready first (PLT-11); the old pod's preStop sleep lets the ALB / ingress stop sending to it; it finishes running requests within the grace time; WebSocket and SSE connections it holds are closed and the clients reconnect with jitter (GW-04)."
+  edge_cases:
+    - "Path tricks (//v1/auth, /v1/auth/../graphql, encoded slashes) — paths are normalised before matching; encoded slashes (%2F) in ids are refused with 404."
+    - "Very long URL or headers — over 8 KB URL or 16 KB headers → 431 by the server; no service sees them."
+    - "Client sends X-User-Id — always removed (AC-6)."
+    - "A new operation is added to a contract — gen-gateway-routes.py adds the route; CI fails if the committed route file is out of date."
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: METHOD_NOT_ALLOWED, text: "This action isn't allowed here."}
+  - {code: PAYLOAD_TOO_LARGE, text: "The request is too large."}
+  - {code: GATEWAY_TIMEOUT, text: "That took too long. Try again."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+  - {code: UNSUPPORTED_MEDIA_TYPE, text: "The request format isn't supported."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: "all 14 operations (routing only)"}
+    - {contract: openapi/video-api.yaml, operation: "all 10 operations (routing only)"}
+    - {contract: openapi/bff-api.yaml, operation: "graphql (POST /v1/graphql)"}
+    - {contract: openapi/common.yaml, operation: "x-transport-policy, Error, headers"}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: "connection (GW-04)"}
+    - {contract: asyncapi/notification-sse.yaml, message: "stream (GW-04)"}
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []                  # Gateway Redis is used by GW-03
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "per route, from the contract's security (GW-02)"
+  authorization: ["no role checks at the gateway: roles and ownership are checked by GraphQL @auth and by each service (NFR-SE-04, FR-LI-09)"]
+  input_validation: ["path normalisation", "body size", "header size", "Content-Type application/json on bodies (CON-04) — 415 at the gateway"]
+  data_classes: []
+  never_log: [Authorization, X-Upload-Token, Cookie, request and response bodies, query strings]
+  threats:
+    - {threat: "A client fakes identity headers", mitigation: "always removed and set only from a checked JWT"}
+    - {threat: "Reaching a service's undocumented endpoints", mitigation: "only contract routes exist; management ports are never routed"}
+    - {threat: "Cross-site requests from other origins", mitigation: "CORS allow-list; tokens in headers, never cookies (C-11)"}
+rate_limits:
+  - {scope: "see GW-03", limit: "-", reply: "-"}
+resilience:
+  - {dependency: "each target Service", timeout: "route timeout (10 s, 30 s for complete upload, none for streams)", retry: none, breaker: "no (a down target fails fast with 503)", on_failure: "503 / 504 in the Error shape; other routes unaffected", cap: AVAILABILITY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "no gateway retries; clients use Idempotency-Key (CON-04)"
+caching: []
+performance:
+  targets:
+    - {metric: "gateway overhead per request (excluding the service)", target: "≤ 10 ms p95", source: "NFR-PE budget"}
+    - {metric: "deployment error period", target: "< 1 min, aim 0 failed requests", source: NFR-RE-02}
+  expected_load: "year 1 peak: a few hundred requests per second, 1,000 chat sockets, a few hundred SSE streams (§8.13)"
+observability:
+  metrics:
+    - "spring_cloud_gateway_requests_seconds{routeId, status} (built in)"
+    - "gateway_upstream_errors_total{route, kind=refused|timeout}"
+  logs:
+    - {event: gateway.access, level: INFO, fields: "requestId, method, routeId, path (no query), status, durationMs, userId (if any), clientIpHash"}
+  alerts: ["service-down / error-rate-high for the gateway (PLT-17); the ALB HealthyHostCount alarm on AWS"]
+configuration:
+  - gateway.timeout-ms
+  - gateway.max-body-bytes
+  - gateway.cors.allowed-origins
+  - gateway.trusted-proxy-hops
+  - shared.service.http-port
+  - shared.service.management-port
+files:
+  - {path: services/gateway/, contents: "Spring Cloud Gateway (WebFlux) app: filters for request id, client IP, identity-header removal, body limit, security headers, error writer"}
+  - {path: scripts/ci/gen-gateway-routes.py, contents: "contracts → deploy/gateway/routes.generated.yaml (id, path, methods, target, timeout, auth, rate-limit keys)"}
+  - {path: deploy/helm/gateway/templates/ingress.yaml, contents: "local: ingress-nginx class, proxy-read-timeout 3600, proxy-buffering off; aws: alb class, target-type ip, listen 443, certificate ARN, WAF ACL ARN, idle_timeout 120, healthcheck port 8081 path /actuator/health/readiness, ExternalDNS host api.<domain>"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "every operation in the contracts", when: "it is called through the gateway with stub services (A-30)", then: "it reaches the right service with the same path, method and body", covers: [NFR-MA-10]}
+  - {id: AC-2, given: "GET /v1/nothing", when: "it is called", then: "404 NOT_FOUND in the Error shape with X-Request-Id", covers: []}
+  - {id: AC-3, given: "GET /v1/auth/login", when: "it is called", then: "405 METHOD_NOT_ALLOWED with Allow: POST", covers: []}
+  - {id: AC-4, given: "a 2 MB body to /v1/graphql", when: "it is sent", then: "413 PAYLOAD_TOO_LARGE and GraphQL never receives it", covers: []}
+  - {id: AC-5, given: "a stub that answers after 12 s", when: "a REST call is made", then: "504 GATEWAY_TIMEOUT after about 10 s; for complete upload the limit is 30 s", covers: []}
+  - {id: AC-6, given: "a request carrying X-User-Id and X-Role headers", when: "it reaches the service", then: "the service sees only the gateway's values (or none on a public route)", covers: [NFR-SE-04]}
+  - {id: AC-7, given: "a preflight from https://evil.example", when: "it is sent", then: "no Access-Control-Allow-Origin in the reply; from the allowed origin it is allowed", covers: []}
+  - {id: AC-8, given: "any reply, including errors", when: "headers are read", then: "X-Request-Id, Cache-Control no-store (JWKS public, max-age=300) and all security headers are present", covers: [NFR-SE-02, NFR-MA-01]}
+  - {id: AC-9, given: "chat scaled to 0", when: "login and GraphQL are called", then: "they work; the chat route answers 503", covers: [NFR-RE-05]}
+  - {id: AC-10, given: "100 requests per second through the gateway", when: "the gateway is upgraded on kind", then: "no request fails", covers: [NFR-RE-02]}
+  - {id: AC-11, given: "the contracts", when: "gen-gateway-routes.py runs in CI", then: "the committed route file is identical", covers: [NFR-CO-08]}
+  - {id: AC-12, given: "/v1/auth/..%2F..%2Fgraphql", when: "it is called", then: "404 and no service is called", covers: []}
+tests:
+  unit: ["path normalisation", "client IP from X-Forwarded-For with 1 trusted hop", "identity-header removal"]
+  integration: ["the gateway with WireMock stubs for each service (A-30): AC-1 to AC-9, AC-12"]
+  contract: ["AC-11"]
+  api: ["REST Assured through the gateway for every operation (feeds PLT-09's @ApiTest coverage for routing)"]
+  security: ["AC-6, AC-7, AC-12; PLT-16 header check"]
+  performance: ["AC-10 on kind; gateway overhead in PLT-15"]
+test_data: []
+local_run:
+  - "scripts/local/deploy.sh gateway && curl -i http://localhost:8080/v1/nothing"
+out_of_scope:
+  - "JWT checks (GW-02), rate limits (GW-03), WebSocket and SSE details (GW-04)"
+  - "What each service does with the request"
+done_when:
+  - All acceptance criteria pass in CI and on kind.
+  - The hello Ingress from PLT-02 is removed; all traffic enters through the gateway.

@@ -1,0 +1,138 @@
+# W15-08 · While an upload runs
+id: W15-08
+title: "While an upload runs"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W15-05
+  - W15-06
+  - W15-07
+used_by:
+  - W18-01
+goal: "The session stays alive, log out is off, other tabs know it, and a password reset doesn't stop it."
+pages: []
+requirements:
+  functional:
+    - FR-UP-18
+    - FR-UP-20
+    - FR-UP-21
+    - FR-VM-08
+    - FR-FP-15
+  non_functional: []
+  change_requests: []
+design:
+  - M15.13
+  - M15.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor with an upload running
+  i_want: my session kept alive, log out off, other tabs aware of the upload, and a password reset not to break it
+  so_that: an upload of hours ends well whatever else happens (FR-UP-20, FR-UP-21, FR-FP-15, M15.13, M15.14)
+priority: Must
+preconditions:
+  - "W15-05, W15-06 and W15-07 are done."
+postconditions:
+  - "While an upload runs, the rest of the app behaves as M15.13 and M15.14 say."
+business_rules:
+  - "FR-UP-18 / FR-UP-20: while an upload runs (also paused), 'upload started' keeps the session alive (W03-04 sends activity with each renewal), and both log-out items (W01-04) and the password form (W06-08) are off with 'Not possible while a video is uploading.'. After 'upload ended' the normal rules apply again."
+  - "FR-UP-21: other tabs of this browser know from the cross-tab announcement. A new tab asks once on the BroadcastChannel 'sparta-upload' whether an upload runs; the uploading tab answers. There the form is off: 'A video is uploading in another tab.'; they show no progress box. The messages carry no token and no title."
+  - "The uploading tab is gone (closed, crashed): the other tabs hear nothing for 5 s after asking, or 'upload ended', and the form works again; the backend's UPLOAD_IN_PROGRESS covers the rest (W15-02)."
+  - "FR-FP-15: a password reset on another device ends the session ('session ended'), but the upload has its own token and goes on. isUploadRunningHere tells W01-08 to show only the upload-only screen with the progress box. When the upload ends, login opens and says whether the upload worked (W01-08)."
+  - "FR-VM-08: the vendor is suspended or removed — the backend stops the upload at once (the next call gets UPLOAD_ENDED or UPLOAD_CREDENTIAL_INVALID, and 'session ended' arrives with suspended). The box disappears without its own text; login says why (W01-08)."
+  - "FR-UP-20's other parts (account details) are already off through the same flag (W06-07, W06-08)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01, ST-11, ST-14]
+  decisions: [FD-49]
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["'A video is uploading in another tab.' over the form", "Upload-only screen (W01-08) with the box"]
+  wide: "The text in place of the form's button."
+  narrow: "The same."
+  states: {loading: "The form waits up to 5 s for the other tabs' answer only if one is expected.", empty: none, filled: "The form off with the text.", working: none, error: none, offline: "The same; the cross-tab messages need no network."}
+  texts:
+    - {where: "other tab", text: "A video is uploading in another tab."}
+    - {where: "log out and password off", text: "Not possible while a video is uploading."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Tab A uploads; the vendor opens Upload in tab B — the form is off with the text and there is no box."
+    - "2. The upload ends in tab A — tab B's form works again."
+  alternative_flows:
+    - name: Password reset
+      steps:
+        - "The vendor resets the password on a phone — tab A shows only the box with the session message; the upload finishes, then login opens and says it worked."
+    - name: Suspended
+      steps:
+        - "The Super Admin suspends the vendor — the box disappears and login says the account is suspended."
+  edge_cases:
+    - "An upload of 3 hours with nobody touching anything — the session stays alive."
+    - "Tab A crashes — tab B's form works; Upload gets UPLOAD_IN_PROGRESS until the backend deletes the old one."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: OtherTabUploadNotice, gets: "upload in another tab", tells: "nothing"}
+  controller:
+    - {name: uploadPresence, does: "ask and answer on 'sparta-upload', running here or elsewhere, behaviour after session end and suspension"}
+  data: []
+offers:
+  - {name: isUploadRunningHere, gets: "nothing", gives: "true while this tab's upload runs (used by W01-08 for the upload-only screen)"}
+  - {name: useUploadElsewhere, gets: "nothing", gives: "true while another tab of this browser uploads (used by W15-02)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["upload started", "upload ended", "session ended"]}
+errors:
+  - {code: UPLOAD_CREDENTIAL_INVALID, user_sees: "after a suspension: the box disappears; login says why"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "an upload runs in another tab", kept_in: "memory, from the BroadcastChannel", until: "'upload ended' or that tab is gone"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: "The form isn't held back; the question to other tabs answers within milliseconds."
+  inp: none
+  cls: "The text takes the button's place."
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["The text is tied to the form, which is marked disabled."]
+security:
+  network: []
+  shown_text: []
+  access: ["The upload token is used only for the upload, never for other calls after the session ended."]
+  device: ["The cross-tab messages say only that an upload runs: no token, no title."]
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an upload running in tab A", when: "the vendor opens five other pages in it and Upload in tab B", then: "the upload goes on in A, and B's form is off with the text and has no box", covers: [FR-UP-18, FR-UP-21]}
+  - {id: AC-2, given: "a 3-hour upload with no other activity", when: "the vendor tries to log out and change the password", then: "the session never ended, both are off with the text, and they work again after the upload", covers: [FR-UP-20]}
+  - {id: AC-3, given: "an upload running", when: "the vendor is suspended", then: "the upload stops, nothing of it remains, and login says the account is suspended", covers: [FR-VM-08]}
+  - {id: AC-4, given: "an upload running", when: "the password is reset on another device", then: "the tab shows only the box with the session message, the upload finishes, then login opens and says it worked", covers: [FR-FP-15]}
+tests:
+  unit: ["uploadPresence: ask, answer, gone tab, session end, suspension"]
+  component: ["OtherTabUploadNotice"]
+  browser: ["AC-1 to AC-4 with two tabs, the fake backend and a fake clock"]
+  accessibility: ["the disabled form with a screen reader"]
+fake_data: ["Two tabs; a suspension during an upload; a reset during an upload"]
+storybook: ["UploadForm off: another tab"]
+out_of_scope: ["The upload-only screen itself (W01-08)", "Keeping the session alive (W03-04)"]
+done_when:
+  - All acceptance criteria pass.

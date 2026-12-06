@@ -1,0 +1,147 @@
+# ACC-17 · Remove a vendor
+id: ACC-17
+title: "Remove a vendor"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-16
+used_by:
+  - INT-03
+goal: "Remove a vendor after typing their name; keep a tombstone with email and name reserved; send account.removed."
+requirements:
+  functional:
+    - FR-VM-07
+    - FR-VM-08
+  non_functional: []
+  change_requests:
+    - CR-10
+    - CR-12
+architecture:
+  - §5.7
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin
+  i_want: to remove a vendor for good after typing their name to confirm
+  so_that: all their videos disappear at once and are deleted within 24 hours, their subscriptions go, and their email and name stay reserved (CR-10, CR-12)
+priority: Must
+actors: [Super Admin, Account, Video (deletes all videos on account.removed), Engagement (subscriptions), Notification (notices)]
+preconditions:
+  - "ACC-16 (vendor actions) is done."
+postconditions:
+  - "gRPC AccountService/RemoveVendor served."
+business_rules:
+  - "FR-VM-07: confirmation by typing the vendor's current name: typed_name trimmed must equal vendor_name exactly (capital letters included) → else NAME_CONFIRMATION_MISMATCH. Cannot be undone."
+  - "One transaction: UPDATE users SET status = 'REMOVED', password_hash = NULL, version + 1 WHERE id = ? AND role = 'VENDOR' AND status IN ('ACTIVE','SUSPENDED','INVITED'); every SENT invite → EXPIRED; action_log REMOVE_VENDOR; outbox account.removed {userId, role: VENDOR}."
+  - "CR-10 / CR-12 / NFR-PR-01: the row stays as a tombstone: email and vendor_name stay (reserved, unique indexes still hold); the password hash is cleared; vendors have no first or last name to clear."
+  - "After commit endAll(userId) (sessions end at once)."
+  - "FR-VM-08 / NFR-RE-09: Video hides all the vendor's videos at once and deletes them within 24 h, stopping uploads and processing (VID-18); Engagement removes the channel's subscriptions (ENG-13); Notification deletes the vendor's notices (NTF-09)."
+  - "Repeat on a removed vendor → changed false (FR-VM-10). A removed vendor can't log in (INVALID_CREDENTIALS, ACC-06), is listed only with the vendors filter REMOVED (ACC-13, CR-25), can't be renamed or suspended (NOT_FOUND)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-41]
+  stories: [ST-14]
+  journeys: []
+  decisions: ["§5.7 Flow 7 remove vendor", "CR-10 tombstone, email reserved", "CR-12 name reserved", "§8.12 deleted together"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. RemoveVendor {account_id, typed_name}: role check; load the vendor (VENDOR, else NOT_FOUND); REMOVED → changed false."
+    - "2. typed_name ≠ vendor_name → NAME_CONFIRMATION_MISMATCH."
+    - "3. Transaction as in business_rules."
+    - "4. After commit: endAll(userId); reply Vendor {…, status REMOVED} with changed true."
+  alternative_flows:
+    - name: Rename at the same moment
+      steps:
+        - "The removal reads the vendor row with SELECT … FOR UPDATE inside its transaction, so the name comparison and the removal see the same name; a rename that committed first makes the typed name wrong (NAME_CONFIRMATION_MISMATCH), a rename that comes after waits and then finds the vendor REMOVED (NOT_FOUND)."
+  edge_cases:
+    - "Vendor with 200 videos — Account's work is one row; the heavy work is Video's and finishes within 24 h (NFR-RE-09, INT-03)."
+user_messages:
+  - {code: NAME_CONFIRMATION_MISMATCH, text: "Type the vendor's name exactly to confirm."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Mutation.removeVendor"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/RemoveVendor}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "update to REMOVED"}
+    - {name: vendor_invites, owner_spec: ACC-15, access: "update SENT → EXPIRED"}
+    - {name: action_log, owner_spec: ACC-14, access: insert}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: account.removed, when: "vendor removed", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["SUPER_ADMIN only; target must be a VENDOR"]
+  input_validation: ["typed_name ≤ 50"]
+  data_classes: ["tombstone keeps email (private) and vendor name (public) reserved"]
+  never_log: []
+  threats:
+    - {threat: "Removing the wrong vendor by mistake", mitigation: "typed-name confirmation, checked on the server"}
+rate_limits:
+  - {scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["status + invites + log + event"]
+  races:
+    - {case: "rename during removal", solution: "row lock; compare and remove in one transaction"}
+  idempotency: "repeat = changed false"
+caching: []
+performance:
+  targets:
+    - {metric: "remove reply", target: "≤ 1 s p95", source: NFR-PE-07}
+  expected_load: "rare"
+observability:
+  metrics: ["account_admin_actions_total{action=REMOVE_VENDOR}"]
+  logs: [{event: vendor.removed, level: INFO, fields: "actorId, vendorId, requestId"}]
+  alerts: []
+configuration: []
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an active vendor", when: "removed with the exact name", then: "REMOVED, password hash cleared, sessions gone, account.removed in the outbox, one log row", covers: [FR-VM-07, FR-VM-10]}
+  - {id: AC-2, given: "the name typed with a different capital letter", when: "remove is called", then: "NAME_CONFIRMATION_MISMATCH and nothing changes", covers: [FR-VM-07]}
+  - {id: AC-3, given: "a removed vendor", when: "a new vendor uses their email or name", then: "EMAIL_ALREADY_REGISTERED / VENDOR_NAME_TAKEN", covers: [CR-10, CR-12]}
+  - {id: AC-4, given: "a removed vendor", when: "they log in", then: "401 INVALID_CREDENTIALS", covers: [FR-LI-05]}
+  - {id: AC-5, given: "remove called twice", when: "both run", then: "one log row, one event, second changed false", covers: [FR-VM-10]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-5"]
+  contract: ["account.removed validated with EventContract"]
+  api: ["@ApiTest removeVendor; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "GraphQL as the Super Admin: mutation { removeVendor(input: {accountId: \"…\", typedName: \"Code Club\"}) { changed vendor { status } } }"
+out_of_scope:
+  - "The cascade in Video, Engagement, Notification (VID-18, ENG-13, NTF-09) and its end-to-end test (INT-03)"
+done_when:
+  - All acceptance criteria pass in CI.

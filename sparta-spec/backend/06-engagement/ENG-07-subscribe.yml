@@ -1,0 +1,185 @@
+# ENG-07 · Subscribe and My subscriptions
+id: ENG-07
+title: "Subscribe and My subscriptions"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-01
+  - ENG-03
+  - PLT-04
+used_by:
+  - ENG-08
+  - ENG-09
+  - ENG-11
+  - ENG-13
+goal: "Subscribe and unsubscribe safely, the 1,000 limit, and the My subscriptions list."
+requirements:
+  functional:
+    - FR-SB-01
+    - FR-SB-02
+    - FR-SB-03
+    - FR-SB-04
+    - FR-SB-06
+    - FR-SB-07
+    - FR-WT-14
+  non_functional:
+    - NFR-DI-06
+    - NFR-PE-07
+  change_requests: []
+architecture:
+  - §5.13
+  - §8.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to subscribe to or unsubscribe from a channel with one click, and see the channels I follow
+  so_that: I get the new videos of channels I like, and the counts are always right (FR-WT-14, FR-SB-01 to 04, FR-SB-06, FR-SB-07)
+priority: Must
+actors: [Customer, GraphQL (subscribe, unsubscribe, mySubscriptions, channel and watch pages), Engagement]
+preconditions:
+  - "ENG-01 (copies), ENG-03 (user_counters) and PLT-04 (outbox) are done."
+postconditions:
+  - "Tables subscriptions, channel_counters and count_dirty; gRPC EngagementService/Subscribe, Unsubscribe, GetSubscriptionStates and ListMySubscriptions served."
+business_rules:
+  - "§5.13: set a state, never toggle. Subscribe = INSERT INTO subscriptions … ON CONFLICT (user_id, channel_id) DO NOTHING; unsubscribe = DELETE … RETURNING. A repeat changes 0 rows and nothing else (FR-SB-04, NFR-DI-02)."
+  - "Counters in the same transaction, only when a row really changed: channel_counters.subscribers ± 1 (never below 0) with version + 1, user_counters.subscriptions ± 1, and a count_dirty row (CHANNEL, channelId) for ENG-11's 5-second totals job."
+  - "FR-SB-06 / NFR-DI-06: UPDATE user_counters SET subscriptions = subscriptions + 1 WHERE user_id = me AND subscriptions < engagement.subscriptions.max (1,000); 0 rows → roll back, SUBSCRIPTION_LIMIT."
+  - "The channel must be in user_copy with role VENDOR and status ACTIVE or SUSPENDED (a suspended vendor's channel stays visible, E-4) → else NOT_FOUND (removed vendors, customers, unknown ids)."
+  - "The reply carries the true subscriberCount from channel_counters (0 when no row)."
+  - "GetSubscriptionStates(ids, at most 100): subscribedByMe and subscriberCount per channel for the watch and channel pages (GraphQL DataLoader)."
+  - "FR-SB-01 My subscriptions: the viewer's rows newest first (created_at DESC, then channel_id), search by channel name (user_copy.vendor_name, trimmed, 1–50, partial, capital letters ignored); only channels not DELETED (FR-SB-05; ENG-13 also deletes those rows); page default engagement.list.page-size (20), at most engagement.list.max-page-size (50); signed cursor. Engagement returns channel ids and dates; GraphQL adds the channel card, subscriber count and number of available videos from Video."
+  - "FR-SB-02: unsubscribe has no confirmation; the web app's button turns into Subscribe so it can be undone at once. FR-SB-07: an empty list → the web app shows the discover-videos message."
+  - "A suspended customer's subscriptions still count (FR-CM-08)."
+  - "Caller: x-user-role CUSTOMER only for the mutations and the list (else FORBIDDEN); GetSubscriptionStates for any logged-in role (subscribedByMe false for non-customers). ≤ 1 s p95 (NFR-PE-07)."
+traceability:
+  use_cases: []
+  stories: [ST-17]
+  journeys: []
+  decisions: ["§5.13 Flow 15 (set-state, counter in the same transaction, totals job, 1,000 limit)", "§8.9 subscriptions, channel_counters, count_dirty"]
+behaviour:
+  main_flow:
+    - "Subscribe: check the channel; INSERT … ON CONFLICT DO NOTHING; inserted → user_counters (+1 WHERE < 1000), channel_counters upsert (+1, version + 1), count_dirty upsert; commit; return {channelId, subscribedByMe: true, subscriberCount}."
+    - "Unsubscribe: DELETE … RETURNING; deleted → user_counters − 1, channel_counters − 1 (WHERE subscribers > 0), version + 1, count_dirty; return {…, subscribedByMe: false, …}."
+    - "ListMySubscriptions: subscriptions (user_id, created_at DESC) join user_copy for the name filter."
+  alternative_flows:
+    - name: Limit reached
+      steps: ["Roll back; SUBSCRIPTION_LIMIT; nothing changed."]
+    - name: Engagement down
+      steps: ["GraphQL's breaker opens; the web app's optimistic button goes back to its old state (§5.13); the watch page shows Video's copy of the count and a neutral button."]
+  edge_cases:
+    - "Double click — one row, counts +1 once."
+    - "Unsubscribe when not subscribed — no change, the current state returned."
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: SUBSCRIPTION_LIMIT, text: "You can follow up to 1,000 channels."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Mutation.subscribe}
+    - {contract: graphql/engagement.graphqls, operation: Mutation.unsubscribe}
+    - {contract: graphql/engagement.graphqls, operation: Query.mySubscriptions}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/Subscribe}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/Unsubscribe}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/GetSubscriptionStates}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/ListMySubscriptions}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: subscriptions
+      purpose: "Who follows which channel (§8.9)."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: channel_id, type: uuid, null: false, notes: "the vendor's user id"}
+        - {name: created_at, type: timestamptz, null: false, default: now(), notes: "date subscribed (FR-SB-01)"}
+      primary_key: [user_id, channel_id]
+      unique: []
+      foreign_keys: []
+      checks: []
+      indexes:
+        - {name: subscriptions_user_created_idx, columns: "user_id, created_at DESC", where: "", reason: "My subscriptions newest first (FR-SB-01)"}
+        - {name: subscriptions_channel_idx, columns: "channel_id, user_id", where: "", reason: "subscribers of a channel (ENG-08 fan-out, ENG-13 vendor removal, ENG-11 recount)"}
+      triggers: []
+    - name: channel_counters
+      purpose: "Subscriber totals per channel with a version (§5.13)."
+      columns:
+        - {name: channel_id, type: uuid, null: false}
+        - {name: subscribers, type: integer, null: false, default: "0"}
+        - {name: version, type: bigint, null: false, default: "0", notes: "+1 on every change; sent as aggregateVersion"}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+      primary_key: [channel_id]
+      unique: []
+      foreign_keys: []
+      checks: ["channel_counters_nonneg_ck: subscribers >= 0"]
+      indexes: []
+      triggers: ["channel_counters_set_updated_at (sparta_copy_set_updated_at, PLT-06)"]
+    - name: count_dirty
+      purpose: "Items whose totals must be sent by the 5-second job (§8.9); also used by likes (ENG-09)."
+      columns:
+        - {name: item_type, type: varchar(8), null: false, notes: "VIDEO | CHANNEL"}
+        - {name: item_id, type: uuid, null: false}
+        - {name: since, type: timestamptz, null: false, default: now()}
+      primary_key: [item_type, item_id]
+      unique: []
+      foreign_keys: []
+      checks: ["count_dirty_type_ck: item_type IN ('VIDEO','CHANNEL')"]
+      indexes:
+        - {name: count_dirty_since_idx, columns: "since", where: "", reason: "oldest first (ENG-11)"}
+      triggers: []
+  uses_tables:
+    - {name: user_counters, owner_spec: ENG-03, access: update}
+    - {name: user_copy, owner_spec: ENG-01, access: read}
+  migrations:
+    - "V3__create_subscriptions_counters.sql"
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER (mutations, list)", "any logged-in role (states)"]
+  input_validation: ["channelId a UUID", "ids ≤ 100", "search 1–50", "first 1–50"]
+  data_classes: ["who follows whom is private (only counts are public)"]
+  never_log: []
+  threats: []
+rate_limits: [{scope: per user, limit: "subscribe / unsubscribe 30 / min each (GraphQL)", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency:
+  transactions: ["row + three counters + dirty mark in one transaction"]
+  races:
+    - {case: "double click / two devices", solution: "primary key; counters move only for a changed row"}
+    - {case: "1,001st subscription from parallel calls", solution: "conditional UPDATE WHERE subscriptions < 1000"}
+  idempotency: "set-state"
+caching: []
+performance:
+  targets: [{metric: "subscribe", target: "≤ 1 s p95 (aim ≤ 100 ms)", source: NFR-PE-07}]
+  expected_load: "-"
+observability: {metrics: ["engagement_subscriptions_total{action, result=changed|repeat|limit}"], logs: [], alerts: []}
+configuration:
+  - engagement.subscriptions.max
+  - engagement.list.page-size
+  - engagement.list.max-page-size
+accepted_risks: ["Vendor pages and cards show Video's copy of the subscriber count, up to about 5 s old (§5.15)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer not subscribed", when: "subscribe", then: "subscribedByMe true, subscriberCount +1, a CHANNEL count_dirty row", covers: [FR-WT-14]}
+  - {id: AC-2, given: "a rapid double click", when: "both run", then: "one row, count +1 once", covers: [FR-SB-04, NFR-DI-02]}
+  - {id: AC-3, given: "999 subscriptions and 5 parallel subscribes to new channels", when: "they run", then: "exactly 1 succeeds, 4 SUBSCRIPTION_LIMIT", covers: [FR-SB-06, NFR-DI-06]}
+  - {id: AC-4, given: "subscribed", when: "unsubscribe, then subscribe again", then: "count −1 then +1; the list shows the new date", covers: [FR-SB-02]}
+  - {id: AC-5, given: "3 subscriptions over 3 days", when: "mySubscriptions is read", then: "newest first; search by channel name filters", covers: [FR-SB-01]}
+  - {id: AC-6, given: "a removed vendor's id, a customer's id", when: "subscribe", then: "NOT_FOUND each", covers: [FR-SB-05]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-6, AC-3 with parallel threads"]
+  contract: ["proto"]
+  api: ["@ApiTest subscribe, unsubscribe, mySubscriptions; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: ["PLT-13 seed vendors"]
+local_run: ["GraphQL: mutation { subscribe(input: {channelId: \"…\"}) { subscribedByMe subscriberCount } }"]
+out_of_scope: ["Sending totals to Video (ENG-11); lookups for Video and Notification (ENG-08)"]
+done_when: ["All acceptance criteria pass in CI."]

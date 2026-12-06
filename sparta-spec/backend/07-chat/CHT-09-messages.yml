@@ -1,0 +1,160 @@
+# CHT-09 · Room messages
+id: CHT-09
+title: "Room messages"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-08
+  - CHT-06
+used_by:
+  - CHT-10
+  - CHT-11
+  - CHT-16
+  - CHT-19
+goal: "Send, edit and delete messages; save first, then publish to the room channel."
+requirements:
+  functional:
+    - FR-GR-08
+    - FR-GR-09
+  non_functional:
+    - NFR-PE-10
+    - NFR-CAP-06
+  change_requests: []
+architecture:
+  - §5.4
+  - A-13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Group member in a room"
+  i_want: "to send, edit and delete messages that the others see within seconds"
+  so_that: "we can talk live about the videos, and nothing I saw sent is ever lost or doubled (FR-GR-08, FR-GR-09)"
+priority: Must
+actors: [Members, Chat (WebSocket), Chat Redis, GraphQL (older messages)]
+preconditions:
+  - "CHT-08 (socket) and CHT-06 (rooms) are done."
+postconditions:
+  - "Table messages; WebSocket message.send, message.edit and message.delete; the room:{id} topic access check; gRPC ChatService/ListRoomMessages served."
+business_rules:
+  - "Subscribe to room:{roomId}: only members of the room's group (else error NOT_FOUND, FR-GR-12). Membership is checked again on every send, edit and delete (§5.4), so a removed member's old tab is refused with NOT_FOUND."
+  - "Text: 1–chat.text.max-length (1,000) characters, not only spaces → else error TEXT_LENGTH. Plain text; the web app shows it as text, never as HTML."
+  - "§5.4 save first, then send: one transaction checks membership and room ACTIVE (READ_ONLY → error READ_ONLY), INSERT messages (id UUIDv7, room_id, sender_id, text, client_msg_id) ON CONFLICT (sender_id, client_msg_id) DO NOTHING, and sets rooms.last_message_at (CHT-10 adds the sender's read marker to this transaction). Only after commit: ack {messageId, sentAt, clientMsgId} and PUBLISH room.message.created on room:{roomId}; CHT-10 adds the unread.updated pushes to the other members."
+  - "No duplicates: a resend with the same clientMsgId (after a lost ack) inserts nothing and gets the original message's ack; nothing is published again."
+  - "Edit (FR-GR-08): author only (else FORBIDDEN), not deleted, room ACTIVE; text rule; sets edited_at; publishes room.message.edited. Making it public later doesn't link the copies (CHT-16)."
+  - "Delete: author only; soft delete (text = '', deleted_at = now()) so order, catch-up and read markers stay right (§8.10); publishes room.message.deleted. Deleting again is fine (no error, nothing published). Unread counts ignore deleted messages (CHT-10)."
+  - "Rate limit (NFR-SE-06): message.send at most chat.ws.send-rate-per-10s (10) per user per 10 s across pods (Chat Redis INCR rate:{userId}:{window}, TTL 10 s): the 11th gets error RATE_LIMITED; at chat.ws.send-rate-close-at (20) the socket is closed 4008."
+  - "ListRoomMessages (GraphQL roomMessages): members only; messages before the cursor, last default chat.messages.page-size (50), at most chat.messages.max-page-size (100), returned oldest first; signed cursor of the message id; deleted messages are included with deleted true and empty text."
+  - "FR-GR-10: a message never creates a notification-list entry."
+  - "Suspended users have no token, so they can't send (FR-CM-08); their messages stay."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.4 Flow 4 (save first, then publish; clientMsgId; edit and soft delete)", "A-13 messages table"]
+behaviour:
+  main_flow:
+    - "message.send: rate check; validate; transaction; commit; ack; publish; unread pushes (CHT-10)."
+    - "message.edit / message.delete: load FOR UPDATE; author?; room ACTIVE?; update; commit; ack; publish."
+  alternative_flows:
+    - name: Chat Redis down
+      steps: ["The message is saved and acked; live delivery is lost; others see it on reload or catch-up (CHT-11)."]
+    - name: Ack lost
+      steps: ["The browser resends with the same clientMsgId; it gets the same ack."]
+  edge_cases: ["A message of exactly 1,000 characters — accepted; 1,001 — TEXT_LENGTH."]
+user_messages:
+  - {code: TEXT_LENGTH, text: "Write between 1 and 1,000 characters."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+  - {code: RATE_LIMITED, text: "Too many requests. Try again in a moment."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Query.roomMessages}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: messageSend}
+    - {contract: asyncapi/chat-websocket.yaml, message: messageEdit}
+    - {contract: asyncapi/chat-websocket.yaml, message: messageDelete}
+    - {contract: asyncapi/chat-websocket.yaml, message: roomMessageCreated}
+    - {contract: asyncapi/chat-websocket.yaml, message: roomMessageEdited}
+    - {contract: asyncapi/chat-websocket.yaml, message: roomMessageDeleted}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/ListRoomMessages}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: messages
+      purpose: "Room messages (A-13, §8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7, sorts by time"}
+        - {name: room_id, type: uuid, null: false}
+        - {name: sender_id, type: uuid, null: false}
+        - {name: text, type: varchar(1000), null: false, notes: "'' when deleted"}
+        - {name: client_msg_id, type: uuid, null: false}
+        - {name: edited_at, type: timestamptz, null: true}
+        - {name: deleted_at, type: timestamptz, null: true}
+        - {name: made_public_doubt_id, type: uuid, null: true, notes: "CHT-16"}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [id]
+      unique: ["messages_client_uk (sender_id, client_msg_id)"]
+      foreign_keys: ["messages_room_fk: room_id → rooms(id) ON DELETE CASCADE"]
+      checks: ["messages_text_ck: (deleted_at IS NULL AND length(text) BETWEEN 1 AND 1000) OR (deleted_at IS NOT NULL AND text = '')"]
+      indexes:
+        - {name: messages_room_id_idx, columns: "room_id, id DESC", where: "", reason: "history, catch-up and unread (Flow 4)"}
+      triggers: []
+  uses_tables:
+    - {name: rooms, owner_spec: CHT-06, access: "read, update last_message_at"}
+    - {name: group_members, owner_spec: CHT-02, access: read}
+  migrations:
+    - "V5__create_messages.sql"
+redis:
+  - {key: "rate:{userId}:{window}", value: "count of sends in the 10 s window", ttl: "10 s", written_by: "INCR"}
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "authenticated socket (CHT-08)"
+  authorization: ["group members; author for edit and delete"]
+  input_validation: ["text 1–1000", "UUIDs"]
+  data_classes: ["private messages (FR-GR-12)"]
+  never_log: ["message text"]
+  threats: [{threat: "Flooding a room", mitigation: "10 sends per 10 s, close at 20"}, {threat: "Script in messages", mitigation: "plain text, escaped by the web app"}]
+rate_limits: [{scope: per user, limit: "message.send 10 / 10 s", reply: "error RATE_LIMITED; close 4008 at 20"}]
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "error SERVICE_UNAVAILABLE; the browser resends with the same clientMsgId", cap: CONSISTENCY}]
+consistency:
+  transactions: ["message + room (+ sender marker, CHT-10)"]
+  races: [{case: "resend after a lost ack", solution: "unique (sender_id, client_msg_id)"}, {case: "removed member sends", solution: "membership checked in the transaction"}]
+  idempotency: "clientMsgId"
+caching: []
+performance:
+  targets:
+    - {metric: "send → shown to others", target: "≤ 5 s p99 (typical < 100 ms)", source: NFR-PE-10}
+  expected_load: "500 chatting users in 50 rooms (NFR-CAP-06)"
+observability: {metrics: ["chat_messages_total{action}", "chat_message_delivery_seconds (send to publish)"], logs: [], alerts: ["chat_message_delivery_seconds p99 > 5 s for 5 min"]}
+configuration:
+  - chat.text.max-length
+  - chat.ws.send-rate-per-10s
+  - chat.ws.send-rate-close-at
+  - chat.messages.page-size
+  - chat.messages.max-page-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "members A and B in a room on different pods", when: "A sends", then: "B sees it within 5 s; A gets the ack", covers: [FR-GR-09, NFR-PE-10]}
+  - {id: AC-2, given: "the same clientMsgId sent twice", when: "both arrive", then: "one message, the same ack twice", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "B edits A's message, A edits it", when: "sent", then: "FORBIDDEN for B; edited for A", covers: [FR-GR-08]}
+  - {id: AC-4, given: "a non-member", when: "subscribing or sending", then: "NOT_FOUND", covers: [FR-GR-08, FR-GR-12]}
+  - {id: AC-5, given: "12 sends in 10 s, then 20", when: "sent", then: "the 11th and 12th RATE_LIMITED; the 20th closes 4008", covers: [NFR-SE-06]}
+  - {id: AC-6, given: "a READ_ONLY room", when: "sending", then: "READ_ONLY", covers: [FR-DL-10]}
+  - {id: AC-7, given: "50 users in 5 rooms sending", when: "a small load test runs", then: "delivery p99 ≤ 5 s", covers: [NFR-CAP-06]}
+tests:
+  unit: ["text validation"]
+  integration: ["two Chat instances + Testcontainers PostgreSQL and Redis: AC-1 to AC-6"]
+  contract: ["frames validated against chat-websocket.yaml"]
+  api: ["@ApiTest roomMessages; @AccessTest per role"]
+  security: []
+  performance: ["AC-7 (PLT-15 chat scenario)"]
+test_data: []
+local_run: ["Two browser tabs as two members of a demo room"]
+out_of_scope: ["Unread (CHT-10); catch-up (CHT-11); Make public (CHT-16)"]
+done_when: ["All acceptance criteria pass in CI."]

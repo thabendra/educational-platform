@@ -1,0 +1,95 @@
+# NTF-09 · 90-day purge and removed accounts
+id: NTF-09
+title: "90-day purge and removed accounts"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+  - NTF-02
+  - NTF-08
+  - PLT-07
+used_by: []
+goal: "Delete notices after 90 days, and at once for a removed account."
+requirements:
+  functional:
+    - FR-NT-09
+  non_functional:
+    - NFR-PR-01
+  change_requests: []
+architecture:
+  - §8.7
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "SPARTA (data owner)"
+  i_want: "notices older than 90 days removed, and every notice of a removed vendor removed at once"
+  so_that: "Notification keeps no more personal data than allowed (FR-NT-09, NFR-PR-01, NFR-PR-02)"
+priority: Must
+actors: [Notification (one pod for the job), Account (account.removed)]
+preconditions:
+  - "NTF-01 (notices) and PLT-07 (jobs) are done."
+postconditions:
+  - "The daily purge job; NTF-09 adds the notice delete to NTF-02's account.removed handler."
+business_rules:
+  - "FR-NT-09: daily at shared.purge.daily-cron plus jitter, one pod (PLT-07 lease): DELETE notifications WHERE created_at < now() − notification.retention.days (90), in batches of shared.purge.batch-size, one transaction per batch, stopping after shared.purge.max-run-minutes (index notifications_created_idx). gone_targets rows older than 90 days go the same way (no notice can still point at them)."
+  - "§8.7 / NFR-PR-01: account.removed → in the same handler as NTF-02's stream close, delete every notice whose recipient_id is the removed account, in batches of shared.purge.batch-size inside the listener (visibility extended between batches); then markGone(CHANNEL, userId) so other people's notices pointing at the channel say no longer available (their video notices are marked by each video.deleted, NTF-08)."
+  - "Unread rows deleted by the purge lower the bell; recipients with a stream get a bell push after each batch (NTF-03)."
+  - "Each job is listed in the PLT-18 privacy data inventory."
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  journeys: []
+  decisions: ["§8.7 90-day clean-up and account.removed", "§8.12 retention"]
+behaviour:
+  main_flow:
+    - "notification.purge-notices: PurgeJob.register(notifications, created_at, 90 days)."
+    - "notification.purge-gone-targets: PurgeJob.register(gone_targets, gone_at, 90 days)."
+    - "account.removed: batched DELETE … WHERE recipient_id = ?; markGone(CHANNEL, userId)."
+  alternative_flows: []
+  edge_cases: ["A vendor with no notices — nothing to delete."]
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: delete}
+    - {name: gone_targets, owner_spec: NTF-01, access: "insert, delete"}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: account.removed, queue: sparta-notification--account-events, idempotency: "processed_events; deletes are repeatable"}
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: [], data_classes: ["personal data removed on schedule"], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Notification DB", timeout: "job statement timeout 60 s (PLT-01)", retry: "next day / SQS redelivery", breaker: no, on_failure: "rows wait (allowed)", cap: CONSISTENCY}]
+consistency: {transactions: ["one per batch"], races: [], idempotency: "deletes by time or recipient"}
+caching: []
+performance: {targets: [{metric: "daily purge", target: "≤ 5 min", source: "-"}], expected_load: "up to tens of thousands of rows a day after new-video fan-outs"}
+observability: {metrics: ["sparta_purge_rows_total{job} (PLT-07)"], logs: [], alerts: ["job not run for 2 days (PLT-17)"]}
+configuration:
+  - notification.retention.days
+  - shared.purge.daily-cron
+  - shared.purge.batch-size
+  - shared.purge.max-run-minutes
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "notices of 89 and 91 days", when: "the purge runs", then: "only the 91-day one is gone", covers: [FR-NT-09]}
+  - {id: AC-2, given: "a removed vendor with 300 notices", when: "account.removed is handled", then: "none of theirs remain; customers' notices about the channel say no longer available", covers: [NFR-PR-01, FR-NT-07]}
+  - {id: AC-3, given: "two pods", when: "the daily time comes", then: "the job runs on one pod", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS with a fixed clock: AC-1 to AC-3"]
+  contract: ["account.removed via EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Trigger the purge from the management port (PLT-07)"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,138 @@
+# CHT-13 · Answers and Channel badge
+id: CHT-13
+title: "Answers and Channel badge"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-12
+used_by:
+  - CHT-14
+  - CHT-15
+  - INT-07
+goal: "Answer doubts; vendor answers get the Channel badge; notify the asker."
+requirements:
+  functional:
+    - FR-PD-03
+    - FR-PD-04
+    - FR-PD-05
+    - FR-VL-11
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer or the video's vendor"
+  i_want: "to answer a public doubt, with the vendor's answers marked by a Channel badge, and the asker told"
+  so_that: "doubts get answered and everyone can see which answer comes from the channel (FR-PD-03, FR-PD-04, FR-PD-05, FR-VL-11)"
+priority: Must
+actors: [Customers, the video's vendor, GraphQL (Mutation.answerDoubt), Chat, Notification (chat.answer_created)]
+preconditions:
+  - "CHT-12 (doubts) is done."
+postconditions:
+  - "Table answers; gRPC ChatService/AnswerDoubt served; answer.created live event."
+business_rules:
+  - "Who: any customer, and the vendor who owns the doubt's video (doubts.vendor_id); another vendor → FORBIDDEN; the Super Admin → FORBIDDEN by role."
+  - "The doubt must exist and not be REMOVED_BY_CHANNEL (else NOT_FOUND); its video in its read-only week → READ_ONLY (VG-12)."
+  - "Text 1–chat.text.max-length (1,000), not only spaces → TEXT_LENGTH."
+  - "FR-PD-04 Channel badge: is_vendor = (author = the doubt's vendor); such answers show channelName from video_copy and no PersonCard (Answer.author null), so a vendor never appears as a person."
+  - "Idempotency: idempotencyKey → answers.client_request_id, unique (author_id, client_request_id)."
+  - "One transaction: insert the answer; doubt_events {answer.created}; outbox chat.answer_created {answerId, doubtId, videoId, asker, authorName = channel name or username} unless the answerer is the asker (no notice to yourself, FR-PD-05). After commit PUBLISH answer.created on video:{videoId}:doubts."
+  - "The asker on the page sees it live; the notice reaches them anyway (§5.12)."
+  - "FR-VL-11: the vendor sees only public doubts; room content is never shown to vendors (FR-GR-12)."
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  journeys: []
+  decisions: ["§5.12 Flow 13 (answers, Channel badge from the video copy, notice to the asker)"]
+behaviour:
+  main_flow:
+    - "Load the doubt (FOR SHARE) and its video_copy row; checks; transaction; commit; publish; return the Answer."
+  alternative_flows: []
+  edge_cases: ["The vendor answers their own video's doubt twice — two answers, both with the badge."]
+user_messages:
+  - {code: TEXT_LENGTH, text: "Write between 1 and 1,000 characters."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: READ_ONLY, text: "This discussion is read-only."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Mutation.answerDoubt}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: answerCreated}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/AnswerDoubt}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: answers
+      purpose: "Answers to public doubts (§8.10)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7"}
+        - {name: doubt_id, type: uuid, null: false}
+        - {name: author_id, type: uuid, null: false}
+        - {name: text, type: varchar(1000), null: false}
+        - {name: is_vendor, type: boolean, null: false, default: "false"}
+        - {name: helpful_count, type: integer, null: false, default: "0", notes: "CHT-14"}
+        - {name: removed_by_channel, type: boolean, null: false, default: "false", notes: "CHT-15"}
+        - {name: edited_at, type: timestamptz, null: true}
+        - {name: client_request_id, type: uuid, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [id]
+      unique: ["answers_request_uk (author_id, client_request_id)"]
+      foreign_keys: ["answers_doubt_fk: doubt_id → doubts(id) ON DELETE CASCADE"]
+      checks: ["answers_helpful_ck: helpful_count >= 0"]
+      indexes:
+        - {name: answers_doubt_idx, columns: "doubt_id", where: "", reason: "answers of a doubt, ordered on the fly (FR-PD-08)"}
+        - {name: answers_author_idx, columns: "author_id", where: "", reason: "participants (CHT-17)"}
+      triggers: ["answers_set_updated_at (sparta_set_updated_at, PLT-03)"]
+  uses_tables:
+    - {name: doubts, owner_spec: CHT-12, access: "read FOR SHARE"}
+    - {name: doubt_events, owner_spec: CHT-12, access: insert}
+    - {name: video_copy, owner_spec: CHT-01, access: "read (channel name)"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V8__create_answers.sql"
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.answer_created, when: "someone other than the asker answers", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER, or the doubt's vendor"]
+  input_validation: ["text 1–1000", "UUIDs"]
+  data_classes: ["public to logged-in users"]
+  never_log: ["answer text"]
+  threats: [{threat: "Another vendor posing as the channel", mitigation: "badge only for doubts.vendor_id"}]
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency: {transactions: ["answer + event + outbox"], races: [{case: "doubt deleted while answering", solution: "doubt row FOR SHARE vs the delete's lock"}], idempotency: "idempotencyKey"}
+caching: []
+performance: {targets: [{metric: "answerDoubt", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "-"}
+observability: {metrics: ["chat_answers_total{by=customer|vendor}"], logs: [], alerts: []}
+configuration: [chat.text.max-length]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a doubt by A", when: "customer B answers", then: "the answer shows live; A gets chat.answer_created", covers: [FR-PD-03, FR-PD-05]}
+  - {id: AC-2, given: "the video's vendor", when: "they answer", then: "Channel badge with the channel name, no person card", covers: [FR-PD-04, FR-VL-11]}
+  - {id: AC-3, given: "another vendor", when: "they answer", then: "FORBIDDEN", covers: []}
+  - {id: AC-4, given: "A answers their own doubt", when: "saved", then: "no notice to A", covers: [FR-PD-05]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-4"]
+  contract: ["chat.answer_created via EventContract"]
+  api: ["@ApiTest answerDoubt; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Answer as the demo vendor on their video's doubt"]
+out_of_scope: ["Order and Helpful (CHT-14)"]
+done_when: ["All acceptance criteria pass in CI."]

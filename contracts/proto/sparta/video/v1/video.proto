@@ -1,0 +1,270 @@
+// Video service. VideoService is called by GraphQL (video.graphqls); VideoLookupService by other services.
+// Uploads, delete and stream access are REST (video-api.yaml).
+syntax = "proto3";
+
+package sparta.video.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sparta.contracts.video.v1";
+
+import "google/protobuf/timestamp.proto";
+import "sparta/common/v1/common.proto";
+
+service VideoService {
+  // homeFeed: subscriptions (Video calls Engagement GetSubscribedChannels; empty if that fails, CR-05) + Latest.
+  rpc GetHomeFeed(HomeFeedRequest) returns (HomeFeed);
+  // latestVideos / subscriptionFeed. Errors: INVALID_CURSOR; subscription feed also SERVICE_UNAVAILABLE.
+  rpc ListLatest(sparta.common.v1.PageRequest) returns (VideoCardPage);
+  rpc ListSubscriptionFeed(sparta.common.v1.PageRequest) returns (VideoCardPage);
+  // Up to 10 titles; empty text = empty list.
+  rpc SearchSuggestions(TextRequest) returns (SuggestionsResponse);
+  // Up to 3 channels, then videos.
+  rpc Search(SearchRequest) returns (SearchResponse);
+  // Channel header (subscriber count from the copy). Errors: NOT_FOUND (also a removed vendor).
+  rpc GetChannel(sparta.common.v1.IdRequest) returns (Channel);
+  rpc ListChannelVideos(ChannelVideosRequest) returns (VideoCardPage);
+  // Watch page data owned by Video. Customers: AVAILABLE only; vendors: their own only.
+  // Errors: VIDEO_UNAVAILABLE, NOT_FOUND.
+  rpc GetWatchVideo(sparta.common.v1.IdRequest) returns (WatchVideo);
+  // savePosition / recordView (customers). Errors: FIELD_INVALID, VIDEO_UNAVAILABLE.
+  rpc SavePosition(SavePositionRequest) returns (SavePositionResponse);
+  rpc RecordView(RecordViewRequest) returns (RecordViewResponse);
+  rpc ListHistory(HistoryRequest) returns (HistoryPage);
+  rpc RemoveHistoryEntry(sparta.common.v1.IdRequest) returns (RemovedCount);
+  rpc ClearHistory(sparta.common.v1.Empty) returns (RemovedCount);
+  // Vendor pages (own videos only). Doubt counts are added by GraphQL from Chat.
+  rpc ListMyVideos(MyVideosRequest) returns (MyVideoPage);
+  rpc MyVideoSuggestions(TextRequest) returns (SuggestionsResponse);
+  rpc GetVendorDashboard(sparta.common.v1.Empty) returns (VendorDashboard);
+  // Super Admin.
+  rpc ListReportedDeleteReasons(sparta.common.v1.OffsetPageRequest) returns (ReportedDeleteReasonPage);
+  // Cards for a batch of ids, in the same order; missing or unavailable ids are left out (Liked list, §7.3).
+  rpc GetVideoCards(sparta.common.v1.IdsRequest) returns (VideoCardsResponse);
+  // Vendors page counts for a batch of vendors (§5.15, CR-08).
+  rpc GetVendorStats(sparta.common.v1.IdsRequest) returns (VendorStatsResponse);
+  // Channel cards for a batch of vendor ids (My subscriptions, FR-SB-01); removed channels are left out.
+  rpc GetChannels(sparta.common.v1.IdsRequest) returns (ChannelsResponse);
+}
+
+// Called only by resync jobs (Engagement, Chat). Deadline 5 s, retried later on failure.
+service VideoSyncService {
+  rpc ListVideosForSync(sparta.common.v1.SyncPageRequest) returns (VideoSyncPage);
+}
+
+message VideoSyncItem {
+  string video_id = 1;
+  string vendor_id = 2;
+  VideoStatus status = 3;            // only AVAILABLE and DELETED rows are sent; others are not copied
+  string title = 4;
+  string thumb_key = 5;
+  string channel_name = 6;
+  google.protobuf.Timestamp published_at = 7;
+  int64 version = 8;                 // the videos row version, as in video.* events
+  int64 channel_name_version = 9;    // Account's version of channel_name, from Video's vendor_copy.name_version
+}
+
+message VideoSyncPage {
+  repeated VideoSyncItem items = 1;
+  string next_after_id = 2;
+}
+
+// Called by Chat (GetVideoSummary: add a video to a room, §5.10, deadline 1 s, fail closed)
+// and by Account (HasActiveUpload: refuse logout / password change during an upload, FR-UP-20, deadline 1 s, fail open).
+service VideoLookupService {
+  // Errors: NOT_FOUND.
+  rpc GetVideoSummary(sparta.common.v1.IdRequest) returns (VideoSummary);
+  // id = the vendor's user id. True while the vendor has an upload in UPLOADING (not yet completed, cancelled or swept).
+  rpc HasActiveUpload(sparta.common.v1.IdRequest) returns (HasActiveUploadResponse);
+}
+
+message HasActiveUploadResponse {
+  bool active = 1;
+  optional string upload_id = 2;
+}
+
+enum VideoStatus {
+  VIDEO_STATUS_UNSPECIFIED = 0;
+  UPLOADING = 1;
+  PREPARING = 2;
+  AVAILABLE = 3;
+  REJECTED = 4;
+  DELETING = 5;
+  DELETE_FAILED = 6;
+  DELETED = 7;
+  UPLOAD_ENDED = 8;
+}
+
+message HomeFeedRequest {
+  int32 first = 1;                  // default 12, at most 24
+}
+
+message VideoCardPage {
+  repeated sparta.common.v1.VideoCard items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message HomeFeed {
+  repeated sparta.common.v1.VideoCard subscriptions = 1;   // up to 12
+  bool has_more_subscriptions = 2;
+  VideoCardPage latest = 3;
+}
+
+message TextRequest {
+  string text = 1;                  // trimmed; at most 100
+}
+
+message SuggestionsResponse {
+  repeated string titles = 1;       // up to 10
+}
+
+message SearchRequest {
+  string text = 1;
+  sparta.common.v1.PageRequest page = 2;
+}
+
+message Channel {
+  string id = 1;
+  string name = 2;
+  int64 subscriber_count = 3;
+  int32 available_video_count = 4;  // AVAILABLE videos only (FR-SB-01); set by GetChannels
+}
+
+message ChannelsResponse {
+  repeated Channel items = 1;
+}
+
+message SearchResponse {
+  repeated Channel channels = 1;    // up to 3
+  VideoCardPage videos = 2;
+}
+
+message ChannelVideosRequest {
+  string channel_id = 1;
+  sparta.common.v1.PageRequest page = 2;   // default 12
+}
+
+message WatchVideo {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  Channel channel = 4;
+  google.protobuf.Timestamp published_at = 5;
+  int32 duration_sec = 6;
+  int64 view_count = 7;
+  repeated int32 qualities = 8;
+  int64 like_count = 9;             // Video's copy (fallback when Engagement is down)
+  optional int32 resume_position_sec = 10;
+  int32 played_sec = 11;            // real playback since the last view, over visits (CR-20)
+  optional google.protobuf.Timestamp uploaded_at = 12;   // only for the video's vendor (FR-UP-03, CR-24)
+  string thumbnail_url = 13;        // the player's picture before the first frame (M04.4); same rule as the card's
+}
+
+message SavePositionRequest {
+  string video_id = 1;
+  int32 position_sec = 2;
+  int32 played_sec = 3;
+  bool ended = 4;
+}
+
+message SavePositionResponse {
+  bool saved = 1;
+}
+
+message RecordViewRequest {
+  string video_id = 1;
+  int32 played_sec = 2;
+}
+
+message RecordViewResponse {
+  bool counted = 1;
+}
+
+message HistoryRequest {
+  string search = 1;
+  bool continue_watching = 2;
+  sparta.common.v1.PageRequest page = 3;   // default 15
+}
+
+message HistoryEntry {
+  sparta.common.v1.VideoCard video = 1;
+  google.protobuf.Timestamp last_watched_at = 2;
+  bool finished = 3;
+  optional int32 resume_position_sec = 4;
+}
+
+message HistoryPage {
+  repeated HistoryEntry items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message RemovedCount {
+  int32 removed = 1;
+}
+
+message MyVideosRequest {
+  string search = 1;
+  sparta.common.v1.OffsetPageRequest page = 2;   // 20 per page (CR-14)
+}
+
+message MyVideo {
+  string id = 1;
+  string title = 2;
+  string thumbnail_url = 3;
+  google.protobuf.Timestamp uploaded_at = 4;
+  optional google.protobuf.Timestamp published_at = 5;
+  VideoStatus status = 6;
+  optional string rejected_reason = 7;
+  int64 like_count = 8;
+  int64 view_count = 9;
+  string description = 10;          // for the delete dialog (FR-DL-02, CR-24)
+}
+
+message MyVideoPage {
+  repeated MyVideo items = 1;
+  sparta.common.v1.OffsetPageInfo page_info = 2;
+}
+
+message VendorDashboard {
+  int64 subscriber_count = 1;
+  int32 available_count = 2;
+  int32 preparing_count = 3;
+  int32 delete_failed_count = 4;
+  int64 total_views = 5;
+  int64 total_likes = 6;
+  repeated MyVideo top_videos = 7;  // top 5 by views
+}
+
+message ReportedDeleteReason {
+  string vendor_name = 1;
+  string video_title = 2;
+  string reason = 3;
+  google.protobuf.Timestamp deleted_at = 4;
+}
+
+message ReportedDeleteReasonPage {
+  repeated ReportedDeleteReason items = 1;
+  sparta.common.v1.OffsetPageInfo page_info = 2;
+}
+
+message VideoCardsResponse {
+  repeated sparta.common.v1.VideoCard items = 1;
+}
+
+message VendorStats {
+  string vendor_id = 1;
+  int32 video_count = 2;            // AVAILABLE + PREPARING (CR-08)
+  int64 subscriber_count = 3;       // copy from engagement.counts
+}
+
+message VendorStatsResponse {
+  repeated VendorStats items = 1;
+}
+
+message VideoSummary {
+  string id = 1;
+  string vendor_id = 2;
+  VideoStatus status = 3;
+  string title = 4;
+  string thumbnail_url = 5;
+  int64 version = 6;
+}

@@ -1,0 +1,161 @@
+# ACC-05 · Resend sign-up code
+id: ACC-05
+title: "Resend sign-up code"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-03
+used_by: []
+goal: "Send a new sign-up code within the cooldown and hourly limits; the old code stops working."
+requirements:
+  functional:
+    - FR-SU-07
+    - FR-SU-14
+    - FR-SU-15
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Visitor waiting for a sign-up code
+  i_want: to ask for a new code if mine didn't arrive or expired
+  so_that: I can finish sign-up, while nobody can flood an inbox with codes
+priority: Must
+actors: [Visitor, Account, Email service (SES)]
+preconditions:
+  - "ACC-03 (pending sign-up, send_code, undo_send) is done."
+postconditions:
+  - "A new code replaces the old one (the old one stops working), the username hold is renewed for 10 minutes, and one email is sent."
+business_rules:
+  - "FR-SU-07: a new code at most every 60 s (account.code.resend-cooldown-sec) → 429 RESEND_TOO_SOON with details.retryAfterSec."
+  - "FR-SU-14: at most 5 codes per email per hour, shared with password reset (account.code.per-email-per-hour) → 429 CODE_LIMIT."
+  - "FR-SU-15: at most 5 resends per sign-up (account.code.resends-per-signup) → 429 CODE_LIMIT; the username is reserved only while the latest code is valid: resend checks the username again (users table and the hold) and renews the hold for 10 minutes; taken meanwhile → 409 USERNAME_TAKEN."
+  - "The new code replaces the old (only the newest works), and its 10-minute life and 5 tries start again."
+  - "Email failure: undo_send gives the cooldown and the counts back, the old code stays gone, 503 EMAIL_UNAVAILABLE (NFR-RE-06)."
+  - "Reply 202 CodeSent {signupId, emailMasked, codeExpiresInSec, resendAfterSec, resendsLeft}."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-01]
+  stories: [ST-09]
+  journeys: [J-1]
+  decisions: ["§5.8 Flow 9 diagram 2 (resend)", "§6.2 Lua scripts"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/signups/{signupId}/resend (no body)."
+    - "2. Load signup:{signupId}; missing → 404 SIGNUP_NOT_FOUND; replacedBy set → 410 SIGNUP_REPLACED."
+    - "3. Check users for the username (lower case) → USERNAME_TAKEN; SET username:{name} = signupId XX/NX with 10 min (NX fails and the holder is another sign-up → USERNAME_TAKEN)."
+    - "4. EVALSHA send_code (resend mode): cooldown, hourly count, resends ≤ 5; store the new code hash, codeExpiresAt = now + 10 min, tries = 0, resends + 1."
+    - "5. Send the email through SES (one short retry, about 3 s)."
+    - "6. 202 CodeSent."
+  alternative_flows:
+    - name: Limits hit
+      steps:
+        - "Nothing changes (the old code stays valid if it was still valid); 429 RESEND_TOO_SOON (retryAfterSec) or CODE_LIMIT."
+    - name: SES down
+      steps:
+        - "undo_send; 503 EMAIL_UNAVAILABLE."
+  edge_cases:
+    - "Resend while the old code is still valid — allowed after 60 s; the old code stops working at once."
+    - "Resend after the 24 h pending life — SIGNUP_NOT_FOUND (start again)."
+user_messages:
+  - {code: SIGNUP_NOT_FOUND, text: "This sign-up has expired. Please start again."}
+  - {code: SIGNUP_REPLACED, text: "A newer sign-up was started for this email."}
+  - {code: USERNAME_TAKEN, text: "This username is already taken."}
+  - {code: RESEND_TOO_SOON, text: "You can request a new code in {retryAfterSec} seconds."}
+  - {code: CODE_LIMIT, text: "Too many codes requested. Try again in an hour."}
+  - {code: EMAIL_UNAVAILABLE, text: "We couldn't send the email. Try again in a few minutes."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: resendSignupCode, path: "POST /v1/signups/{signupId}/resend"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "read (username taken?)"}
+  migrations: []
+redis:
+  - {key: "signup:{signupId}", value: "pending hash: new codeHash, codeExpiresAt, tries 0, resends + 1", ttl: "unchanged (24 h from start)", written_by: send_code}
+  - {key: "code_cooldown:{lower(email)}", value: "1", ttl: 60 s, written_by: send_code}
+  - {key: "code_count:{lower(email)}", value: integer, ttl: 1 h, written_by: send_code, notes: "shared with password reset"}
+  - {key: "username:{lower(username)}", value: signupId, ttl: 10 min, written_by: "SET (renewed)"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "public (signupId)"
+  authorization: []
+  input_validation: ["signupId UUID"]
+  data_classes: ["code: secret"]
+  never_log: [code, email]
+  threats:
+    - {threat: "Inbox flooding", mitigation: "60 s cooldown, 5 per hour per email, 5 resends per sign-up, per-IP limit"}
+rate_limits:
+  - {scope: per email, limit: "1 per 60 s, 5 per hour (shared with reset)", reply: "429 RESEND_TOO_SOON / CODE_LIMIT"}
+  - {scope: per sign-up, limit: "5 resends", reply: "429 CODE_LIMIT"}
+  - {scope: per IP, limit: "general 60 / min (GW-03)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: SES, timeout: "about 3 s with one retry", retry: 1, breaker: "yes (defaults)", on_failure: "undo_send, 503 EMAIL_UNAVAILABLE", cap: CONSISTENCY}
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+consistency:
+  transactions: ["send_code is one atomic Redis call"]
+  races:
+    - {case: "two resends at once", solution: "the cooldown inside send_code lets only one pass"}
+  idempotency: "not idempotent: each accepted resend sends a code (limited by the cooldown)"
+caching: []
+performance:
+  targets:
+    - {metric: "reply time without the email", target: "≤ 1 s p95", source: NFR-PE-07}
+  expected_load: "low"
+observability:
+  metrics: ["account_signup_resend_total{result}"]
+  logs: [{event: signup.code_resent, level: INFO, fields: "signupId, emailDomain, requestId"}]
+  alerts: ["email-failing (PLT-17)"]
+configuration:
+  - account.code.resend-cooldown-sec
+  - account.code.per-email-per-hour
+  - account.code.resends-per-signup
+  - account.code.ttl-sec
+  - account.signup.username-hold-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a code sent 70 s ago", when: "resend is called", then: "202, a new email, the old code now gets CODE_INVALID/EXPIRED, the new one works", covers: [FR-SU-07]}
+  - {id: AC-2, given: "a code sent 20 s ago", when: "resend is called", then: "429 RESEND_TOO_SOON with retryAfterSec about 40", covers: [FR-SU-07]}
+  - {id: AC-3, given: "5 codes sent for this email this hour (sign-up and reset together)", when: "resend is called", then: "429 CODE_LIMIT", covers: [FR-SU-14]}
+  - {id: AC-4, given: "the username registered by someone else after the first code", when: "resend is called", then: "409 USERNAME_TAKEN", covers: [FR-SU-15]}
+  - {id: AC-5, given: "SES down", when: "resend is called", then: "503 EMAIL_UNAVAILABLE and the cooldown and counts are unchanged", covers: [NFR-RE-06]}
+  - {id: AC-6, given: "5 resends done", when: "a 6th is asked", then: "429 CODE_LIMIT", covers: [FR-SU-15]}
+tests:
+  unit: []
+  integration: ["Testcontainers Redis + PostgreSQL + LocalStack SES: AC-1 to AC-6"]
+  contract: ["reply matches CodeSent"]
+  api: ["REST Assured: every status"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "curl -X POST localhost:8080/v1/signups/<id>/resend"
+out_of_scope:
+  - "Start (ACC-03) and verify (ACC-04)"
+done_when:
+  - All acceptance criteria pass in CI.

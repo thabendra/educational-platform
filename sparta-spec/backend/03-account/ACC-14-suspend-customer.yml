@@ -1,0 +1,190 @@
+# ACC-14 · Suspend and reactivate a customer
+id: ACC-14
+title: "Suspend and reactivate a customer"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-13
+  - ACC-02
+  - PLT-04
+used_by:
+  - ACC-15
+  - ACC-16
+  - ACC-18
+  - INT-04
+  - ACC-23
+goal: "Suspend or reactivate a customer with a reason; sessions end within 1 minute; events are sent."
+requirements:
+  functional:
+    - FR-CM-04
+    - FR-CM-05
+    - FR-CM-06
+    - FR-CM-07
+    - FR-CM-08
+    - FR-CM-09
+    - FR-LI-11
+  non_functional:
+    - NFR-SE-20
+  change_requests: []
+architecture:
+  - §5.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin
+  i_want: to suspend a customer with a reason, and reactivate them later
+  so_that: a misbehaving customer is out within a minute, everything is logged, and they are told by email
+priority: Must
+actors: [Super Admin, Account, Chat / Notification / Video / Engagement (react to account.suspended / account.reactivated), SES (outbox)]
+preconditions:
+  - "ACC-13 (lists), ACC-02 (endAll), PLT-04 (outbox with email) are done."
+postconditions:
+  - "gRPC AccountService/SuspendAccount and ReactivateAccount served for customers (vendors: ACC-16 adds their part)."
+  - "The action_log table exists (this spec creates it; ACC-15 to ACC-18 also write to it)."
+business_rules:
+  - "FR-CM-04: suspend needs a confirmation (web app) and a reason 1–500 characters (account.suspension.reason-max-length), visible only to the Super Admin (stored in users.suspension_reason and in action_log)."
+  - "One transaction (§5.6): UPDATE users SET status = 'SUSPENDED', suspension_reason, suspended_at = now(), version + 1 WHERE id = ? AND role = expected_role AND status = 'ACTIVE'; INSERT action_log; outbox email:account_suspended and event account.suspended {userId, role}."
+  - "FR-LI-11 / NFR-SE-20: after commit endAll(userId) — every refresh session is gone at once, so the last access token dies within 60 s even if every event were lost. Events only make other effects faster (sockets and streams closed by Chat and Notification)."
+  - "FR-CM-09: if the update changes 0 rows because the account is already SUSPENDED → no log row, no email, no event; reply changed = false (\"Already suspended\"). Double clicks and two admins at once give exactly one log row and one email."
+  - "FR-CM-05: reactivate = the mirror: WHERE status = 'SUSPENDED' → ACTIVE, clear suspension_reason and suspended_at, log row REACTIVATE, email:account_reactivated, event account.reactivated; repeat → changed false. The user must log in again."
+  - "FR-CM-06: no delete for customers in v1."
+  - "FR-CM-08: nothing else is changed for a suspended customer (groups, requests, invites, doubts stay; other services decide their own reactions)."
+  - "expected_role must match the target's role (CUSTOMER for suspendCustomer); a different role or an unknown id → NOT_FOUND. The Super Admin can never suspend themself (role SUPER_ADMIN never matches)."
+  - "Only SUPER_ADMIN may call (FORBIDDEN otherwise)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-33]
+  stories: [ST-13]
+  journeys: [J-5]
+  decisions: ["§5.6 Flow 6 (one transaction, Account alone guarantees 1 minute)", "A-09 emails only from Account", "§8.6 action_log"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. SuspendAccount {account_id, reason, expected_role}: role check, reason rules (FIELD_INVALID)."
+    - "2. Transaction: the conditional UPDATE; 1 row → INSERT action_log (actor_id = x-user-id, target_id, target_role, action SUSPEND, reason); outbox email:account_suspended {to, name}; outbox account.suspended."
+    - "3. 0 rows → SELECT the account: missing, wrong role or REMOVED → NOT_FOUND; already SUSPENDED → changed false."
+    - "4. After commit (changed true): SessionService.endAll(userId)."
+    - "5. Reply AccountChanged {accountId, role, status, customer, changed}."
+    - "ReactivateAccount: the same steps with the mirrored update, action REACTIVATE, email:account_reactivated, event account.reactivated; no session work."
+  alternative_flows:
+    - name: Account Redis down after commit
+      steps:
+        - "The suspension stands; endAll is retried 3 times with backoff; if it still fails, log ERROR — ACC-02 refuses refresh for SUSPENDED users anyway, so the 1-minute rule holds."
+    - name: Email fails
+      steps:
+        - "The outbox retries on the email schedule (PLT-04); the suspension is already in effect; after 24 h the email-failed alert."
+  edge_cases:
+    - "Suspend and reactivate at the same moment by two admins — both conditional updates run in turn; the final state is the later one; each real change has its own log row."
+    - "Reason with only spaces — empty after trimming → FIELD_INVALID."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Mutation.suspendCustomer, Mutation.reactivateCustomer"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/SuspendAccount}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/ReactivateAccount}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: action_log
+      purpose: "Append-only log of admin actions on customers and vendors (FR-CM-07, FR-VM-10), kept 1 year (ACC-23)."
+      columns:
+        - {name: id, type: uuid, null: false}
+        - {name: actor_id, type: uuid, null: false, notes: "the Super Admin"}
+        - {name: target_id, type: uuid, null: false}
+        - {name: target_role, type: varchar(16), null: false}
+        - {name: action, type: varchar(32), null: false, notes: "SUSPEND | REACTIVATE | CREATE_VENDOR | RESEND_INVITE | RENAME_VENDOR | REMOVE_VENDOR"}
+        - {name: reason, type: varchar(500), null: true}
+        - {name: details, type: jsonb, null: true, notes: "e.g. {oldName, newName} for a rename"}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [id]
+      unique: []
+      foreign_keys: ["action_log_target_id_fk: target_id → users(id)", "action_log_actor_id_fk: actor_id → users(id)"]
+      checks: ["action_log_action_ck: action IN ('SUSPEND','REACTIVATE','CREATE_VENDOR','RESEND_INVITE','RENAME_VENDOR','REMOVE_VENDOR')", "action_log_target_role_ck: target_role IN ('CUSTOMER','VENDOR')"]
+      indexes:
+        - {name: action_log_target_created_idx, columns: "target_id, created_at", reason: "log of one account (FR-CM-07)"}
+        - {name: action_log_created_idx, columns: created_at, reason: "whole log and the 1-year purge"}
+      triggers: ["none: append-only (no version, no updated_at); the app user has no UPDATE or DELETE right on it except the purge job (REVOKE UPDATE ON action_log FROM account_app; DELETE kept for the purge)"]
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "update status, suspension_reason, suspended_at"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V5__create_action_log.sql (users.suspension_reason and suspended_at already exist from ACC-03's V1)"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: account.suspended, when: "a real suspension", contract: asyncapi/events.yaml}
+    - {event: account.reactivated, when: "a real reactivation", contract: asyncapi/events.yaml}
+    - {event: "email:account_suspended / email:account_reactivated (outbox)", when: "with each", contract: "Account email templates"}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → metadata"
+  authorization: ["SUPER_ADMIN only; target must have expected_role"]
+  input_validation: ["reason 1–500 after trimming"]
+  data_classes: ["reason: private (Super Admin only)"]
+  never_log: [reason text]
+  threats: []
+rate_limits:
+  - {scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "statement 5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE (nothing changed)", cap: CONSISTENCY}
+  - {dependency: Account Redis (endAll), timeout: 200 ms, retry: "3 with backoff", breaker: no, on_failure: "ERROR log; ACC-02 still refuses refresh", cap: CONSISTENCY}
+consistency:
+  transactions: ["status update + action_log + outbox email + outbox event"]
+  races:
+    - {case: "double click / two admins", solution: "conditional update; one log row, one email"}
+  idempotency: "repeat = changed false, nothing written"
+caching: []
+performance:
+  targets:
+    - {metric: "suspend reply", target: "≤ 1 s p95 (emails and events after commit)", source: NFR-PE-07}
+    - {metric: "suspended user loses access", target: "≤ 1 min", source: "FR-LI-11, NFR-SE-20"}
+  expected_load: "rare"
+observability:
+  metrics: ["account_admin_actions_total{action}"]
+  logs: [{event: account.suspended, level: INFO, fields: "actorId, targetId, role, changed, requestId (never the reason)"}]
+  alerts: ["email-failed (PLT-17)"]
+configuration:
+  - account.suspension.reason-max-length
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A suspended customer's last access token works for up to 60 s (NFR-SE-20 allows 1 min)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an active customer logged in on two devices", when: "the Super Admin suspends them with a reason", then: "status SUSPENDED, one action_log row, outbox rows email:account_suspended and account.suspended, both refreshes fail at once", covers: [FR-CM-04, FR-CM-07, FR-LI-11]}
+  - {id: AC-2, given: "the same suspend sent twice at once", when: "both run", then: "one log row, one email row, one event; the second reply has changed false", covers: [FR-CM-09]}
+  - {id: AC-3, given: "an empty reason", when: "suspend is called", then: "FIELD_INVALID", covers: [FR-CM-04]}
+  - {id: AC-4, given: "a vendor id with expected_role CUSTOMER", when: "suspend is called", then: "NOT_FOUND", covers: [NFR-SE-04]}
+  - {id: AC-5, given: "a suspended customer", when: "reactivated", then: "status ACTIVE, reason cleared, log row, email and event; login works again", covers: [FR-CM-05]}
+  - {id: AC-6, given: "Account Redis stopped after commit", when: "suspend runs", then: "the suspension stands and the user's next refresh is refused", covers: [NFR-SE-20]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-6; outbox rows checked with EventContract"]
+  contract: ["proto messages"]
+  api: ["@ApiTest suspendCustomer, reactivateCustomer; @AccessTest per role"]
+  security: ["reason never logged"]
+  performance: []
+test_data: ["demo customers"]
+local_run:
+  - "GraphQL as the Super Admin: mutation { suspendCustomer(input: {accountId: \"…\", reason: \"spam\"}) { changed customer { status } } }"
+out_of_scope:
+  - "Vendor suspension specifics (ACC-16); reactions in other services (CHT, NTF, VID, ENG specs); the action log page (ACC-18)"
+done_when:
+  - All acceptance criteria pass in CI.

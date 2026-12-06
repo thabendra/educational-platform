@@ -1,0 +1,115 @@
+# CHT-16 · Make public
+id: CHT-16
+title: "Make public"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-09
+  - CHT-12
+used_by: []
+goal: "Turn a room message into a public doubt, once, as an independent copy."
+requirements:
+  functional:
+    - FR-GR-11
+  non_functional: []
+  change_requests:
+    - CR-06
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Author of a room message"
+  i_want: "to post my room message as a public doubt on one of the room's videos, once"
+  so_that: "a good question from our group can be answered by everyone, while the room keeps its own copy (FR-GR-11, CR-06)"
+priority: Must
+actors: [Message author, GraphQL (Mutation.makePublic), Chat, Notification (chat.doubt_created)]
+preconditions:
+  - "CHT-09 (messages) and CHT-12 (doubts) are done."
+postconditions:
+  - "gRPC ChatService/MakePublic served."
+business_rules:
+  - "Only the message's author (else FORBIDDEN); the author must still be a member of the room's group, and the message must not be deleted (else NOT_FOUND)."
+  - "videoId must be one of the room's videos (else NOT_FOUND) and AVAILABLE in video_copy (else VIDEO_UNAVAILABLE)."
+  - "Once (CR-06): UPDATE messages SET made_public_doubt_id = :newDoubtId WHERE id = ? AND made_public_doubt_id IS NULL; 0 rows → ALREADY_PUBLIC with details.doubtId (the web app shows the existing link)."
+  - "In the same transaction: insert the doubt (author = the message author, text = the message text, source_message_id = the message, status OPEN, client_request_id = a new UUIDv7), doubt_events doubt.created and outbox chat.doubt_created (the vendor's notice). After commit: doubt.created on video:{videoId}:doubts and room.message.edited (madePublicDoubtId set, editedAt unchanged) on room:{roomId}, so the room shows \"Made public\" with the link."
+  - "Independent copies: editing or deleting the room message or the doubt never changes the other (CR-06). The doubt is under the author's name; room context (group, room, other messages) is never shown publicly (FR-GR-12)."
+  - "Customers only."
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  journeys: []
+  decisions: ["§5.12 Flow 13 (Make public: UPDATE … WHERE madePublic IS NULL, independent copy)", "CR-06"]
+behaviour:
+  main_flow:
+    - "Load the message FOR UPDATE, its room and videos; checks; transaction; commit; publish both; return the Doubt."
+  alternative_flows:
+    - name: Two clicks at once
+      steps: ["One wins; the other gets ALREADY_PUBLIC with the doubt id."]
+  edge_cases: ["The message was edited before Make public — the doubt takes the current text."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: ALREADY_PUBLIC, text: "This message is already public."}
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: Mutation.makePublic}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: doubtCreated}
+    - {contract: asyncapi/chat-websocket.yaml, message: roomMessageEdited}
+  grpc_serves:
+    - {contract: proto/sparta/chat/v1/chat.proto, method: ChatService/MakePublic}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: messages, owner_spec: CHT-09, access: update}
+    - {name: room_videos, owner_spec: CHT-06, access: read}
+    - {name: group_members, owner_spec: CHT-02, access: read}
+    - {name: video_copy, owner_spec: CHT-01, access: "read FOR SHARE"}
+    - {name: doubts, owner_spec: CHT-12, access: insert}
+    - {name: doubt_events, owner_spec: CHT-12, access: insert}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: chat.doubt_created, when: "made public", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER, the message author and a member"]
+  input_validation: ["UUIDs"]
+  data_classes: ["private message becomes public by the author's choice only"]
+  never_log: ["message text"]
+  threats: [{threat: "Publishing someone else's message", mitigation: "author only"}]
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: CONSISTENCY}]
+consistency: {transactions: ["message link + doubt + event + outbox"], races: [{case: "double click", solution: "WHERE made_public_doubt_id IS NULL"}], idempotency: "ALREADY_PUBLIC with the link"}
+caching: []
+performance: {targets: [{metric: "makePublic", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "-"}
+observability: {metrics: ["chat_made_public_total{result}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "my room message and a room video", when: "makePublic", then: "a public doubt under my name; the message shows Made public with the link", covers: [FR-GR-11]}
+  - {id: AC-2, given: "it was already made public", when: "again", then: "ALREADY_PUBLIC with the doubt id", covers: [CR-06]}
+  - {id: AC-3, given: "someone else's message", when: "makePublic", then: "FORBIDDEN", covers: [FR-GR-11]}
+  - {id: AC-4, given: "the room message edited afterwards", when: "the doubt is read", then: "unchanged", covers: [CR-06]}
+  - {id: AC-5, given: "a video not in the room", when: "chosen", then: "NOT_FOUND", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + Redis: AC-1 to AC-5"]
+  contract: ["chat.doubt_created via EventContract"]
+  api: ["@ApiTest makePublic; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["Make a demo room message public and open the video's Public tab"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

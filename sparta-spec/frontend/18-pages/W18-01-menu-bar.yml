@@ -1,0 +1,145 @@
+# W18-01 · Top bar, side menu and upload box
+id: W18-01
+title: "Top bar, side menu and upload box"
+module: "Pages put together"
+step: 4
+status: "ready"
+depends_on:
+  - W01-08
+  - W07-05
+  - W13-05
+  - W11-04
+  - W12-12
+  - W16-09
+  - W15-08
+used_by:
+  - W19-01
+  - W19-03
+goal: "The modules fill the places of the app layout, and Log out respects uploads and unsent messages."
+pages: []
+requirements:
+  functional:
+    - FR-NT-01
+    - FR-UP-18
+    - FR-UP-19
+    - FR-UP-20
+    - FR-GR-14
+    - FR-LI-10
+  non_functional: []
+  change_requests: []
+design:
+  - M01.7
+  - M01.8
+  - M01.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every logged-in user
+  i_want: the top bar, the side menu and the upload box filled by the modules that own them
+  so_that: search, bell, numbers and the upload work on every page, and Log out never loses an upload or a message (M01.7, M01.8, M01.11)
+priority: Must
+preconditions:
+  - "W01-08, W07-05, W13-05, W11-04, W12-12, W16-09 and W15-08 are done."
+postconditions:
+  - "Every place of the app layout (W01-04) is filled for each role, as design §4 'Where modules meet' says."
+business_rules:
+  - "Top bar: TopSearch (W07-04, with recent searches W07-05) for customers only; Bell (W13-05) for every role; the account menu (W01-04)."
+  - "Side menu numbers: FriendsCount (W11-04) and GroupsCount (W12-12) for customers; useNewFeedbackCount (W16-09) for the Super Admin. Each comes with its module's code, which loads only for that role."
+  - "Every vendor page: UploadBox (W15-04) in the upload place; isUploadRunningHere (W15-08) tells W01-08 to show the upload-only screen after a session end (FR-FP-15)."
+  - "FR-NT-01: the bell shows the unread number for every role and opens /notifications."
+  - "FR-UP-18: pages change without a reload (W01-05); the upload engine lives in the layout, so opening any vendor page keeps the upload going."
+  - "FR-UP-19: closing or refreshing the tab during an upload shows the browser's warning (W15-06); moving inside the app never warns."
+  - "FR-UP-20: during an upload (announcement from any tab) both log-out items and the password form are off with 'Not possible while a video is uploading.' (W01-04, W06-08); the session stays alive (W03-04)."
+  - "FR-GR-14 / FR-LI-10: Log out with unsent room messages asks '2 messages haven't been sent. Log out and delete them?' (useUnsentCount, W12-12); Log out ends this device only; Log out of all devices is always confirmed (W01-04, W03-05)."
+  - "A module whose code can't load leaves its place empty (no number, no bell number); the page and the rest of the layout work (NFR-RE-05)."
+  - "Each place keeps its size while its module loads, so nothing moves."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01, ST-10, ST-18]
+  decisions: [FD-49]
+  prototype: [C-01, V-01, A-01, X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Top bar: search (customers), bell, account menu", "Side menu with numbers", "Upload box (vendors)"]
+  wide: "As W01-04."
+  narrow: "As W01-04; the search box on its own line on phones."
+  states: {loading: "Each place keeps its size without content.", empty: "No numbers.", filled: "Numbers, bell number, upload box.", working: none, error: "A place stays empty.", offline: "The last numbers stay."}
+  texts:
+    - {where: "log out during an upload", text: "Not possible while a video is uploading."}
+    - {where: "log out with unsent messages", text: "2 messages haven't been sent. Log out and delete them?"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer logs in; search, bell, Friends and Groups numbers show."
+    - "2. A vendor starts an upload and opens My videos and the dashboard; the box stays and Log out is off."
+    - "3. The Super Admin sees the bell and the Feedback number."
+  alternative_flows:
+    - name: Unsent messages
+      steps:
+        - "A customer with 2 unsent messages presses Log out — the warning; on Log out the messages are gone."
+  edge_cases:
+    - "The Chat service is down — the Groups number is empty; everything else works."
+    - "The vendor closes the tab during the upload — the browser warns."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: "AppShellPlaces (role → place → piece)", gets: "the role", tells: "nothing"}
+  controller:
+    - {name: placeMap, does: "which piece fills which place for each role; loads each piece's code only for its role"}
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["upload started", "upload ended", "session ended"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser, in the app layout"
+  lcp: "No place holds back a page."
+  inp: "A changed number redraws only its badge."
+  cls: "Every place keeps its size while loading."
+  size: "Each role downloads only its own pieces."
+accessibility:
+  keyboard: ["Top bar and menu in one Tab order, as W01-04."]
+  focus: []
+  screen_reader: ["Menu items read their numbers ('Friends, 2 requests')."]
+security:
+  network: []
+  shown_text: []
+  access: ["Customers and vendors never download the Super Admin's pieces, and the other way round."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "3 unread notifications for a customer, a vendor and the Super Admin", when: "each looks at the bell and clicks it", then: "each sees 3 and the list opens", covers: [FR-NT-01]}
+  - {id: AC-2, given: "an upload at 50 %", when: "the vendor opens every vendor page", then: "the upload goes on and the box is on each page", covers: [FR-UP-18]}
+  - {id: AC-3, given: "an upload running", when: "the tab is closed", then: "the browser warns", covers: [FR-UP-19]}
+  - {id: AC-4, given: "an upload running in another tab", when: "the vendor tries Log out and Log out of all devices", then: "both are off with the text and the session stays", covers: [FR-UP-20]}
+  - {id: AC-5, given: "2 unsent messages", when: "the customer logs out", then: "the warning shows and after Log out the messages are gone from the device", covers: [FR-GR-14]}
+  - {id: AC-6, given: "a laptop and a phone logged in", when: "Log out on the laptop, then Log out of all devices on the phone", then: "the phone stays after the first, and both end after the second", covers: [FR-LI-10]}
+tests:
+  unit: ["placeMap: pieces per role"]
+  component: ["App layout with every place filled, for each role"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on the layout for each role"]
+fake_data: ["Each role with numbers; an upload; unsent messages; Chat down"]
+storybook: ["App layout filled: customer, vendor, Super Admin"]
+out_of_scope: ["Each piece's own behaviour (its own spec)"]
+done_when:
+  - All acceptance criteria pass.

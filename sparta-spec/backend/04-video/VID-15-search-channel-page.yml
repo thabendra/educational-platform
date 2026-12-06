@@ -1,0 +1,135 @@
+# VID-15 · Search and channel page
+id: VID-15
+title: "Search and channel page"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-13
+used_by: []
+goal: "Search titles and channels, and show a channel's videos 12 at a time."
+requirements:
+  functional:
+    - FR-HF-04
+    - FR-HF-05
+    - FR-HF-08
+  non_functional:
+    - NFR-PE-06
+  change_requests: []
+architecture:
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: to search videos and channels, and open a channel's page
+  so_that: I find what I want to learn quickly (NFR-PE-06)
+priority: Must
+actors: [Customer, Video]
+preconditions:
+  - "VID-13 (cards, cursors) is done."
+postconditions:
+  - "gRPC VideoService/SearchSuggestions, Search, GetChannel and ListChannelVideos served."
+business_rules:
+  - "GetChannels(ids, at most 100) for My subscriptions (FR-SB-01, BFF-06): per id the channel name, subscriber count (vendor_copy) and available_video_count (AVAILABLE videos only, one GROUP BY query); channels whose vendor_copy status is not ACTIVE or SUSPENDED are left out (FR-SB-05)."
+  - "FR-HF-04: matches video titles and channel names, part of the text, ignoring capital letters; up to 10 title suggestions while typing (video.search.suggestions-max); results = up to 3 matching channels (video.search.channels-max) first, then matching videos 12 at a time."
+  - "Search text trimmed, 1–100 characters (FIELD_INVALID for empty: FR-HF-08 says an empty search does nothing in the web app)."
+  - "Only AVAILABLE videos and channels whose vendor_copy status is ACTIVE or SUSPENDED (a removed vendor's channel disappears, FR-HF-06; a suspended vendor's stays, E-4)."
+  - "Video results ordered by published_at DESC, id DESC with a cursor (stable: matches don't change order), filter (lower(title) LIKE %q% OR lower(channel_name) LIKE %q%) using the trigram indexes."
+  - "FR-HF-05: channel page = channel name, subscriber count (copy), and the channel's AVAILABLE videos newest first, 12 at a time; the Subscribe button state comes from Engagement through GraphQL; unknown or removed → NOT_FOUND."
+  - "FR-HF-08: empty results and channels with no videos are empty lists; the web app shows the messages."
+  - "Only CUSTOMER."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-07, UC-48]
+  stories: [ST-19]
+  journeys: [J-1]
+  decisions: ["§8.8 trigram indexes on title and channel name"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "SearchSuggestions {text}: SELECT DISTINCT title FROM videos WHERE status = 'AVAILABLE' AND lower(title) LIKE :q ORDER BY similarity(lower(title), :t) DESC LIMIT 10."
+    - "Search {text, first, after}: first page also gets channels: SELECT vendor_id, channel_name, subscribers FROM vendor_copy WHERE status IN ('ACTIVE','SUSPENDED') AND lower(channel_name) LIKE :q ORDER BY similarity DESC LIMIT 3; videos with the filter and cursor."
+    - "GetChannel {id}: vendor_copy (ACTIVE / SUSPENDED) → {id, name, subscriberCount}; else NOT_FOUND."
+    - "ListChannelVideos {channelId, first, after}: videos_channel_idx with the cursor."
+  alternative_flows: []
+  edge_cases:
+    - "Search with % or _ — escaped."
+    - "A channel with no AVAILABLE videos — shown in channel matches; its page shows the empty message."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Query.searchSuggestions, Query.search, Query.channel (with videos)"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/SearchSuggestions}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/Search}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetChannel}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/ListChannelVideos}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetChannels}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: read}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → metadata"
+  authorization: ["CUSTOMER"]
+  input_validation: ["text 1–100, escaped", "first 1–24", "cursor"]
+  data_classes: ["public"]
+  never_log: [search text]
+  threats: []
+rate_limits:
+  - {scope: "per user, suggestions", limit: "120 / min (@rateLimit)", reply: "429 RATE_LIMITED"}
+  - {scope: "per user, search", limit: "60 / min (@rateLimit)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Video DB, timeout: "2 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: AVAILABILITY}
+consistency: {transactions: [], races: [], idempotency: "reads"}
+caching: []
+performance:
+  targets:
+    - {metric: "suggestions", target: "≤ 0.5 s p95", source: NFR-PE-06}
+    - {metric: "results", target: "≤ 1.5 s p95", source: NFR-PE-06}
+  expected_load: "search a few per second at peak"
+observability: {metrics: ["video_search_total{kind}"], logs: [], alerts: []}
+configuration:
+  - video.search.suggestions-max
+  - video.search.channels-max
+  - video.home.page-size
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "2,000 seeded videos", when: "searching \"java\"", then: "up to 3 channels then videos, within 1.5 s; suggestions within 0.5 s, at most 10", covers: [FR-HF-04, NFR-PE-06]}
+  - {id: AC-2, given: "a removed vendor named Java Hub", when: "searching \"java\"", then: "not among channels and no videos of theirs", covers: [FR-HF-06]}
+  - {id: AC-3, given: "a channel with 30 videos", when: "its page is read", then: "name, subscribers, 12 newest, then 12, then 6", covers: [FR-HF-05]}
+  - {id: AC-4, given: "empty text", when: "search", then: "FIELD_INVALID", covers: [FR-HF-08]}
+  - {id: AC-5, given: "3 channel ids, one of a removed vendor", when: "GetChannels", then: "2 channels with name, subscribers and the count of AVAILABLE videos", covers: [FR-SB-01, FR-SB-05]}
+tests:
+  unit: ["escaping"]
+  integration: ["Testcontainers with the load set: AC-1 to AC-4"]
+  contract: ["proto"]
+  api: ["@ApiTest for the four; @AccessTest per role"]
+  security: []
+  performance: ["PLT-15 search scenario"]
+test_data: ["PLT-13 load set"]
+local_run: ["GraphQL: { search(text: \"java\") { channels { name } videos { edges { node { title } } } } }"]
+out_of_scope: ["Subscribe state (Engagement)"]
+done_when: ["All acceptance criteria pass in CI."]

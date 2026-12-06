@@ -1,0 +1,183 @@
+# GW-03 · Rate limits
+id: GW-03
+title: "Rate limits"
+service: "API gateway"
+layer: 1
+status: "ready"
+depends_on:
+  - GW-01
+  - GW-02
+used_by:
+  - GW-04
+goal: "Per-user and per-IP request limits in Gateway Redis."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-06
+    - NFR-RE-05
+  change_requests:
+    - CR-27
+architecture:
+  - §6.1
+  - §6.2
+  - A-20
+  - A-23
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA (and every fair user)
+  i_want: request limits per user, per IP and per sensitive operation, checked at the gateway before any service works
+  so_that: no single user, bot or script can flood the system or guess codes and passwords quickly (NFR-SE-06), even with many requests at the same moment
+priority: Must
+actors: [Gateway, Gateway Redis (volatile-ttl, with a standby, A-23), clients]
+preconditions:
+  - "GW-01 (routes, client IP) and GW-02 (user id for bearer routes) are done."
+postconditions:
+  - "A rate-limit filter on every route, with the limits taken from the route table (generated from x-rate-limit in the contracts and the general limits of x-transport-policy)."
+  - "One Lua script rate_limit in Gateway Redis checks and counts all of a request's buckets atomically."
+business_rules:
+  - "NFR-SE-06: general limits — per logged-in user gateway.rate-limit.per-user-per-min (100) over all bearer routes; per IP gateway.rate-limit.per-ip-public-per-min (60) over all public routes."
+  - "Route limits (from x-rate-limit, enforced here): sign-up start and verify 10 per minute per IP (account.signup.per-ip-per-min); login 20 per minute per IP (account.login.per-ip-per-min); password reset start and verify 10 per minute per IP and invites inspect / accept 10 per minute per IP (gateway.rate-limit.public-form-per-ip-per-min); start upload and delete video 10 per minute per user (gateway.rate-limit.vendor-action-per-user-per-min); stream access 10 per minute per user per video (video.stream.per-user-per-min); part URLs 60 per minute per upload (gateway.rate-limit.part-urls-per-upload-per-min)."
+  - "Not here: per-email and per-account limits (code cooldown, codes per hour, login lockout) are Account's (ACC-03, ACC-05, ACC-06, Account Redis Lua); per-field GraphQL limits are BFF-01's (@rateLimit); WebSocket message rates are Chat's; open streams per user are Notification's."
+  - "Algorithm: sliding window over 60 s (two fixed one-minute counters weighted by time), in one Lua call per request: it reads every bucket the request belongs to, refuses if any is over, otherwise adds 1 to all (so a refused request doesn't use up the other buckets). §6.2: read-decide-write on Redis is always one Lua script."
+  - "Keys: rl:u:{userId}:{minute}, rl:ip:{ipKey}:{minute}, rl:op:{operationId}:{subject}:{minute}; every key has a 120 s TTL (Gateway Redis is volatile-ttl, §6.1). ipKey = the IPv4 address, or the /64 prefix for IPv6."
+  - "Reply on refusal: 429 RATE_LIMITED in the Error shape with Retry-After (seconds until the bucket allows one more) and details.retryAfterSec; every reply on a limited route carries RateLimit-Limit and RateLimit-Remaining of the tightest bucket."
+  - "Not counted: CORS preflight, JWKS, management ports (never routed)."
+  - "If Gateway Redis is unreachable: each gateway pod falls back to an in-memory limiter with the same numbers per pod (Bucket4j); limits stay on, only less exact across pods (availability with bounded protection). WARN once per minute; metric gateway_rate_limit_fallback = 1."
+  - "All numbers are configuration (NFR-MA-09); the load-test values (PLT-15) raise them only on kind."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§6.1 Gateway Redis volatile-ttl", "§6.2 Lua for read-decide-write", "A-20 gateway Redis rate limiter", "A-23 standby for Gateway Redis"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. After GW-02, the filter builds the request's buckets from the route entry: general (user or IP) plus any route bucket with its subject (IP, user, user+videoId, uploadId)."
+    - "2. EVALSHA rate_limit with the bucket keys, their limits and the current time (ms) from the gateway (pods are NTP-synced; the window math tolerates small differences)."
+    - "3. The script returns allowed (0/1), the tightest limit, its remaining count and retryAfterSec."
+    - "4. Allowed → add RateLimit-Limit / RateLimit-Remaining and continue; refused → 429 RATE_LIMITED with Retry-After."
+  alternative_flows:
+    - name: Gateway Redis failover (standby takes over)
+      steps:
+        - "Lettuce reconnects to the new primary within seconds; requests in between use the in-memory fallback; counters restart (a fresh window, §6.1 accepted)."
+    - name: Many requests at the same moment from one user
+      steps:
+        - "Each request's Lua call is atomic, so exactly the allowed number pass across all gateway pods; the rest get 429."
+  edge_cases:
+    - "Users behind one IP (a school) on public routes — public limits are per IP; the limits are sized for forms, not browsing (browsing is logged in and counted per user)."
+    - "A logged-in user on a public route (refresh) — counted per IP (public routes don't use the user id)."
+    - "Clock jump on one pod — the window may be off by a few seconds for its requests; acceptable for abuse limits."
+    - "Retry-After when several buckets are full — the largest wait of the full buckets."
+user_messages:
+  - {code: RATE_LIMITED, text: "Too many requests. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/common.yaml, operation: "x-transport-policy.generalRateLimits; headers RateLimit-Limit, RateLimit-Remaining, Retry-After"}
+    - {contract: "openapi/account-api.yaml, openapi/video-api.yaml", operation: "x-rate-limit on each operation"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis:
+  - {key: "rl:u:{userId}:{minute}", value: integer, ttl: 120 s, written_by: rate_limit, notes: "general per-user bucket"}
+  - {key: "rl:ip:{ipKey}:{minute}", value: integer, ttl: 120 s, written_by: rate_limit, notes: "general per-IP bucket (public routes)"}
+  - {key: "rl:op:{operationId}:{subject}:{minute}", value: integer, ttl: 120 s, written_by: rate_limit, notes: "route bucket; subject = ipKey, userId, userId:videoId or uploadId"}
+storage: []
+lua_scripts:
+  - {name: rate_limit, keys: "the current and previous minute key of each bucket", args: "limits, now ms, window 60000", returns: "{allowed, limit, remaining, retryAfterSec}", rule: "refuse if any bucket's weighted count + 1 > its limit; else INCR every current key and PEXPIRE 120000"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: []
+  data_classes: ["IP addresses and user ids in short-lived keys only (120 s); never logged in full (clientIpHash in logs)"]
+  never_log: ["full client IP"]
+  threats:
+    - {threat: "Brute force on login, codes and resets", mitigation: "per-IP route limits here, plus Account's per-email and per-account limits and lockout"}
+    - {threat: "Spreading requests over many gateway pods", mitigation: "shared counters in Gateway Redis, one atomic script"}
+    - {threat: "Faking the client IP with X-Forwarded-For", mitigation: "only the trusted hop's address is used, or the web server's address list when its secret key is right (GW-01, CR-27)"}
+rate_limits:
+  - {scope: "per user, all bearer routes", limit: "100 / min", reply: "429 RATE_LIMITED"}
+  - {scope: "per IP, all public routes", limit: "60 / min", reply: "429 RATE_LIMITED"}
+  - {scope: "per IP, sign-up start and verify", limit: "10 / min", reply: "429 RATE_LIMITED"}
+  - {scope: "per IP, login", limit: "20 / min", reply: "429 RATE_LIMITED"}
+  - {scope: "per IP, password reset start / verify, invites inspect / accept", limit: "10 / min each", reply: "429 RATE_LIMITED"}
+  - {scope: "per user, start upload and delete video", limit: "10 / min each", reply: "429 RATE_LIMITED"}
+  - {scope: "per user and video, stream access", limit: "10 / min", reply: "429 RATE_LIMITED"}
+  - {scope: "per upload, part URLs", limit: "60 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: "Gateway Redis", timeout: "50 ms per call", retry: none, breaker: "yes: after 5 failures in a row use the in-memory limiter for 30 s, then try Redis again", on_failure: "in-memory per-pod limits (never unlimited)", cap: "AVAILABILITY with bounded protection"}
+consistency:
+  transactions: ["one Lua call per request (check all buckets, then count all)"]
+  races:
+    - {case: "simultaneous requests over the limit", solution: "atomic Lua; exactly the limit passes (NFR-SE-06)"}
+  idempotency: "-"
+caching: []
+performance:
+  targets:
+    - {metric: "rate-limit check", target: "≤ 2 ms p95 (one Redis round trip)", source: "PE budget"}
+  expected_load: "every request"
+observability:
+  metrics:
+    - "gateway_rate_limited_total{routeId, bucket=user|ip|op}"
+    - "gateway_rate_limit_fallback (gauge 0/1)"
+  logs:
+    - {event: gateway.rate_limited, level: INFO, fields: "routeId, bucket, requestId, userId or clientIpHash (sampled: at most 1 per key per minute)"}
+  alerts: ["redis-memory for Gateway Redis (PLT-17)"]
+configuration:
+  - gateway.rate-limit.per-user-per-min
+  - gateway.rate-limit.per-ip-public-per-min
+  - gateway.rate-limit.public-form-per-ip-per-min
+  - gateway.rate-limit.vendor-action-per-user-per-min
+  - gateway.rate-limit.part-urls-per-upload-per-min
+  - gateway.rate-limit.redis-timeout-ms
+  - account.signup.per-ip-per-min
+  - account.login.per-ip-per-min
+  - video.stream.per-user-per-min
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["During a Gateway Redis outage the limits are per pod, so the true limit is up to the number of gateway pods times higher (2–6×)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a logged-in user", when: "150 GraphQL requests are sent in one minute", then: "100 pass and 50 get 429 RATE_LIMITED with Retry-After", covers: [NFR-SE-06]}
+  - {id: AC-2, given: "one IP", when: "15 sign-up starts are sent in one minute", then: "10 reach Account, 5 get 429", covers: [NFR-SE-06]}
+  - {id: AC-3, given: "30 login attempts from one IP sent at the same moment to 3 gateway pods", when: "they are counted", then: "exactly 20 reach Account", covers: [NFR-SE-06]}
+  - {id: AC-4, given: "a request refused by a route bucket", when: "the general bucket is read", then: "it was not increased", covers: []}
+  - {id: AC-5, given: "any limited route", when: "it answers 200", then: "RateLimit-Limit and RateLimit-Remaining are present", covers: []}
+  - {id: AC-6, given: "Gateway Redis stopped", when: "a user sends 150 requests to one gateway pod", then: "100 pass, 50 get 429 (in-memory fallback), and gateway_rate_limit_fallback is 1", covers: [NFR-RE-05]}
+  - {id: AC-7, given: "60 part-URL requests for one upload in a minute", when: "the 61st is sent", then: "429; another upload of the same vendor is not affected", covers: []}
+  - {id: AC-8, given: "stream access for one video 10 times in a minute", when: "the user asks for another video", then: "it is allowed (bucket per user and video)", covers: []}
+tests:
+  unit: ["sliding-window math", "bucket building from the route table"]
+  integration: ["Testcontainers Redis with the real Lua script and 3 gateway instances: AC-1 to AC-8"]
+  contract: ["every x-rate-limit in the contracts maps to a configured bucket (route-table generator check)"]
+  api: []
+  security: ["AC-3 burst test (NFR-SE-06 simultaneous attempts)"]
+  performance: ["check cost in PLT-15"]
+test_data: []
+local_run:
+  - "for i in $(seq 1 15); do curl -s -o /dev/null -w '%{http_code}\\n' -X POST localhost:8080/v1/signups -H 'Content-Type: application/json' -H 'Idempotency-Key: '$(uuidgen) -d '{}'; done"
+out_of_scope:
+  - "Account's per-email / per-account limits and lockout (ACC-03, ACC-05, ACC-06)"
+  - "GraphQL per-field limits (BFF-01); WebSocket message limits (CHT-08); stream counts (NTF-02)"
+  - "The coarse WAF rate rule on AWS (PLT-10)"
+done_when:
+  - All acceptance criteria pass in CI.

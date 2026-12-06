@@ -1,0 +1,138 @@
+# W09-05 · Helpful and Solution
+id: W09-05
+title: "Helpful and Solution"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W09-02
+used_by: []
+goal: "Answers can be marked as helpful, and the person who asked marks the solution."
+pages: []
+requirements:
+  functional:
+    - FR-PD-06
+    - FR-PD-07
+  non_functional: []
+  change_requests: []
+design:
+  - M09.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer reading answers (and the person who asked)
+  i_want: to mark good answers as Helpful, and to mark the one that solved my doubt
+  so_that: the best answers come first and others see what worked (FR-PD-06, FR-PD-07, M09.8)
+priority: Must
+preconditions:
+  - "W09-02 (live updates) is done."
+postconditions:
+  - "Answers have a Helpful button with its count, and the asker can mark or unmark the Solution."
+business_rules:
+  - "FR-PD-07: customers mark an answer Helpful once and can undo it; the count shows next to the button. The vendor sees the count only, as text (M09.4)."
+  - "Helpful works like Like (M09.8, FD-25): it changes at once, the last choice is sent after web.ui.choice-send-pause-ms (500 ms) without a click, one call at a time, a double-click counts once, sent at once on leaving, and it changes back with 'Couldn't save. Try again.' on an error. It uses M05's choiceSender (W05-03). The answer's helpfulByMe and helpfulCount are the confirmed state."
+  - "Live counts (W09-02) set the count but never the user's own mark."
+  - "FR-PD-06: only the person who asked (Doubt.mine) sees 'Mark as solution' on each answer of their doubt, and 'Unmark solution' on the marked one. FD-35: it waits for the backend (the button works). The marked answer gets the 'Solution' label and moves to the top of the answers; the doubt becomes Solved. Marking another one replaces it. Unmarking makes the doubt Open again."
+  - "The vendor's Open and Solved counts follow from the backend (FR-VL-03); the page does nothing more."
+  - "Errors: NOT_FOUND 'This item doesn't exist or is no longer available.' (the answer disappears); FORBIDDEN; READ_ONLY turns everything off; RATE_LIMITED for Helpful changes back."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  decisions: [FD-25, FD-35]
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Helpful button with count on each answer", "Mark as solution / Unmark solution for the asker", "Solution label"]
+  wide: "In each answer's action row."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "Helpful pressed or not; Solution label on one answer.", working: "Mark as solution working.", error: "Helpful changes back with a toast.", offline: "Helpful changes back; Solution shows the no-network text."}
+  texts:
+    - {where: "helpful", text: "Helpful 5"}
+    - {where: "asker", text: "Mark as solution · Unmark solution"}
+    - {where: "label", text: "Solution"}
+    - {where: "helpful error", text: "Couldn't save. Try again."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer presses Helpful; the count goes from 4 to 5 at once; 500 ms later markHelpful is sent."
+    - "2. The asker presses Mark as solution on that answer; it moves to the top with 'Solution'; the doubt is Solved in every browser."
+  alternative_flows:
+    - name: Another solution
+      steps:
+        - "The asker marks another answer — it becomes the Solution; the first loses the label."
+  edge_cases:
+    - "Helpful, undo, Helpful quickly — one markHelpful."
+    - "The solution answer is deleted — the doubt is Open again."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: HelpfulButton, gets: "answer ID, count, mine, role", tells: "press"}
+    - {component: SolutionButton, gets: "answer, is the asker", tells: "mark, unmark"}
+  controller:
+    - {name: useHelpful, does: "choiceSender with markHelpful/unmarkHelpful"}
+    - {name: useSolution, does: "mark and unmark, waiting for the backend"}
+  data:
+    - {name: "markHelpful, unmarkHelpful, markSolution, unmarkSolution", does: "the mutations through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.markHelpful / unmarkHelpful(input: IdInput) : AnswerPayload", when: "500 ms after the last press, if the choice differs from the confirmed one", after: "the answer becomes the confirmed state", repeat: "yes (once per answer)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.markSolution / unmarkSolution(input: IdInput) : DoubtPayload", when: "the asker presses Mark or Unmark", after: "the label and order change; the doubt's status changes", repeat: "yes (same result)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: READ_ONLY, user_sees: "This discussion is read-only."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Couldn't save. Try again."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "own Helpful marks", kept_in: "the answers in the store", until: "the store forgets them"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Helpful changes in the same frame."
+  cls: "The count has room for 4 characters."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Both are buttons."]
+  focus: ["Focus stays on the button; after the Solution moves to the top, focus follows it."]
+  screen_reader: ["Helpful is a toggle: 'Helpful, 5, pressed'; the Solution label is read with the answer."]
+security:
+  network: []
+  shown_text: []
+  access: ["Helpful for customers; Solution for the asker only; the backend checks."]
+  device: []
+  never_log: []
+configuration:
+  - web.ui.choice-send-pause-ms (500)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the asker and an answer", when: "they mark it, mark another, and unmark it", then: "the doubt was Solved with the right answer first, then Open again", covers: [FR-PD-06]}
+  - {id: AC-2, given: "an answer with 4 Helpful", when: "a customer presses Helpful and then undoes it", then: "the count goes to 5 and back to 4", covers: [FR-PD-07]}
+  - {id: AC-3, given: "Helpful pressed 5 times quickly", when: "the calls are counted", then: "at most one call is sent", covers: [FR-PD-07]}
+  - {id: AC-4, given: "a customer who isn't the asker, and the vendor", when: "they look at the answers", then: "neither has Mark as solution, and the vendor has no Helpful button", covers: [FR-PD-06, FR-PD-07]}
+tests:
+  unit: ["useHelpful with fake timers", "useSolution"]
+  component: ["HelpfulButton, SolutionButton in every state"]
+  browser: ["AC-1 to AC-4 with the fake backend"]
+  accessibility: ["axe on an answer with both buttons"]
+fake_data: ["A doubt by the test user with three answers"]
+storybook: ["HelpfulButton: not pressed, pressed, count only", "SolutionButton"]
+out_of_scope: ["The vendor's counts (W14)"]
+done_when:
+  - All acceptance criteria pass.

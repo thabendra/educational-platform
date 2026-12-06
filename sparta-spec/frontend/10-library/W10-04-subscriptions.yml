@@ -1,0 +1,150 @@
+# W10-04 · My subscriptions
+id: W10-04
+title: "My subscriptions"
+module: "M10 Library"
+step: 3
+status: "ready"
+depends_on:
+  - W10-01
+  - W05-04
+used_by: []
+goal: "The followed channels, with Unsubscribe in place."
+pages:
+  - C-08
+requirements:
+  functional:
+    - FR-SB-01
+    - FR-SB-02
+    - FR-SB-03
+    - FR-SB-04
+    - FR-SB-05
+    - FR-SB-06
+    - FR-SB-07
+  non_functional: []
+  change_requests: []
+design:
+  - M10.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: a list of the channels I follow, where I can unsubscribe in one click and change my mind
+  so_that: I control what fills my feed (FR-SB-01, FR-SB-02, M10.7)
+priority: Must
+preconditions:
+  - "W10-01 (library lists) and W05-04 (Subscribe) are done."
+postconditions:
+  - "/subscriptions (C-08) lists the followed channels with the Subscribe button in place."
+business_rules:
+  - "FR-SB-01: mySubscriptions(search, first: 20) through useLibraryList (W10-01), newest first, searched by channel name. Each row: channel picture and name, subscribers (SubscriberCount, W05-04), number of available videos ('34 videos', W05-01 short numbers), and the date subscribed ('Subscribed 3 March 2026')."
+  - "Each loaded Channel is put into the shared subscription state with putChannel (W05-04), so the row's button and count agree with the rest of the app."
+  - "FR-SB-02 / M10.7: the row's SubscribeButton (W05-04). One click, no question: it changes to Subscribe and the count drops; the row stays, so the user can subscribe again at once. The rule of M05 sends only the last choice after 500 ms."
+  - "Subscribing again gives a new date in the backend; the row stays in its place and shows the old date until the list is loaded again (marked old by 'subscription changed', W10-01). After Unsubscribe, the channel is gone the next time the page is opened from the menu."
+  - "FR-SB-03: the channel picture and name link to /channel/[id] (C-04, W07-07)."
+  - "FR-SB-04: a double-click or subscribing when already subscribed changes nothing (W05-04 choiceSender and the backend)."
+  - "FR-SB-05: a removed vendor's channel disappears and a renamed channel shows its new name (the backend gives the current data); a suspended vendor's channel stays."
+  - "FR-SB-06: subscribing again past 1,000 channels: SUBSCRIPTION_LIMIT puts the button back and shows 'You can follow up to 1,000 channels.' (W05-04)."
+  - "FR-SB-07: empty: 'You don't follow any channels yet.' with 'Go to Home'."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-17]
+  decisions: []
+  prototype: [C-08]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title 'My subscriptions' with search", "Rows: picture, name, subscribers, videos, date, Subscribe button"]
+  wide: "Rows with the button on the right."
+  narrow: "Rows with the button below the name."
+  states: {loading: "Grey rows.", empty: "You don't follow any channels yet.", filled: "Rows.", working: none, error: "ErrorBox with Try again; a failed button goes back with a message.", offline: "The loaded list stays; the button goes back with the no-network text."}
+  texts:
+    - {where: "title", text: "My subscriptions"}
+    - {where: "row", text: "12K subscribers · 34 videos · Subscribed 3 March 2026"}
+    - {where: "buttons", text: "Subscribed · Subscribe"}
+    - {where: "empty", text: "You don't follow any channels yet."}
+    - {where: "empty link", text: "Go to Home"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer opens My subscriptions; 20 channels show, newest first."
+    - "2. They press Subscribed on one; it shows Subscribe and the count drops; the row stays."
+    - "3. They press Subscribe again; it is back."
+  alternative_flows:
+    - name: Channel page
+      steps:
+        - "A click on the channel name opens /channel/c1."
+  edge_cases:
+    - "Unsubscribed, then the page opened from the menu — the channel is gone."
+    - "A renamed channel — the new name."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: SubscriptionsPage, gets: "the list", tells: "nothing more"}
+    - {component: SubscriptionRow, gets: "an entry", tells: "nothing (the button is W05-04's)"}
+  controller:
+    - {name: useMySubscriptions, does: "useLibraryList with mySubscriptions; putChannel for each row"}
+  data:
+    - {name: mySubscriptions, does: "through W03-06"}
+    - {name: loadSubscriptionsOnServer, does: "the first 20 on the web server for SSR"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Query.mySubscriptions(search, first: 20, after) : SubscriptionConnection", when: "the page opens, search, scrolling", after: "rows show", repeat: "yes (a read)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.subscribe / unsubscribe through useSubscription (W05-04)", when: "500 ms after the last press, if the choice differs", after: "the confirmed state; the count", repeat: "yes (one subscription per customer per channel)"}
+live: []
+announcements: {sends: [], reacts_to: ["subscription changed (W10-01)"]}
+errors:
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+  - {code: SUBSCRIPTION_LIMIT, user_sees: "You can follow up to 1,000 channels."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Couldn't save. Try again."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "subscription lists", kept_in: "store (W03-06, W10-01)", until: "5 minutes unused or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSR on the first load, CSR after"
+  lcp: "The first row."
+  inp: "The button changes in the same frame."
+  cls: "Rows keep their place after Unsubscribe."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["The channel link and the button reachable with Tab."]
+  focus: ["Focus stays on the button after a press."]
+  screen_reader: ["Each row is a list item; the button is a toggle named with the channel."]
+security:
+  network: ["First-load HTML private, no-store (W10-01)."]
+  shown_text: ["Channel names as text."]
+  access: ["Customers only; own subscriptions only."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "45 subscriptions", when: "the page opens and the customer scrolls", then: "newest first with name, subscribers, videos and date, 20 at a time, and a search for part of a name finds it", covers: [FR-SB-01]}
+  - {id: AC-2, given: "a subscribed row", when: "the customer presses it and then presses Subscribe", then: "no question was asked, the count dropped and came back, and the row stayed", covers: [FR-SB-02]}
+  - {id: AC-3, given: "a row", when: "the channel name is clicked", then: "/channel/[id] opens", covers: [FR-SB-03]}
+  - {id: AC-4, given: "a double-click on the button", when: "the subscriptions are counted", then: "exactly one change is kept and the count is right", covers: [FR-SB-04]}
+  - {id: AC-5, given: "a removed, a suspended and a renamed vendor's channel", when: "the list loads", then: "the removed one is gone, the suspended stays and the renamed shows its new name", covers: [FR-SB-05]}
+  - {id: AC-6, given: "a customer at 1,000 channels who unsubscribed from one elsewhere and subscribed to another", when: "they press Subscribe on the row again", then: "the button goes back with 'You can follow up to 1,000 channels.'", covers: [FR-SB-06]}
+  - {id: AC-7, given: "a new customer", when: "they open My subscriptions", then: "'You don't follow any channels yet.' with a link", covers: [FR-SB-07]}
+tests:
+  unit: ["useMySubscriptions: putChannel, row stays"]
+  component: ["SubscriptionRow: subscribed, unsubscribed", "SubscriptionsPage: empty, error"]
+  browser: ["AC-1 to AC-7 with the fake backend"]
+  accessibility: ["axe on the page"]
+fake_data: ["45 subscriptions with removed, suspended and renamed channels; a customer at 1,000"]
+storybook: ["SubscriptionsPage: filled, empty", "SubscriptionRow"]
+out_of_scope: ["The Subscribe button itself (W05-04)", "The channel page (W07-07)"]
+done_when:
+  - All acceptance criteria pass.

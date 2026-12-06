@@ -1,0 +1,179 @@
+# GW-04 · WebSocket pinning and SSE
+id: GW-04
+title: "WebSocket pinning and SSE"
+service: "API gateway"
+layer: 1
+status: "ready"
+depends_on:
+  - GW-01
+  - GW-02
+  - GW-03
+used_by: []
+goal: "Pin each chat WebSocket to one Chat pod and pass SSE streams through without time limits."
+requirements:
+  functional:
+    - FR-GR-09
+    - FR-NT-08
+  non_functional:
+    - NFR-SE-18
+    - NFR-PE-10
+    - NFR-PE-11
+    - NFR-RE-02
+  change_requests: []
+architecture:
+  - §5.4
+  - A-11
+  - A-14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer chatting and getting live notices
+  i_want: my chat connection and my notification stream to stay open through the gateway as long as I'm on the page
+  so_that: chat messages arrive within 5 seconds (FR-GR-09, NFR-PE-10) and new notices within 30 seconds (FR-NT-08) without page reloads
+priority: Must
+actors: [Browser, ALB / ingress-nginx, Gateway, Chat (WebSocket), Notification (SSE)]
+preconditions:
+  - "GW-01 (routes), GW-02 (JWT for the SSE route), GW-03 (limits) are done."
+postconditions:
+  - "Route chat-ws: GET /v1/chat/ws upgraded to WebSocket and proxied to chat:8080, one long connection per socket."
+  - "Route notification-stream: GET /v1/notifications/stream proxied to notification:8080 without buffering and without a time limit."
+business_rules:
+  - "A WebSocket is one long-lived connection, so it stays on the Chat pod that accepted it for its whole life (\"pinned\", §5.4); the gateway needs no stickiness, only to keep the connection open. Members on other pods are reached through Chat Redis pub/sub (CHT-09)."
+  - "No response timeout on either route; the ALB idle timeout is 120 s (PLT-11) and both sides send pings well within it (chat 25 s, SSE 20 s)."
+  - "WebSocket upgrade is public at the gateway: browsers can't send headers on a WebSocket, so the token comes in the first message and Chat checks it (A-14, §5.4, CHT-08). The upgrade still gets the request id, the per-IP public limit (GW-03) and the Origin header passed through (Chat refuses other origins with 1008)."
+  - "The gateway never puts a token in a URL and refuses any query string on these two routes (NFR-SE-18): ?token=… → 400 FIELD_INVALID before the upgrade."
+  - "SSE: bearer route (GW-02); the gateway passes Last-Event-ID, X-User-Id, X-Role and X-Token-Exp; Notification ends the stream at X-Token-Exp and the browser reopens it with a fresh token (A-14)."
+  - "No buffering of SSE: the gateway flushes each event at once (Spring Cloud Gateway streams the body; X-Accel-Buffering: no is added for ingress-nginx; the ALB doesn't buffer). Compression off for text/event-stream."
+  - "Frame limits are Chat's (8 KB, close 1009); the gateway allows frames up to 64 KB so Chat can answer with its own close code."
+  - "Gateway shutdown (rolling update): the old pod stops taking new upgrades, then after the preStop wait closes its WebSocket connections with 1001 (going away) and ends SSE streams; browsers reconnect with backoff and jitter to a new pod (§9.2, NFR-RE-02); catch-up (since / Last-Event-ID) fills the gap."
+  - "Connections per gateway pod are watched (gateway_open_websockets, gateway_open_sse); the gateway scales on CPU (PLT-11), and Reactor Netty holds thousands of idle connections per pod."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: [J-4]
+  decisions: ["A-11 notifications: pull, then SSE", "A-14 SSE with fetch and Authorization; token in the first WebSocket message", "A-20 gateway in the cluster (AWS API Gateway's 30 s limit broke SSE)", "§5.4 chat flow", "§5.12 live doubts"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "WebSocket:"
+    - "1. Browser: GET /v1/chat/ws with Upgrade: websocket, Origin, Sec-WebSocket-Key (no query string)."
+    - "2. Gateway: request id, client IP, per-IP limit, then proxies the upgrade to the Chat Service; Linkerd picks one Chat pod; the 101 reply goes back."
+    - "3. From then on frames flow both ways through the same gateway pod and Chat pod until one side closes."
+    - "SSE:"
+    - "4. Browser (fetch): GET /v1/notifications/stream with Accept: text/event-stream, Authorization, optional Last-Event-ID."
+    - "5. Gateway: JWT check (GW-02), limits, then proxies with no timeout and no buffering; adds X-Accel-Buffering: no and Cache-Control: no-store."
+    - "6. Notification streams events; at X-Token-Exp it ends the stream; the browser reopens with a fresh token and Last-Event-ID."
+  alternative_flows:
+    - name: Chat pod restarts
+      steps:
+        - "Chat closes its sockets with 1012 (restarting); the gateway passes the close frame through; browsers reconnect with backoff and land on another pod; catch-up by since (CHT-11)."
+    - name: Gateway pod restarts
+      steps:
+        - "The gateway closes its proxied sockets with 1001 and ends its SSE streams after the preStop wait; browsers reconnect (backoff 1 s, 2 s, 4 s … 30 s with jitter) through the ALB to another gateway pod."
+    - name: Chat or Notification has no ready pod
+      steps:
+        - "The upgrade or the stream request gets 503 SERVICE_UNAVAILABLE; the browser retries with backoff; the rest of the site works (NFR-RE-05)."
+  edge_cases:
+    - "Upgrade without Origin (non-browser client) — passed to Chat, which refuses connections with a missing or wrong Origin (1008)."
+    - "A WebSocket request with Authorization header — passed through but ignored by Chat (it reads the first message); no harm."
+    - "Proxies that buffer (corporate networks) — the 20 s ping comments keep SSE flowing; the app falls back to pulling on reconnect if events arrive late (A-11: a lost push is harmless)."
+    - "Thousands of reconnects after a pod restart — jitter spreads them; GW-03's per-IP limit (60 / min) is above a normal reconnect pattern for one user and below a storm from one IP."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: "connection (routing and lifetime only; messages are CHT-08 to CHT-16)"}
+    - {contract: asyncapi/notification-sse.yaml, message: "stream (routing and lifetime only; events are NTF-02)"}
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "WebSocket: none at the gateway (Chat checks the first message); SSE: bearer (GW-02)"
+  authorization: []
+  input_validation: ["no query string on either route", "WebSocket frame size ≤ 64 KB at the gateway"]
+  data_classes: []
+  never_log: ["frame contents", "SSE event data", "Authorization"]
+  threats:
+    - {threat: "Cross-site WebSocket hijacking", mitigation: "Chat's Origin check; the token is in the first message, which another site can't read from the browser"}
+    - {threat: "Tokens in URLs for sockets or streams", mitigation: "query strings refused on these routes"}
+    - {threat: "Connection exhaustion", mitigation: "per-IP limit on upgrades, Chat's 5 sockets and Notification's 5 streams per user"}
+rate_limits:
+  - {scope: "per IP, WebSocket upgrades (public route)", limit: "general public 60 / min (GW-03)", reply: "429 RATE_LIMITED before the upgrade"}
+  - {scope: "per user, SSE opens (bearer route)", limit: "general per-user 100 / min (GW-03)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: "Chat / Notification pods", timeout: "none (long connections)", retry: "by the browser with backoff and jitter", breaker: no, on_failure: "503 on open; reconnect and catch-up on drop", cap: AVAILABILITY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "catch-up after reconnect (since / Last-Event-ID) makes drops harmless"
+caching: []
+performance:
+  targets:
+    - {metric: "gateway added delay per WebSocket frame or SSE event", target: "≤ 5 ms p95", source: "NFR-PE-10 (5 s budget), NFR-PE-11"}
+    - {metric: "open connections per gateway pod", target: "≥ 5,000 idle connections without errors", source: "NFR-CAP-06 (1,000 chat connections) with headroom"}
+  expected_load: "year 1 peak: 1,000 chat connections, a few hundred SSE streams"
+observability:
+  metrics: ["gateway_open_websockets (gauge)", "gateway_open_sse (gauge)", "gateway_stream_closed_total{route, reason=client|upstream|shutdown}"]
+  logs:
+    - {event: gateway.stream_opened, level: DEBUG, fields: "route, requestId, userId (SSE)"}
+    - {event: gateway.stream_closed, level: INFO, fields: "route, requestId, durationSec, reason"}
+  alerts: []
+configuration:
+  - shared.service.prestop-sleep-sec
+  - shared.service.shutdown-grace-sec
+  - chat.ws.ping-interval-sec
+  - notification.sse.ping-interval-sec
+files:
+  - {path: "services/gateway (routes chat-ws and notification-stream)", contents: "no response timeout, websocket max frame 64 KB, query-string check, buffering header, graceful close on shutdown"}
+  - {path: deploy/helm/gateway/templates/ingress.yaml, contents: "local: nginx.ingress.kubernetes.io/proxy-read-timeout 3600, proxy-send-timeout 3600, proxy-buffering off; aws: idle_timeout.timeout_seconds 120 (PLT-11)"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A gateway or Chat restart drops live connections for a few seconds; catch-up fills the gap (NFR-RE-02 counts errors, not reconnects)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a test WebSocket echo service behind the chat route", when: "a client connects through the gateway and stays idle for 10 minutes with pings every 25 s", then: "the connection stays open and every frame is echoed", covers: [FR-GR-09]}
+  - {id: AC-2, given: "a test SSE service sending an event every 30 s", when: "a client reads through the gateway for 10 minutes", then: "each event arrives within 1 s of being sent (no buffering) and the stream never times out", covers: [FR-NT-08, NFR-PE-11]}
+  - {id: AC-3, given: "GET /v1/chat/ws?token=abc", when: "it is sent", then: "400 FIELD_INVALID and no upgrade", covers: [NFR-SE-18]}
+  - {id: AC-4, given: "a WebSocket upgrade with no Authorization", when: "it is sent", then: "the gateway upgrades it (public route) and Chat receives the Origin header", covers: []}
+  - {id: AC-5, given: "the SSE route with no token", when: "it is opened", then: "401 UNAUTHENTICATED before any streaming", covers: [NFR-SE-04]}
+  - {id: AC-6, given: "the SSE route with a valid token", when: "the stream opens", then: "the test service receives X-User-Id, X-Token-Exp and the client's Last-Event-ID", covers: []}
+  - {id: AC-7, given: "200 open WebSockets on one gateway pod", when: "the pod is restarted", then: "every client gets close 1001 and reconnects through another pod within 30 s", covers: [NFR-RE-02]}
+  - {id: AC-8, given: "5,000 idle WebSockets on one gateway pod on kind", when: "they stay open 10 minutes", then: "no errors and memory stays within the pod limit", covers: [NFR-CAP-06]}
+tests:
+  unit: ["query-string check"]
+  integration: ["gateway with a test echo WebSocket server and a test SSE server: AC-1 to AC-6"]
+  contract: []
+  api: []
+  security: ["AC-3, AC-5"]
+  performance: ["AC-7, AC-8 on kind (PLT-15 chat and notices scenarios reuse them)"]
+test_data: []
+local_run:
+  - "websocat ws://localhost:8080/v1/chat/ws (then send the auth message, CHT-08)"
+  - "curl -N -H 'Authorization: Bearer <token>' -H 'Accept: text/event-stream' http://localhost:8080/v1/notifications/stream"
+out_of_scope:
+  - "Chat's socket protocol, auth, topics and limits (CHT-08 to CHT-16)"
+  - "Notification's stream contents, routing between pods and catch-up (NTF-02)"
+done_when:
+  - All acceptance criteria pass (CI for integration ones, kind for the load ones).

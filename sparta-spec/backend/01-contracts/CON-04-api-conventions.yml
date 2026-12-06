@@ -1,0 +1,220 @@
+# CON-04 · API conventions
+id: CON-04
+title: "API conventions"
+service: "Contracts between services"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-03
+  - CON-03
+  - PLT-07
+used_by:
+  - GW-01
+  - ACC-03
+  - ACC-13
+  - ACC-15
+  - VID-02
+  - VID-13
+goal: "The shared rules of every external API: headers, Idempotency-Key, paging, timeouts, error replies and the GraphQL directives, as in contracts/openapi/common.yaml and contracts/graphql/common.graphqls."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-CO-08
+    - NFR-DI-02
+    - NFR-SE-06
+    - NFR-SE-18
+  change_requests:
+    - CR-27
+architecture:
+  - §6
+  - §8.2
+  - §8.5
+  - A-10
+  - "C-11"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of any endpoint (REST, GraphQL, WebSocket, SSE, gRPC)
+  i_want: one set of rules for names, ids, times, text, paging, idempotency, limits, headers and versions, with a shared library that applies them
+  so_that: every API behaves the same way, retries never do work twice (NFR-DI-02), and contract changes never break a client (NFR-CO-08)
+priority: Must
+actors: [Every service, the gateway, GraphQL, the web app (client)]
+preconditions:
+  - "PLT-03 (ids, errors) and CON-03 (error catalogue) are done."
+postconditions:
+  - "libs/platform-web: TextNormalizer (Jackson module), the idempotency support (@Idempotent, the idempotency_record table, Redis variant), CursorCodec, PageArgs, the JSON-only content check."
+  - "Every contract file follows the rules; a conventions linter (scripts/ci/api-conventions.py) checks the OpenAPI, GraphQL and proto files in CI."
+business_rules:
+  - "Names: JSON and GraphQL fields camelCase; enum values UPPER_SNAKE; REST paths lower-case plural nouns /v1/signups, /v1/uploads/{uploadId}/parts; proto fields snake_case (generated camelCase in Java)."
+  - "Ids: UUIDv7 strings everywhere (§8.2); public id = internal id."
+  - "Times: ISO-8601 UTC with milliseconds and Z (2026-11-22T10:15:30.123Z); durations in whole seconds named …Sec; sizes in bytes named …Bytes; counts are integers."
+  - "Missing vs null: a missing field means \"not asked for / not sent\"; null means \"there is none\"."
+  - "Text input: trimmed at both ends (Unicode whitespace); Unicode NFC normalised; control characters refused (FIELD_INVALID) except new lines in multi-line fields (descriptions, messages, doubts, feedback); length is counted in characters (code points) after trimming; empty after trimming = missing. Emails are compared in lower case and stored as typed."
+  - "Content type: requests with a body must be application/json (UTF-8); anything else → 415 UNSUPPORTED_MEDIA_TYPE. Replies are application/json; charset=utf-8, except SSE (text/event-stream) and JWKS (application/jwk-set+json)."
+  - "REST methods: GET reads (never changes anything), POST creates or does an action, DELETE removes; no PUT or PATCH. Status codes as each operation states: 200 result, 201 created (with the new object), 202 accepted when work continues later, 204 done with no body."
+  - "Paging, scrolled lists: cursor connections (GraphQL edges / node / pageInfo; proto PageRequest / PageInfo). first defaults and maximum per field (usually 20, at most 50). The cursor is opaque: base64url of {sort values, last id, filter hash} signed with HMAC-SHA256 using the service's cursor key; a bad signature, another filter or an unknown key → INVALID_CURSOR (\"The list changed. Reload it.\"). Keys rotate every shared.cursor.hmac-key-rotation-days (90); the previous key stays valid for one more period."
+  - "Paging, admin lists: page numbers (page from 1, pageSize default 20, at most 100) with totalItems and totalPages (§5.15)."
+  - "Idempotency (NFR-DI-02): every create and every action that must not happen twice takes a client-made UUID: the Idempotency-Key header (REST, required where the contract says), idempotencyKey in the GraphQL input, idempotency_key in the gRPC request (forwarded by GraphQL). The key is scoped to (operation, user id — or the IP for public operations)."
+  - "Same key again within shared.idempotency.retention-hours (24 h): the stored reply is returned and nothing is done again. Same key with a different request body → 409 IDEMPOTENCY_KEY_REUSED. Same key while the first request is still running → 409 REQUEST_IN_PROGRESS (retry LATER). Missing key where required → 400 FIELD_INVALID with field Idempotency-Key."
+  - "Where the record lives: in the service's own database table idempotency_record, written in the same transaction as the work, so the reply and the change are saved together. Only operations that write no database rows (for example ACC-03 start sign-up) keep the record in the service's Redis as idem:{scope}:{key} for 24 h."
+  - "Limits and timeouts (common.yaml x-transport-policy): gateway timeout 10 s → 504 GATEWAY_TIMEOUT; body ≤ 1 MB → 413 PAYLOAD_TOO_LARGE; per user 100 requests per minute and per IP 60 per minute on public endpoints → 429 RATE_LIMITED with RateLimit-Limit, RateLimit-Remaining and Retry-After; GraphQL depth ≤ 8, cost ≤ 1,000, query ≤ 10 KB and per-field @cost, @rateLimit, @timeout (BFF-01)."
+  - "Headers on every reply: X-Request-Id; Cache-Control: no-store (except JWKS); the security headers of PLT-16; CORS only for the web origin (gateway.cors.allowed-origins: https://app.sparta.example on AWS, http://localhost:3000 added locally, CR-27), no credentials (tokens, not cookies, C-11; the web session cookie of CR-27 belongs to the web server and is never sent to the API) — with one exception (A-35): POST /v1/videos/{videoId}/stream-access allows credentials for the exact web origin, because the browser only stores the stream cookies from a cross-origin reply when credentials are allowed (VID-10)."
+  - "Tokens never in URLs (NFR-SE-18): REST and GraphQL use Authorization: Bearer; uploads X-Upload-Token; WebSocket authenticates in its first message; SSE uses a fetch-based client with the Authorization header."
+  - "Versions: REST in the path (/v1); a breaking change adds /v2 paths next to /v1 for at least 2 releases, and /v1 replies then carry Deprecation and Sunset headers. GraphQL has no versions: fields are only added; an old field gets @deprecated(reason) and is removed 2 releases later once its usage metric is 0. gRPC packages v1 → v2 (CON-02). Events .v2 types (CON-01)."
+  - "Errors: always the Error shape and catalogue codes (CON-03)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§11.1 API conventions (common.yaml header)", "A-10 REST for auth and upload, GraphQL for pages", "C-11 tokens, no cookies", "§8.2 ids", "§8.5 cursor key"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "Idempotent operation (REST or gRPC handler marked @Idempotent(scope = \"video.startUpload\")):"
+    - "1. Read the key (header or field); missing where required → FIELD_INVALID."
+    - "2. requestHash = SHA-256 of the normalised request body (keys sorted)."
+    - "3. In the operation's transaction: INSERT INTO idempotency_record (scope, owner, idem_key, request_hash, status = IN_PROGRESS) ON CONFLICT DO NOTHING."
+    - "4. Inserted → run the operation; store reply status and body; status = DONE; commit (one transaction with the work)."
+    - "5. Not inserted → read the row: DONE with the same hash → return the stored reply (same status code and body); different hash → IDEMPOTENCY_KEY_REUSED; IN_PROGRESS → REQUEST_IN_PROGRESS."
+    - "6. If the operation fails with a business error, the record keeps that error reply (DONE), so a retry with the same key gets the same answer; if it fails with an unexpected error (rollback), no record stays, so a retry runs again."
+    - "Text: the TextNormalizer Jackson module applies the text rules to every String in request bodies before validation; fields annotated @MultiLine allow new lines."
+    - "Cursor: CursorCodec.encode(sortValues, lastId, filterHash) / decode(cursor, filterHash) → values or INVALID_CURSOR."
+  alternative_flows:
+    - name: Two requests with the same key at the same moment
+      steps:
+        - "The second INSERT waits for the first transaction's lock; when the first commits it sees DONE and returns the stored reply; if the first is still running past the statement timeout (5 s), it answers REQUEST_IN_PROGRESS."
+    - name: Record older than 24 h
+      steps:
+        - "Purged daily (PLT-07 job <service>.purge-idempotency); a key reused after that is treated as new (clients make a new key per user action, so this doesn't happen in normal use)."
+  edge_cases:
+    - "Stored replies hold no secrets: replies that contain tokens (login, refresh) are not idempotent operations; ACC-03's stored reply has only signupId and masked email."
+    - "Reply size — stored reply bodies are small (≤ 16 KB); operations returning big lists are reads, never idempotent writes."
+    - "GraphQL partial results — mutations return one payload; idempotency applies to the service call behind it (the gRPC request carries the key)."
+    - "Cursor after a key rotation — old cursors still decode with the previous key for one period; after that INVALID_CURSOR and the client reloads from the top."
+user_messages:
+  - {code: IDEMPOTENCY_KEY_REUSED, text: "This request was already sent with different details. Please try again."}
+  - {code: REQUEST_IN_PROGRESS, text: "Your previous request is still being processed. Try again in a moment."}
+  - {code: UNSUPPORTED_MEDIA_TYPE, text: "The request format isn't supported."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/common.yaml, operation: "components (Error, headers, parameters RequestId and IdempotencyKey, x-transport-policy)"}
+    - {contract: graphql/common.graphqls, operation: "scalars, directives, PageInfo, OffsetPageInfo"}
+    - {contract: openapi/bff-api.yaml, operation: "POST /v1/graphql transport rules"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: idempotency_record
+      purpose: "One row per idempotent request, per service database that has idempotent operations (Account, Video, Engagement, Chat, Notification)."
+      columns:
+        - {name: scope, type: varchar(80), null: false, notes: "operation name, e.g. video.startUpload"}
+        - {name: owner, type: varchar(64), null: false, notes: "user id, or ip:<address hash> for public operations"}
+        - {name: idem_key, type: uuid, null: false, notes: "the client's key (not named key, which is an SQL keyword)"}
+        - {name: request_hash, type: char(64), null: false, notes: "SHA-256 hex"}
+        - {name: status, type: varchar(16), null: false, notes: "IN_PROGRESS | DONE"}
+        - {name: reply_status, type: integer, null: true}
+        - {name: reply_body, type: jsonb, null: true}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [scope, owner, idem_key]
+      unique: []
+      foreign_keys: []
+      checks: ["idempotency_record_status_ck: status IN ('IN_PROGRESS','DONE')"]
+      indexes:
+        - {name: idempotency_record_created_at_idx, columns: created_at, reason: "the 24-hour purge"}
+      triggers: []
+  uses_tables: []
+  migrations:
+    - "libs/platform-web: db/web/V0_6__create_idempotency_record.sql (services add classpath:db/web)"
+redis:
+  - {key: "idem:{scope}:{owner}:{key}", value: "{requestHash, status, replyStatus, replyBody}", ttl: 24 h, written_by: "@Idempotent(store = REDIS)", notes: "only for operations that write no database rows (ACC-03)"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "@Idempotent(scope, store = DATABASE | REDIS, required = true) on a REST handler or a gRPC method implementation"
+  - "TextNormalizer (Jackson module registered by platform-web), @MultiLine on fields that allow new lines"
+  - "CursorCodec (per service; key from Secrets Manager sparta/<service>/cursor-key with current and previous values)"
+  - "PageArgs.cursor(first, after, default, max) and PageArgs.offset(page, pageSize)"
+security:
+  authentication: "-"
+  authorization: ["the idempotency scope includes the user, so one user can't replay another's key"]
+  input_validation: ["text rules", "page sizes capped", "cursor signature"]
+  data_classes: ["idempotency replies: the operation's own reply (no tokens, see edge cases)"]
+  never_log: ["cursor keys", "stored reply bodies"]
+  threats:
+    - {threat: "Forged cursors to read other data", mitigation: "HMAC signature and the filter hash; the query still applies the caller's permissions"}
+    - {threat: "Replay of another user's request", mitigation: "scope includes the owner"}
+rate_limits:
+  - {scope: per user, limit: "100 per minute (gateway.rate-limit.per-user-per-min)", reply: "429 RATE_LIMITED + RateLimit-* + Retry-After"}
+  - {scope: per IP on public endpoints, limit: "60 per minute (gateway.rate-limit.per-ip-public-per-min)", reply: "429 RATE_LIMITED"}
+resilience: []
+consistency:
+  transactions: ["idempotency record + the work, one transaction"]
+  races:
+    - {case: "same key twice at once", solution: "primary key on (scope, owner, idem_key); the second waits or gets REQUEST_IN_PROGRESS"}
+  idempotency: "this spec"
+caching: []
+performance:
+  targets:
+    - {metric: "idempotency overhead", target: "one primary-key insert and one update per request", source: "-"}
+  expected_load: "-"
+observability:
+  metrics: ["idempotency_replays_total{scope, result=replayed|reused_key|in_progress}", "graphql_field_usage_total{field} for deprecated fields (BFF-01)"]
+  logs: [{event: idempotency.reused_key, level: INFO, fields: "scope, requestId (never the key or bodies)"}]
+  alerts: []
+configuration:
+  - shared.idempotency.retention-hours
+  - shared.cursor.hmac-key-rotation-days
+  - gateway.timeout-ms
+  - gateway.max-body-bytes
+  - gateway.rate-limit.per-user-per-min
+  - gateway.rate-limit.per-ip-public-per-min
+  - gateway.cors.allowed-origins
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a test create operation with @Idempotent", when: "it is called twice with the same key and body", then: "one row is created and both replies are identical (status and body)", covers: [NFR-DI-02]}
+  - {id: AC-2, given: "the same key with a different body", when: "it is called", then: "409 IDEMPOTENCY_KEY_REUSED and nothing changes", covers: [NFR-DI-02]}
+  - {id: AC-3, given: "two calls with the same key at the same moment", when: "both run", then: "the work happens once; the other gets the stored reply or REQUEST_IN_PROGRESS", covers: [NFR-DI-02]}
+  - {id: AC-4, given: "an operation that fails with USERNAME_TAKEN", when: "it is retried with the same key", then: "the same 409 USERNAME_TAKEN without running again", covers: []}
+  - {id: AC-5, given: "an operation that fails with an unexpected error", when: "it is retried with the same key", then: "it runs again (no record was kept)", covers: []}
+  - {id: AC-6, given: "\"  Ann\\u0007  \"", when: "it is sent as a name", then: "FIELD_INVALID (control character); \"  Ann  \" is stored as \"Ann\"", covers: []}
+  - {id: AC-7, given: "a cursor from a list filtered by search \"a\"", when: "it is used with search \"b\"", then: "INVALID_CURSOR", covers: []}
+  - {id: AC-8, given: "a cursor signed with the previous key", when: "it is used after a rotation", then: "it still works; with a key two rotations old, INVALID_CURSOR", covers: []}
+  - {id: AC-9, given: "a POST with Content-Type text/plain", when: "it is sent", then: "415 UNSUPPORTED_MEDIA_TYPE", covers: []}
+  - {id: AC-10, given: "the contracts", when: "api-conventions.py runs", then: "no camelCase / UPPER_SNAKE / path / time-format / paging violations, and every create operation has an idempotency key", covers: [NFR-CO-08]}
+tests:
+  unit: ["TextNormalizer", "CursorCodec (sign, verify, rotation)", "request hashing"]
+  integration: ["AC-1 to AC-5 and AC-9 with Testcontainers PostgreSQL and Redis on the hello service"]
+  contract: ["AC-10"]
+  api: ["AC-6 to AC-9 through REST Assured"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "./gradlew :libs:platform-web:test"
+  - "python scripts/ci/api-conventions.py"
+out_of_scope:
+  - "The gateway's CORS, rate limit and security-header implementation (GW-01, GW-03)"
+  - "GraphQL depth and cost limits and @timeout handling (BFF-01)"
+done_when:
+  - All acceptance criteria pass in CI.
+  - The idempotency purge is registered through PLT-07 in every service that has the table.

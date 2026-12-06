@@ -1,0 +1,144 @@
+# ACC-21 · Super Admin bootstrap
+id: ACC-21
+title: "Super Admin bootstrap"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-15
+used_by: []
+goal: "Create the Super Admin as INVITED with a set-password link, once, with no stored password."
+requirements:
+  functional:
+    - FR-PF-06
+    - FR-LI-07
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner setting up SPARTA in a new environment
+  i_want: the one Super Admin account to be created automatically with a set-password email
+  so_that: no password is ever stored in a file or secret, and running the set-up twice does no harm (§8.15)
+priority: Must
+actors: [Owner (receives the email), bootstrap Job (Kubernetes), Account, SES]
+preconditions:
+  - "ACC-15 (invites, accept) is done."
+postconditions:
+  - "A one-time Kubernetes Job account-bootstrap (Helm post-install and post-upgrade hook) runs the Account image with the bootstrap profile."
+business_rules:
+  - "§8.15 / FR-PF-06: only the Super Admin is bootstrapped; email from SPARTA_BOOTSTRAP_ADMIN_EMAIL (a Helm value per environment, not a secret); created as role SUPER_ADMIN, status INVITED, no password; a 48 h invite link is emailed (ACC-15's mechanism, accept sets the password)."
+  - "Exactly one Super Admin (FR-LI-07 single session): if a SUPER_ADMIN row exists (any status but REMOVED), the Job does nothing and exits 0 (safe to run twice)."
+  - "If the existing Super Admin is still INVITED and has no SENT, unexpired invite, the Job sends a new invite (so a lost first email can be fixed by re-running the Job)."
+  - "The Super Admin's name and email can only be changed in the database (FR-PF-06): a documented SQL in the runbook, run by the owner."
+  - "No outbox event: the Super Admin is not copied by other services (they copy customers and vendors only)."
+  - "Locally the invite email lands in LocalStack SES; scripts/local/admin-invite-link.sh reads it from LocalStack's sent-email API (the link is never printed by the Job)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-12]
+  journeys: [J-5]
+  decisions: ["§8.15 bootstrap seed", "§9.2 bootstrap Job", "§8.5 invite link"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Job starts (after the migration Job) with --spring.profiles.active=bootstrap; no web server."
+    - "2. SELECT the SUPER_ADMIN row (status <> 'REMOVED')."
+    - "3. None → transaction: INSERT users (SUPER_ADMIN, INVITED, email); INSERT vendor_invites (SENT, 48 h); commit; send the invite email; exit 0."
+    - "4. Exists and ACTIVE or SUSPENDED → log bootstrap.skipped; exit 0."
+    - "5. Exists and INVITED without a valid SENT invite → expire old rows, new invite, email; exit 0."
+  alternative_flows:
+    - name: SES down
+      steps:
+        - "The row exists; the invite is marked EXPIRED; the Job exits non-zero so the deploy shows it; re-running it later sends a new invite (step 5)."
+  edge_cases:
+    - "Bootstrap email equals a customer's or vendor's email — users_email_uk refuses; the Job fails with a clear log (choose another email)."
+    - "Two Job runs at once — the insert of the Super Admin uses a partial unique index users_one_super_admin_uk ON (role) WHERE role = 'SUPER_ADMIN' AND status <> 'REMOVED', so only one row can exist."
+user_messages: []
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: "inspectInvite, acceptInvite (served by ACC-15, used by the Super Admin)"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "insert SUPER_ADMIN"}
+    - {name: vendor_invites, owner_spec: ACC-15, access: insert}
+  migrations:
+    - "V10__users_one_super_admin.sql: CREATE UNIQUE INDEX users_one_super_admin_uk ON users (role) WHERE role = 'SUPER_ADMIN' AND status <> 'REMOVED'"
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "-"
+  authorization: ["the Job runs with Account's own database app user and IAM role"]
+  input_validation: ["SPARTA_BOOTSTRAP_ADMIN_EMAIL must be a valid email, else the Job fails"]
+  data_classes: ["admin email: private"]
+  never_log: [invite token, admin email]
+  threats:
+    - {threat: "A second admin created", mitigation: "partial unique index"}
+    - {threat: "Admin password in config", mitigation: "no password anywhere; set through the emailed link"}
+rate_limits: []
+resilience:
+  - {dependency: SES, timeout: "about 3 s with one retry", retry: 1, breaker: no, on_failure: "invite EXPIRED, Job exits non-zero", cap: CONSISTENCY}
+consistency:
+  transactions: ["user + invite"]
+  races:
+    - {case: "two Jobs", solution: "partial unique index"}
+  idempotency: "safe to run any number of times"
+caching: []
+performance:
+  targets: []
+  expected_load: "once per environment"
+observability:
+  metrics: []
+  logs:
+    - {event: bootstrap.created, level: INFO, fields: "userId"}
+    - {event: bootstrap.skipped, level: INFO, fields: "status"}
+  alerts: []
+configuration:
+  - account.vendor-invite.ttl-hours
+files:
+  - {path: deploy/helm/account/templates/bootstrap-job.yaml, contents: "post-install / post-upgrade hook, the Account image, profile bootstrap, SPARTA_BOOTSTRAP_ADMIN_EMAIL from values"}
+  - {path: scripts/local/admin-invite-link.sh, contents: "reads the latest invite email from LocalStack SES and prints the link (local only)"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an empty database", when: "the Job runs", then: "one SUPER_ADMIN INVITED row, one SENT invite, one email", covers: [FR-PF-06]}
+  - {id: AC-2, given: "an ACTIVE Super Admin", when: "the Job runs again", then: "nothing changes and it exits 0", covers: []}
+  - {id: AC-3, given: "an INVITED Super Admin whose link expired", when: "the Job runs", then: "a new link is sent", covers: []}
+  - {id: AC-4, given: "the invite link", when: "accepted with a valid password (ACC-15)", then: "the Super Admin can log in and has one session at a time", covers: [FR-LI-07]}
+  - {id: AC-5, given: "two Job runs at once", when: "both insert", then: "one Super Admin exists", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers + LocalStack SES: AC-1 to AC-5"]
+  contract: []
+  api: []
+  security: ["no password or token in Job logs"]
+  performance: []
+test_data: ["admin@example.test locally"]
+local_run:
+  - "scripts/local/deploy.sh account (the Job runs), then scripts/local/admin-invite-link.sh"
+out_of_scope:
+  - "The invite pages and accept (ACC-15)"
+done_when:
+  - All acceptance criteria pass in CI and the kind smoke uses the Job.

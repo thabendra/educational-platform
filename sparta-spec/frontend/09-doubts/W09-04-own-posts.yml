@@ -1,0 +1,133 @@
+# W09-04 · Edit and delete
+id: W09-04
+title: "Edit and delete"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W09-03
+  - W02-09
+used_by:
+  - W09-06
+goal: "Authors edit and delete their own doubts and answers."
+pages: []
+requirements:
+  functional:
+    - FR-PD-09
+  non_functional: []
+  change_requests: []
+design:
+  - M09.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: An author of a doubt or answer
+  i_want: to fix or delete what I wrote
+  so_that: my posts say what I mean (FR-PD-09, M09.8)
+priority: Must
+preconditions:
+  - "W09-03 (writing) and W02-09 (dialogs) are done."
+postconditions:
+  - "Own doubts and answers have Edit and Delete in their ⋮ menu."
+business_rules:
+  - "FR-PD-09: authors edit and delete their own doubts and answers; customers both, the vendor their own answers (M09.4). The ⋮ menu (W02-02 ActionMenu) shows only what the user may do."
+  - "Edit: a dialog (W02-09 Dialog, 'Edit doubt' or 'Edit answer') with the text in a LargeTextBox, the same 1–1,000 rule; Save is active only after a change. editPost; it waits for the backend; the post then shows 'edited'. Edits are safe to repeat (the same text gives the same result)."
+  - "Delete asks first (useConfirm): a doubt — 'Delete this doubt?' with 'Its answers will be deleted too.'; an answer — 'Delete this answer?'. Action 'Delete'. deletePost; the post disappears after the backend confirms."
+  - "If the deleted answer was the Solution, the doubt becomes Open again (the backend's event, W09-02)."
+  - "Read-only (FR-DL-10): during the week after the video was deleted, no Edit or Delete is shown, also not for authors; READ_ONLY turns all inputs off."
+  - "Errors: TEXT_LENGTH at the box in the dialog; NOT_FOUND 'This item doesn't exist or is no longer available.' and the post disappears; FORBIDDEN and SERVICE_UNAVAILABLE in the dialog; the typed text stays."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  decisions: []
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["⋮ menu with Edit and Delete on own posts", "Edit dialog", "Delete confirmation"]
+  wide: "Medium dialog."
+  narrow: "The dialog fills the screen."
+  states: {loading: none, empty: none, filled: "The post's text in the dialog.", working: "Save or Delete working.", error: "Error in the dialog; text kept.", offline: "The no-network text in the dialog."}
+  texts:
+    - {where: "menu", text: "Edit · Delete"}
+    - {where: "edit titles", text: "Edit doubt · Edit answer"}
+    - {where: "delete doubt", text: "Delete this doubt? Its answers will be deleted too."}
+    - {where: "delete answer", text: "Delete this answer?"}
+    - {where: "label", text: "edited"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The author opens ⋮ on their doubt and chooses Edit."
+    - "2. They change the text and press Save; the doubt shows the new text and 'edited'."
+    - "3. Later they choose Delete; the confirmation names the answers; Delete; the doubt and its answers are gone."
+  alternative_flows: []
+  edge_cases:
+    - "The video was deleted — no Edit or Delete."
+    - "The post was deleted elsewhere — 'This item doesn't exist or is no longer available.'"
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: EditPostDialog, gets: "the post", tells: "save, cancel"}
+  controller:
+    - {name: useOwnPost, does: "edit and delete with confirmation and errors"}
+  data:
+    - {name: "editPost, deletePost", does: "the mutations through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.editPost(input: EditPostInput) : PostPayload", when: "Save in the edit dialog", after: "the post shows the new text and 'edited'", repeat: "yes (same text, same result)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.deletePost(input: IdInput) : OkPayload", when: "Delete confirmed", after: "the post disappears", repeat: "yes (a deleted post stays deleted; NOT_FOUND on repeat is treated as done)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: TEXT_LENGTH, user_sees: "Write between 1 and 1,000 characters."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: READ_ONLY, user_sees: "This discussion is read-only."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the edited text", kept_in: "the dialog", until: "saved or closed"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The menu and dialog open at once."
+  cls: "The dialog lies over the page."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["⋮ opens with Enter; Esc closes the dialog."]
+  focus: ["Back to ⋮ after closing; after Delete, to the next post or the list heading."]
+  screen_reader: ["The ⋮ button is named 'More actions for this doubt'."]
+security:
+  network: []
+  shown_text: []
+  access: ["Only own posts; the backend checks."]
+  device: []
+  never_log: ["Post texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the author's doubt with two answers and their own answer elsewhere", when: "they edit the doubt and delete it, and delete the answer", then: "the doubt showed 'edited', then it and its answers disappeared, and the answer disappeared", covers: [FR-PD-09]}
+  - {id: AC-2, given: "another user's post", when: "its ⋮ menu opens", then: "there is no Edit or Delete", covers: [FR-PD-09]}
+  - {id: AC-3, given: "a deleted video in its read-only week", when: "an author opens the discussion", then: "there is no Edit or Delete", covers: [FR-PD-09]}
+tests:
+  unit: ["useOwnPost"]
+  component: ["EditPostDialog"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on the dialog"]
+fake_data: ["Own and others' posts; a read-only discussion"]
+storybook: ["EditPostDialog", "Delete confirmations"]
+out_of_scope: ["Report and remove (W09-06)"]
+done_when:
+  - All acceptance criteria pass.

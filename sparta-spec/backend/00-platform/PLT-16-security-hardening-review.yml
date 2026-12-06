@@ -1,0 +1,187 @@
+# PLT-16 · Security hardening and review
+id: PLT-16
+title: "Security hardening and review"
+service: "Platform (shared foundation)"
+layer: 3
+status: "ready"
+depends_on:
+  - PLT-11
+  - GW-02
+  - PLT-09
+  - PLT-13
+used_by: []
+goal: "Image and dependency scans, least-privilege IAM and database users, header checks, and a checklist review before release."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-04
+    - NFR-SE-12
+    - NFR-SE-07
+    - NFR-SE-18
+    - NFR-SE-19
+  change_requests: []
+architecture:
+  - §8.14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: a security check before every release that runs real attack-style tests and proves every security requirement with a named test
+  so_that: SPARTA passes an OWASP Top 10 review with all findings closed (NFR-SE-12) and no role or owner rule can be bypassed (NFR-SE-04)
+priority: Must
+actors: [Owner / reviewer, CI (security.yml on kind), OWASP ZAP, Trivy, the test suites of every service]
+preconditions:
+  - "PLT-11 (cluster with mesh and policies) and GW-02 (JWT check at the gateway) are done; PLT-09 and PLT-10 checks are in place."
+postconditions:
+  - "docs/security/evidence-matrix.yaml maps every NFR-SE (01–21) and the security parts of NFR-PR to the tests and checks that prove it; a CI script keeps it complete."
+  - "docs/security/threat-model.md (STRIDE per container of §4) and docs/security/owasp-review-<release>.md (one per release)."
+  - "security.yml runs the dynamic tests on kind: ZAP API scan, ownership tests, header checks, bad-file and injection corpus."
+business_rules:
+  - "NFR-SE-12: before every release, an OWASP Top 10 (2021) review is written: for each category, the controls, the evidence (tests, scans), the findings and their status. A release needs 0 open High or Critical findings; Medium ones need an owner and a date."
+  - "Every NFR-SE requirement has at least one automated check, named in the evidence matrix; tests carry @Covers(\"NFR-SE-xx\") so the matrix can be checked (scripts/ci/security-evidence.py fails when a requirement has no test)."
+  - "NFR-SE-04 ownership (beyond PLT-09's role tests): for every operation that acts on an owned thing (a vendor's video, a group, a room, a message, a doubt, a notice, a friend request), a test calls it as another user of the same role with the real id and must get NOT_FOUND (not yours looks the same as does not exist, so ids can't be probed; GraphQL conventions) and no change. The list of owned operations is in docs/security/ownership.yaml; the ownership-test generator reads it."
+  - "NFR-SE-07: the API stores user text as typed and returns it as JSON (Content-Type application/json; X-Content-Type-Options nosniff); the web app escapes on display (frontend specs). A corpus of script and HTML payloads in every text field must come back unchanged and never be executed by the API (it renders no HTML). Uploads: a bad-file corpus (wrong type, renamed extension, broken MP4, image with script, oversize, zip bomb) must be refused or rejected by validation (VID-02, WRK-02)."
+  - "Security headers on every gateway reply (checked on every route): Strict-Transport-Security max-age=31536000; includeSubDomains, X-Content-Type-Options nosniff, Referrer-Policy no-referrer, Content-Security-Policy default-src 'none'; frame-ancestors 'none' (API replies), Cache-Control no-store (except JWKS), CORS only for the web origin."
+  - "TLS: ALB SSL policy ELBSecurityPolicy-TLS13-1-2-2021-06 and CloudFront minimum TLSv1.2_2021 (checked in the PLT-10 plan); mesh mTLS inside (PLT-11)."
+  - "Least privilege is checked, not assumed: IAM (PLT-10 AC-6, PLT-12 AC-5), database users (PLT-02 AC-3 to AC-5), Kubernetes RBAC (CI role limited to namespace sparta), mesh and network policies (PLT-11 AC-3, AC-4)."
+  - "Images: base images pinned by digest; non-root and read-only (PLT-01); Trivy image scan (PLT-09); SBOM and provenance attached (PLT-09)."
+  - "Secrets rotation: JWT signing keys every 90 days (ACC-01); database and Redis passwords and the CloudFront key pair once a year by the runbook docs/security/rotation.md (scripted: new secret value, rolling restart, old value removed)."
+  - "The threat model is updated whenever a container, an external integration or a trust boundary changes, and at least once per release."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.14 data security (six layers)", "§8.5 tokens", "A-17 mesh TLS", "C-11 tokens, no cookies"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "security.yml (before a release, and weekly on main):"
+    - "1. Start kind, deploy all services at their main-green digests, seed demo (PLT-13)."
+    - "2. Ownership tests: for each entry of ownership.yaml, log in as owner A and as another user B of the same role, create the thing as A, call each operation as B; expect NOT_FOUND and no change."
+    - "3. Header check: call every REST operation and the GraphQL endpoint (from the contracts) and check the headers listed in business_rules."
+    - "4. Injection corpus: send the payload list (SQL, script, template, path, header injection) into every string field of every mutation and REST body; expect FIELD_INVALID or the value stored and returned unchanged, never a 500 and never a different row affected."
+    - "5. Bad-file corpus: start uploads with each bad file; expect refusal at start (VID-02) or REJECTED after probe (WRK-02); nothing reaches sparta-media."
+    - "6. ZAP: API scan with the OpenAPI files and the GraphQL schema imported, authenticated as a customer and as a vendor; fail on any High alert; Medium alerts listed."
+    - "7. Token checks (cross-cutting sample): decode an access JWT (≤ 1 KB, only sub, role, exp; exp no more than 15 min after the time it was received), confirm no token in any URL in the run's access logs (NFR-SE-18)."
+    - "8. scripts/ci/security-evidence.py: every NFR-SE id in the matrix has at least one passing test in this run's or the pipeline's reports."
+    - "9. The report (all steps) is attached to the run and linked from the release's owasp-review file."
+  alternative_flows:
+    - name: A High finding
+      steps:
+        - "The run is red; the finding gets an issue with the label security; the release waits until it is fixed and the run is green."
+    - name: A false positive in ZAP
+      steps:
+        - "Added to zap-rules.tsv as IGNORE with a reason and the reviewer's name; reviewed in the next owasp-review."
+  edge_cases:
+    - "A new operation is added without an ownership.yaml entry — scripts/ci/ownership-coverage.py fails when an operation taking an id of an owned type has no entry (types listed in ownership.yaml)."
+    - "Rate limits slow down the scans — security.yml uses the load values file (raised per-IP limit, PLT-15), and the rate-limit tests themselves (NFR-SE-06) run in GW-03 and ACC-06 with normal values."
+    - "GraphQL introspection — off on aws (BFF-01); on locally so ZAP can import the schema."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external:
+    - {contract: "openapi/*.yaml", operation: "all (header, injection and ownership tests)"}
+    - {contract: "graphql/*.graphqls", operation: "all mutations and queries"}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: "auth and room membership checks"}
+    - {contract: asyncapi/notification-sse.yaml, message: "stream only for the token's user"}
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+owasp_map:                 # control → where it is specified → the evidence
+  - {category: "A01 Broken Access Control", controls: "gateway JWT (GW-02), per-service role and owner checks (NFR-SE-04), mesh policy (PLT-11)", evidence: "PLT-09 access tests, ownership tests (step 2), PLT-11 AC-3"}
+  - {category: "A02 Cryptographic Failures", controls: "TLS everywhere, KMS at rest, Argon2id (ACC-03), RS256 JWT (ACC-01)", evidence: "PLT-10 plan checks, ACC-03 tests, token checks (step 7)"}
+  - {category: "A03 Injection", controls: "JPA and bound parameters only, no string-built SQL (SonarQube rule, PLT-09), JSON only", evidence: "injection corpus (step 4), SonarQube"}
+  - {category: "A04 Insecure Design", controls: "threat model, limits by design (lockout, code limits, quotas)", evidence: "threat-model.md, GW-03 / ACC-06 burst tests"}
+  - {category: "A05 Security Misconfiguration", controls: "headers, Pod Security restricted, no default passwords, introspection off on aws", evidence: "header check (step 3), trivy config, PLT-11 AC-5"}
+  - {category: "A06 Vulnerable Components", controls: "locked dependencies, Trivy, Dependabot", evidence: "PLT-09 scans"}
+  - {category: "A07 Identification and Authentication Failures", controls: "lockout (ACC-06), refresh rotation and reuse detection (ACC-02), short tokens", evidence: "ACC tests, token checks"}
+  - {category: "A08 Software and Data Integrity Failures", controls: "pinned actions, provenance, image by digest; events can only come from the sender's role (topic and queue policies, PLT-12), and listeners parse them into generated classes with required fields (PLT-05)", evidence: "PLT-09 AC-10, AC-13; PLT-12 AC-5, AC-6"}
+  - {category: "A09 Security Logging and Monitoring Failures", controls: "request ids, masked logs, alerts", evidence: "PLT-08 log inspection, PLT-17 alerts"}
+  - {category: "A10 Server-Side Request Forgery", controls: "services fetch no user-given URLs; only fixed AWS endpoints; egress through VPC endpoints", evidence: "code review item; ZAP SSRF checks"}
+security:
+  authentication: "test users from the demo seed"
+  authorization: []
+  input_validation: ["the corpora in tests/security/payloads/ and tests/security/files/"]
+  data_classes: []
+  never_log: ["test tokens are not printed in the report"]
+  threats:
+    - {threat: "The review becomes a formality", mitigation: "the evidence script fails on missing tests; findings need issues; the release checklist links the review"}
+rate_limits: []
+resilience: []
+consistency:
+  transactions: []
+  races: []
+  idempotency: "the run creates its own test data and removes it"
+caching: []
+performance:
+  targets:
+    - {metric: "security.yml run", target: "≤ 45 min", source: "weekly and pre-release"}
+  expected_load: "-"
+observability:
+  metrics: []
+  logs: []
+  alerts: ["a red weekly security.yml notifies the owner"]
+configuration: []
+files:
+  - {path: docs/security/evidence-matrix.yaml, contents: "NFR-SE-01..21 (and NFR-PR-03, 04, 07) → tests and checks"}
+  - {path: docs/security/ownership.yaml, contents: "owned types, owner field, operations that take their ids"}
+  - {path: docs/security/threat-model.md, contents: "STRIDE per container and trust boundary"}
+  - {path: "docs/security/owasp-review-<release>.md", contents: "the review record (template in the folder)"}
+  - {path: docs/security/rotation.md, contents: "yearly rotation runbook"}
+  - {path: tests/security/, contents: "ownership test generator, header checker, payloads/, files/, zap/ (rules, context)"}
+  - {path: .github/workflows/security.yml, contents: "the steps above"}
+  - {path: scripts/ci/security-evidence.py, contents: "matrix completeness"}
+  - {path: scripts/ci/ownership-coverage.py, contents: "ownership.yaml completeness"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["NFR-SE-08 (sign-up reveals that an email exists) stays an accepted risk and is listed in every review."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the evidence matrix", when: "security-evidence.py runs", then: "every NFR-SE-01..21 has at least one passing automated check", covers: [NFR-SE-12]}
+  - {id: AC-2, given: "vendor B and vendor A's video id", when: "B calls delete, edit and stats on it", then: "every call is refused and the video is unchanged", covers: [NFR-SE-04]}
+  - {id: AC-3, given: "a customer who is not a member of a group", when: "they read its rooms or send to it (GraphQL and WebSocket)", then: "refused", covers: [NFR-SE-04]}
+  - {id: AC-4, given: "every gateway route", when: "the header check runs", then: "all required headers are present and correct", covers: [NFR-SE-02]}
+  - {id: AC-5, given: "the injection corpus", when: "it is sent into every text field", then: "no 500, no extra rows changed, values come back unchanged or FIELD_INVALID", covers: [NFR-SE-07]}
+  - {id: AC-6, given: "the bad-file corpus", when: "each file is uploaded", then: "refused or REJECTED, and nothing is written to sparta-media", covers: [NFR-SE-07]}
+  - {id: AC-7, given: "ZAP API scan as customer and vendor", when: "it runs", then: "no High alert", covers: [NFR-SE-12]}
+  - {id: AC-8, given: "a sample access token", when: "it is decoded", then: "≤ 1 KB; payload has only sub, role, exp; header only alg RS256 and kid; exp no more than 15 min ahead", covers: [NFR-SE-15, NFR-SE-19]}
+  - {id: AC-9, given: "the run's gateway access logs", when: "they are searched", then: "no token appears in any URL", covers: [NFR-SE-18]}
+  - {id: AC-10, given: "a new mutation that takes a videoId with no ownership.yaml entry", when: "ownership-coverage.py runs", then: "it fails naming the mutation", covers: [NFR-SE-04]}
+  - {id: AC-11, given: "the first release", when: "the release checklist is completed", then: "owasp-review-<release>.md exists with 0 open High / Critical findings", covers: [NFR-SE-12]}
+tests:
+  unit: []
+  integration: []
+  contract: ["AC-1, AC-10 (completeness scripts)"]
+  api: ["AC-2 to AC-6, AC-8, AC-9"]
+  security: ["this spec"]
+  performance: []
+test_data: ["demo seed users; payload and file corpora"]
+local_run:
+  - "scripts/local/up.sh && scripts/local/seed.sh demo && tests/security/run.sh"
+out_of_scope:
+  - "Each service's own access checks and their tests (in each service spec)"
+  - "Frontend output escaping and CSP for the web app (frontend specs)"
+  - "Rate-limit burst tests (GW-03, ACC-06)"
+done_when:
+  - All acceptance criteria pass in security.yml.
+  - The threat model and the first OWASP review are written.

@@ -1,0 +1,97 @@
+# INT-07 · Live doubt and notice
+id: INT-07
+title: "Live doubt and notice"
+service: "Integration (cross-service flows)"
+layer: 3
+status: "ready"
+depends_on:
+  - INT-01
+  - CHT-13
+  - NTF-06
+used_by: []
+goal: "Ask and answer a doubt in two browsers; live update within 5 seconds and a notice."
+requirements:
+  functional:
+    - FR-PD-05
+  non_functional: []
+  change_requests:
+    - CR-06
+architecture:
+  - §5.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Client (product owner)"
+  i_want: "proof that a public doubt asked in one browser appears live in another, and the answer reaches the asker live and as a notice"
+  so_that: "public discussion feels live and nobody misses an answer (FR-PD-02, FR-PD-05, CR-06)"
+priority: Must
+actors: [System test (two clients), Chat (WebSocket topic), Notification (SSE), the video's vendor]
+preconditions:
+  - "INT-01's harness exists; CHT-13 and NTF-06 are done."
+postconditions:
+  - "The live-doubt system test."
+business_rules:
+  - "Setup: an AVAILABLE video of vendor X; customers P and Q each open a chat WebSocket, subscribe to video:{id}:doubts, and open their SSE streams; X opens SSE."
+  - "P asks a doubt: Q's socket gets doubt.created within 5 s (CR-06); X's SSE gets DOUBT_ASKED within 30 s (FR-PD-05)."
+  - "Q answers: P's socket gets answer.created within 5 s; P's SSE gets DOUBT_ANSWERED within 30 s."
+  - "X answers: the answer carries the Channel badge (channelName, no person card) on both sockets (FR-PD-04)."
+  - "P marks X's answer as the Solution: both sockets get doubt.updated (SOLVED) and answer.updated within 5 s; videoDoubts with filter SOLVED lists it; X's vendor list counts change (BFF-04)."
+  - "Helpful: Q marks X's answer Helpful 3 times quickly and undoes once: sockets get helpful.counts with the final total within 5 s (2 s batches)."
+  - "Reconnect: Q's socket is closed; P edits the doubt; Q reconnects and subscribes with since lastEventId: it gets doubt.updated from the catch-up (CHT-12)."
+traceability:
+  use_cases: [UC-45, UC-46]
+  stories: [ST-07]
+  journeys: []
+  decisions: ["§5.12 Flow 13", "CR-06"]
+behaviour:
+  main_flow:
+    - "The steps above in order, each with its time limit."
+  alternative_flows: []
+  edge_cases: []
+user_messages: []
+api:
+  external:
+    - {contract: graphql/chat.graphqls, operation: "Mutation.askDoubt, answerDoubt, markSolution, markHelpful, unmarkHelpful, editPost; Query.videoDoubts"}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: doubtCreated}
+    - {contract: asyncapi/chat-websocket.yaml, message: answerCreated}
+    - {contract: asyncapi/chat-websocket.yaml, message: doubtUpdated}
+    - {contract: asyncapi/chat-websocket.yaml, message: helpfulCounts}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+  grpc_serves: []
+  grpc_calls: []
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "real logins", authorization: [], input_validation: [], data_classes: ["test data only"], never_log: [], threats: []}
+rate_limits: []
+resilience: []
+consistency: {transactions: [], races: [], idempotency: "-"}
+caching: []
+performance:
+  targets:
+    - {metric: "post → other open page", target: "≤ 5 s", source: "FR-PD-02, CR-06"}
+    - {metric: "answer → notice", target: "≤ 30 s", source: "FR-NT-08"}
+  expected_load: "-"
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "P and Q on the watch page", when: "P asks and Q answers", then: "live on the other socket within 5 s; X and P get their notices within 30 s", covers: [FR-PD-02, FR-PD-05, CR-06]}
+  - {id: AC-2, given: "X answers", when: "seen on the sockets", then: "Channel badge with the channel name", covers: [FR-PD-04]}
+  - {id: AC-3, given: "P marks the Solution and Q clicks Helpful", when: "seen", then: "SOLVED live; the final Helpful total within 5 s", covers: [FR-PD-06, FR-PD-07]}
+  - {id: AC-4, given: "Q offline during an edit", when: "Q reconnects with since", then: "the edit arrives by catch-up", covers: [FR-PD-02]}
+tests:
+  unit: []
+  integration: []
+  contract: ["frames validated against chat-websocket.yaml and notification-sse.yaml"]
+  api: []
+  security: []
+  performance: []
+  e2e: ["this spec's test on kind (system.yml)"]
+test_data: []
+local_run: ["./gradlew :tests:system:test --tests *LiveDoubt*"]
+out_of_scope: ["The browser UI (frontend specs)"]
+done_when: ["All acceptance criteria pass in system.yml on kind."]

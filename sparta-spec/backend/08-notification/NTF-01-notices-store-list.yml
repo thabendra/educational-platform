@@ -1,0 +1,177 @@
+# NTF-01 · Store and list notices
+id: NTF-01
+title: "Store and list notices"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-05
+  - PLT-03
+used_by:
+  - NTF-02
+  - NTF-03
+  - NTF-04
+  - NTF-05
+  - NTF-06
+  - NTF-07
+  - NTF-08
+  - NTF-09
+goal: "Store one row per recipient; list, filter, mark read and delete."
+requirements:
+  functional:
+    - FR-NT-02
+    - FR-NT-03
+    - FR-NT-04
+    - FR-NT-06
+    - FR-NT-10
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Customer, vendor or Super Admin"
+  i_want: "my notices in one list, newest first, with filters, and to mark them read or delete them"
+  so_that: "I can see what happened and open it with one click (FR-NT-02, FR-NT-03, FR-NT-04, FR-NT-06)"
+priority: Must
+actors: [Every role, GraphQL (notifications, markNotificationRead, markAllNotificationsRead, deleteNotification), Notification, the event handlers of NTF-04 to NTF-08]
+preconditions:
+  - "PLT-05 (listener base, processed_events) and PLT-03 (common columns) are done."
+postconditions:
+  - "Table notifications and gone_targets; the NoticeWriter used by every handler; gRPC NotificationService/ListNotifications, MarkRead, MarkAllRead and DeleteNotification served."
+business_rules:
+  - "§8.7: one row per recipient per notice. Notification only listens (no outbox); the text is a snapshot made when the notice is written (names as they were, §7.1), at most 500 characters."
+  - "NoticeWriter.write(recipients, type, text, targetType, targetId, action?, popup?, sourceEventId): INSERT … ON CONFLICT (recipient_id, source_event_id, type) DO NOTHING, so a repeated event never makes a second notice (FR-NT-10); unavailable is set at insert when gone_targets has the target (NTF-08); after commit NTF-02 adds the live push of notification.created (and popup) and NTF-03 the new bell."
+  - "Category per type (FR-NT-03): VIDEOS = NEW_VIDEO, VIDEO_SHARED; FRIENDS = FRIEND_REQUEST, FRIEND_ACCEPTED; DISCUSSIONS = GROUP_INVITE, MEMBER_REMOVED, GROUP_DELETED, DOUBT_ANSWERED, DISCUSSION_READONLY, DISCUSSION_DELETED; UPLOADS = UPLOAD_DONE, UPLOAD_REJECTED, UPLOAD_AUTO_DELETED, VIDEO_AVAILABLE; DOUBTS = DOUBT_ASKED, POST_REPORTED; REPORTS = DELETE_REPORTED. The web app offers customers Videos, Friends, Discussions; vendors Uploads, Doubts; the Super Admin Reports; All and Unread for everyone."
+  - "FR-NT-06: notices are list-only; only UPLOAD_DONE has popup true (FR-UP-16). Chat messages never make a notice (FR-GR-10)."
+  - "List (FR-NT-02): the caller's own rows (x-user-id), newest first (id DESC), optional category and unreadOnly; page default notification.list.page-size (20), at most notification.list.page-size-max (50), else FIELD_INVALID; signed cursor of the id."
+  - "Read state: MarkRead(id) sets read_at if empty (safe to repeat); clicking a notice in the web app calls it and then opens the target (FR-NT-02); an unavailable notice opens the \"no longer available\" message (FR-NT-07). MarkAllRead: one UPDATE over the caller's unread rows. DeleteNotification removes the row (FR-NT-04). Another person's id or an unknown id → NOT_FOUND."
+  - "Every change replies with the new bell count; NTF-02 / NTF-03 add the push of notification.updated / notification.deleted and bell to the caller's other tabs."
+  - "A suspended user's new notices are kept and shown after reactivation (FR-CM-08)."
+  - "Each role can call (CUSTOMER, VENDOR, SUPER_ADMIN)."
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  journeys: []
+  decisions: ["§8.7 notifications table, unique (recipient_id, source_event_id, type), indexes", "A-11 pull, then SSE"]
+behaviour:
+  main_flow:
+    - "Handlers (NTF-04 to NTF-08) map an event to recipients and a text and call NoticeWriter in the listener's transaction."
+    - "List / mark / delete as above; reply with the bell; push after commit."
+  alternative_flows:
+    - name: Event delivered twice
+      steps: ["processed_events skips it; if it ran half-way, the unique key makes the rows 0-row inserts."]
+  edge_cases: ["Mark all read with no unread — bell 0, nothing changes."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+api:
+  external:
+    - {contract: graphql/notification.graphqls, operation: Query.notifications}
+    - {contract: graphql/notification.graphqls, operation: Mutation.markNotificationRead}
+    - {contract: graphql/notification.graphqls, operation: Mutation.markAllNotificationsRead}
+    - {contract: graphql/notification.graphqls, operation: Mutation.deleteNotification}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/notification/v1/notification.proto, method: NotificationService/ListNotifications}
+    - {contract: proto/sparta/notification/v1/notification.proto, method: NotificationService/MarkRead}
+    - {contract: proto/sparta/notification/v1/notification.proto, method: NotificationService/MarkAllRead}
+    - {contract: proto/sparta/notification/v1/notification.proto, method: NotificationService/DeleteNotification}
+  grpc_calls: []
+database:
+  owns_tables:
+    - name: notifications
+      purpose: "One row per recipient per notice (§8.7)."
+      columns:
+        - {name: id, type: uuid, null: false, notes: "UUIDv7, sorts by time; also the SSE event id"}
+        - {name: recipient_id, type: uuid, null: false}
+        - {name: type, type: varchar(32), null: false, notes: "the 17 NotificationType values"}
+        - {name: category, type: varchar(16), null: false, notes: "VIDEOS | FRIENDS | DISCUSSIONS | UPLOADS | DOUBTS | REPORTS"}
+        - {name: text, type: varchar(500), null: false, notes: "snapshot"}
+        - {name: target_type, type: varchar(16), null: true, notes: "VIDEO | DOUBT | FRIEND_REQUEST | GROUP | ROOM | CHANNEL"}
+        - {name: target_id, type: uuid, null: true}
+        - {name: action_kind, type: varchar(16), null: true, notes: "FRIEND_REQUEST | GROUP_INVITE"}
+        - {name: action_target_id, type: uuid, null: true, notes: "the person (friend request) or the invite id"}
+        - {name: action_state, type: varchar(8), null: true, notes: "PENDING | HANDLED"}
+        - {name: unavailable, type: boolean, null: false, default: "false"}
+        - {name: popup, type: boolean, null: false, default: "false"}
+        - {name: read_at, type: timestamptz, null: true}
+        - {name: source_event_id, type: uuid, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+      primary_key: [id]
+      unique: ["notifications_source_uk (recipient_id, source_event_id, type)"]
+      foreign_keys: []
+      checks: ["notifications_action_ck: (action_kind IS NULL) = (action_state IS NULL)"]
+      indexes:
+        - {name: notifications_recipient_idx, columns: "recipient_id, id DESC", where: "", reason: "list (FR-NT-02)"}
+        - {name: notifications_category_idx, columns: "recipient_id, category, id DESC", where: "", reason: "type filter (FR-NT-03)"}
+        - {name: notifications_unread_idx, columns: "recipient_id, id DESC", where: "read_at IS NULL", reason: "Unread filter and bell (FR-NT-01)"}
+        - {name: notifications_target_idx, columns: "target_type, target_id", where: "", reason: "no longer available (NTF-08)"}
+        - {name: notifications_action_idx, columns: "action_kind, action_target_id", where: "action_state = 'PENDING'", reason: "Already handled (NTF-05, NTF-06)"}
+        - {name: notifications_created_idx, columns: "created_at", where: "", reason: "90-day purge (NTF-09)"}
+      triggers: []
+    - name: gone_targets
+      purpose: "Targets known to be gone, so a notice written later is born unavailable (NTF-08)."
+      columns:
+        - {name: target_type, type: varchar(16), null: false}
+        - {name: target_id, type: uuid, null: false}
+        - {name: gone_at, type: timestamptz, null: false, default: now()}
+      primary_key: [target_type, target_id]
+      unique: []
+      foreign_keys: []
+      checks: []
+      indexes:
+        - {name: gone_targets_gone_idx, columns: "gone_at", where: "", reason: "90-day purge (NTF-09)"}
+      triggers: []
+  uses_tables:
+    - {name: processed_events, owner_spec: PLT-05, access: "insert (dedupe true for notice handlers)"}
+  migrations:
+    - "V1__create_notifications.sql"
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["any role, own notices only"]
+  input_validation: ["first 1–50", "cursor signature", "UUIDs"]
+  data_classes: ["personal (who did what to whom)"]
+  never_log: ["notice text"]
+  threats: [{threat: "Reading another person's notices", mitigation: "every query filters by x-user-id; NOT_FOUND otherwise"}]
+rate_limits: []
+resilience: [{dependency: "Notification DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: AVAILABILITY}]
+consistency:
+  transactions: ["notices in the listener's transaction with processed_events"]
+  races: [{case: "repeated event", solution: "processed_events + unique key"}]
+  idempotency: "unique (recipient_id, source_event_id, type)"
+caching: []
+performance:
+  targets:
+    - {metric: "event → notice visible", target: "≤ 30 s", source: "NFR-PE-11"}
+    - {metric: "ListNotifications", target: "≤ 200 ms p95", source: "NFR-PE-01"}
+  expected_load: "10,000 customers; a new video can make 10,000 notices"
+observability: {metrics: ["notification_notices_written_total{type}", "notification_event_to_notice_seconds"], logs: [], alerts: ["notification_event_to_notice_seconds p95 > 30 s for 10 min"]}
+configuration:
+  - notification.list.page-size
+  - notification.list.page-size-max
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "25 notices", when: "listed with first 20 twice", then: "20 then 5, newest first", covers: [FR-NT-02]}
+  - {id: AC-2, given: "read and unread friend and video notices", when: "filtered FRIENDS and unreadOnly", then: "only those", covers: [FR-NT-03]}
+  - {id: AC-3, given: "3 unread", when: "mark all read", then: "bell 0", covers: [FR-NT-04]}
+  - {id: AC-4, given: "a notice", when: "deleted", then: "gone from the list", covers: [FR-NT-04]}
+  - {id: AC-5, given: "the same event handled twice", when: "written", then: "one notice per recipient", covers: [FR-NT-10]}
+  - {id: AC-6, given: "another user's notice id", when: "marked or deleted", then: "NOT_FOUND", covers: [NFR-PR-03]}
+tests:
+  unit: ["type → category map"]
+  integration: ["Testcontainers PostgreSQL + LocalStack SQS: AC-1 to AC-6"]
+  contract: ["proto"]
+  api: ["@ApiTest per field; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: ["PLT-13 seed notices"]
+local_run: ["GraphQL: { notifications(first: 20) { edges { node { type text read } } } }"]
+out_of_scope: ["SSE (NTF-02); bell push (NTF-03); the handlers (NTF-04 to NTF-08)"]
+done_when: ["All acceptance criteria pass in CI."]

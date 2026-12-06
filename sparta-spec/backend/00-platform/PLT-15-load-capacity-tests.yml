@@ -1,0 +1,193 @@
+# PLT-15 · Load and capacity tests
+id: PLT-15
+title: "Load and capacity tests"
+service: "Platform (shared foundation)"
+layer: 3
+status: "ready"
+depends_on:
+  - INT-01
+  - INT-06
+  - PLT-13
+used_by: []
+goal: "k6 tests for the year-1 load: watchers, uploads, chat and notices, with the pass marks from NFR-CAP and NFR-PE."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-CAP-01
+    - NFR-CAP-02
+    - NFR-CAP-03
+    - NFR-CAP-04
+    - NFR-CAP-05
+    - NFR-CAP-06
+    - NFR-CAP-07
+    - NFR-PE-01
+    - NFR-PE-06
+    - NFR-PE-07
+    - NFR-PE-08
+    - NFR-PE-09
+    - NFR-PE-10
+    - NFR-PE-11
+    - NFR-SE-13
+    - NFR-SE-14
+    - NFR-SE-21
+    - NFR-PE-02
+    - NFR-PE-03
+    - NFR-PE-04
+    - NFR-PE-05
+  change_requests: []
+architecture:
+  - §8.13
+  - CR-01
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: repeatable load tests with clear pass marks, run at small scale on the laptop, plus a written capacity calculation for the full year-1 numbers
+  so_that: the speed and capacity requirements (NFR-PE, NFR-CAP) are checked with evidence, without paying for AWS (CR-01)
+priority: Must
+actors: [Developer (runs the tests), k6, the kind environment with the load seed set (PLT-13)]
+preconditions:
+  - "INT-01 (upload to watch) and INT-06 (home feed) pass, so the main flows work end to end."
+  - "PLT-13's load set is seeded (10,000 customers, 500 vendors, 2,000 videos)."
+postconditions:
+  - "tests/load/ holds one k6 scenario per area, a shared library (login, GraphQL helper, virtual player, WebSocket and SSE clients) and thresholds that fail the run when a pass mark is missed."
+  - "docs/capacity/year1.md: the full-scale capacity calculation and the 10× growth review (NFR-CAP-04 to 07)."
+  - "Each run writes tests/load/results/<date>-<scenario>.json and a row in tests/load/results/README.md."
+business_rules:
+  - "CR-01: full-scale tests only if SPARTA is ever deployed. Now: small-scale runs on kind with the full data volume (seeded), and the full numbers by calculation."
+  - "Small-scale loads (from the requirements' CR-01 notes): 50 viewers (NFR-CAP-04), 5 parallel uploads (NFR-CAP-05), 50 chat users in 5 rooms (NFR-CAP-06), plus 100 browsing users for the page and action targets."
+  - "Data volume is full scale: tests run against the seeded 10,000 / 500 / 2,000 (NFR-CAP-01 to 03, NFR-PE-08), so lists, search and indexes are tested at year-1 size."
+  - "Times are measured at the gateway from the k6 client (server side). Browser and real player timings are added by the frontend specs; here a virtual player stands in (see below)."
+  - "A run passes only if every threshold of its scenario passes; thresholds are written in the scenario file, next to the requirement id."
+  - "Load tests are never part of the pull-request pipeline (too slow); they run by hand and before each release, through workflow_dispatch load.yml or locally."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: [J-1, J-2, J-3, J-4]
+  decisions: ["CR-01 small-scale local tests", "§8.13 sizing", "A-30 k6 for load and capacity tests"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  scenarios:
+    - {name: browse, file: browse.js, load: "100 users, 10 min, think time 3–8 s", does: "home feed, channel page, history, liked (GraphQL)", thresholds: "each page query p95 ≤ 1 s at the gateway (the API part of NFR-PE-01's 2 s page target)", covers: [NFR-PE-01]}
+    - {name: search, file: search.js, load: "50 users, 5 min", does: "suggestions while typing, then results", thresholds: "suggestions p95 ≤ 0.5 s, results p95 ≤ 1.5 s", covers: [NFR-PE-06]}
+    - {name: actions, file: actions.js, load: "100 users, 10 min", does: "like / unlike, subscribe / unsubscribe, post a doubt, accept a friend request", thresholds: "each p95 ≤ 1 s; error rate < 1 %", covers: [NFR-PE-07]}
+    - {name: lists, file: lists.js, load: "10 admin + 20 vendor users, 5 min", does: "Customers, Vendors and Feedback pages, vendor video list and dashboard", thresholds: "each p95 ≤ 2 s", covers: [NFR-PE-08, NFR-CAP-01, NFR-CAP-02, NFR-CAP-03]}
+    - {name: watch, file: watch.js, load: "50 virtual players, 15 min each", does: "stream access, master manifest, then segments at playback speed; one seek and one quality change per session", thresholds: "start ≤ 3 s p95; stall time / watch time < 1 %; seek ≤ 2 s p95; quality change ≤ 5 s; stream-cookie renewal never interrupts (0 player errors); security overhead per segment request ≤ 1 KB and ≤ 1 % of bytes; access-check delay ≤ 50 ms p95", covers: [NFR-CAP-04, NFR-PE-02, NFR-PE-03, NFR-PE-04, NFR-PE-05, NFR-SE-13, NFR-SE-14, NFR-SE-21]}
+    - {name: upload, file: upload.js, load: "5 vendors uploading 200 MB synthetic MP4s (about 3 minutes of 1080p each, made with FFmpeg) at the same time", does: "start, part URLs (adaptive), parallel PUTs to S3, complete; then waits until AVAILABLE", thresholds: "all 5 uploads complete; all 5 are AVAILABLE within 45 minutes (one local Worker pod encodes them one after another); part-URL request p95 ≤ 100 ms; server never limits: each upload ≥ 20 Mbit/s when the network allows; credential overhead ≤ 1 KB per part request", covers: [NFR-CAP-05, NFR-PE-09, NFR-SE-13, NFR-SE-14]}
+    - {name: chat, file: chat.js, load: "50 users in 5 rooms over WebSocket, 1 message per user every 10 s, 10 min", does: "send and receive room messages; 20 followers of public doubts on 5 videos", thresholds: "send → received by the others p99 ≤ 5 s; no lost messages (every id received once)", covers: [NFR-CAP-06, NFR-PE-10]}
+    - {name: notices, file: notices.js, load: "100 users with an open SSE stream, events from friend requests and new videos", does: "trigger events and wait for them on the stream", thresholds: "event → on the stream ≤ 30 s (target p95 ≤ 5 s)", covers: [NFR-PE-11]}
+    - {name: mix, file: mix.js, load: "all of the above together at half size, 30 min", does: "soak", thresholds: "all thresholds above hold; no pod restarts; memory steady", covers: [NFR-RE-04]}
+  virtual_player:
+    - "Gets the stream cookie (REST stream access), loads the master manifest, picks the rendition its bandwidth allows (k6 runs at full speed; a set bandwidth is simulated by pacing), loads the init segment and plays segments in order."
+    - "Start time = stream access request → first media segment received."
+    - "Buffer model: a 30-second buffer; a stall is counted when the next segment arrives after the buffer runs empty; stall ratio = stall time / watched time."
+    - "Seek: jump to a random position; seek time = request → first segment at that position."
+    - "Quality change: switch rendition; time = switch → first segment of the new rendition."
+    - "Renews the stream cookie every 40 s as the real player does (§8.11), and counts any 403 on a segment as a player error."
+  capacity_calculation:
+    - "docs/capacity/year1.md takes each small-scale result (per-pod throughput, CPU per request, DB time per query) and scales it to the year-1 peak: 1,000 viewers, 50 uploads, 1,000 chat connections in 50 rooms, plus the pages and actions at 10,000 customers."
+    - "For each component it states the pods / nodes / instance size needed and the headroom, using §8.13's numbers."
+    - "10× review (NFR-CAP-07): for each component, how it grows (more pods, bigger instance, partitions A-13, CDN) and that nothing needs a redesign; any blocker is a design issue to raise."
+  alternative_flows:
+    - name: A threshold fails
+      steps:
+        - "k6 exits non-zero; the result file names the threshold; a pull request fixes the cause (query, index, pool size) and the scenario is run again; the run and the fix are written in results/README.md."
+  edge_cases:
+    - "Laptop too small for the mix — run scenarios one at a time; the mix is then run in CI's load.yml on a larger runner if available, otherwise skipped with a note."
+    - "LocalStack S3 as the stream source (no CDN locally) — segment times include LocalStack; the virtual player's numbers are an upper bound for the CDN path."
+    - "Rate limits (GW-03) would block load users — load users are spread over many accounts (seeded) and the gateway's per-IP limit is raised for the load run through local values (documented, never in aws values)."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: "login (to get tokens for load users)"}
+    - {contract: openapi/video-api.yaml, operation: "upload operations and stream access"}
+    - {contract: openapi/bff-api.yaml, operation: "POST /v1/graphql (pages and actions)"}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: "room messages"}
+    - {contract: asyncapi/notification-sse.yaml, message: "notice events"}
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: ["everything, through the APIs only"]
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "load users log in with the seeded test password (PLT-13)"
+  authorization: []
+  input_validation: []
+  data_classes: ["seed data only"]
+  never_log: ["tokens: k6 output never prints headers"]
+  threats: []
+rate_limits:
+  - {scope: "gateway per-IP limit during load runs", limit: "raised in values/load.yaml only", reply: "-"}
+resilience: []
+consistency:
+  transactions: []
+  races: []
+  idempotency: "scenarios clean up what they create (likes undone, test doubts deleted) so runs can repeat"
+caching: []
+performance:
+  targets:
+    - {metric: "every threshold above", target: "pass", source: "NFR-PE-01 to 11, NFR-CAP-01 to 06, NFR-SE-13, 14, 21"}
+  expected_load: "small scale as listed; data at full year-1 size"
+observability:
+  metrics: ["k6 metrics exported to the local Prometheus (k6 experimental-prometheus-rw), so Grafana shows load and service metrics side by side (PLT-17 load dashboard)"]
+  logs: []
+  alerts: []
+configuration: []
+files:
+  - {path: tests/load/lib/, contents: "auth.js, graphql.js, player.js (virtual player), ws.js, sse.js, users.js (picks seeded accounts)"}
+  - {path: "tests/load/<scenario>.js", contents: "options with stages and thresholds tagged with requirement ids"}
+  - {path: tests/load/run.sh, contents: "run one scenario or all, store results"}
+  - {path: deploy/helm/values/load.yaml, contents: "raised per-IP limit, scaling as in aws values where it fits on kind"}
+  - {path: .github/workflows/load.yml, contents: "workflow_dispatch: kind + seed load + chosen scenarios"}
+  - {path: docs/capacity/year1.md, contents: "the calculation and the 10× review"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "Full-scale numbers (1,000 viewers, 50 uploads, 1,000 chat connections) are calculated, not measured (CR-01)."
+  - "Player timings come from a virtual player until the frontend specs add browser measurements."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the load set seeded on kind", when: "each scenario runs alone", then: "every threshold passes and a result file is written", covers: [NFR-PE-01, NFR-PE-06, NFR-PE-07, NFR-PE-08]}
+  - {id: AC-2, given: "50 virtual players", when: "watch.js runs 15 minutes", then: "start p95 ≤ 3 s, stall ratio < 1 %, seek p95 ≤ 2 s, quality change ≤ 5 s, 0 cookie-renewal errors", covers: [NFR-CAP-04, NFR-PE-02, NFR-PE-03, NFR-PE-04, NFR-PE-05, NFR-SE-21]}
+  - {id: AC-3, given: "5 parallel uploads of 200 MB", when: "upload.js runs", then: "all complete, all become AVAILABLE within 45 minutes, and part-URL p95 ≤ 100 ms", covers: [NFR-CAP-05, NFR-PE-09]}
+  - {id: AC-4, given: "50 chat users in 5 rooms", when: "chat.js runs", then: "p99 send → received ≤ 5 s and no message lost or duplicated", covers: [NFR-CAP-06, NFR-PE-10]}
+  - {id: AC-5, given: "100 open SSE streams", when: "notices.js runs", then: "every event arrives within 30 s", covers: [NFR-PE-11]}
+  - {id: AC-6, given: "watch.js and upload.js", when: "request sizes are measured", then: "security data ≤ 1 KB per request and ≤ 1 % of bytes; access check ≤ 50 ms p95", covers: [NFR-SE-13, NFR-SE-14]}
+  - {id: AC-7, given: "mix.js for 30 minutes", when: "it ends", then: "thresholds hold, no pod restarted, memory of each service flat (no growth trend)", covers: [NFR-RE-04]}
+  - {id: AC-8, given: "docs/capacity/year1.md", when: "it is reviewed", then: "every component has its year-1 size and its 10× path, with no blocker left open", covers: [NFR-CAP-04, NFR-CAP-05, NFR-CAP-06, NFR-CAP-07]}
+tests:
+  unit: []
+  integration: []
+  contract: []
+  api: []
+  security: []
+  performance: ["this spec"]
+test_data: ["PLT-13 load set"]
+local_run:
+  - "scripts/local/seed.sh load --reset"
+  - "tests/load/run.sh watch (or all)"
+out_of_scope:
+  - "Browser and real player timings (frontend specs)"
+  - "Full-scale tests on AWS (only if deployed, CR-01)"
+done_when:
+  - AC-1 to AC-7 pass and their result files are committed.
+  - docs/capacity/year1.md is reviewed (AC-8).

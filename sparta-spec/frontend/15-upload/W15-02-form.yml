@@ -1,0 +1,181 @@
+# W15-02 · Upload form and file checks
+id: W15-02
+title: "Upload form and file checks"
+module: "M15 Upload"
+step: 3
+status: "ready"
+depends_on:
+  - W15-01
+  - W02-06
+used_by:
+  - W15-03
+goal: "The form checks the file in the browser before anything is sent."
+pages:
+  - V-02
+requirements:
+  functional:
+    - FR-UP-01
+    - FR-UP-02
+    - FR-UP-03
+    - FR-UP-04
+    - FR-UP-05
+    - FR-UP-06
+    - FR-UP-07
+    - FR-UP-21
+  non_functional: []
+  change_requests:
+    - CR-11
+    - CR-14
+design:
+  - M15.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor
+  i_want: an upload form that checks my file, title, description and thumbnail before anything is sent
+  so_that: I learn about a wrong file at once instead of after a long upload (FR-UP-02, FR-UP-05, FR-UP-06, M15.5)
+priority: Must
+preconditions:
+  - "W15-01 (statement) and W02-06 (forms) are done."
+postconditions:
+  - "/vendor/upload (V-02) has the form; Upload starts the upload and hands it to the engine (W15-03)."
+business_rules:
+  - "FR-UP-01: the page is for vendors only (W01-02 guard); the backend refuses everyone else (FORBIDDEN → refusePage W01-07)."
+  - "FR-UP-02: four fields, all needed: video file, title, description, thumbnail. Upload checks all of them; the focus goes to the first wrong one (W02-06)."
+  - "FR-UP-05: the file is checked when it is chosen, without sending anything: a hidden video element reads only the start of the file (width, height, length). Then the form shows '712 MB · MP4 · 1080p'."
+  - "FR-UP-06: checks in the browser, each with its text — name ends with .mp4 and type video/mp4: 'Only MP4 videos can be uploaded.'; at most 4 GB: 'Videos can be at most 4 GB.'; the size can't be read: 'We couldn't read this video. Choose another file.'; wider than high and exactly 1080, 720, 480, 360 or 240 high: 'This resolution isn't supported. Use a landscape video in an accepted resolution.' A vertical video is refused here (M15.2)."
+  - "CR-14: title 1 to 100 characters with a counter near the limit; description 1 to 5,000 characters; thumbnail JPG or PNG, at most 2 MB and a real picture (it must load in an img): 'The thumbnail must be a JPG or PNG of at most 2 MB.' The thumbnail shows small in 16:9 from a local address, removed after use."
+  - "FR-UP-03 / FR-UP-04: the form has no date and no channel field; the backend sets the upload time and the channel from the token."
+  - "Upload: startUpload (REST POST /v1/uploads) with {title, description, file {fileName, contentType, sizeBytes, width, height, durationSec}, thumbnail {contentType, sizeBytes}} and an Idempotency-Key made when Upload is pressed (W03-02). No answer: W03-03 repeats it with the same key, so there is never a second upload."
+  - "FR-UP-07 / CR-11: only the backend knows other titles. DUPLICATE_TITLE → at the title 'Your channel already has a video with this title.'; DUPLICATE_DESCRIPTION → at the description 'Your channel already has a video with this description.' No part of the file was sent; the form stays filled."
+  - "CONTENT_RIGHTS_NOT_ACCEPTED: tried again as W15-01 says."
+  - "FR-UP-21: UPLOAD_IN_PROGRESS (another device, or a crash before) → above the button 'Not possible while a video is uploading.' and below it 'If the other upload isn't running any more, it is deleted within about 10 minutes. Try again then.' The form stays filled. While this browser has an upload, W15-08 turns the form off."
+  - "FR-PR-09: a video still preparing doesn't block the form."
+  - "Start works: the form is emptied (also in memory), the answer (UploadStarted) goes to the engine (W15-03) and the progress box appears (W15-04)."
+  - "FD-53: leaving the page keeps the text and chosen files in memory (uploadDraft); they are gone when the upload starts, the tab closes or the session ends. No 'Leave without saving?'."
+  - "The file is never read as a whole; only its start (video element) and later its parts (W15-03)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-01]
+  decisions: [FD-53]
+  prototype: [V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Video file picker with the file details", "Title with counter", "Description", "Thumbnail picker with a small 16:9 preview", "Upload button", "Error above the button"]
+  wide: "One column, 640 px wide; the thumbnail preview beside its picker."
+  narrow: "Full width; the preview below its picker."
+  states: {loading: "The form's grey shape until the account data is known.", empty: "An empty form.", filled: "Fields with the file details and the preview.", working: "Upload is working; fields can't change.", error: "Texts at the fields or above the button; everything stays filled.", offline: "The no-network text above the button."}
+  texts:
+    - {where: "file details", text: "712 MB · MP4 · 1080p"}
+    - {where: "not mp4", text: "Only MP4 videos can be uploaded."}
+    - {where: "too big", text: "Videos can be at most 4 GB."}
+    - {where: "unreadable", text: "We couldn't read this video. Choose another file."}
+    - {where: "resolution", text: "This resolution isn't supported. Use a landscape video in an accepted resolution."}
+    - {where: "thumbnail", text: "The thumbnail must be a JPG or PNG of at most 2 MB."}
+    - {where: "same title", text: "Your channel already has a video with this title."}
+    - {where: "same description", text: "Your channel already has a video with this description."}
+    - {where: "other upload", text: "Not possible while a video is uploading."}
+    - {where: "other upload hint", text: "If the other upload isn't running any more, it is deleted within about 10 minutes. Try again then."}
+    - {where: "button", text: "Upload"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The vendor chooses a 712 MB 1080p MP4; '712 MB · MP4 · 1080p' shows."
+    - "2. They fill the title, description and a PNG thumbnail and press Upload."
+    - "3. The form empties and the progress box appears."
+  alternative_flows:
+    - name: Wrong file
+      steps:
+        - "They choose a .mov, a 4.5 GB MP4, a 900p MP4 or a vertical MP4 — each shows its text and nothing is sent."
+    - name: Same title
+      steps:
+        - "The channel has 'Intro to C Sharp'; they type 'intro to  c sharp' — after Upload the title shows the text; no part was sent."
+  edge_cases:
+    - "They leave for My videos and come back — the form and files are still there."
+    - "Upload with an empty description — the focus goes to it with its text."
+    - "No answer to Upload — it is repeated with the same key; one upload."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: UploadPage, gets: "must accept, upload running", tells: "nothing"}
+    - {component: UploadForm, gets: "the draft, errors", tells: "file chosen, thumbnail chosen, upload"}
+    - {component: FileDetails, gets: "size, type, height", tells: "nothing"}
+  controller:
+    - {name: useUploadForm, does: "the browser checks, reading the video size, the start call, error places"}
+    - {name: uploadDraft, does: "the form and files in memory until start, tab close or session end"}
+  data:
+    - {name: "startUpload (REST)", does: "through W03-02, with Idempotency-Key"}
+offers: []
+places:
+  - "The statement in place of the form (W15-01)"
+  - "'A video is uploading in another tab.' over the form (W15-08)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/uploads (startUpload) with Idempotency-Key", when: "Upload with all fields right", after: "the form empties; the engine starts", repeat: "yes with the same key"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended"]}
+errors:
+  - {code: FIELD_INVALID, user_sees: "the text at its field"}
+  - {code: FILE_TYPE_NOT_ALLOWED, user_sees: "Only MP4 videos can be uploaded."}
+  - {code: FILE_TOO_LARGE, user_sees: "Videos can be at most 4 GB."}
+  - {code: RESOLUTION_NOT_ALLOWED, user_sees: "This resolution isn't supported. Use a landscape video in an accepted resolution."}
+  - {code: THUMBNAIL_INVALID, user_sees: "The thumbnail must be a JPG or PNG of at most 2 MB."}
+  - {code: DUPLICATE_TITLE, user_sees: "Your channel already has a video with this title."}
+  - {code: DUPLICATE_DESCRIPTION, user_sees: "Your channel already has a video with this description."}
+  - {code: UPLOAD_IN_PROGRESS, user_sees: "Not possible while a video is uploading. (with the hint)"}
+  - {code: CONTENT_RIGHTS_NOT_ACCEPTED, user_sees: "tried again (W15-01)"}
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "form and chosen files", kept_in: "memory (uploadDraft)", until: "the upload starts, the tab closes or the session ends"}
+  - {what: "the start key", kept_in: "memory", until: "the start answer"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The form needs no data, so it appears as soon as its code is there."
+  inp: "The file is never read in one piece; typing redraws only its field."
+  cls: "Places for the file details and the preview are kept free."
+  size: "under 5 KB compressed"
+accessibility:
+  keyboard: ["Both pickers are buttons that open the file chooser; Enter in a field doesn't send."]
+  focus: ["The first wrong field after Upload."]
+  screen_reader: ["Each text is tied to its field; the file details are read after choosing."]
+security:
+  network: []
+  shown_text: ["The file name as plain text."]
+  access: ["Vendors only (FR-UP-01); the browser checks are only for comfort, the backend and the Worker check again."]
+  device: ["The preview is an img from a local address, so code in a bad file can't run; the address is removed after use.", "Nothing is saved on the device."]
+  never_log: ["Title, description and file name"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer, the Super Admin and a logged-out visitor", when: "each opens /vendor/upload or calls startUpload", then: "none gets the form and the call is refused", covers: [FR-UP-01]}
+  - {id: AC-2, given: "the form with one of the four fields missing each time", when: "Upload is pressed", then: "nothing starts and the missing field has the focus and its text", covers: [FR-UP-02]}
+  - {id: AC-3, given: "a finished upload", when: "the vendor and a customer look at the video", then: "the form had no date or channel field, the upload time is the real one and the channel is the vendor's name", covers: [FR-UP-03, FR-UP-04]}
+  - {id: AC-4, given: "a 700 MB 720p MP4", when: "it is chosen", then: "'700 MB · MP4 · 720p' shows before anything is sent", covers: [FR-UP-05]}
+  - {id: AC-5, given: "a .mov, a 4.5 GB MP4, a 4K, a 900p and a vertical MP4", when: "each is chosen", then: "each shows its text and no call was made", covers: [FR-UP-06]}
+  - {id: AC-6, given: "a channel with 'Intro to C Sharp' available and a rejected 'Java 1'", when: "the vendor uploads 'intro to  c sharp', then 'Java 1'", then: "the first shows the title text without sending any part, the second starts", covers: [FR-UP-07, CR-11]}
+  - {id: AC-7, given: "a 101-character title, 5,001-character description and a 3 MB thumbnail", when: "Upload is pressed", then: "each field shows its limit and nothing starts", covers: [CR-14]}
+  - {id: AC-8, given: "an upload open on another device", when: "Upload is pressed here", then: "the text and hint show and the form stays filled", covers: [FR-UP-21]}
+tests:
+  unit: ["useUploadForm: each check, the resolution list, error places", "uploadDraft: kept and cleared"]
+  component: ["UploadForm: empty, filled, each error, working", "FileDetails"]
+  browser: ["AC-1 to AC-8 with the fake backend and test files"]
+  accessibility: ["axe on the form", "keyboard only"]
+fake_data: ["Test files: 1080p, 720p, 900p, 4K and vertical MP4, a .mov, a 4.5 GB fake file, a broken MP4, JPG/PNG/GIF thumbnails"]
+storybook: ["UploadForm: empty, filled, errors", "FileDetails"]
+out_of_scope: ["Sending the parts (W15-03)", "The progress box (W15-04)"]
+done_when:
+  - All acceptance criteria pass.

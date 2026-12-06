@@ -1,0 +1,1113 @@
+openapi: 3.1.0
+info:
+  title: SPARTA Video REST API
+  version: 1.0.0
+  description: |
+    REST endpoints owned by the Video service: upload control (Flow 1, §5.1), deleting a video (Flow 7, §5.7)
+    and stream access (Flow 3, §5.3). Everything else about videos is GraphQL (A-10).
+    Video bytes never pass through this API: parts go straight to S3 with presigned URLs (NFR-PE-09).
+    Shared pieces: common.yaml. Conventions: §11.1.
+
+    Limits decided 2026-11-22 (CR-14): title 1–100 characters, description 1–5,000, thumbnail JPG or PNG up to 2 MB.
+servers:
+  - url: https://api.sparta.example
+    description: AWS (scripted, not deployed, CR-01)
+  - url: http://localhost:8080
+    description: local kind cluster (§9.3)
+tags:
+  - name: uploads
+    description: Upload control (vendors). Calls after the first use the upload credential (A-12).
+  - name: videos
+    description: Delete a video (vendors)
+  - name: streaming
+    description: Stream access for watching (customers, and vendors on their own videos)
+
+paths:
+  /v1/uploads:
+    post:
+      tags: [uploads]
+      operationId: startUpload
+      summary: Start an upload
+      description: |
+        Checks the form before any byte is sent (FR-UP-02, FR-UP-06, FR-UP-07): all four parts present,
+        MP4 only, at most 4 GB, an accepted resolution (BR-PR-02), and a title and description not used by
+        another of this channel's videos that still count (CR-11). Creates the video (UPLOADING), the S3
+        multipart upload and the upload credential, and returns a presigned PUT URL for the thumbnail.
+        Only one upload at a time per vendor (FR-UP-21); a video still preparing doesn't block a new upload
+        (FR-PR-09). The vendor must have accepted the content-rights statement (FR-VM-11).
+        The server re-checks the real file later in the Worker (WRK-02); the sizes and resolution sent here
+        are the browser's reading of the file (FR-UP-05), used to refuse early.
+      x-requirements: [FR-UP-01, FR-UP-02, FR-UP-03, FR-UP-04, FR-UP-05, FR-UP-06, FR-UP-07, FR-UP-21, FR-PR-09, FR-VM-11, BR-UP-01, BR-UP-02, BR-UP-03, CR-11, CR-14, NFR-SE-15]
+      x-rate-limit: {perUser: "10 per minute"}
+      x-error-codes:
+        "400": [FIELD_INVALID, FILE_TYPE_NOT_ALLOWED, FILE_TOO_LARGE, RESOLUTION_NOT_ALLOWED, THUMBNAIL_INVALID]
+        "401": [UNAUTHENTICATED]
+        "403": [FORBIDDEN, CONTENT_RIGHTS_NOT_ACCEPTED]
+        "409": [DUPLICATE_TITLE, DUPLICATE_DESCRIPTION, UPLOAD_IN_PROGRESS]
+        "429": [RATE_LIMITED]
+      security: [bearerAuth: []]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartUploadRequest'}
+            example:
+              title: Intro to Java
+              description: The first lesson of the Java course.
+              file: {fileName: intro.mp4, contentType: video/mp4, sizeBytes: 734003200, width: 1280, height: 720, durationSec: 3540}
+              thumbnail: {contentType: image/jpeg, sizeBytes: 182340}
+      responses:
+        "201":
+          description: Upload started. The browser uploads the thumbnail, then asks for part URLs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadStarted'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400":
+          description: FIELD_INVALID, FILE_TYPE_NOT_ALLOWED ("Only MP4 videos can be uploaded."), FILE_TOO_LARGE ("Videos can be at most 4 GB."), RESOLUTION_NOT_ALLOWED, or THUMBNAIL_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
+        "403":
+          description: FORBIDDEN (not a vendor, FR-UP-01) or CONTENT_RIGHTS_NOT_ACCEPTED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "409":
+          description: DUPLICATE_TITLE or DUPLICATE_DESCRIPTION (details.videoId, details.title — "Your channel already has a video with this title."), or UPLOAD_IN_PROGRESS.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/uploads/{uploadId}:
+    get:
+      tags: [uploads]
+      operationId: getUpload
+      summary: Read the upload's state
+      description: |
+        Shows how many bytes are already stored, and how the upload ended when an answer was lost: for
+        10 minutes after the end the credential can still read the state (CR-24).
+      x-requirements: [FR-UP-09, FR-UP-14, NFR-RE-08]
+      x-error-codes:
+        "401": [UPLOAD_CREDENTIAL_INVALID]
+        "404": [UPLOAD_NOT_FOUND]
+      security: [uploadCredential: []]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "200":
+          description: The upload's state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadState'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401":
+          description: UPLOAD_CREDENTIAL_INVALID — missing, expired or for another upload.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+    delete:
+      tags: [uploads]
+      operationId: cancelUpload
+      summary: Cancel the upload (also sent when the tab closes)
+      description: |
+        Stops the upload and deletes everything already stored (FR-UP-13). Sent with fetch keepalive when the
+        tab closes (FR-UP-19); if it never arrives, the sweeper deletes the upload after 10 minutes (FR-UP-12).
+        The call waits until the delete is done, so the page shows "Deleting the video…" meanwhile. Safe to repeat:
+        for 10 minutes after the end the credential still gets the same answer (CR-24).
+      x-requirements: [FR-UP-13, FR-UP-14, FR-UP-19, CR-24]
+      x-error-codes:
+        "401": [UPLOAD_CREDENTIAL_INVALID]
+        "404": [UPLOAD_NOT_FOUND]
+        "409": [INVALID_STATE]
+      security: [uploadCredential: []]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "202":
+          description: Cancelled. Everything is deleted when this answer arrives (status CANCELLED; ENDED if the time rules were faster).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadState'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401":
+          description: UPLOAD_CREDENTIAL_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: INVALID_STATE — the upload already completed.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/uploads/{uploadId}/part-urls:
+    post:
+      tags: [uploads]
+      operationId: getPartUrls
+      summary: Get presigned URLs for the next parts (also the heartbeat)
+      description: |
+        The browser asks for 1–4 parts at a time, sizing each part from the measured upload speed
+        (about 15 s of sending, between minPartBytes and maxPartBytes, CR-02, FR-UP-22). Each request
+        extends the upload credential by 15 minutes and counts as activity for the 10-minute rule (FR-UP-12).
+        Asking again for a part number already handed out returns a fresh URL (a failed part is retried).
+      x-requirements: [FR-UP-08, FR-UP-10, FR-UP-12, FR-UP-22, CR-02, NFR-PE-09, NFR-SE-15]
+      x-rate-limit: {perUpload: "60 per minute"}
+      x-error-codes:
+        "400": [FIELD_INVALID, PART_NUMBER_INVALID, PART_SIZE_INVALID]
+        "401": [UPLOAD_CREDENTIAL_INVALID]
+        "404": [UPLOAD_NOT_FOUND]
+        "409": [UPLOAD_NOT_ACTIVE]
+        "410": [UPLOAD_ENDED]
+      security: [uploadCredential: []]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PartUrlsRequest'}
+            example: {parts: [{partNumber: 3, sizeBytes: 15728640}, {partNumber: 4, sizeBytes: 15728640}]}
+      responses:
+        "200":
+          description: One URL per part.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PartUrls'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400":
+          description: FIELD_INVALID, PART_NUMBER_INVALID (outside 1–10000), or PART_SIZE_INVALID (outside the allowed range; only the last part may be smaller).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401":
+          description: UPLOAD_CREDENTIAL_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: UPLOAD_NOT_ACTIVE — the upload is paused; resume first.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "410":
+          description: UPLOAD_ENDED — cancelled or auto-deleted; start again.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/uploads/{uploadId}/complete:
+    post:
+      tags: [uploads]
+      operationId: completeUpload
+      summary: Finish the upload and start processing
+      description: |
+        Checks the parts are numbered 1..n with no gaps and their sizes add up to the file size, completes the
+        S3 multipart upload, moves the video to PREPARING and queues the processing job, all with the outbox
+        (§5.1). The upload credential ends, but for 10 more minutes it can
+        repeat this call and gets the same reply, so a lost answer never looks like a failed upload (CR-24).
+      x-requirements: [FR-UP-16, NFR-DI-10]
+      x-error-codes:
+        "400": [FIELD_INVALID, PARTS_MISMATCH]
+        "401": [UPLOAD_CREDENTIAL_INVALID]
+        "404": [UPLOAD_NOT_FOUND]
+        "409": [UPLOAD_NOT_ACTIVE]
+        "410": [UPLOAD_ENDED]
+      security: [uploadCredential: []]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CompleteUploadRequest'}
+      responses:
+        "202":
+          description: Upload finished; the video is PREPARING. "Uploaded successfully" is shown as a popup and a notice (FR-UP-16).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VideoStatus'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400":
+          description: PARTS_MISMATCH ("The uploaded parts don't match the file. Please upload again.") or FIELD_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401":
+          description: UPLOAD_CREDENTIAL_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: UPLOAD_NOT_ACTIVE.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "410":
+          description: UPLOAD_ENDED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 30000
+
+  /v1/uploads/{uploadId}/pause:
+    post:
+      tags: [uploads]
+      operationId: pauseUpload
+      summary: Pause the upload by hand
+      description: A manual pause is deleted after 20 minutes without resume (FR-UP-11). Network pauses need no call; silence for 10 minutes ends the upload (FR-UP-12). Safe to repeat.
+      x-requirements: [FR-UP-09, FR-UP-11]
+      x-error-codes:
+        "401": [UPLOAD_CREDENTIAL_INVALID]
+        "404": [UPLOAD_NOT_FOUND]
+        "410": [UPLOAD_ENDED]
+      security: [uploadCredential: []]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "200":
+          description: Paused.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadState'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401":
+          description: UPLOAD_CREDENTIAL_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "410":
+          description: UPLOAD_ENDED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/uploads/{uploadId}/resume:
+    post:
+      tags: [uploads]
+      operationId: resumeUpload
+      summary: Resume a paused upload
+      description: Returns the parts already stored, so the browser continues from where it stopped (FR-UP-09, FR-UP-10). Safe to repeat.
+      x-requirements: [FR-UP-09, FR-UP-10, NFR-RE-08]
+      x-error-codes:
+        "401": [UPLOAD_CREDENTIAL_INVALID]
+        "404": [UPLOAD_NOT_FOUND]
+        "410": [UPLOAD_ENDED]
+      security: [uploadCredential: []]
+      parameters:
+        - $ref: '#/components/parameters/UploadId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "200":
+          description: Uploading again.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadState'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401":
+          description: UPLOAD_CREDENTIAL_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "410":
+          description: UPLOAD_ENDED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/videos/{videoId}/delete:
+    post:
+      tags: [videos]
+      operationId: deleteVideo
+      summary: Delete one of my videos
+      description: |
+        Hides the video from customers at once and records the reason (FR-DL-01 to FR-DL-06), then deletes the
+        files in the background with up to 3 tries (FR-UP-15, BR-UP-05). One video at a time; never restorable
+        (BR-DL-02). Works for AVAILABLE, PREPARING and REJECTED videos (FR-PR-03, CR-09).
+        A POST, not DELETE, because it carries a body (the reason), and bodies on DELETE are unreliable.
+      x-requirements: [FR-DL-01, FR-DL-02, FR-DL-03, FR-DL-04, FR-DL-05, FR-DL-06, FR-PR-03, FR-UP-15, BR-UP-05, BR-DL-02, CR-09, NFR-SE-04]
+      x-rate-limit: {perUser: "10 per minute"}
+      x-error-codes:
+        "400": [FIELD_INVALID]
+        "401": [UNAUTHENTICATED]
+        "403": [FORBIDDEN]
+        "404": [NOT_FOUND]
+        "409": [INVALID_STATE]
+      security: [bearerAuth: []]
+      parameters:
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeleteVideoRequest'}
+      responses:
+        "202":
+          description: Hidden now; files are being deleted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VideoStatus'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
+        "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
+        "403": {$ref: './common.yaml#/components/responses/Forbidden'}
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: INVALID_STATE — already deleting, deleted, or still uploading (cancel the upload instead).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/videos/{videoId}/delete-again:
+    post:
+      tags: [videos]
+      operationId: deleteVideoAgain
+      summary: Retry a failed delete
+      description: Only for DELETE_FAILED videos; resets the try count and runs the file deletion again (FR-UP-15).
+      x-requirements: [FR-UP-15]
+      x-error-codes:
+        "401": [UNAUTHENTICATED]
+        "403": [FORBIDDEN]
+        "404": [NOT_FOUND]
+        "409": [INVALID_STATE]
+      security: [bearerAuth: []]
+      parameters:
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "202":
+          description: Deleting again.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VideoStatus'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
+        "403": {$ref: './common.yaml#/components/responses/Forbidden'}
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: INVALID_STATE — the video isn't DELETE_FAILED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/videos/{videoId}/stream-access:
+    post:
+      tags: [streaming]
+      operationId: getStreamAccess
+      summary: Get or renew access to a video's streams
+      description: |
+        Checks the rules live: the video is AVAILABLE; a customer may watch any available video; a vendor only
+        their own (FR-VL-10); the Super Admin none. Then sets three CloudFront signed cookies for
+        streams/{videoId}/*, valid 1 minute (NFR-SE-20), and the player calls again every 40 seconds
+        (NFR-SE-21). If the video was deleted meanwhile, the call fails and the player shows
+        "This video is unavailable" after the buffered part (FR-DL-07, FR-WT-10).
+        The media domain's CORS allows credentials from the web domain so the player can send the cookies.
+      x-requirements: [FR-WT-01, FR-WT-10, FR-VL-10, FR-DL-07, NFR-SE-05, NFR-SE-13, NFR-SE-14, NFR-SE-20, NFR-SE-21, CR-13]
+      x-rate-limit: {perUser: "10 per minute per video"}
+      x-error-codes:
+        "401": [UNAUTHENTICATED]
+        "403": [FORBIDDEN]
+        "404": [NOT_FOUND]
+        "410": [VIDEO_UNAVAILABLE]
+        "429": [RATE_LIMITED]
+      security: [bearerAuth: []]
+      parameters:
+        - $ref: '#/components/parameters/VideoId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "200":
+          description: Access granted.
+          headers:
+            Set-Cookie:
+              description: |
+                Three cookies, each `Domain=sparta.example (the parent domain: a reply from api.sparta.example can't set a cookie for media.sparta.example; Path limits it to this video's streams, A-35); Path=/streams/{videoId}/; Secure; HttpOnly; SameSite=Strict; Max-Age=60`:
+                CloudFront-Policy, CloudFront-Signature, CloudFront-Key-Pair-Id (§8.11, CR-13).
+              schema: {type: string}
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StreamAccess'}
+        "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
+        "403": {$ref: './common.yaml#/components/responses/Forbidden'}
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "410":
+          description: VIDEO_UNAVAILABLE ("This video is unavailable.") — deleted, or not published.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+components:
+  parameters:
+    UploadId:
+      name: uploadId
+      in: path
+      required: true
+      description: Same value as the video id.
+      schema: {$ref: './common.yaml#/components/schemas/Uuid'}
+    VideoId:
+      name: videoId
+      in: path
+      required: true
+      schema: {$ref: './common.yaml#/components/schemas/Uuid'}
+  schemas:
+    StartUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [title, description, file, thumbnail]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 1–100 characters (CR-14); unique in the channel ignoring capital letters and spaces (BR-UP-02).
+        description:
+          type: string
+          minLength: 1
+          maxLength: 5000
+          description: 1–5,000 characters (CR-14); can't be empty (BR-UP-03); unique in the channel ignoring capital letters and spaces.
+        file:
+          type: object
+          additionalProperties: false
+          required: [fileName, contentType, sizeBytes, width, height]
+          properties:
+            fileName: {type: string, minLength: 1, maxLength: 255}
+            contentType:
+              type: string
+              enum: [video/mp4]
+            sizeBytes:
+              type: integer
+              minimum: 1
+              maximum: 4294967296
+              description: At most 4 GB (BR-UP-01).
+            width:
+              type: integer
+              minimum: 1
+              description: Read by the browser (FR-UP-05); must be an accepted resolution (BR-PR-02) and landscape (BR-PR-03).
+            height: {type: integer, minimum: 1}
+            durationSec:
+              type: integer
+              minimum: 1
+              description: No length limit (BR-UP-01).
+        thumbnail:
+          type: object
+          additionalProperties: false
+          required: [contentType, sizeBytes]
+          properties:
+            contentType:
+              type: string
+              enum: [image/jpeg, image/png]
+            sizeBytes:
+              type: integer
+              minimum: 1
+              maximum: 2097152
+              description: JPG or PNG, at most 2 MB (CR-14); shown cropped to 16:9.
+    UploadStarted:
+      type: object
+      required: [uploadId, videoId, uploadCredential, uploadCredentialIdleTtlSec, minPartBytes, maxPartBytes, maxParts, thumbnailUpload]
+      properties:
+        uploadId: {$ref: './common.yaml#/components/schemas/Uuid'}
+        videoId: {$ref: './common.yaml#/components/schemas/Uuid'}
+        uploadCredential:
+          type: string
+          description: Send as X-Upload-Token on every later upload call. Keep in memory only.
+        uploadCredentialIdleTtlSec: {type: integer, examples: [900]}
+        minPartBytes: {type: integer, examples: [5242880]}
+        maxPartBytes: {type: integer, examples: [52428800]}
+        maxParts: {type: integer, examples: [10000]}
+        thumbnailUpload:
+          type: object
+          required: [url, method, headers, expiresInSec]
+          properties:
+            url: {type: string, format: uri}
+            method: {type: string, const: PUT}
+            headers:
+              type: object
+              additionalProperties: {type: string}
+              examples: [Content-Type: image/jpeg]
+            expiresInSec: {type: integer, examples: [900]}
+    PartUrlsRequest:
+      type: object
+      additionalProperties: false
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            type: object
+            additionalProperties: false
+            required: [partNumber, sizeBytes]
+            properties:
+              partNumber: {type: integer, minimum: 1, maximum: 10000}
+              sizeBytes:
+                type: integer
+                minimum: 1
+                maximum: 52428800
+                description: Between minPartBytes and maxPartBytes; only the last part may be smaller.
+    PartUrls:
+      type: object
+      required: [urls, uploadCredentialIdleTtlSec]
+      properties:
+        urls:
+          type: array
+          items:
+            type: object
+            required: [partNumber, url, expiresInSec]
+            properties:
+              partNumber: {type: integer}
+              url:
+                type: string
+                format: uri
+                description: Presigned S3 PUT for this part; the response's ETag header must be kept for complete.
+              expiresInSec: {type: integer, examples: [900]}
+        uploadCredentialIdleTtlSec: {type: integer, examples: [900]}
+    CompleteUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          items:
+            type: object
+            additionalProperties: false
+            required: [partNumber, etag, sizeBytes]
+            properties:
+              partNumber: {type: integer, minimum: 1, maximum: 10000}
+              etag: {type: string, minLength: 1, maxLength: 100}
+              sizeBytes: {type: integer, minimum: 1}
+    UploadState:
+      type: object
+      required: [uploadId, status, bytesStored, partsStored]
+      properties:
+        uploadId: {$ref: './common.yaml#/components/schemas/Uuid'}
+        status:
+          type: string
+          enum: [UPLOADING, PAUSED, CANCELLED, COMPLETED, ENDED]
+          description: ENDED = deleted by the 10- or 20-minute rule.
+        bytesStored: {type: integer}
+        partsStored:
+          type: array
+          items: {type: integer}
+          description: Part numbers already stored, to resume without re-sending them.
+        pausedAt: {type: [string, "null"], format: date-time}
+        autoDeleteAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the upload will be deleted if nothing happens (paused + 20 min, or last activity + 10 min).
+    VideoStatus:
+      type: object
+      required: [videoId, status]
+      properties:
+        videoId: {$ref: './common.yaml#/components/schemas/Uuid'}
+        status:
+          type: string
+          enum: [PREPARING, DELETING]
+    DeleteVideoRequest:
+      type: object
+      additionalProperties: false
+      required: [reportToSuperAdmin]
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: Optional, why the vendor deletes it (FR-DL-03). Required only when reportToSuperAdmin is true (CR-24).
+        reportToSuperAdmin:
+          type: boolean
+          description: Send the reason to the Super Admin (FR-DL-03, FR-VM-09).
+    StreamAccess:
+      type: object
+      required: [manifests, expiresInSec, renewAfterSec, qualities]
+      properties:
+        manifests:
+          type: object
+          required: [hls, dash]
+          properties:
+            hls: {type: string, format: uri, description: "For Safari / iPhone (NFR-CO-05)."}
+            dash: {type: string, format: uri}
+        expiresInSec: {type: integer, examples: [60]}
+        renewAfterSec: {type: integer, examples: [40]}
+        qualities:
+          type: array
+          items: {type: integer}
+          description: Heights prepared, for the quality picker (FR-WT-06).
+          examples: [[720, 480, 360, 240]]

@@ -1,0 +1,166 @@
+# W05-04 · Subscribe button
+id: W05-04
+title: "Subscribe button"
+module: "M05 Video pieces"
+step: 1
+status: "ready"
+depends_on:
+  - W05-03
+used_by:
+  - W07-06
+  - W07-07
+  - W08-01
+  - W10-04
+goal: "The same for Subscribe, with one state for each channel in the whole app."
+pages: []
+requirements:
+  functional:
+    - FR-WT-14
+    - FR-SB-02
+    - FR-SB-04
+    - FR-SB-06
+  non_functional:
+    - NFR-PE-07
+  change_requests: []
+design:
+  - M05.5
+  - M05.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: Subscribe to change at once, and every place that shows the channel to agree
+  so_that: following a channel is quick and I never see two different answers for the same channel (FR-WT-14, M05.5, M05.6)
+priority: Must
+preconditions:
+  - "W05-03 (Like button and choiceSender) is done."
+postconditions:
+  - "SubscribeButton and useSubscription(channelId) exist in M05; the watch page, channel page, search results and My subscriptions use them."
+business_rules:
+  - "One state for each channel ID in the whole app (M05.6): a store entry ['subscription', channelId] (W03-06) with subscribedByMe and subscriberCount. Every Subscribe button and subscriber count for that channel reads it, so the watch page, the channel page and the search results always agree."
+  - "Filling it: any loaded data with a Channel {id, subscribedByMe, subscriberCount} (WatchVideo.channel from W05-05, the channel page, search results, My subscriptions) writes into this entry."
+  - "The user's own choice wins (M05.6): for web.data.own-choice-wins-sec (30 s) after a press, newly loaded data doesn't change subscribedByMe; it may change the count."
+  - "Same sending rules as Like (M05.5, W05-03's choiceSender): the screen changes at once, the count moves by 1, the last choice is sent after web.ui.choice-send-pause-ms (500 ms), one call at a time, a double-click counts once, sent at once on leave."
+  - "Unknown state (M05.5): subscribedByMe null (the backend couldn't tell within 1 s) shows a neutral button with the text Subscribe, not pressed. A press sends subscribe, which changes nothing if the user already follows the channel; the answer gives the real state."
+  - "FR-SB-02: Unsubscribe is one press with no confirmation."
+  - "FR-SB-04: subscribe and unsubscribe are safe to repeat; the answer (SubscriptionPayload {channelId, subscribedByMe, subscriberCount}) becomes the confirmed state."
+  - "FR-SB-06: a customer may follow at most 1,000 channels. The backend decides; SUBSCRIPTION_LIMIT puts the button back and the toast shows the catalogue text 'You can follow up to 1,000 channels.'. The frontend doesn't count channels itself."
+  - "Other failures go back to the confirmed state with 'Couldn't change your subscription. Try again.'. NOT_FOUND (the channel is gone) uses the catalogue text and the button stays off."
+  - "Look (M05.5): not subscribed is the strong 'Subscribe' button; subscribed is the quiet 'Subscribed' button. The subscriber count is next to the channel name, as '12K subscribers' (formatCount), not in the button."
+  - "Roles: customers only. A vendor on their own channel and the Super Admin see the count without a button."
+  - "Announcement 'subscription changed' {channelId, subscribedByMe, subscriberCount} after each confirmed answer; the subscriptions feed on Home (W07) and My subscriptions (W10-04) react."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-26, FD-29]
+  prototype: [C-04, C-05, C-08]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Subscribe / Subscribed button", "Subscriber count text (SubscriberCount)"]
+  wide: "Next to the channel name and count."
+  narrow: "The same; the button keeps its width when its text changes."
+  states: {loading: "The button's grey shape.", empty: none, filled: "Subscribe or Subscribed.", working: "No change: the screen already shows the choice.", error: "Back to the confirmed state with a toast.", offline: "The call fails at once; the button goes back with the toast. Nothing is kept on the device (FD-29)."}
+  texts:
+    - {where: "button", text: "Subscribe"}
+    - {where: "button, subscribed", text: "Subscribed"}
+    - {where: "count", text: "12K subscribers"}
+    - {where: "toast", text: "Couldn't change your subscription. Try again."}
+    - {where: "toast, limit", text: "You can follow up to 1,000 channels."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. On the watch page the channel has 12,000 subscribers; the customer presses Subscribe."
+    - "2. The button says Subscribed and the count 12K (12,001) at once."
+    - "3. 500 ms later subscribe is sent; the answer becomes the confirmed state; 'subscription changed' is announced."
+  alternative_flows:
+    - name: Unsubscribe
+      steps:
+        - "The customer presses Subscribed; it becomes Subscribe at once, without a question."
+    - name: Limit
+      steps:
+        - "The 1,001st channel — the button goes back and the toast says 'You can follow up to 1,000 channels.'"
+  edge_cases:
+    - "Subscribing on the watch page, then opening the channel page within 30 s while the backend still sends the old state — the channel page shows Subscribed."
+    - "A search result and the watch page for the same channel in two parts of the page — they change together."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: SubscribeButton, gets: "channelId, the role", tells: "press"}
+    - {component: SubscriberCount, gets: "channelId", tells: "nothing"}
+  controller:
+    - {name: useSubscription, does: "the channel's shown and confirmed state through choiceSender (W05-03)"}
+    - {name: putChannel, does: "writes loaded Channel data into the channel's entry, keeping the user's own choice for 30 s"}
+  data:
+    - {name: "subscribe, unsubscribe", does: "the two calls through useChange (W03-06)"}
+offers:
+  - {name: SubscribeButton, gets: "a channel ID", gives: "the button"}
+  - {name: SubscriberCount, gets: "a channel ID", gives: "'12K subscribers'"}
+  - {name: "useSubscription(channelId)", gets: "a channel ID", gives: "subscribedByMe, subscriberCount and press()"}
+  - {name: putChannel, gets: "a loaded Channel", gives: "nothing (fills the shared state; used by W05-05, W07, W10)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.subscribe(input: ChannelIdInput) : SubscriptionPayload", when: "500 ms after the last press, if the choice is 'subscribed' and differs from the confirmed state, or at once on leave", after: "the answer becomes the confirmed state; 'subscription changed' is announced", repeat: "yes (FR-SB-04)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.unsubscribe(input: ChannelIdInput) : SubscriptionPayload", when: "the same, for 'not subscribed'", after: "the same", repeat: "yes (FR-SB-04)"}
+live: []
+announcements: {sends: ["subscription changed"], reacts_to: []}
+errors:
+  - {code: SUBSCRIPTION_LIMIT, user_sees: "You can follow up to 1,000 channels."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available. (button off)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Couldn't change your subscription. Try again."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "subscribedByMe and subscriberCount for each channel", kept_in: "store entry ['subscription', channelId] (W03-06)", until: "the store forgets it (5 minutes unused)"}
+  - {what: "the time of the user's last press", kept_in: "the same entry", until: "30 s later"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser (the count is also drawn on the server on SSR pages)"
+  lcp: none
+  inp: "The press changes the screen in the same frame."
+  cls: "The button has the width of 'Subscribed' in both states."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Enter and Space press it."]
+  focus: ["Focus stays on the button."]
+  screen_reader: ["A toggle button: 'Subscribe to <channel>, pressed' or 'not pressed'; the count reads the whole number."]
+security:
+  network: []
+  shown_text: ["The channel name as text."]
+  access: ["Only customers get the button; the backend checks again."]
+  device: []
+  never_log: []
+configuration:
+  - web.ui.choice-send-pause-ms (500)
+  - web.data.own-choice-wins-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a channel with 12,000 subscribers", when: "the customer subscribes and later unsubscribes on the watch page", then: "the count shows 12,001 and later 12,000, and the backend agrees", covers: [FR-WT-14]}
+  - {id: AC-2, given: "a subscribed channel", when: "the customer presses Subscribed", then: "it unsubscribes at once with no question", covers: [FR-SB-02]}
+  - {id: AC-3, given: "the subscribe answer is lost", when: "it is sent again", then: "the channel is followed once", covers: [FR-SB-04]}
+  - {id: AC-4, given: "a customer following 1,000 channels", when: "they subscribe to one more", then: "the button goes back and the toast says 'You can follow up to 1,000 channels.'", covers: [FR-SB-06]}
+  - {id: AC-5, given: "Subscribe, Unsubscribe, Subscribe within 1 s", when: "the calls are counted", then: "one subscribe is sent, 500 ms after the last press, and the screen changed within 100 ms each time", covers: [NFR-PE-07]}
+  - {id: AC-6, given: "a subscription on the watch page", when: "the channel page opens within 30 s with older data from the backend", then: "it shows Subscribed", covers: [FR-WT-14]}
+  - {id: AC-7, given: "subscribedByMe null for a followed channel", when: "the customer presses the neutral button", then: "subscribe is sent and the button shows Subscribed with the real count", covers: [FR-SB-04]}
+  - {id: AC-8, given: "the vendor on their own channel", when: "the page shows", then: "the count shows without a button", covers: []}
+tests:
+  unit: ["putChannel with the 30 s rule", "useSubscription with fake timers"]
+  component: ["SubscribeButton in every state", "SubscriberCount"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on the button", "aria-pressed changes"]
+fake_data: ["A followed and a not followed channel, a customer at 1,000 channels, subscribe failing"]
+storybook: ["SubscribeButton: Subscribe, Subscribed, unknown, count only"]
+out_of_scope: ["My subscriptions' list (W10-04)", "The subscriptions feed on Home (W07)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,113 @@
+# ENG-11 · Counts job and nightly recount
+id: ENG-11
+title: "Counts job and nightly recount"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-09
+  - ENG-07
+  - PLT-07
+used_by: []
+goal: "Send like and subscriber totals every 5 seconds; recount nightly."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-DI-03
+  change_requests: []
+architecture:
+  - §5.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Video service (cards, vendor pages)
+  i_want: like and subscriber totals from Engagement within seconds, and a nightly repair
+  so_that: every count shown is exact within 1 minute and never negative (NFR-DI-03)
+priority: Must
+actors: [Engagement (all pods), Video (engagement.counts listener, VID-19)]
+preconditions:
+  - "ENG-07 and ENG-09 (counters, count_dirty) and PLT-07 (jobs) are done."
+postconditions:
+  - "The 5-second counts job and the nightly recount job."
+business_rules:
+  - "§5.13 totals, not +1: every engagement.counts.job-interval-sec (5) each pod takes up to engagement.counts.batch-size (100) count_dirty rows oldest first with FOR UPDATE SKIP LOCKED (no leader: pods share the work, §8.9), writes one outbox engagement.counts row per item with the current total, and deletes those dirty rows, all in one transaction."
+  - "Event fields: itemType VIDEO with likes (subscribers 0) or CHANNEL with subscribers (likes 0); aggregateVersion = the counter row's version, so Video applies only newer totals (WHERE version < new, VID-19). A repeat sends the same number: harmless."
+  - "100 likes in 5 s make one event per item. An item whose counter row no longer exists (deleted video, removed channel) sends nothing; its dirty row is just deleted."
+  - "A change committed while the job runs either was read (it committed first) or waits on the locked dirty row and inserts a new one after the job commits, so it is sent next round; nothing is lost."
+  - "Nightly recount at engagement.counts.recount-cron (03:00 UTC), one pod (PLT-07 lease): in batches of engagement.counts.recount-batch-size (500) items per transaction, set video_counters.likes = COUNT(likes WHERE unliked_at IS NULL), channel_counters.subscribers = COUNT(subscriptions), and user_counters friends, pending_sent and subscriptions from their rows; a changed counter gets version + 1. Every video and channel counter is then marked dirty, so Video's copies are repaired even if an event was lost (§5.13 safety net)."
+  - "Recount order per batch: first lock the batch's counter rows (SELECT … FOR UPDATE), then count the rows, then update. A like that already moved its counter holds that lock, so the recount waits and then sees its row; a like that hasn't moved its counter yet isn't seen by the count and adds its own +1 afterwards. Never counted twice or missed; locks last only for one batch."
+  - "Exact within 1 minute: 5 s job + outbox relay + Video's listener; measured as the age of the oldest dirty row."
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§5.13 totals job and nightly recount", "§8.9 count_dirty with SKIP LOCKED in every pod", "A-32 job lease (nightly job)"]
+behaviour:
+  main_flow:
+    - "Counts job: BEGIN; SELECT item_type, item_id FROM count_dirty ORDER BY since LIMIT 100 FOR UPDATE SKIP LOCKED; read the counters; INSERT outbox rows; DELETE the dirty rows; COMMIT; repeat at once while a full batch was taken, else wait 5 s."
+    - "Recount job: page through video_counters and channel_counters by id; per batch recompute, update the changed rows, upsert count_dirty for all; then user_counters the same way."
+  alternative_flows:
+    - name: Video down or an event lost
+      steps: ["The queue holds the totals; the newest version wins; the nightly recount sends every total again."]
+  edge_cases: ["No dirty rows — one cheap query every 5 s per pod."]
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: count_dirty, owner_spec: ENG-07, access: "read, delete, upsert"}
+    - {name: video_counters, owner_spec: ENG-09, access: "read, update"}
+    - {name: channel_counters, owner_spec: ENG-07, access: "read, update"}
+    - {name: user_counters, owner_spec: ENG-03, access: update}
+    - {name: likes, owner_spec: ENG-09, access: "read (count)"}
+    - {name: subscriptions, owner_spec: ENG-07, access: "read (count)"}
+    - {name: friend_pairs, owner_spec: ENG-03, access: "read (count)"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces:
+    - {event: engagement.counts, when: "every 5 s for changed items; nightly for all", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+security: {authentication: "-", authorization: [], input_validation: [], data_classes: ["counts only (public)"], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "job statement timeout 60 s (PLT-01)", retry: "next round", breaker: no, on_failure: "dirty rows stay and are sent later", cap: CONSISTENCY}]
+consistency:
+  transactions: ["dirty rows + outbox rows in one transaction"]
+  races: [{case: "a like during the job", solution: "dirty-row lock; sent next round"}, {case: "two pods", solution: "SKIP LOCKED"}]
+  idempotency: "totals with a version"
+caching: []
+performance:
+  targets:
+    - {metric: "change → Video's copy", target: "≤ 1 min (normally ≤ 10 s)", source: NFR-DI-03}
+    - {metric: "nightly recount", target: "≤ 5 min for 2,000 videos, 500 channels, 10,000 customers", source: "-"}
+  expected_load: "peak 1,000 viewers liking; at most one event per item per 5 s"
+observability:
+  metrics: ["engagement_counts_sent_total{item_type}", "engagement_count_dirty_oldest_seconds", "engagement_recount_fixed_total{counter}"]
+  logs: [{event: recount.fixed, level: WARN, fields: "counter, itemId, was, now"}]
+  alerts: ["engagement_count_dirty_oldest_seconds > 60 for 5 min (NFR-DI-03)"]
+configuration:
+  - engagement.counts.job-interval-sec
+  - engagement.counts.batch-size
+  - engagement.counts.recount-cron
+  - engagement.counts.recount-batch-size
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "100 likes on one video within 5 s", when: "the job runs", then: "one engagement.counts event with likes 100 more than before", covers: [NFR-DI-03]}
+  - {id: AC-2, given: "two Engagement pods", when: "both run the job", then: "each dirty item is sent by one pod", covers: []}
+  - {id: AC-3, given: "a counter changed by hand to a wrong value", when: "the nightly recount runs", then: "it is fixed, a WARN is logged and the total is sent", covers: [NFR-DI-03]}
+  - {id: AC-4, given: "a load test of likes, unlikes and subscribes", when: "it ends and 1 minute passes", then: "Video's copies equal the counts from the rows; no value ever negative", covers: [NFR-DI-03]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL with two job instances: AC-1 to AC-3"]
+  contract: ["engagement.counts via EventContract"]
+  api: []
+  security: []
+  performance: ["AC-4 in PLT-15"]
+test_data: []
+local_run: ["Like a video and watch videos.like_count change in Video's database within seconds"]
+out_of_scope: ["Video's listener (VID-19)"]
+done_when: ["All acceptance criteria pass in CI."]

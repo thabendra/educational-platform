@@ -1,0 +1,253 @@
+# PLT-10 · AWS infrastructure with Terraform
+id: PLT-10
+title: "AWS infrastructure with Terraform"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-02
+used_by:
+  - PLT-11
+  - PLT-12
+  - PLT-14
+  - PLT-17
+goal: "Terraform for the VPC over 2 zones, EKS, the two RDS instances, ElastiCache, S3 with versioning, CloudFront, SES, SNS and SQS; the same modules run on LocalStack with tflocal."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-07
+    - NFR-RE-01
+    - NFR-SE-02
+    - NFR-SE-07
+    - NFR-CAP-08
+  change_requests:
+    - CR-17
+    - CR-27
+architecture:
+  - §8.11
+  - §8.14
+  - §9.1
+  - A-18
+  - A-20
+  - A-21
+  - A-22
+  - A-23
+  - A-26
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: the whole AWS environment written as Terraform that passes validation, security checks and a plan, without ever creating anything
+  so_that: SPARTA is AWS-ready and could be recreated from scripts in under an hour (NFR-MA-07), at no cost today (CR-01)
+priority: Must
+actors: [Developer, CI (infra.yml), Terraform, LocalStack (envs/local)]
+preconditions:
+  - "PLT-02 is done (envs/local exists with the buckets, SES sender and KMS key)."
+postconditions:
+  - "infra/terraform has reusable modules, envs/local (applied on LocalStack by PLT-02) and envs/aws (validated and planned in CI only) plus envs/bootstrap (the state bucket, for the day AWS is used)."
+  - "CI produces a reviewed plan for envs/aws on every infra change, offline, with fake credentials."
+business_rules:
+  - "CR-01 / NFR-CAP-08: nothing is ever applied to AWS. envs/aws is only init (without backend), validate, security-scanned and planned offline."
+  - "Offline plan rule: envs/aws and its modules use no data source that calls AWS (account id, region, partition and zone names are variables). The only allowed data sources are aws_iam_policy_document (built locally) and resources of other modules. A CI check fails on any other data \"aws_…\" block."
+  - "§9.1 / A-21 / NFR-RE-01: everything that serves traffic is spread over 2 availability zones; no single point of failure except the accepted single-node Redis caches (A-23)."
+  - "A-22: two RDS PostgreSQL 17 instances, core (account, video) and social (engagement, chat, notification), Multi-AZ; each service keeps its own database and users."
+  - "A-23: one ElastiCache Redis per service that has one (account, gateway, video, chat, notification, and web for the web server, CR-27); account, gateway and web with a replica in the other zone and automatic failover; the others single node."
+  - "§8.14 / NFR-SE-02: TLS on every connection (RDS rds.force_ssl = 1, Redis in-transit encryption, HTTPS only on the ALB and CloudFront); encryption at rest with KMS for RDS, Redis, S3, SQS, SNS, Secrets Manager and logs."
+  - "§8.5 / §8.14: one IAM role per service through EKS Pod Identity, least privilege, no access keys anywhere. Data stores only in data subnets, reachable only from the cluster nodes' security group."
+  - "§9.1: AWS services are reached through VPC endpoints (gateway endpoint for S3; interface endpoints for SQS, SNS, SES, Secrets Manager, KMS, ECR, CloudWatch Logs, X-Ray, STS, EKS auth)."
+  - "§8.11: bucket rules (Block Public Access, KMS encryption, CORS on raw, multipart abort after 1 day, media versioning with noncurrent versions kept 7 days (A-26), Intelligent-Tiering on streams/, CloudFront Origin Access Control) are in the shared s3 module, so envs/local gets them too where LocalStack supports them."
+  - "Bucket names are globally unique on AWS: sparta-raw-<account id>, sparta-media-<account id> (no web bucket since CR-27); locally sparta-raw, sparta-media. Services get the names from configuration, never from code."
+  - "Versions: Terraform ≥ 1.10 (S3 state locking without DynamoDB) and the AWS provider pinned in versions.tf; .terraform.lock.hcl is committed."
+  - "default_tags on every resource: Project = sparta, Environment = <env>, ManagedBy = terraform."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: [CR-01, A-18 (Terraform), A-20 (gateway inside EKS behind an ALB), A-21, A-22, A-23, A-26, "§8.5 one IAM role per service", "§8.11 S3 layout", "§8.14 data security", "§9.1 D1 AWS deployment"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "CI on every change under infra/terraform/** (infra.yml):"
+    - "1. terraform fmt -check -recursive."
+    - "2. For envs/aws: terraform init -backend=false; terraform validate; tflint (aws ruleset)."
+    - "3. trivy config infra/terraform: any HIGH or CRITICAL misconfiguration fails (accepted ones only in .trivyignore with reason and expiry)."
+    - "4. The data-source check (offline plan rule)."
+    - "5. terraform plan -refresh=false -var-file=ci.tfvars -out plan.bin with AWS_ACCESS_KEY_ID=test, AWS_SECRET_ACCESS_KEY=test and the provider's skip_credentials_validation, skip_requesting_account_id, skip_metadata_api_check (set only when var.offline_plan = true)."
+    - "6. terraform show -json plan.bin → scripts/ci/plan-summary.py writes resource counts per module and type to the job summary and checks the expected counts (for example exactly 2 aws_db_instance, 5 replication groups); the plan file is kept as a job artifact for the review."
+    - "7. For envs/local: tflocal init and apply against a LocalStack container, then tflocal plan must show no changes (the modules are repeatable)."
+  alternative_flows:
+    - name: The day SPARTA is really deployed (not now)
+      steps:
+        - "1. envs/bootstrap: apply once with an admin role → state bucket sparta-tfstate-<account id> (versioning, KMS, Block Public Access)."
+        - "2. envs/aws: init with the S3 backend (use_lockfile = true), plan, review, apply (about 30–40 minutes, mostly EKS and RDS)."
+        - "3. PLT-11 installs the cluster add-ons; the service pipelines deploy (PLT-09). Steps 1–3 stay under 1 hour (NFR-MA-07)."
+        - "4. Manual steps that AWS requires and Terraform can't do, listed in the README: leave the SES sandbox (support request), point the domain's name servers to Route 53."
+  edge_cases:
+    - "A module uses a data source by mistake — the offline plan fails at once with a credentials error, and the data-source check names the block."
+    - "LocalStack doesn't support a resource used by the shared s3 module (for example Intelligent-Tiering configuration) — that resource has count = var.enable_<feature> and is off in envs/local; the README lists what is off locally."
+    - "A plan shows a resource being replaced (forces replacement) on a stateful resource — plan-summary.py fails on any replace of aws_db_instance, aws_elasticache_replication_group, aws_s3_bucket or aws_kms_key."
+    - "prevent_destroy is set on the RDS instances, the media and raw buckets and the KMS keys, so even a real apply can't delete them by mistake."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  public_endpoints_on_aws:
+    - {name: web app, host: "app.<domain>", via: "CloudFront → ALB → web server pods (CR-27; the web chart's own Ingress, W00-08). /_next/static/* cached 1 year; pages never cached. The contracts use app.sparta.example; the bare <domain> redirects to it."}
+    - {name: API (REST, GraphQL, WebSocket, SSE), host: "api.<domain>", via: "Route 53 → ALB (+ WAF) → gateway pods (the ALB itself is created by the AWS Load Balancer Controller from the gateway's Ingress, PLT-11; Terraform makes its certificate, WAF ACL and security group)"}
+    - {name: media, host: "media.<domain>", via: "CloudFront → sparta-media (streams need the signed cookie; thumbnails don't)"}
+    - {name: uploads, host: "S3 regional endpoint", via: "browser PUT with presigned URLs to sparta-raw (§5.1)"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+  rds_instances:
+    - {name: sparta-core, databases: [account, video], engine: "PostgreSQL 17", class: db.t4g.medium, storage: "gp3 50 GB, autoscaling to 200 GB", multi_az: true, backup_retention_days: 30, deletion_protection: true}
+    - {name: sparta-social, databases: [engagement, chat, notification], engine: "PostgreSQL 17", class: db.t4g.medium, storage: "gp3 50 GB, autoscaling to 200 GB", multi_az: true, backup_retention_days: 30, deletion_protection: true}
+  rds_settings: "parameter group: rds.force_ssl = 1, shared_preload_libraries = pg_stat_statements, log_min_duration_statement = 1000, timezone = UTC; master password managed by RDS in Secrets Manager (manage_master_user_password); Performance Insights on; minor version auto-upgrade in a Sunday 04:00–05:00 UTC window"
+  database_users: "the 5 databases and their app / migrator users are created by the db-bootstrap Job (PLT-11) with the same SQL as PLT-02's init.sh; their passwords are random_password values stored by Terraform in Secrets Manager as sparta/<service>/db"
+redis:
+  - {key: "(clusters, not keys)", value: "-", ttl: "-", written_by: "-", notes: "ElastiCache Redis 7, cache.t4g.small, in-transit and at-rest encryption, AUTH token in Secrets Manager sparta/<service>/redis. account and gateway: 1 primary + 1 replica, Multi-AZ automatic failover. video, chat, notification: 1 node. Parameter groups: noeviction (account, video, chat, notification), volatile-ttl (gateway) (§6.1)."}
+storage:
+  - {bucket: "sparta-raw-<account id>", key: "raw/{videoId}/…", access: "Video (create, presign, delete), Worker (read); CORS PUT from https://app.<domain> exposing ETag; abort incomplete multipart after 1 day; no versioning"}
+  - {bucket: "sparta-media-<account id>", key: "streams/{videoId}/…, thumbnails/{videoId}/{version}.jpg", access: "Worker (write), Video (delete), CloudFront only for reads (OAC); versioning on, noncurrent versions expire after 7 days (A-26); Intelligent-Tiering for streams/"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []        # topics, queues, DLQs and their IAM statements come from the messaging module (PLT-12)
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+layout:
+  - "infra/terraform/modules/network — VPC 10.20.0.0/16; per zone: public /24 (ALB, NAT gateway), private /20 (EKS nodes), data /24 (RDS, Redis); internet gateway; one NAT gateway per zone; route tables; VPC endpoints; security groups alb, nodes, data (5432 and 6379 only from nodes), endpoints (443 from the VPC)"
+  - "modules/eks — cluster (version pinned), private endpoint plus a public endpoint limited to var.api_access_cidrs (default 0.0.0.0/0, because GitHub-hosted runners of the deploy stage have no fixed addresses; every call still needs IAM through an access entry; the trivy finding for a public endpoint is accepted in .trivyignore with this reason); managed node groups general (m6i.large, 2–6, both zones) and worker (c6i.2xlarge, 0–10, taint workload=worker:NoSchedule, scaled by KEDA through the cluster autoscaler); add-ons vpc-cni (with enableNetworkPolicy = true, for PLT-11's NetworkPolicies), coredns, kube-proxy, eks-pod-identity-agent; access entries for the CI deploy role (namespace sparta) and var.admin_principals (IAM roles only)"
+  - "modules/rds — the two instances above, subnet group in data subnets, parameter group, KMS key"
+  - "modules/redis — the five replication groups, subnet group, parameter groups, AUTH tokens"
+  - "modules/s3 — the two buckets (raw, media; no web bucket since CR-27) with their rules (also used by envs/local with feature switches)"
+  - "modules/cdn — two CloudFront distributions (web, media; the web one has the ALB as its origin with a secret origin header, caches only /_next/static/* for 1 year, forwards cookies and the query string for everything else, and passes the web server's headers on, CR-27), OAC for media, trusted key group for /streams/* (public key from tls_private_key; private key into Secrets Manager sparta/video/cloudfront-key), cache policy 1 year for streams and thumbnails, a response-headers policy on the media distribution allowing https://app.<domain> with credentials (Access-Control-Allow-Credentials: true; the player sends the stream cookies with credentials, A-35), ACM certificates in us-east-1 (provider alias), Route 53 records"
+  - "modules/edge — regional ACM certificate for api.<domain>, WAF web ACL (AWS managed Common, KnownBadInputs, AmazonIpReputation rule groups, plus a rate rule of 2,000 requests per 5 minutes per IP). The Route 53 record for api.<domain> is not made by Terraform: ExternalDNS (PLT-11) creates it from the gateway Ingress, because the ALB only exists after the controller makes it, and a Terraform lookup would need a data source (offline plan rule)."
+  - "modules/ses — domain identity, DKIM and MAIL FROM records, configuration set with bounce and complaint events to CloudWatch"
+  - "modules/secrets — Secrets Manager entries sparta/<service>/… (db, redis, jwt signing key container for ACC-01, cloudfront key); all with the data KMS key"
+  - "modules/kms — alias/sparta-data and alias/sparta-logs, yearly rotation on"
+  - "modules/iam — one Pod Identity role per service and per platform tool, with the policies below; inputs for topic and queue ARNs (filled by PLT-12)"
+  - "modules/ecr — one repository per service, immutable tags, scan on push, keep the last 30 images"
+  - "modules/observability — log groups /sparta/<service> (30 days, logs KMS key), X-Ray group, the collector's role"
+  - "modules/github-oidc — the GitHub OIDC provider and role sparta-ci-deploy, trusted only for this repository's main branch and the production environment"
+  - "modules/budget — an AWS Budgets alarm at USD 50 a month to the owner's email variable"
+  - "envs/aws — calls every module; envs/local — calls s3, kms, ses (and messaging from PLT-12); envs/bootstrap — state bucket"
+web_app_headers:   # CR-17, CR-27; frontend design §6.8. Sent by the web server (W00-08) with every page; CloudFront passes them on unchanged.
+  strict_transport_security: "max-age=31536000; includeSubDomains"
+  x_content_type_options: "nosniff"
+  referrer_policy: "no-referrer"
+  content_security_policy:
+    default-src: "'none'"
+    script-src: "'self' plus a fresh 'nonce-…' for pages built per request, or the sha256 of each inline script for SSG pages (csp-hashes.json, written by the build, W00-08)"
+    style-src: "'self' plus the same nonce or hashes, for the style tags Next.js writes"
+    font-src: "'self'"
+    img-src: "'self' blob: https://media.<domain>"
+    media-src: "'self' blob: https://media.<domain>"
+    worker-src: "'self' blob:"
+    connect-src: "'self' https://api.<domain> wss://api.<domain> https://media.<domain> and the raw bucket's own S3 address (presigned uploads)"
+    form-action: "'self'"
+    base-uri: "'none'"
+    frame-ancestors: "'none'"
+  notes: "No 'unsafe-inline' and no 'unsafe-eval'. A new outside address needs a change here and a review."
+iam_policies:
+  - {role: account, allows: "ses:SendEmail and SendRawEmail from the domain identity; secretsmanager:GetSecretValue on sparta/account/*; kms:Decrypt on the data key"}
+  - {role: video, allows: "s3 Put/Get/Delete/AbortMultipartUpload/ListMultipartUploadParts on sparta-raw/raw/*, s3 Delete/List on sparta-media/streams/* and thumbnails/*; cloudfront:CreateInvalidation on the media distribution; secrets sparta/video/*; kms data key; (+ SNS / SQS from PLT-12)"}
+  - {role: worker, allows: "s3 GetObject on sparta-raw/raw/*, PutObject on sparta-media/*; kms data key; (+ jobs and results queues from PLT-12)"}
+  - {role: "engagement, chat, notification", allows: "secrets sparta/<service>/*; kms data key; (+ own topic and queues from PLT-12)"}
+  - {role: "gateway, graphql", allows: "secrets sparta/<service>/*; kms data key; the gateway also sparta/shared/web-gateway-key (CR-27)"}
+  - {role: "external-secrets", allows: "secretsmanager:GetSecretValue and DescribeSecret on sparta/* and on the two RDS-managed master secrets (their ARNs come from module.rds outputs, master_user_secret[0].secret_arn, no data source); kms:Decrypt. The master secrets are synced only into namespace platform for the db-bootstrap Job (PLT-11)."}
+  - {role: "aws-load-balancer-controller", allows: "the controller's published policy (pinned version), limited to resources tagged for this cluster"}
+  - {role: "keda", allows: "sqs:GetQueueAttributes on the jobs queue (PLT-12)"}
+  - {role: "web (CR-27)", allows: "secrets sparta/web/* and sparta/shared/web-gateway-key; kms data key; nothing else (it calls the backend only through the gateway)"}
+  - {role: "otel-collector", allows: "xray:PutTraceSegments / PutTelemetryRecords, logs:CreateLogStream / PutLogEvents on /sparta/*, cloudwatch:PutMetricData (namespace Sparta)"}
+  - {role: "cluster-autoscaler", allows: "autoscaling describe and set-desired on this cluster's node groups only"}
+  - {role: "external-dns", allows: "route53:ChangeResourceRecordSets on the SPARTA hosted zone only; route53:ListHostedZones, ListResourceRecordSets"}
+security:
+  authentication: "CI plan uses fake credentials only; a real apply would use an admin role through SSO, never access keys"
+  authorization: ["least privilege per role as listed; trivy config checks wildcards (no \"*\" actions or resources except where AWS requires, each with a comment)"]
+  input_validation: ["variables have validation blocks (CIDRs, zone count = 2, instance classes from an allowed list)"]
+  data_classes: ["Terraform state holds generated passwords and the CloudFront private key: state bucket encrypted with KMS, versioned, readable only by the admin role"]
+  never_log: ["plan output in CI is summarised; sensitive variables and outputs are marked sensitive = true"]
+  threats:
+    - {threat: "Public data store", mitigation: "data subnets have no internet route; security groups allow only the nodes; trivy config fails on public RDS or open security groups"}
+    - {threat: "Leaked long-lived keys", mitigation: "no IAM users or access keys at all; Pod Identity and GitHub OIDC only"}
+    - {threat: "Accidental real apply", mitigation: "CI has no AWS credentials; the deploy role is trusted only from main with the protected environment, which stays off (CR-01)"}
+rate_limits:
+  - {scope: "per IP at the ALB (WAF)", limit: "2,000 requests per 5 minutes", reply: "403 from WAF (a coarse shield; the real limits are in the gateway, GW-03)"}
+resilience:
+  - {dependency: "one availability zone lost", timeout: "-", retry: "-", breaker: "-", on_failure: "ALB, nodes, RDS (Multi-AZ failover about 1–2 min), account and gateway Redis (failover) keep working from the other zone; video, chat and notification Redis are rebuilt (caches and pub/sub only)", cap: "AVAILABILITY (NFR-RE-01)"}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "terraform plan right after apply shows no changes (checked on envs/local in CI)"
+caching: []
+performance:
+  targets:
+    - {metric: recreate the AWS environment from nothing, target: "≤ 1 h (scripted, not run)", source: NFR-MA-07}
+    - {metric: infra.yml run, target: "≤ 10 min", source: NFR-MA-04}
+  expected_load: "sized for year 1 (§8.13): 2 general nodes, worker nodes only while jobs wait"
+observability:
+  metrics: []
+  logs: ["VPC flow logs to /sparta/vpc-flow (30 days); ALB access logs to a logs bucket (30 days); CloudTrail management events (90 days default)"]
+  alerts: ["AWS Budgets at USD 50 / month; CloudWatch alarms are PLT-17"]
+configuration: []          # infrastructure sizes are Terraform variables with defaults in variables.tf; app settings stay in the config catalogue
+variables:
+  - {name: region, default: eu-west-1}
+  - {name: zones, default: "[eu-west-1a, eu-west-1b]"}
+  - {name: account_id, default: "none (required; ci.tfvars uses 123456789012)"}
+  - {name: domain, default: "none (required; ci.tfvars uses sparta.example)"}
+  - {name: api_access_cidrs, default: "[0.0.0.0/0] (EKS public endpoint; IAM still required; narrow it if a self-hosted runner in the VPC is used later)"}
+  - {name: budget_email, default: "none (required, sensitive)"}
+  - {name: offline_plan, default: "false (true in ci.tfvars)"}
+  - {name: "node, RDS and Redis sizes", default: "as listed above"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "Never applied, so real AWS errors (quotas, names taken) are only found on a first real apply (CR-01, NFR-MA-07 verified by validate and plan only)."
+  - "video, chat and notification Redis are single nodes (A-23): a zone loss costs their caches and live routing for a few minutes."
+  - "Leaving the SES sandbox and moving the domain's name servers are manual AWS steps, written in the README."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "envs/aws", when: "infra.yml runs", then: "fmt, validate and tflint pass, and the offline plan succeeds with fake credentials", covers: [NFR-MA-07, CR-01]}
+  - {id: AC-2, given: "the plan", when: "plan-summary.py checks it", then: "2 RDS instances (Multi-AZ, encrypted, not public), 6 Redis replication groups (3 with automatic failover), 2 buckets with Block Public Access, 2 CloudFront distributions, 1 WAF ACL, 2 NAT gateways, an IAM role per service", covers: [NFR-RE-01]}
+  - {id: AC-3, given: "infra/terraform", when: "trivy config runs", then: "no HIGH or CRITICAL finding (no public RDS, no open security group, encryption on everywhere)", covers: [NFR-SE-02]}
+  - {id: AC-4, given: "a module that adds data \"aws_caller_identity\"", when: "infra.yml runs", then: "the data-source check fails naming it", covers: []}
+  - {id: AC-5, given: "envs/local", when: "tflocal apply runs twice", then: "the second plan shows no changes", covers: [NFR-MA-07]}
+  - {id: AC-6, given: "the plan JSON", when: "the IAM policies are read", then: "no service role has an action or resource \"*\" without an allowed comment, and the worker role can't delete from sparta-raw", covers: [NFR-SE-04]}
+  - {id: AC-7, given: "a change that would replace aws_db_instance.core", when: "plan-summary.py runs", then: "it fails", covers: []}
+  - {id: AC-8, given: "the plan", when: "the Redis parameter groups are read", then: "noeviction for account, video, chat, notification and volatile-ttl for gateway", covers: []}
+  - {id: AC-9, given: "the plan", when: "the media bucket is read", then: "versioning on, noncurrent versions expire after 7 days, OAC policy allows only the media distribution", covers: [NFR-RE-03]}
+  - {id: AC-10, given: "the repository", when: "gitleaks and a grep run", then: "no AWS keys and no tfvars file with real values are committed (only ci.tfvars with fake values)", covers: [NFR-SE-09]}
+  - {id: AC-11, given: "the plan", when: "the web distribution is read", then: "its origin is the ALB with the secret origin header, only /_next/static/* is cached, and no response-headers policy replaces the web server's headers (the four headers and the CSP without unsafe-inline, unsafe-eval or * are tested in W00-08)", covers: [NFR-SE-02, NFR-SE-07, CR-17, CR-27]}
+tests:
+  unit: []
+  integration: ["AC-5 against LocalStack in CI"]
+  contract: []
+  api: []
+  security: ["AC-3, AC-6, AC-10, AC-11"]
+  performance: []
+  plan_checks: ["AC-1, AC-2, AC-4, AC-7, AC-8, AC-9, AC-11 in infra.yml"]
+test_data: ["envs/aws/ci.tfvars: account_id 123456789012, domain sparta.example, budget_email owner@example.test, offline_plan true"]
+local_run:
+  - "cd infra/terraform/envs/aws && terraform init -backend=false && terraform validate"
+  - "AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test terraform plan -refresh=false -var-file=ci.tfvars"
+  - "cd ../local && tflocal init && tflocal apply (PLT-02 does this in up.sh)"
+out_of_scope:
+  - "Cluster add-ons installed with Helm (Load Balancer Controller, Linkerd, KEDA, External Secrets, collector, cluster autoscaler) and the db-bootstrap Job (PLT-11)"
+  - "SNS topics, SQS queues, DLQs, their policies and the queue IAM statements (PLT-12)"
+  - "Backup restore drill (PLT-14); alarms and dashboards (PLT-17)"
+done_when:
+  - All acceptance criteria pass in infra.yml.
+  - The README in infra/terraform lists the modules, the apply order, the manual AWS steps and what is off in envs/local.

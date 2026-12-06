@@ -1,0 +1,149 @@
+# W11-03 · Find people
+id: W11-03
+title: "Find people"
+module: "M11 Friends"
+step: 3
+status: "ready"
+depends_on:
+  - W11-02
+used_by: []
+goal: "People are found by name, with the right button for each person."
+pages: []
+requirements:
+  functional:
+    - FR-FR-02
+    - FR-FR-03
+    - FR-FR-08
+    - FR-FR-10
+    - FR-FR-11
+  non_functional: []
+  change_requests: []
+design:
+  - M11.5
+  - M11.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: to find other customers by name and send them a friend request
+  so_that: I can connect with people I know on SPARTA (FR-FR-02, FR-FR-03, M11.5, M11.6)
+priority: Must
+preconditions:
+  - "W11-02 (requests and relation state) is done."
+postconditions:
+  - "The Find people tab searches customers and shows one right button for each person."
+business_rules:
+  - "FR-FR-02 / M11.6: a SearchBox; the search starts from 3 letters (spaces at the ends removed), after web.ui.search-pause-ms (300 ms); an older answer that arrives late is thrown away. findPeople(text) gives at most 20 people; the backend never returns admins, vendors, suspended customers or the user."
+  - "The text isn't saved and isn't in the address, because it is often a person's name (M11.6)."
+  - "Below 3 letters: 'Type at least 3 letters.' Nothing found: 'Nobody matches ‘joh’'. 20 results: 'Showing 20 people. Type more letters to find others.' below the list (M11.2)."
+  - "Rate limit: the backend allows 30 searches a minute. RATE_LIMITED → the box waits as long as the server says (Retry-After, W03-03) and then searches for the newest text; no error is shown unless it lasts more than 10 s ('Too many requests. Try again in a moment.')."
+  - "Each row (PersonRow, W11-01) has one button from the person's relation (useRelation, W11-02): NONE → 'Add friend'; REQUEST_SENT → 'Request sent' (off; Cancel is in the Requests tab); REQUEST_RECEIVED → Accept and Decline (RequestActions, W11-02); FRIENDS → 'Friends' (off; Remove is in the Friends tab)."
+  - "FR-FR-03 Add friend: sendFriendRequest waits for the backend (FD-39); the button works, a double-click makes one call (FR-FR-11). The answer's relation decides the result: REQUEST_SENT → 'Request sent'; FRIENDS → 'You and Ravi are friends now.' because Ravi's request was already on its way (FR-FR-08). Requests (Sent) and Friends are marked old."
+  - "FR-FR-11: sending to someone already a friend or already requested changes nothing; the answer shows the current state."
+  - "FR-FR-10 and other errors (M11.9): PENDING_LIMIT → 'You have 50 requests waiting. Wait for answers or cancel some.'; FRIEND_LIMIT → 'You or they already have 500 friends.'; DECLINED_RECENTLY → 'You can send another request to this person after 7 days.' and the button stays off until a new search; NOT_FOUND → the catalogue text and the person goes from the list."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-16]
+  decisions: [FD-39]
+  prototype: [C-09]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Search box", "Rows with one button each", "The 20-people note"]
+  wide: "Rows in one column with the button on the right."
+  narrow: "The button below the name."
+  states: {loading: "Grey rows after the pause.", empty: "Type at least 3 letters. / Nobody matches ‘joh’", filled: "Rows.", working: "Add friend working.", error: "Message at the bottom; the button back.", offline: "The no-network text below the box."}
+  texts:
+    - {where: "placeholder", text: "Search by name or username"}
+    - {where: "too short", text: "Type at least 3 letters."}
+    - {where: "nothing found", text: "Nobody matches ‘joh’"}
+    - {where: "many", text: "Showing 20 people. Type more letters to find others."}
+    - {where: "buttons", text: "Add friend · Request sent · Accept · Decline · Friends"}
+    - {where: "crossed", text: "You and Ravi are friends now."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer types 'joh'; after the pause, people named John show."
+    - "2. They press Add friend on John Silva; the button works and then shows 'Request sent'."
+  alternative_flows:
+    - name: Crossed request
+      steps:
+        - "Ravi has already sent a request — his row shows Accept; or, if both press at once, 'You and Ravi are friends now.'"
+  edge_cases:
+    - "31 searches in a minute — the box waits and then searches the newest text."
+    - "A double-click on Add friend — one request, one notification."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: FindPeopleTab, gets: "results", tells: "text"}
+    - {component: PersonButton, gets: "person ID", tells: "nothing (acts itself)"}
+  controller:
+    - {name: useFindPeople, does: "3-letter rule, pause, late answers, waiting after RATE_LIMITED; sets relations from results"}
+    - {name: useSendRequest, does: "Add friend with waiting, one call, errors"}
+  data:
+    - {name: "findPeople, sendFriendRequest", does: "through W03-06"}
+offers:
+  - {name: PersonButton, gets: "person ID", gives: "the right button for the person's relation"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Query.findPeople(text) : [PersonResult]", when: "3 or more letters, after the pause", after: "rows with buttons; relations set", repeat: "yes (a read)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.sendFriendRequest(input: PersonIdInput) : RelationPayload", when: "Add friend", after: "Request sent, or friends", repeat: "yes (sets a state; one request)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: PENDING_LIMIT, user_sees: "You have 50 requests waiting. Wait for answers or cancel some."}
+  - {code: FRIEND_LIMIT, user_sees: "You or they already have 500 friends."}
+  - {code: DECLINED_RECENTLY, user_sees: "You can send another request to this person after 7 days."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment. (only after 10 s of waiting)"}
+  - {code: FIELD_INVALID, user_sees: "Type at least 3 letters."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "search text and results", kept_in: "memory", until: "the tab closes or the page is left"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: none
+  inp: "A click redraws one row."
+  cls: "Buttons sized for 'Request sent'."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["The box and every button reachable with Tab."]
+  focus: ["Focus stays on the button after it changes."]
+  screen_reader: ["The number of results is read politely; buttons are named with the person."]
+security:
+  network: []
+  shown_text: ["Names as plain text; no emails."]
+  access: ["Customers only; the backend filters who can be found."]
+  device: ["The search text isn't saved or put in the address."]
+  never_log: ["Search texts", "Names"]
+configuration:
+  - web.ui.search-pause-ms (300)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "customers John A and John B, a vendor John, the Super Admin, a suspended John and the user John", when: "the user searches 'joh'", then: "only John A and John B show, each with the right button", covers: [FR-FR-02]}
+  - {id: AC-2, given: "a person with no relation", when: "the user presses Add friend", then: "the button shows Request sent and the person gets a request and a notification", covers: [FR-FR-03]}
+  - {id: AC-3, given: "Ravi's request to the user, and a second pair pressing Add friend at the same moment", when: "the user searches Ravi, and the pair's requests arrive", then: "Ravi shows Accept, and the pair end as friends with no request left", covers: [FR-FR-08]}
+  - {id: AC-4, given: "a user with 50 pending requests, and one with 500 friends", when: "each presses Add friend", then: "each sees its limit text", covers: [FR-FR-10]}
+  - {id: AC-5, given: "a double-click on Add friend, and Add friend on a friend", when: "the requests are counted", then: "one request and nothing new", covers: [FR-FR-11]}
+tests:
+  unit: ["useFindPeople: 3 letters, late answers, Retry-After", "useSendRequest: each answer and error"]
+  component: ["PersonButton in all four relations", "FindPeopleTab: short, nothing, 20 note"]
+  browser: ["AC-1 to AC-5 with the fake backend and two users"]
+  accessibility: ["axe on the tab"]
+fake_data: ["People named John of each kind; limits; a decline 3 days ago"]
+storybook: ["FindPeopleTab", "PersonButton: four relations, working"]
+out_of_scope: ["Accept and Decline themselves (W11-02)"]
+done_when:
+  - All acceptance criteria pass.

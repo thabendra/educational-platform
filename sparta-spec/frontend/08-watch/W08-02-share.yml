@@ -1,0 +1,146 @@
+# W08-02 · Share
+id: W08-02
+title: "Share"
+module: "M08 Watch"
+step: 3
+status: "ready"
+depends_on:
+  - W08-01
+  - W02-09
+used_by:
+  - W18-02
+goal: "The user sends a video to up to 20 friends, one notice each, also after a double-click."
+pages: []
+requirements:
+  functional:
+    - FR-WT-15
+    - FR-NT-10
+  non_functional: []
+  change_requests: []
+design:
+  - M08.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer watching a video
+  i_want: to send it to some of my friends
+  so_that: they get one notice each and can watch it too (FR-WT-15, M08.5)
+priority: Must
+preconditions:
+  - "W08-01 (details) and W02-09 (dialogs) are done."
+postconditions:
+  - "ShareButton opens a dialog in which the customer chooses up to 20 friends and sends the video once."
+business_rules:
+  - "Customers only; the button sits in the details row (W08-01). The dialog's code loads when the pointer or focus comes near the button (M08.8)."
+  - "FR-WT-15: the dialog (W02-09 Dialog, title 'Share video') holds the friend picker, which the page puts in (W11-05, M08 doesn't import it): only the user's friends, with a search. At most 20 can be chosen (M08.2); '3 of 20 chosen' shows after the first choice; the picker tells why the 21st can't be chosen."
+  - "No friends yet: 'You can share videos with friends. Add a friend first.' with a link to /friends?tab=find."
+  - "Sending: shareVideo {idempotencyKey, videoId, friendIds} through useChange (W03-06). Share is off until one friend is chosen and while it sends (W02-02 working)."
+  - "FR-NT-10 / NFR-DI-02: one key is made when the user presses Share and is kept for repeats of that send (W03-02 may repeat it after a lost answer), so a double-click or a repeat sends one notice to each friend. A new key is made only for a new send after the dialog was closed or after a refusal."
+  - "Done: the dialog closes; a toast says 'Shared with 3 friends.' (sharedWithCount)."
+  - "NOT_FRIENDS (someone removed the friendship meanwhile): the dialog stays, shows the catalogue text 'You can only do this with friends.' and loads the friends again (markOld friends); nothing was sent."
+  - "VIDEO_UNAVAILABLE: toast 'This video is unavailable.' and the dialog closes."
+  - "RATE_LIMITED and SERVICE_UNAVAILABLE: the message in the dialog; the choices stay."
+  - "M08.9: the browser sends only friend IDs; the backend checks each friendship. A shared link gives no access: the friend must be logged in as a customer (FR-WT-15)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Share button", "Dialog: title, friend picker (place), count, message place, Cancel and Share"]
+  wide: "A medium dialog."
+  narrow: "The dialog fills the screen."
+  states: {loading: "The picker's grey rows.", empty: "You can share videos with friends. Add a friend first.", filled: "Friends with checkboxes.", working: "Share working; choices locked.", error: "Message in the dialog.", offline: "The no-network text in the dialog; choices stay."}
+  texts:
+    - {where: "button", text: "Share"}
+    - {where: "dialog title", text: "Share video"}
+    - {where: "count", text: "3 of 20 chosen"}
+    - {where: "no friends", text: "You can share videos with friends. Add a friend first."}
+    - {where: "no friends link", text: "Find people"}
+    - {where: "toast", text: "Shared with 3 friends."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer presses Share; the dialog opens with their friends."
+    - "2. They choose 3; '3 of 20 chosen'; they press Share."
+    - "3. The dialog closes; 'Shared with 3 friends.'; each friend gets one notice."
+  alternative_flows:
+    - name: Friendship removed meanwhile
+      steps:
+        - "NOT_FRIENDS — the message; the list loads again without that friend; nothing was sent."
+  edge_cases:
+    - "Double-click on Share — one notice each."
+    - "Lost answer — W03-02 repeats with the same key; one notice each."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ShareButton, gets: "a video ID, the picker element", tells: "nothing"}
+    - {component: ShareDialog, gets: "chosen count, state", tells: "share, cancel"}
+  controller:
+    - {name: useShare, does: "the key per send, sending, error handling, the result"}
+  data:
+    - {name: shareVideo, does: "the mutation through W03-06, marking friends old after NOT_FRIENDS"}
+offers:
+  - {name: ShareButton, gets: "a video ID and the friend picker (W11-05)", gives: "the button and its dialog"}
+places:
+  - "The friend picker inside the dialog (W11-05), put in by the page."
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.shareVideo(input: ShareVideoInput) : SharePayload", when: "Share with 1 to 20 friends chosen", after: "the dialog closes with 'Shared with N friends.'", repeat: "yes with the same idempotencyKey (one notice each)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FRIENDS, user_sees: "You can only do this with friends. (the list loads again)"}
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable. (the dialog closes)"}
+  - {code: FIELD_INVALID, user_sees: "Check this field."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "chosen friends and the send's key", kept_in: "memory", until: "the dialog closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The dialog's code is already loaded when the button is pressed."
+  cls: "The dialog lies over the page."
+  size: "under 3 KB compressed besides the picker"
+accessibility:
+  keyboard: ["The dialog traps focus; Esc closes it (W02-09)."]
+  focus: ["The picker's search on open; back to Share after closing."]
+  screen_reader: ["The count is read politely; the result toast is read."]
+security:
+  network: ["Only friend IDs and the video ID are sent."]
+  shown_text: ["Friend names as text."]
+  access: ["Customers only; the backend checks each friendship."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer with friends and non-friends", when: "the Share dialog opens", then: "only friends are listed, at most 20 can be chosen, and a logged-out friend opening the link must log in to watch", covers: [FR-WT-15]}
+  - {id: AC-2, given: "3 friends chosen", when: "Share is double-clicked and the first answer is lost", then: "each friend gets exactly one notice", covers: [FR-NT-10]}
+  - {id: AC-3, given: "a friend who removes the friendship while the dialog is open", when: "Share is pressed", then: "'You can only do this with friends.' shows, the list loads again and nothing was sent", covers: [FR-WT-15]}
+  - {id: AC-4, given: "a customer without friends", when: "Share is pressed", then: "the no-friends text with Find people shows", covers: [FR-WT-15]}
+tests:
+  unit: ["useShare: one key per send, new key after a refusal"]
+  component: ["ShareDialog in every state with a fake picker"]
+  browser: ["AC-1 to AC-4 with the fake backend"]
+  accessibility: ["axe on the open dialog"]
+fake_data: ["A customer with 25 friends, one without friends; NOT_FRIENDS"]
+storybook: ["ShareDialog: choosing, 20 chosen, no friends, NOT_FRIENDS"]
+out_of_scope: ["The friend picker (W11-05)", "Notices (backend, W13)"]
+done_when:
+  - All acceptance criteria pass.

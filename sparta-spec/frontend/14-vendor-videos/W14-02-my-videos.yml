@@ -1,0 +1,152 @@
+# W14-02 · My videos
+id: W14-02
+title: "My videos"
+module: "M14 Vendor videos"
+step: 3
+status: "ready"
+depends_on:
+  - W02-07
+  - W02-12
+used_by:
+  - W14-03
+  - W14-04
+goal: "The vendor's videos with status and numbers, which follow the backend live."
+pages:
+  - V-03
+requirements:
+  functional:
+    - FR-VL-02
+    - FR-VL-03
+    - FR-VL-04
+    - FR-VL-08
+    - FR-VL-09
+    - FR-PR-03
+    - FR-PR-07
+    - FR-UP-03
+  non_functional:
+    - NFR-PE-08
+  change_requests:
+    - CR-09
+    - CR-14
+design:
+  - M14.5
+  - M14.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor
+  i_want: a list of my videos with their status and numbers, kept up to date by itself
+  so_that: I know which videos are ready, rejected or need another delete (FR-VL-02, FR-VL-03, M14.5)
+priority: Must
+preconditions:
+  - "W02-07 (lists and tables) and W02-12 (paging) are done."
+postconditions:
+  - "/vendor/videos (V-03) lists the vendor's videos, 20 on a page, with page buttons."
+business_rules:
+  - "FR-VL-02 / FR-VL-04 / FR-VL-08: myVideos(search, page, pageSize: 20) through W03-06: only the vendor's own videos, newest upload first, 20 on a page with PageButtons (W02-12). Page and search are in the address (?page=, ?q=, W01-01). A page number above the last opens the last page."
+  - "FR-VL-03 / FR-UP-03: each video (W02-07 table; below 960 px a small box): picture (16:9 place), title, upload date (uploadedAt), status, views, likes and doubts ('3 open · 5 solved'; null from Chat → '–')."
+  - "Status (M14.5): Preparing (FR-PR-03) → an empty picture, title not a link, Delete; Available → picture and numbers, title links to /vendor/video/[id], Delete; Rejected (CR-09) → the reason in plain words, title not a link, Delete; Delete failed → 'Hidden from customers. Try again.', Delete again (W14-04). A video still uploading isn't listed (it is in M15's progress box)."
+  - "FR-PR-07 / FD-47: the list loads again when 'notification arrived' is about a video (or has no kind) and on 'upload ended' (M15), so 'Preparing' becomes 'Available' by itself; the page, the scroll place and an open dialog stay."
+  - "FR-VL-09: no videos: 'You have no videos yet.' with 'Upload video' (/vendor/upload)."
+  - "CR-14: 20 per page (decided in design)."
+  - "NFR-PE-08: the list is on the screen within 2 s p95 at capacity; pictures further down load later."
+  - "Errors: the list can't load → ErrorBox with Try again; a running upload goes on."
+  - "CSR page in the app layout, vendors only. Loaded data follows the normal rule of W03-06 (30 s)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-03]
+  decisions: [FD-47]
+  prototype: [V-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title 'My videos' with Upload video and search (W14-03)", "Table: picture, title, uploaded, status, views, likes, doubts, action", "Page buttons"]
+  wide: "A table."
+  narrow: "Below 960 px each row is a small box."
+  states: {loading: "Grey rows.", empty: "You have no videos yet.", filled: "Rows.", working: none, error: "ErrorBox with Try again.", offline: "The loaded page stays; a first load shows the no-network text."}
+  texts:
+    - {where: "statuses", text: "Preparing · Available · Rejected · Delete failed"}
+    - {where: "delete failed", text: "Hidden from customers. Try again."}
+    - {where: "doubts", text: "3 open · 5 solved"}
+    - {where: "empty", text: "You have no videos yet."}
+    - {where: "empty button", text: "Upload video"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A vendor opens My videos; 20 videos show, newest first."
+    - "2. A preparing video becomes ready; within seconds its row shows 'Available' without a reload."
+    - "3. They open page 2; the address has ?page=2."
+  alternative_flows: []
+  edge_cases:
+    - "?page=99 with 3 pages — page 3 opens."
+    - "Chat down — doubts show '–'; everything else works."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: MyVideosPage, gets: "the page of videos", tells: "page, try again"}
+    - {component: MyVideoRow, gets: "a video and what its status allows", tells: "delete, delete again"}
+  controller:
+    - {name: useMyVideos, does: "page and search from the address, status rules, load again on notifications"}
+  data:
+    - {name: myVideos, does: "through W03-06"}
+offers: []
+places:
+  - "Search above the table (W14-03)"
+  - "Delete dialogs (W14-04)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.myVideos(search, page, pageSize: 20) : MyVideoPage", when: "the page opens, page or search changes, notifications about videos, upload ended", after: "rows show", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["notification arrived (video or no kind)", "upload ended"]}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "page and search", kept_in: "address ?page= ?q=", until: "changed or leaving"}
+  - {what: "pages of videos", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows."
+  inp: "At most 20 rows; a change redraws little."
+  cls: "Grey rows in the final size; pictures in a fixed 16:9 place."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Titles, buttons and page buttons with Tab."]
+  focus: ["The table heading after a page change."]
+  screen_reader: ["The table has column headers; the status is read with the title."]
+security:
+  network: []
+  shown_text: ["Titles and reasons as plain text."]
+  access: ["Vendors only; own videos only (token)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "vendors A and B with videos", when: "A opens My videos", then: "only A's videos show, newest upload first", covers: [FR-VL-02, FR-VL-04]}
+  - {id: AC-2, given: "videos in each status", when: "the list shows", then: "each row has picture, title, upload date, status (a rejected one with its reason), views, likes, open and solved doubts and the right button", covers: [FR-VL-03, CR-09, FR-UP-03]}
+  - {id: AC-3, given: "45 videos", when: "the vendor uses the page buttons", then: "20, 20 and 5 show and the page is in the address", covers: [FR-VL-08, CR-14]}
+  - {id: AC-4, given: "a new vendor", when: "My videos opens and Upload video is clicked", then: "the empty message shows and the upload page opens", covers: [FR-VL-09]}
+  - {id: AC-5, given: "a preparing video", when: "preparation ends with the page open", then: "the row shows 'Available' without a reload and the vendor's notification list has 'available'", covers: [FR-PR-03, FR-PR-07]}
+  - {id: AC-6, given: "capacity load", when: "the list time is measured", then: "it is within 2 s p95", covers: [NFR-PE-08]}
+tests:
+  unit: ["useMyVideos: address, status rules, reload"]
+  component: ["MyVideoRow for each status, narrow box", "MyVideosPage: empty, error"]
+  browser: ["AC-1 to AC-5 with the fake backend", "AC-6 in the load test"]
+  accessibility: ["axe on the table", "keyboard only"]
+fake_data: ["45 videos in all statuses; a second vendor; Chat down"]
+storybook: ["MyVideosPage: filled, empty", "MyVideoRow per status"]
+out_of_scope: ["Search (W14-03)", "Delete (W14-04)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,189 @@
+# VID-11 · Resume positions and watch history
+id: VID-11
+title: "Resume positions and watch history"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-10
+used_by:
+  - VID-12
+  - VID-16
+  - VID-24
+goal: "Save positions every 10 seconds and keep one history row per video."
+requirements:
+  functional:
+    - FR-RS-01
+    - FR-RS-02
+    - FR-RS-03
+    - FR-RS-04
+    - FR-RS-05
+    - FR-RS-06
+    - FR-RS-07
+    - FR-RS-08
+    - FR-HI-01
+    - FR-HI-02
+    - FR-HI-03
+    - FR-HI-04
+    - FR-HI-05
+    - FR-HI-06
+    - FR-HI-07
+    - FR-HI-08
+  non_functional: []
+  change_requests:
+    - CR-20
+architecture:
+  - §5.3
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: my place in each video remembered on every device, and a History page of what I watched
+  so_that: I continue where I stopped and can find videos again
+priority: Must
+actors: [Customer, Video]
+preconditions:
+  - "VID-10 (watch page) is done."
+postconditions:
+  - "gRPC VideoService/SavePosition, ListHistory, RemoveHistoryEntry and ClearHistory served; GetWatchVideo fills resumePositionSec; the watch_history table exists."
+business_rules:
+  - "FR-RS-01 / FR-RS-02: the player saves every 10 s while playing, on pause and on leaving (fetch keepalive); the newest save wins on every device."
+  - "FR-RS-03 / FR-HI-01: the player sends its first save only after 10 s of watching; that save also creates the History entry (one row per customer and video; watching again moves it to the top)."
+  - "FR-RS-06: ended = true clears the position and sets finished = true (\"Watched\" label, FR-HI-02); the next open starts at 0:00."
+  - "FR-RS-04 / FR-HI-03: a position counts only if last_watched_at is within video.watch.resume-retention-days (7); Continue watching = rows with a position within 7 days, unfinished."
+  - "FR-RS-05: GetWatchVideo returns resumePositionSec when valid (the player shows \"Resumed from mm:ss · Start over\")."
+  - "FR-RS-07 (CR-20): played_s adds up the real playback over several visits. The player sends playedSec = the total it got from GetWatchVideo + what it played since. The server stores GREATEST(played_s, LEAST(playedSec, played_s + allowed)), allowed = now − the later of stream_start (VID-10) and last_watched_at; no stream_start or Redis down → no increase (the position is still saved). Sending the total makes a repeated save harmless."
+  - "FR-RS-07 (CR-20): the sum counts as 0 when last_watched_at is older than video.watch.resume-retention-days (7), and is set to 0 when ended = true or when VID-12 accepts a view report. GetWatchVideo returns it as playedSec (0 for vendors and when there is no row)."
+  - "FR-HI-04: search by part of the title or channel name, ignoring capital letters."
+  - "FR-HI-05: remove one entry (and its position) or clear all; views and likes are not touched."
+  - "FR-HI-07: only AVAILABLE videos are shown (deleted ones are also removed by VID-16); a suspended vendor's videos stay (E-4)."
+  - "FR-HI-08: 15 per page, cursor paging (last_watched_at, video_id), same on every device; FR-HI-06: rows older than 90 days are purged (VID-24)."
+  - "Saves for a video that is not AVAILABLE → VIDEO_UNAVAILABLE (nothing saved). Only CUSTOMER."
+  - "About 100 writes per second at 1,000 viewers, straight to PostgreSQL (§5.3); position_s is in no index."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-09, UC-14, UC-15]
+  stories: [ST-06, ST-20]
+  journeys: [J-1]
+  decisions: ["§8.8 watch_history (history and resume in one row)", "§5.3 position saves"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "SavePosition {videoId, positionSec, playedSec, ended}: video AVAILABLE check (cached per pod 5 s); GET stream_start; INSERT INTO watch_history (user_id, video_id, position_s, played_s, finished, last_watched_at) VALUES (…, CASE ended THEN NULL ELSE positionSec, the checked played time (0 if ended), ended, now()) ON CONFLICT (user_id, video_id) DO UPDATE SET position_s = EXCLUDED.position_s, played_s = the formula above on the locked row (0 if ended), finished = EXCLUDED.finished, last_watched_at = now(), version + 1."
+    - "ListHistory {search, continueWatching, first ≤ 15, after}: JOIN videos (AVAILABLE) and vendor_copy; [search on lower(title) or lower(channel_name)]; [continueWatching: position_s IS NOT NULL AND NOT finished AND last_watched_at > now() - 7 days]; ORDER BY last_watched_at DESC, video_id DESC; cursor (CON-04)."
+    - "RemoveHistoryEntry {videoId}: DELETE the row → {removed: 0|1}. ClearHistory: DELETE all the user's rows in batches of 1,000 → {removed: n}."
+  alternative_flows: []
+  edge_cases:
+    - "Rewatching a finished video — the next save (ended false) stores the position and sets finished false; the Watched label comes back when it ends again."
+    - "Out-of-order saves from two devices — last write wins (FR-RS-02)."
+    - "Watching on two devices at once — the larger total is kept, so the time isn't counted twice."
+    - "A history entry is removed — its played time goes too; counted views stay (FR-HI-05)."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Mutation.savePosition, Query.watchHistory, Mutation.removeHistoryEntry, Mutation.clearHistory, WatchVideo.resumePositionSec, WatchVideo.playedSec"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/SavePosition}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/ListHistory}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/RemoveHistoryEntry}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/ClearHistory}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: watch_history
+      purpose: "History and resume point in one row per customer and video (§8.8)."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: video_id, type: uuid, null: false}
+        - {name: position_s, type: integer, null: true, notes: "empty = no resume point"}
+        - {name: played_s, type: integer, null: false, default: "0", notes: "real playback since the last view, over several visits (CR-20)"}
+        - {name: finished, type: boolean, null: false, default: "false"}
+        - {name: last_watched_at, type: timestamptz, null: false}
+        - {name: created_at, type: timestamptz, null: false, default: now()}
+        - {name: updated_at, type: timestamptz, null: false, default: now()}
+        - {name: version, type: bigint, null: false, default: "0"}
+      primary_key: [user_id, video_id]
+      unique: []
+      foreign_keys: ["watch_history_video_id_fk: video_id → videos(id)"]
+      checks: ["watch_history_position_ck: position_s IS NULL OR position_s >= 0", "watch_history_played_ck: played_s >= 0"]
+      indexes:
+        - {name: watch_history_user_recent_idx, columns: "user_id, last_watched_at DESC", reason: "History list (FR-HI-08)"}
+        - {name: watch_history_video_idx, columns: video_id, reason: "delete with the video (VID-16)"}
+        - {name: watch_history_last_idx, columns: last_watched_at, reason: "90-day purge (VID-24)"}
+      triggers: ["watch_history_set_updated_at"]
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: read}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: ["V6__create_watch_history.sql"]
+redis:
+  - {key: "stream_start:{userId}:{videoId}", value: "-", ttl: "-", written_by: "VID-10 (read here)"}
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → metadata"
+  authorization: ["CUSTOMER, own history only"]
+  input_validation: ["positionSec 0..duration", "playedSec ≥ 0", "search ≤ 100"]
+  data_classes: ["history: private"]
+  never_log: [search text]
+  threats:
+    - {threat: "Claiming more played time than real", mitigation: "the sum grows at most by the time since the last save and the first access"}
+rate_limits:
+  - {scope: "per user, savePosition", limit: "20 / min (@rateLimit)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Video DB, timeout: "statement 5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE; the player keeps only the latest position for its next save (§5.3)", cap: CONSISTENCY}
+consistency:
+  transactions: ["one upsert"]
+  races: [{case: "two devices", solution: "last write wins"}]
+  idempotency: "saves are idempotent (same position = same row)"
+caching:
+  - {what: "video AVAILABLE flag for saves", where: "Caffeine", ttl: "5 s", invalidation: "time"}
+performance:
+  targets:
+    - {metric: "savePosition", target: "≤ 100 ms p95", source: "100 writes/s"}
+    - {metric: "history page", target: "≤ 1 s p95", source: NFR-PE-01}
+  expected_load: "about 100 saves per second at peak"
+observability: {metrics: ["video_position_saves_total"], logs: [], alerts: []}
+configuration:
+  - video.watch.position-save-interval-sec
+  - video.watch.min-watch-sec
+  - video.watch.resume-retention-days
+  - video.history.page-size
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["The 10-second rule is applied by the player (the server can't see playback)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a save at 120 s on a laptop", when: "the phone opens the video", then: "resumePositionSec 120", covers: [FR-RS-01, FR-RS-02, FR-RS-05]}
+  - {id: AC-2, given: "ended true", when: "saved", then: "no position, finished true, Watched label", covers: [FR-RS-06, FR-HI-02]}
+  - {id: AC-3, given: "a position last watched 8 days ago", when: "the video opens", then: "no resume point; not in Continue watching", covers: [FR-RS-04, FR-HI-03]}
+  - {id: AC-4, given: "history entries", when: "searching \"java\"", then: "only entries whose title or channel matches", covers: [FR-HI-04]}
+  - {id: AC-5, given: "Clear all", when: "done", then: "history empty and resumed videos start at 0; view counts unchanged", covers: [FR-HI-05]}
+  - {id: AC-6, given: "a deleted video in history", when: "listed", then: "not shown", covers: [FR-HI-07]}
+  - {id: AC-7, given: "40 entries", when: "paged", then: "15, 15, 10, no duplicates", covers: [FR-HI-08]}
+  - {id: AC-8, given: "20 minutes watched yesterday", when: "the video opens and 5 more minutes are played and saved", then: "playedSec was 1200 on opening and is 1500 after it", covers: [FR-RS-07]}
+  - {id: AC-9, given: "a save 10 s after the last one", when: "it claims 10 more minutes", then: "played_s grows by about 10 s only, the position is saved", covers: [FR-RS-07]}
+  - {id: AC-10, given: "the same save sent twice", when: "both arrive", then: "played_s grows once", covers: [FR-RS-07]}
+tests:
+  unit: []
+  integration: ["Testcontainers + Redis: AC-1 to AC-10"]
+  contract: ["proto messages"]
+  api: ["@ApiTest for the four operations; @AccessTest per role"]
+  security: []
+  performance: ["100 saves per second for 5 min: p95 ≤ 100 ms"]
+test_data: ["demo customers"]
+local_run: ["GraphQL: mutation { savePosition(input: {videoId: \"…\", positionSec: 120, ended: false}) { saved } }"]
+out_of_scope: ["Views (VID-12); 90-day purge (VID-24)"]
+done_when: ["All acceptance criteria pass in CI."]

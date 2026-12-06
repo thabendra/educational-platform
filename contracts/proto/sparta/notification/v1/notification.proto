@@ -1,0 +1,108 @@
+// Notification service, called by GraphQL (notification.graphqls). Live pushes go over SSE
+// (asyncapi/notification-sse.yaml). Notification calls Engagement ListSubscribers for the new-video fan-out.
+syntax = "proto3";
+
+package sparta.notification.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sparta.contracts.notification.v1";
+
+import "google/protobuf/timestamp.proto";
+import "sparta/common/v1/common.proto";
+
+service NotificationService {
+  rpc ListNotifications(ListNotificationsRequest) returns (NotificationPage);
+  rpc GetBell(sparta.common.v1.Empty) returns (Bell);
+  // Errors: NOT_FOUND. Safe to repeat.
+  rpc MarkRead(sparta.common.v1.IdRequest) returns (Bell);
+  rpc MarkAllRead(sparta.common.v1.Empty) returns (Bell);
+  // Errors: NOT_FOUND.
+  rpc DeleteNotification(sparta.common.v1.IdRequest) returns (Bell);
+}
+
+enum NotificationType {
+  NOTIFICATION_TYPE_UNSPECIFIED = 0;
+  NEW_VIDEO = 1;
+  FRIEND_REQUEST = 2;
+  FRIEND_ACCEPTED = 3;
+  VIDEO_SHARED = 4;
+  GROUP_INVITE = 5;
+  MEMBER_REMOVED = 6;
+  GROUP_DELETED = 7;
+  DOUBT_ASKED = 8;
+  DOUBT_ANSWERED = 9;
+  DISCUSSION_READONLY = 10;
+  DISCUSSION_DELETED = 11;
+  POST_REPORTED = 12;
+  UPLOAD_DONE = 13;
+  UPLOAD_REJECTED = 14;
+  UPLOAD_AUTO_DELETED = 15;
+  VIDEO_AVAILABLE = 16;
+  DELETE_REPORTED = 17;
+}
+
+enum NotificationCategory {
+  NOTIFICATION_CATEGORY_UNSPECIFIED = 0;   // = all
+  VIDEOS = 1;
+  FRIENDS = 2;
+  DISCUSSIONS = 3;
+  UPLOADS = 4;
+  DOUBTS = 5;
+  REPORTS = 6;
+}
+
+enum TargetType {
+  TARGET_TYPE_UNSPECIFIED = 0;
+  VIDEO = 1;
+  DOUBT = 2;
+  FRIEND_REQUEST_TARGET = 3;
+  GROUP = 4;
+  ROOM = 5;
+  CHANNEL = 6;
+}
+
+enum ActionKind {
+  ACTION_KIND_UNSPECIFIED = 0;
+  FRIEND_REQUEST_ACTION = 1;
+  GROUP_INVITE_ACTION = 2;
+}
+
+enum ActionState {
+  ACTION_STATE_UNSPECIFIED = 0;
+  ACTION_PENDING = 1;
+  ACTION_HANDLED = 2;
+}
+
+message NotificationAction {
+  ActionKind kind = 1;
+  ActionState state = 2;
+  string target_id = 3;
+}
+
+message Notification {
+  string id = 1;
+  NotificationType type = 2;
+  NotificationCategory category = 3;
+  string text = 4;
+  google.protobuf.Timestamp created_at = 5;
+  bool read = 6;
+  bool unavailable = 7;
+  TargetType target_type = 8;
+  optional string target_id = 9;
+  optional NotificationAction action = 10;
+}
+
+message ListNotificationsRequest {
+  NotificationCategory category = 1;
+  bool unread_only = 2;
+  sparta.common.v1.PageRequest page = 3;   // default 20, at most 50
+}
+
+message NotificationPage {
+  repeated Notification items = 1;
+  sparta.common.v1.PageInfo page_info = 2;
+}
+
+message Bell {
+  int32 unread_count = 1;
+}

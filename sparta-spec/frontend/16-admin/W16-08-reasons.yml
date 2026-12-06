@@ -1,0 +1,122 @@
+# W16-08 · Reported delete reasons
+id: W16-08
+title: "Reported delete reasons"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-01
+used_by: []
+goal: "Why vendors deleted a video."
+pages:
+  - A-04
+requirements:
+  functional:
+    - FR-VM-09
+    - FR-DL-03
+  non_functional: []
+  change_requests: []
+design:
+  - M16.9
+  - M16.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: a list of the delete reasons vendors chose to report
+  so_that: I learn why vendors remove videos (FR-VM-09, M16.9)
+priority: Must
+preconditions:
+  - "W16-01 (admin lists) is done."
+postconditions:
+  - "/admin/reasons (A-04) lists the reported reasons."
+business_rules:
+  - "FR-VM-09: columns date, vendor, video title and reason. reportedDeleteReasons(page, pageSize: 20) through AdminList (W16-01), newest first, with pages; no search and no filter."
+  - "FR-DL-03: only reasons the vendor chose to report are here (backend); unreported reasons never reach this page."
+  - "There is nothing to click, because the video is already gone."
+  - "Empty: 'No reasons reported yet.'"
+  - "M16.12: when 'notification arrived' is about a reported delete reason (or has no kind), the list loads again if it is open, keeping the page."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-14]
+  decisions: []
+  prototype: [A-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Reasons list (W16-01) without search"]
+  wide: "A table; the reason wraps."
+  narrow: "Small boxes."
+  states: {loading: "Grey rows.", empty: "No reasons reported yet.", filled: "Rows.", working: none, error: "ErrorBox with Try again.", offline: "The loaded page stays."}
+  texts:
+    - {where: "empty", text: "No reasons reported yet."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A vendor deletes a video and reports the reason."
+    - "2. The Super Admin's open page loads again and the reason is at the top."
+  alternative_flows: []
+  edge_cases:
+    - "A reason without report — never here."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: DeleteReasonsPage, gets: "the list", tells: "page, try again"}
+  controller:
+    - {name: useDeleteReasons, does: "columns, reload on notifications"}
+  data:
+    - {name: reportedDeleteReasons, does: "through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Query.reportedDeleteReasons(page, pageSize: 20) : ReportedDeleteReasonPage", when: "open, page, a delete-reason notification", after: "rows", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: ["notification arrived (delete reason or no kind)"]}
+errors:
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "reason pages", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The first rows."
+  inp: none
+  cls: "Grey rows in the final height."
+  size: "under 1.5 KB compressed"
+accessibility:
+  keyboard: ["Page buttons with Tab."]
+  focus: ["The table heading after a page change."]
+  screen_reader: ["The table has column headers."]
+security:
+  network: []
+  shown_text: ["Reasons and titles as plain text; links can't be clicked (6.7)."]
+  access: ["Super Admin only (backend)."]
+  device: []
+  never_log: ["Reasons"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a reported reason", when: "the page opens", then: "it shows with date, vendor and video title", covers: [FR-VM-09]}
+  - {id: AC-2, given: "one reported and one unreported reason", when: "the page opens", then: "only the reported one shows", covers: [FR-DL-03]}
+tests:
+  unit: ["useDeleteReasons: reload"]
+  component: ["DeleteReasonsPage: empty, filled"]
+  browser: ["AC-1, AC-2 with the fake backend"]
+  accessibility: ["axe on the page"]
+fake_data: ["Reported and unreported reasons"]
+storybook: ["DeleteReasonsPage"]
+out_of_scope: ["The vendor's delete dialog (W14-04)"]
+done_when:
+  - All acceptance criteria pass.

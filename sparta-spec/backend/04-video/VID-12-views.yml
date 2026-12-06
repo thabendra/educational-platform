@@ -1,0 +1,149 @@
+# VID-12 · View counting
+id: VID-12
+title: "View counting"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-10
+  - VID-11
+used_by:
+  - VID-16
+  - VID-24
+goal: "Count a view at three quarters of real playback, added up over visits, once per customer per video per 24 hours."
+requirements:
+  functional:
+    - FR-RS-07
+  non_functional:
+    - NFR-DI-03
+  change_requests:
+    - CR-20
+architecture:
+  - §5.3
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor (and every viewer)
+  i_want: a view counted only when someone really watched three quarters of a video, once a day per person
+  so_that: view counts are honest and can't be pushed up by seeking or reloading (FR-RS-07)
+priority: Must
+actors: [Customer's player, Video]
+preconditions:
+  - "VID-10 (stream_start record) and VID-11 (watch_history.played_s) are done."
+postconditions:
+  - "gRPC VideoService/RecordView served; the views table exists."
+business_rules:
+  - "FR-RS-07: the player counts real playback seconds (seeking doesn't count), added up over several visits (CR-20, VID-11), and reports when the sum reaches video.views.threshold (0.75) of the duration."
+  - "Server checks: playedSec ≥ 0.75 × duration_s; playedSec ≤ played_s (VID-11; 0 when no row or last watched over 7 days ago) + (now − the later of stream_start and last_watched_at) + 5 s, so a report can't claim more playback than time has passed; video AVAILABLE (VIDEO_UNAVAILABLE)."
+  - "Once per customer per video per video.views.window-hours (24): views (user_id, video_id, last_counted_at); counted only when there is no row or last_counted_at < now − 24 h."
+  - "CR-20: a report that passes the checks sets watch_history.played_s to 0, also when the last view is under 24 h old. The next view needs three quarters again."
+  - "One transaction: lock the watch_history row, upsert views and UPDATE videos SET view_count = view_count + 1, version + 1 (NFR-DI-03: count and rows never disagree)."
+  - "Reply {counted: true|false}; a not-counted report is not an error."
+  - "Only CUSTOMER (vendors watching their own videos don't add views)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-08]
+  stories: [ST-06]
+  journeys: []
+  decisions: ["§5.3 views", "§8.8 views table", "§8.12 views rows 24 h"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. RecordView {videoId, playedSec}: role; video AVAILABLE with duration; GET stream_start:{user}:{video} (missing → counted false)."
+    - "2. Checks; fail → counted false."
+    - "3. Transaction: SELECT the watch_history row FOR UPDATE (check 2 uses it) and set played_s = 0; INSERT INTO views … ON CONFLICT (user_id, video_id) DO UPDATE SET last_counted_at = now() WHERE views.last_counted_at < now() - interval '24 hours' RETURNING 1 → a row returned → UPDATE videos view_count + 1."
+    - "4. Reply."
+  alternative_flows: []
+  edge_cases:
+    - "Two reports at the same moment — the conditional upsert lets one count."
+    - "Half today and half tomorrow — one view when the sum reaches three quarters (CR-20)."
+    - "Watching for 23 h and again — one view; after 24 h, a second view."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: VIDEO_UNAVAILABLE, text: "This video is unavailable."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Mutation.recordView"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/RecordView}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables:
+    - name: views
+      purpose: "Last counted view per customer and video, for once per 24 h (§8.8); rows older than 24 h are purged (VID-24)."
+      columns:
+        - {name: user_id, type: uuid, null: false}
+        - {name: video_id, type: uuid, null: false}
+        - {name: last_counted_at, type: timestamptz, null: false}
+      primary_key: [user_id, video_id]
+      unique: []
+      foreign_keys: ["views_video_id_fk: video_id → videos(id)"]
+      checks: []
+      indexes:
+        - {name: views_last_idx, columns: last_counted_at, reason: "purge after 24 h"}
+        - {name: views_video_idx, columns: video_id, reason: "delete with the video"}
+      triggers: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: "update view_count"}
+    - {name: watch_history, owner_spec: VID-11, access: "read and reset played_s"}
+  migrations: ["V7__create_views.sql"]
+redis:
+  - {key: "stream_start:{userId}:{videoId}", value: "-", ttl: "-", written_by: "VID-10 (read here)"}
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["CUSTOMER"]
+  input_validation: ["playedSec ≥ 0"]
+  data_classes: ["views rows: private (24 h)"]
+  never_log: []
+  threats:
+    - {threat: "Inflating views", mitigation: "75 % rule, time check against stream_start and the last save, once per 24 h, 10 / min limit"}
+rate_limits:
+  - {scope: "per user, recordView", limit: "10 / min (@rateLimit)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Video DB / Redis, timeout: "5 s / 200 ms", retry: none, breaker: no, on_failure: "UNAVAILABLE; the view is lost (accepted)", cap: CONSISTENCY}
+consistency:
+  transactions: ["played_s reset + views upsert + view_count"]
+  races: [{case: "parallel reports", solution: "conditional upsert"}]
+  idempotency: "once per 24 h"
+caching: []
+performance:
+  targets: [{metric: "recordView", target: "≤ 300 ms p95", source: NFR-PE-07}]
+  expected_load: "a few per second at peak"
+observability: {metrics: ["video_views_total{counted}"], logs: [], alerts: []}
+configuration:
+  - video.views.threshold
+  - video.views.window-hours
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A view can be lost if the database is down at the report."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a 40-minute video watched 30 minutes since stream access", when: "reported", then: "counted; view_count + 1", covers: [FR-RS-07]}
+  - {id: AC-2, given: "a report of 30 minutes 2 minutes after stream access", when: "reported", then: "not counted", covers: [FR-RS-07]}
+  - {id: AC-3, given: "counted today", when: "reported again in 23 h", then: "not counted; after 24 h counted", covers: [FR-RS-07]}
+  - {id: AC-4, given: "two reports at once", when: "both run", then: "one view", covers: [NFR-DI-03]}
+  - {id: AC-5, given: "a 60-minute video, 30 minutes watched yesterday", when: "15 more minutes are watched today and reported", then: "counted; played_s is 0", covers: [FR-RS-07]}
+  - {id: AC-6, given: "30 minutes watched 8 days ago", when: "15 more minutes are watched and 45 are reported", then: "not counted", covers: [FR-RS-07]}
+tests:
+  unit: ["checks"]
+  integration: ["Testcontainers + Redis: AC-1 to AC-6"]
+  contract: ["proto"]
+  api: ["@ApiTest recordView; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["GraphQL: mutation { recordView(input: {videoId: \"…\", playedSec: 1800}) { counted } }"]
+out_of_scope: ["Like counts (VID-19)"]
+done_when: ["All acceptance criteria pass in CI."]

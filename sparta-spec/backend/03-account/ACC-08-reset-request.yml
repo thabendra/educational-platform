@@ -1,0 +1,163 @@
+# ACC-08 · Password reset: request
+id: ACC-08
+title: "Password reset: request"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-03
+  - ACC-06
+used_by:
+  - ACC-09
+goal: "Ask for a reset code with the same answer and timing for every email."
+requirements:
+  functional:
+    - FR-FP-01
+    - FR-FP-02
+    - FR-FP-03
+    - FR-FP-04
+    - FR-FP-09
+    - FR-FP-10
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.16
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Someone who forgot their password (any role)
+  i_want: to enter my email and get a reset code
+  so_that: I can get back in, while nobody can learn from the reply whether an email has an account
+priority: Must
+actors: [Customer, Vendor, Super Admin, Account, SES]
+preconditions:
+  - "ACC-03 (send_code, code limits shared with sign-up) and ACC-06 (users lookup) are done."
+postconditions:
+  - "POST /v1/password-resets and POST /v1/password-resets/{resetId}/resend served."
+  - "A pending reset exists in Account Redis for every request (a decoy for emails that get no code), so later steps behave the same for every email."
+business_rules:
+  - "FR-FP-02: the reply is always 202 ResetStarted {resetId, codeExpiresInSec, resendAfterSec} with the same message (\"If an account exists for this email, we've sent a code\"), for every email."
+  - "Same time too (account enumeration): Account replies first and does the lookup and the email after the reply, on a virtual thread."
+  - "FR-FP-10: only ACTIVE accounts get a code; unknown, SUSPENDED, REMOVED, INVITED and sign-up-only emails get a decoy pending reset (no code is sent and no code can match)."
+  - "FR-FP-03: 6 digits, 10 minutes, 5 wrong tries, resend after 60 s, and the 5-codes-per-hour limit shared with sign-up (code_count:{lower(email)}). The start request never answers with a limit error (FR-FP-02): if a limit is hit it still answers 202 and simply sends no new code. The resend operation does answer RESEND_TOO_SOON / CODE_LIMIT, the same for real and decoy resets."
+  - "FR-FP-04: a newer request (any tab or device) replaces the earlier code; the old resetId then gets 410 CODE_REPLACED in ACC-09."
+  - "FR-FP-09: works for every role."
+  - "Email failure after the reply: logged (WARN) and undo_send gives the limits back; the person sees no error (they already got 202) and can resend. Accepted: FR-FP-02 forbids a different reply."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-03]
+  stories: [ST-11]
+  journeys: []
+  decisions: ["§5.16 Flow 16 notes (reply first, same answer)", "§5.8 send_code reused", "§6.2 Lua"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. POST /v1/password-resets {email}; email format check (FIELD_INVALID)."
+    - "2. resetId = UUIDv7; reply 202 {resetId, codeExpiresInSec: 600, resendAfterSec: 60} immediately."
+    - "3. After the reply: e = lower(email); load the user by lower(email)."
+    - "4. EVALSHA send_code (reset mode) on e: if cooldown or hourly limit is hit → keep the current reset, stop; else write reset:{e} {resetId, userId or empty, decoy = (user missing or not ACTIVE), codeHash (random for decoys), codeExpiresAt, tries 0, used false}, reset_id:{resetId} → e, both 1 h; the older resetId's mapping stays, so its verify sees another current resetId (CODE_REPLACED)."
+    - "5. Not a decoy → send the reset email through SES (one short retry); on failure undo_send and log WARN."
+    - "Resend (POST /v1/password-resets/{resetId}/resend): reset_id → e; missing → 404 RESET_NOT_FOUND; not the current resetId → 404 RESET_NOT_FOUND; send_code resend mode (cooldown → RESEND_TOO_SOON, limit → CODE_LIMIT); new code (real) or new random hash (decoy); email for real ones; 202."
+  alternative_flows:
+    - name: Account Redis down
+      steps:
+        - "The 202 is still sent (the reply never depends on the lookup); the background step fails and logs ERROR; the person can try again."
+  edge_cases:
+    - "Sign-up pending for the email, no account — decoy (FR-FP-10); the sign-up's own code is not touched."
+    - "Two requests for one email from two tabs — the second replaces the first (newest resetId wins)."
+    - "Timing of resend — real and decoy resets run the same script and the email is sent after the reply, so the times match."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: RESET_NOT_FOUND, text: "This reset has expired. Please start again."}
+  - {code: RESEND_TOO_SOON, text: "You can request a new code in {retryAfterSec} seconds."}
+  - {code: CODE_LIMIT, text: "Too many codes requested. Try again in an hour."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: startPasswordReset, path: "POST /v1/password-resets"}
+    - {contract: openapi/account-api.yaml, operation: resendPasswordResetCode, path: "POST /v1/password-resets/{resetId}/resend"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: read}
+  migrations: []
+redis:
+  - {key: "reset:{lower(email)}", value: "hash: resetId, userId, decoy, codeHash, codeExpiresAt, tries, used", ttl: 1 h, written_by: "send_code (reset mode)", notes: "one per account (FR-FP-13 deletes it)"}
+  - {key: "reset_id:{resetId}", value: "lower(email)", ttl: 1 h, written_by: "send_code (reset mode)"}
+  - {key: "code_cooldown:{lower(email)}, code_count:{lower(email)}", value: "as ACC-03", ttl: "60 s / 1 h", written_by: send_code, notes: "shared with sign-up (FR-SU-14)"}
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "public"
+  authorization: []
+  input_validation: ["email format, ≤ 254"]
+  data_classes: ["code: secret; email: private"]
+  never_log: [email, code]
+  threats:
+    - {threat: "Account enumeration through the reply or its timing", mitigation: "same 202, reply before lookup, decoys for later steps"}
+    - {threat: "Inbox flooding", mitigation: "60 s cooldown, 5 per hour per email (shared), 10 / min per IP (GW-03)"}
+rate_limits:
+  - {scope: per IP, limit: "10 / min (gateway.rate-limit.public-form-per-ip-per-min)", reply: "429 RATE_LIMITED"}
+  - {scope: per email, limit: "1 / 60 s, 5 / hour (shared with sign-up)", reply: "start: silent; resend: 429 RESEND_TOO_SOON / CODE_LIMIT"}
+resilience:
+  - {dependency: SES, timeout: "about 3 s with one retry", retry: 1, breaker: "yes", on_failure: "undo_send, WARN (reply already sent)", cap: AVAILABILITY}
+  - {dependency: Account Redis, timeout: 200 ms, retry: none, breaker: no, on_failure: "background step fails, ERROR log", cap: CONSISTENCY}
+consistency:
+  transactions: ["send_code atomic"]
+  races:
+    - {case: "two starts at once", solution: "send_code atomic; newest resetId wins"}
+  idempotency: "not idempotent (each accepted request may send a code, limited)"
+caching: []
+performance:
+  targets:
+    - {metric: "start reply", target: "≤ 100 ms p95 and independent of the email", source: "FR-FP-02 (timing)"}
+  expected_load: "low"
+observability:
+  metrics: ["account_reset_started_total{kind=real|decoy}"]
+  logs: [{event: reset.started, level: INFO, fields: "resetId, requestId (never whether it is a decoy, never the email)"}]
+  alerts: ["email-failing (PLT-17)"]
+configuration:
+  - account.code.ttl-sec
+  - account.code.resend-cooldown-sec
+  - account.code.per-email-per-hour
+  - gateway.rate-limit.public-form-per-ip-per-min
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["If the reset email fails after the reply, the person sees no error and must resend (FR-FP-02 forbids a different reply)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an active account and an unknown email", when: "each starts a reset", then: "the same 202 body shape and message; response times within 20 ms of each other", covers: [FR-FP-02]}
+  - {id: AC-2, given: "an active account", when: "it starts a reset", then: "one email with a 6-digit code arrives", covers: [FR-FP-03]}
+  - {id: AC-3, given: "a suspended account, a removed one and a sign-up-only email", when: "each starts a reset", then: "no email is sent and the reply is the same 202", covers: [FR-FP-10]}
+  - {id: AC-4, given: "a reset started twice", when: "the first resetId is used to verify (ACC-09)", then: "410 CODE_REPLACED", covers: [FR-FP-04]}
+  - {id: AC-5, given: "5 codes sent for this email this hour", when: "a new reset starts", then: "202 and no new email; resend gives 429 CODE_LIMIT", covers: [FR-FP-03, FR-SU-14]}
+  - {id: AC-6, given: "a decoy reset and a real one", when: "each is resent within 60 s", then: "both get 429 RESEND_TOO_SOON", covers: [FR-FP-02]}
+tests:
+  unit: []
+  integration: ["Testcontainers Redis + PostgreSQL + LocalStack SES: AC-1 to AC-6"]
+  contract: ["replies match ResetStarted"]
+  api: ["REST Assured: start and resend"]
+  security: ["AC-1 timing over 50 runs; email never logged"]
+  performance: []
+test_data: []
+local_run:
+  - "curl -X POST localhost:8080/v1/password-resets -d '{\"email\":\"demo-customer-01@example.test\"}'"
+out_of_scope:
+  - "Verify (ACC-09) and set the new password (ACC-10)"
+done_when:
+  - All acceptance criteria pass in CI.

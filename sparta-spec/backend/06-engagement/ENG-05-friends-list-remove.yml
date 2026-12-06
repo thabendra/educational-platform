@@ -1,0 +1,127 @@
+# ENG-05 · Friends list and remove friend
+id: ENG-05
+title: "Friends list and remove friend"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-04
+used_by:
+  - ENG-12
+goal: "List and search friends and requests; remove a friend."
+requirements:
+  functional:
+    - FR-FR-01
+    - FR-FR-06
+    - FR-FR-07
+    - FR-GR-13
+  non_functional: []
+  change_requests: []
+architecture:
+  - §8.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: a Friends page with my friends (searchable) and my received and sent requests, and a way to remove a friend
+  so_that: I can manage my friends in one place (FR-FR-01, FR-FR-06, FR-FR-07)
+priority: Must
+actors: [Customer, GraphQL (myFriends, friendRequests, removeFriend), Engagement]
+preconditions:
+  - "ENG-04 (accept) is done."
+postconditions:
+  - "gRPC EngagementService/ListFriends, ListFriendRequests and RemoveFriend served."
+business_rules:
+  - "FR-FR-01: two tabs: Friends, and Requests with Received and Sent (direction)."
+  - "Friends: friend_pairs WHERE status = 'FRIENDS' AND (user_lo = me OR user_hi = me), the other person's PersonCard from user_copy; newest friendship first (friends_since DESC, then id)."
+  - "FR-FR-06: search by name or username: trimmed, 1–50 characters, partial, capital letters ignored, wildcards escaped; at most 500 friends, so the search filters the joined rows without its own index."
+  - "Requests: PENDING rows where requester_id ≠ me (RECEIVED) or = me (SENT), newest first (requested_at DESC, then id). A suspended requester's request is still shown in Received (CR-07)."
+  - "A suspended friend stays in the list (suspension doesn't change relationships, CR-07)."
+  - "Paging: page.first default engagement.list.page-size (20), at most engagement.list.max-page-size (50), else FIELD_INVALID; signed cursor of (time, id) as in CON-04; a cursor that fails its signature → INVALID_CURSOR."
+  - "FR-FR-07 remove: the web app confirms first; the FRIENDS row is deleted (a later request starts fresh), both friends counters − 1 in the fixed lock order (smaller id first, as ENG-04); no event, the other person isn't told."
+  - "FR-GR-13: removing a friend doesn't touch groups: Chat only checks AreFriends on new invites and accepts (ENG-06)."
+  - "Remove when not friends → NONE without error (safe to repeat); a person not in user_copy → NOT_FOUND."
+  - "Caller: x-user-role CUSTOMER only (else FORBIDDEN)."
+traceability:
+  use_cases: []
+  stories: [ST-16]
+  journeys: []
+  decisions: ["§8.9 indexes (user_lo, status) and (user_hi, status)"]
+behaviour:
+  main_flow:
+    - "ListFriends: SELECT the pairs from both indexes (UNION ALL), join user_copy, filter by search, order, page."
+    - "ListFriendRequests: the same with status PENDING and the direction filter."
+    - "RemoveFriend: SELECT the pair FOR UPDATE; FRIENDS → lock counters (smaller id first), both − 1 WHERE friends > 0, DELETE the pair; return NONE."
+  alternative_flows:
+    - name: Remove at the same moment from both sides
+      steps: ["The row lock orders them; the second finds no row and returns NONE."]
+  edge_cases:
+    - "No friends — an empty list (the web app shows its empty message)."
+    - "A friend renamed — the new name shows on the next load (copy, ENG-01)."
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external:
+    - {contract: graphql/engagement.graphqls, operation: Query.myFriends}
+    - {contract: graphql/engagement.graphqls, operation: Query.friendRequests}
+    - {contract: graphql/engagement.graphqls, operation: Mutation.removeFriend}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/ListFriends}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/ListFriendRequests}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: EngagementService/RemoveFriend}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: friend_pairs, owner_spec: ENG-03, access: "read, delete"}
+    - {name: user_counters, owner_spec: ENG-03, access: update}
+    - {name: user_copy, owner_spec: ENG-01, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT → metadata (GraphQL)"
+  authorization: ["CUSTOMER", "own lists only"]
+  input_validation: ["search 1–50", "first 1–50", "cursor signature"]
+  data_classes: ["relationships (only the person sees their lists)"]
+  never_log: ["search text"]
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "2 s", retry: none, breaker: no, on_failure: "SERVICE_UNAVAILABLE", cap: AVAILABILITY}]
+consistency:
+  transactions: ["remove: pair + both counters"]
+  races: [{case: "remove from both sides", solution: "row lock; second is a no-op"}]
+  idempotency: "remove is set-state"
+caching: []
+performance:
+  targets: [{metric: "ListFriends with 500 friends and a search", target: "≤ 300 ms p95", source: "NFR-PE-01"}]
+  expected_load: "-"
+observability: {metrics: [], logs: [], alerts: []}
+configuration:
+  - engagement.list.page-size
+  - engagement.list.max-page-size
+  - engagement.friends.max
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "25 friends", when: "myFriends is read with first 20 twice", then: "20 then 5, newest friendship first, no duplicates", covers: [FR-FR-01, FR-FR-06]}
+  - {id: AC-2, given: "friends John and Mary", when: "searched \"MAR\"", then: "Mary only", covers: [FR-FR-06]}
+  - {id: AC-3, given: "2 received and 1 sent request", when: "friendRequests RECEIVED and SENT", then: "2 and 1", covers: [FR-FR-01]}
+  - {id: AC-4, given: "A and B friends sharing a group", when: "A removes B", then: "neither lists the other, both counters −1, no event, the group is unchanged", covers: [FR-FR-07, FR-GR-13]}
+  - {id: AC-5, given: "an edited cursor", when: "used", then: "INVALID_CURSOR", covers: []}
+tests:
+  unit: ["cursor encode / decode"]
+  integration: ["Testcontainers PostgreSQL: AC-1 to AC-5"]
+  contract: ["proto"]
+  api: ["@ApiTest myFriends, friendRequests, removeFriend; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: ["PLT-13 seed friendships"]
+local_run: ["GraphQL: { myFriends(first: 20) { edges { node { person { username } friendsSince } } } }"]
+out_of_scope: ["AreFriends for Chat (ENG-06)"]
+done_when: ["All acceptance criteria pass in CI."]

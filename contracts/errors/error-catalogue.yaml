@@ -1,0 +1,926 @@
+# SPARTA error catalogue (CON-03). Generated from every contract's error lists, then given messages.
+catalogue: SPARTA error codes
+version: 1
+rules:
+- The code is stable and machine-readable; clients decide behaviour from it, never from the message.
+- message is plain English, safe to show to the user; {name} placeholders are filled from details.
+- 'The same code is used on every channel: REST error.code, GraphQL errors[].extensions.code, gRPC ErrorInfo.reason, WebSocket error.payload.code, SSE.'
+- http is the REST and GraphQL-transport status; grpc is the status services return to each other and to GraphQL.
+- 'retry: NO = change something first · LATER = the same request may succeed after a wait · REFRESH = refresh the access token and repeat once.'
+- Adding a code is fine; renaming or removing one is a breaking change (NFR-CO-08).
+codes:
+  ACCOUNT_LOCKED:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: Too many attempts, try again in 15 minutes
+    retry: LATER
+    notes: details.retryAfterSec (FR-LI-03)
+    usedBy:
+    - GraphQL changePassword
+    - REST POST /v1/auth/login
+  ACCOUNT_SUSPENDED:
+    http: 403
+    grpc: PERMISSION_DENIED
+    message: Your account is suspended.
+    retry: 'NO'
+    notes: FR-LI-05
+    usedBy:
+    - REST POST /v1/auth/login
+    - REST POST /v1/auth/refresh
+    - REST POST /v1/password-resets/{resetId}/complete
+  ALREADY_HANDLED:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: Already handled
+    retry: 'NO'
+    notes: Request or invite already answered or cancelled (FR-NT-05)
+    usedBy:
+    - GraphQL acceptFriendRequest
+    - GraphQL acceptInvite
+    - GraphQL cancelFriendRequest
+    - GraphQL declineFriendRequest
+    - GraphQL declineInvite
+  ALREADY_INVITED:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: They already have an invitation.
+    retry: 'NO'
+    usedBy:
+    - GraphQL inviteToGroup
+  ALREADY_IN_ROOM:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: Already in this room
+    retry: 'NO'
+    notes: Harmless repeat (§5.10)
+    usedBy:
+    - GraphQL addVideoToRoom
+  ALREADY_MEMBER:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: They're already in this group.
+    retry: 'NO'
+    usedBy:
+    - GraphQL inviteToGroup
+  ALREADY_PUBLIC:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: This message is already public.
+    retry: 'NO'
+    notes: details.doubtId (CR-06)
+    usedBy:
+    - GraphQL makePublic
+  ALREADY_REPORTED:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: You've already reported this.
+    retry: 'NO'
+    usedBy:
+    - GraphQL reportPost
+  AUTH_REQUIRED:
+    http: 401
+    grpc: UNAUTHENTICATED
+    message: Please log in again.
+    retry: REFRESH
+    notes: 'WebSocket: first message wasn''t auth'
+    usedBy:
+    - WebSocket
+  CODE_ALREADY_USED:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: This code has already been used.
+    retry: 'NO'
+    notes: FR-FP-11
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/verify
+  CODE_EXPIRED:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: This code has expired. Request a new one.
+    retry: 'NO'
+    notes: Also after 5 wrong codes
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/verify
+    - REST POST /v1/signups/{signupId}/verify
+  CODE_INVALID:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: That code isn't right.
+    retry: 'NO'
+    notes: details.triesLeft
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/verify
+    - REST POST /v1/signups/{signupId}/verify
+  CODE_LIMIT:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: Too many codes requested. Try again in an hour.
+    retry: LATER
+    notes: 5 codes per email per hour; details.retryAfterSec
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/resend
+    - REST POST /v1/signups
+    - REST POST /v1/signups/{signupId}/resend
+  CODE_REPLACED:
+    http: 410
+    grpc: FAILED_PRECONDITION
+    message: This code is no longer valid. Use the latest one.
+    retry: 'NO'
+    notes: FR-FP-04
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/verify
+  CONTENT_RIGHTS_NOT_ACCEPTED:
+    http: 403
+    grpc: PERMISSION_DENIED
+    message: Accept the content-rights statement before uploading.
+    retry: 'NO'
+    notes: FR-VM-11
+    usedBy:
+    - REST POST /v1/uploads
+  DECLINED_RECENTLY:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: You can send another request to this person after 7 days.
+    retry: 'NO'
+    notes: FR-FR-09
+    usedBy:
+    - GraphQL sendFriendRequest
+  DUPLICATE_DESCRIPTION:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: Your channel already has a video with this description.
+    retry: 'NO'
+    notes: details.videoId, details.title
+    usedBy:
+    - REST POST /v1/uploads
+  DUPLICATE_TITLE:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: Your channel already has a video with this title.
+    retry: 'NO'
+    notes: details.videoId, details.title (FR-UP-07)
+    usedBy:
+    - REST POST /v1/uploads
+  EDIT_CONFLICT:
+    http: 409
+    grpc: ABORTED
+    message: Someone else changed this just now. Reload and try again.
+    retry: 'NO'
+    notes: 'optimistic locking: the row changed since it was read (PLT-03, §8.3)'
+    usedBy:
+    - all REST, GraphQL and gRPC writes (PLT-03)
+  EMAIL_ALREADY_REGISTERED:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: This email is already registered.
+    retry: 'NO'
+    notes: Show a link to Log in (FR-SU-03); accepted risk NFR-SE-08
+    usedBy:
+    - GraphQL createVendor
+    - REST POST /v1/signups
+    - REST POST /v1/signups/{signupId}/verify
+  EMAIL_UNAVAILABLE:
+    http: 503
+    grpc: UNAVAILABLE
+    message: We couldn't send the email. Try again in a few minutes.
+    retry: LATER
+    notes: No code limit used up (NFR-RE-06)
+    usedBy:
+    - GraphQL createVendor
+    - GraphQL resendVendorInvite
+    - REST POST /v1/signups
+    - REST POST /v1/signups/{signupId}/resend
+  FEEDBACK_LIMIT:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: You can send 5 feedback items a day. Try again tomorrow.
+    retry: LATER
+    notes: FR-FB-03
+    usedBy:
+    - GraphQL submitFeedback
+  FIELD_INVALID:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: Check this field.
+    retry: 'NO'
+    notes: field names the input; message says the rule, e.g. "Username must be 3–30 letters, digits or _."
+    usedBy:
+    - GraphQL changePassword
+    - GraphQL createGroup
+    - GraphQL createRoom
+    - GraphQL createVendor
+    - GraphQL customers
+    - GraphQL findPeople
+    - GraphQL recordView
+    - GraphQL renameGroup
+    - GraphQL renameRoom
+    - GraphQL renameVendor
+    - GraphQL reportPost
+    - GraphQL savePosition
+    - GraphQL search
+    - GraphQL shareVideo
+    - GraphQL submitFeedback
+    - GraphQL suspendCustomer
+    - GraphQL suspendVendor
+    - GraphQL updateProfile
+    - GraphQL vendors
+    - REST POST /v1/auth/login
+    - REST POST /v1/auth/refresh
+    - REST POST /v1/invites/accept
+    - REST POST /v1/invites/inspect
+    - REST POST /v1/password-resets
+    - REST POST /v1/password-resets/{resetId}/complete
+    - REST POST /v1/password-resets/{resetId}/verify
+    - REST POST /v1/signups
+    - REST POST /v1/signups/{signupId}/verify
+    - REST POST /v1/uploads
+    - REST POST /v1/uploads/{uploadId}/complete
+    - REST POST /v1/uploads/{uploadId}/part-urls
+    - REST POST /v1/videos/{videoId}/delete
+  FILE_TOO_LARGE:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: Videos can be at most 4 GB.
+    retry: 'NO'
+    notes: FR-UP-06
+    usedBy:
+    - REST POST /v1/uploads
+  FILE_TYPE_NOT_ALLOWED:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: Only MP4 videos can be uploaded.
+    retry: 'NO'
+    notes: FR-UP-06
+    usedBy:
+    - REST POST /v1/uploads
+  FORBIDDEN:
+    http: 403
+    grpc: PERMISSION_DENIED
+    message: You don't have access to that.
+    retry: 'NO'
+    notes: Role not allowed (FR-LI-09)
+    usedBy:
+    - GraphQL answerDoubt
+    - GraphQL deleteGroup
+    - GraphQL deletePost
+    - GraphQL deleteRoom
+    - GraphQL editPost
+    - GraphQL inviteToGroup
+    - GraphQL makePublic
+    - GraphQL markSolution
+    - GraphQL removeMember
+    - GraphQL removePost
+    - GraphQL removeVideoFromRoom
+    - GraphQL renameGroup
+    - GraphQL renameRoom
+    - GraphQL transferOwnership
+    - GraphQL unmarkSolution
+    - REST POST /v1/uploads
+    - REST POST /v1/videos/{videoId}/delete
+    - REST POST /v1/videos/{videoId}/delete-again
+    - REST POST /v1/videos/{videoId}/stream-access
+    - WebSocket
+  FRIEND_CHECK_UNAVAILABLE:
+    http: 503
+    grpc: UNAVAILABLE
+    message: We couldn't check your friends. Try again in a moment.
+    retry: LATER
+    notes: Engagement down; fail closed (§5.9)
+    usedBy:
+    - GraphQL acceptInvite
+    - GraphQL inviteToGroup
+  FRIEND_LIMIT:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: You or they already have 500 friends.
+    retry: 'NO'
+    notes: FR-FR-10
+    usedBy:
+    - GraphQL acceptFriendRequest
+    - GraphQL sendFriendRequest
+  GATEWAY_TIMEOUT:
+    http: 504
+    grpc: DEADLINE_EXCEEDED
+    message: That took too long. Try again.
+    retry: LATER
+    usedBy:
+    - REST POST /v1/graphql
+    - all REST and GraphQL
+  GRAPHQL_PARSE_FAILED:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The request couldn't be read.
+    retry: 'NO'
+    notes: A frontend bug
+    usedBy:
+    - REST POST /v1/graphql
+  GRAPHQL_VALIDATION_FAILED:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The request asks for something that doesn't exist.
+    retry: 'NO'
+    notes: A frontend bug
+    usedBy:
+    - REST POST /v1/graphql
+  GROUP_FULL:
+    http: 409
+    grpc: RESOURCE_EXHAUSTED
+    message: This group is full (20 places, including invitations).
+    retry: 'NO'
+    notes: CR-03
+    usedBy:
+    - GraphQL inviteToGroup
+  IDEMPOTENCY_KEY_REUSED:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: This request was already sent with different details. Please try again.
+    retry: 'NO'
+    notes: same Idempotency-Key, different body (CON-04)
+    usedBy:
+    - every operation with an idempotency key (CON-04)
+  INTERNAL_ERROR:
+    http: 500
+    grpc: INTERNAL
+    message: Something went wrong. Try again; if it keeps happening, quote this code.
+    retry: LATER
+    notes: message shows the requestId
+    usedBy:
+    - all REST and GraphQL
+  INVALID_CREDENTIALS:
+    http: 401
+    grpc: UNAUTHENTICATED
+    message: Invalid email or password
+    retry: 'NO'
+    notes: Same for a wrong email, a wrong password and a removed account (FR-LI-02, FR-LI-05)
+    usedBy:
+    - REST POST /v1/auth/login
+  INVALID_CURRENT_PASSWORD:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: Your current password isn't right.
+    retry: 'NO'
+    notes: Counts towards the lockout (FR-PF-04)
+    usedBy:
+    - GraphQL changePassword
+  INVALID_CURSOR:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The list changed. Reload it.
+    retry: 'NO'
+    notes: Reload from the top (§5.11)
+    usedBy:
+    - GraphQL latestVideos
+    - GraphQL likedVideos
+    - GraphQL myFriends
+    - GraphQL mySubscriptions
+    - GraphQL notifications
+    - GraphQL roomMessages
+    - GraphQL search
+    - GraphQL subscriptionFeed
+    - GraphQL videoDoubts
+    - GraphQL watchHistory
+  INVALID_MESSAGE:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The message couldn't be read.
+    retry: 'NO'
+    notes: WebSocket envelope invalid; close 4400
+    usedBy:
+    - WebSocket
+  INVALID_STATE:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: This can't be done right now.
+    retry: 'NO'
+    notes: details.currentStatus
+    usedBy:
+    - GraphQL resendVendorInvite
+    - REST DELETE /v1/uploads/{uploadId}
+    - REST POST /v1/videos/{videoId}/delete
+    - REST POST /v1/videos/{videoId}/delete-again
+  INVITE_EXPIRED:
+    http: 410
+    grpc: FAILED_PRECONDITION
+    message: This invitation has expired.
+    retry: 'NO'
+    notes: 'Vendor link (48 h): ask the Super Admin to resend. Group invite (7 days).'
+    usedBy:
+    - GraphQL acceptInvite
+    - REST POST /v1/invites/accept
+    - REST POST /v1/invites/inspect
+  INVITE_NOT_FOUND:
+    http: 404
+    grpc: NOT_FOUND
+    message: This link isn't valid.
+    retry: 'NO'
+    usedBy:
+    - REST POST /v1/invites/accept
+    - REST POST /v1/invites/inspect
+  INVITE_NO_LONGER_VALID:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: This invitation is no longer valid
+    retry: 'NO'
+    notes: No longer friends (CR-03)
+    usedBy:
+    - GraphQL acceptInvite
+  INVITE_USED:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: This link has already been used. Log in instead.
+    retry: 'NO'
+    usedBy:
+    - REST POST /v1/invites/accept
+    - REST POST /v1/invites/inspect
+  JOB_RUNNING:
+    http: 409
+    grpc: ABORTED
+    message: This job is already running.
+    retry: LATER
+    notes: management endpoint only (PLT-07)
+    usedBy:
+    - management POST /actuator/jobs/{name}/run (PLT-07)
+  LAST_VIDEO:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: A room needs at least one video. Delete the room instead.
+    retry: 'NO'
+    notes: CR-04
+    usedBy:
+    - GraphQL removeVideoFromRoom
+  METHOD_NOT_ALLOWED:
+    http: 405
+    grpc: UNIMPLEMENTED
+    message: This action isn't allowed here.
+    retry: 'NO'
+    notes: wrong HTTP method on a known path; reply has an Allow header (PLT-01)
+    usedBy:
+    - all REST (PLT-01)
+  NAME_CONFIRMATION_MISMATCH:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: Type the vendor's name exactly to confirm.
+    retry: 'NO'
+    notes: FR-VM-07
+    usedBy:
+    - GraphQL removeVendor
+  NOT_FOUND:
+    http: 404
+    grpc: NOT_FOUND
+    message: This item doesn't exist or is no longer available.
+    retry: 'NO'
+    notes: Also for items that aren't yours (NFR-PR-03)
+    usedBy:
+    - GraphQL acceptInvite
+    - GraphQL addVideoToRoom
+    - GraphQL answerDoubt
+    - GraphQL createRoom
+    - GraphQL declineInvite
+    - GraphQL deleteGroup
+    - GraphQL deleteNotification
+    - GraphQL deletePost
+    - GraphQL deleteRoom
+    - GraphQL editPost
+    - GraphQL inviteToGroup
+    - GraphQL leaveGroup
+    - GraphQL makePublic
+    - GraphQL markFeedbackReviewed
+    - GraphQL markHelpful
+    - GraphQL markNotificationRead
+    - GraphQL markRoomRead
+    - GraphQL markSolution
+    - GraphQL reactivateCustomer
+    - GraphQL reactivateVendor
+    - GraphQL removeFriend
+    - GraphQL removeMember
+    - GraphQL removePost
+    - GraphQL removeVendor
+    - GraphQL removeVideoFromRoom
+    - GraphQL renameGroup
+    - GraphQL renameRoom
+    - GraphQL renameVendor
+    - GraphQL reportPost
+    - GraphQL resendVendorInvite
+    - GraphQL roomMessages
+    - GraphQL sendFriendRequest
+    - GraphQL subscribe
+    - GraphQL suspendCustomer
+    - GraphQL suspendVendor
+    - GraphQL transferOwnership
+    - GraphQL unmarkHelpful
+    - GraphQL unmarkSolution
+    - GraphQL video
+    - REST POST /v1/videos/{videoId}/delete
+    - REST POST /v1/videos/{videoId}/delete-again
+    - REST POST /v1/videos/{videoId}/stream-access
+    - WebSocket
+  NOT_FRIENDS:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: You can only do this with friends.
+    retry: 'NO'
+    notes: Invite or share to a non-friend
+    usedBy:
+    - GraphQL inviteToGroup
+    - GraphQL shareVideo
+  OPERATION_NAME_REQUIRED:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The request has no operation name.
+    retry: 'NO'
+    notes: A frontend bug
+    usedBy:
+    - REST POST /v1/graphql
+  OWNER_MUST_TRANSFER:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: Hand the group to another member before you leave.
+    retry: 'NO'
+    notes: FR-GR-03
+    usedBy:
+    - GraphQL leaveGroup
+  PARTS_MISMATCH:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The uploaded parts don't match the file. Please upload again.
+    retry: 'NO'
+    notes: Sizes don't add up (NFR-DI-10)
+    usedBy:
+    - REST POST /v1/uploads/{uploadId}/complete
+  PART_NUMBER_INVALID:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The upload went wrong. Start it again.
+    retry: 'NO'
+    notes: 'A web app bug: part outside 1–10,000'
+    usedBy:
+    - REST POST /v1/uploads/{uploadId}/part-urls
+  PART_SIZE_INVALID:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The upload went wrong. Start it again.
+    retry: 'NO'
+    notes: 'A web app bug: size outside the allowed range'
+    usedBy:
+    - REST POST /v1/uploads/{uploadId}/part-urls
+  PASSWORD_MISMATCH:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The passwords don't match.
+    retry: 'NO'
+    notes: field = the confirmation field
+    usedBy:
+    - GraphQL changePassword
+    - REST POST /v1/invites/accept
+    - REST POST /v1/password-resets/{resetId}/complete
+    - REST POST /v1/signups
+  PASSWORD_SAME_AS_CURRENT:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: Choose a password different from your current one.
+    retry: 'NO'
+    notes: FR-FP-05
+    usedBy:
+    - GraphQL changePassword
+    - REST POST /v1/password-resets/{resetId}/complete
+  PAYLOAD_TOO_LARGE:
+    http: 413
+    grpc: INVALID_ARGUMENT
+    message: The request is too large.
+    retry: 'NO'
+    notes: REST and GraphQL bodies up to 1 MB
+    usedBy:
+    - REST POST /v1/graphql
+  PENDING_LIMIT:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: You have 50 requests waiting. Wait for answers or cancel some.
+    retry: 'NO'
+    notes: FR-FR-10
+    usedBy:
+    - GraphQL sendFriendRequest
+  QUERY_TOO_COSTLY:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The request is too complex.
+    retry: 'NO'
+    notes: Cost above 1,000
+    usedBy:
+    - REST POST /v1/graphql
+  QUERY_TOO_DEEP:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The request is too complex.
+    retry: 'NO'
+    notes: Depth above 8
+    usedBy:
+    - REST POST /v1/graphql
+  QUERY_TOO_LARGE:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The request is too large.
+    retry: 'NO'
+    notes: Query text above 10 KB
+    usedBy:
+    - REST POST /v1/graphql
+  RATE_LIMITED:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: Too many requests. Try again in a moment.
+    retry: LATER
+    notes: Retry-After header; details.retryAfterSec
+    usedBy:
+    - REST POST /v1/auth/login
+    - REST POST /v1/graphql
+    - REST POST /v1/password-resets
+    - REST POST /v1/password-resets/{resetId}/resend
+    - REST POST /v1/password-resets/{resetId}/verify
+    - REST POST /v1/signups
+    - REST POST /v1/signups/{signupId}/resend
+    - REST POST /v1/signups/{signupId}/verify
+    - REST POST /v1/uploads
+    - REST POST /v1/videos/{videoId}/stream-access
+    - SSE
+    - WebSocket
+  READ_ONLY:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: This discussion is read-only.
+    retry: 'NO'
+    notes: The week after its video was deleted (FR-DL-10)
+    usedBy:
+    - GraphQL addVideoToRoom
+    - GraphQL answerDoubt
+    - GraphQL askDoubt
+    - GraphQL deletePost
+    - GraphQL editPost
+    - GraphQL markHelpful
+    - GraphQL markSolution
+    - GraphQL renameRoom
+    - GraphQL unmarkHelpful
+    - GraphQL unmarkSolution
+    - WebSocket
+  REFRESH_TOKEN_REUSED:
+    http: 401
+    grpc: UNAUTHENTICATED
+    message: For your security you've been logged out everywhere. Please log in again.
+    retry: 'NO'
+    notes: All sessions ended (NFR-SE-17); one repeat within 30 s is allowed (CR-17)
+    usedBy:
+    - REST POST /v1/auth/refresh
+  REQUEST_IN_PROGRESS:
+    http: 409
+    grpc: ABORTED
+    message: Your previous request is still being processed. Try again in a moment.
+    retry: LATER
+    notes: same Idempotency-Key while the first request runs (CON-04)
+    usedBy:
+    - every operation with an idempotency key (CON-04)
+  RESEND_TOO_SOON:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: You can request a new code in {retryAfterSec} seconds.
+    retry: LATER
+    notes: details.retryAfterSec
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/resend
+    - REST POST /v1/signups
+    - REST POST /v1/signups/{signupId}/resend
+  RESET_NOT_FOUND:
+    http: 404
+    grpc: NOT_FOUND
+    message: This reset has expired. Please start again.
+    retry: 'NO'
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/complete
+    - REST POST /v1/password-resets/{resetId}/resend
+    - REST POST /v1/password-resets/{resetId}/verify
+  RESET_TOKEN_INVALID:
+    http: 401
+    grpc: UNAUTHENTICATED
+    message: Please start again.
+    retry: 'NO'
+    notes: Expired after 10 minutes or already used (FR-FP-12)
+    usedBy:
+    - REST POST /v1/password-resets/{resetId}/complete
+  RESOLUTION_NOT_ALLOWED:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: This resolution isn't supported. Use a landscape video in an accepted resolution.
+    retry: 'NO'
+    notes: BR-PR-02, BR-PR-03
+    usedBy:
+    - REST POST /v1/uploads
+  ROOM_FULL:
+    http: 409
+    grpc: RESOURCE_EXHAUSTED
+    message: This room already has 20 videos.
+    retry: 'NO'
+    notes: CR-04
+    usedBy:
+    - GraphQL addVideoToRoom
+  SERVICE_UNAVAILABLE:
+    http: 503
+    grpc: UNAVAILABLE
+    message: This part is unavailable right now. Try again in a moment.
+    retry: LATER
+    notes: Used in partial GraphQL results
+    usedBy:
+    - GraphQL likeVideo
+    - GraphQL subscribe
+    - GraphQL subscriptionFeed
+    - GraphQL unlikeVideo
+    - GraphQL unsubscribe
+  SESSION_EXPIRED:
+    http: 401
+    grpc: UNAUTHENTICATED
+    message: Your session has ended. Please log in again.
+    retry: 'NO'
+    notes: Keep the page address for after login (FR-LI-08)
+    usedBy:
+    - REST POST /v1/auth/refresh
+  SIGNUP_NOT_FOUND:
+    http: 404
+    grpc: NOT_FOUND
+    message: This sign-up has expired. Please start again.
+    retry: 'NO'
+    notes: FR-SU-10
+    usedBy:
+    - REST POST /v1/signups/{signupId}/resend
+    - REST POST /v1/signups/{signupId}/verify
+  SIGNUP_REPLACED:
+    http: 410
+    grpc: FAILED_PRECONDITION
+    message: A newer sign-up was started for this email.
+    retry: 'NO'
+    notes: FR-SU-12
+    usedBy:
+    - REST POST /v1/signups/{signupId}/resend
+    - REST POST /v1/signups/{signupId}/verify
+  SUBSCRIPTION_LIMIT:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: You can follow up to 1,000 channels.
+    retry: 'NO'
+    notes: FR-SB-06
+    usedBy:
+    - GraphQL subscribe
+  TEXT_LENGTH:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: Write between 1 and 1,000 characters.
+    retry: 'NO'
+    usedBy:
+    - GraphQL answerDoubt
+    - GraphQL askDoubt
+    - GraphQL editPost
+    - WebSocket
+  THUMBNAIL_INVALID:
+    http: 400
+    grpc: INVALID_ARGUMENT
+    message: The thumbnail must be a JPG or PNG of at most 2 MB.
+    retry: 'NO'
+    notes: CR-14
+    usedBy:
+    - REST POST /v1/uploads
+  TOO_MANY_STREAMS:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: Too many open tabs. Close one and try again.
+    retry: 'NO'
+    notes: More than 5 SSE streams per user
+    usedBy:
+    - SSE
+  TOO_MANY_SUBSCRIPTIONS:
+    http: 429
+    grpc: RESOURCE_EXHAUSTED
+    message: Too many open conversations in this tab.
+    retry: 'NO'
+    notes: More than 50 topics on one socket
+    usedBy:
+    - WebSocket
+  UNAUTHENTICATED:
+    http: 401
+    grpc: UNAUTHENTICATED
+    message: Please log in again.
+    retry: REFRESH
+    notes: The web app refreshes once, then sends to login
+    usedBy:
+    - REST POST /v1/auth/logout
+    - REST POST /v1/auth/logout-all
+    - REST POST /v1/graphql
+    - REST POST /v1/uploads
+    - REST POST /v1/videos/{videoId}/delete
+    - REST POST /v1/videos/{videoId}/delete-again
+    - REST POST /v1/videos/{videoId}/stream-access
+    - SSE
+    - WebSocket
+  UNSUPPORTED_MEDIA_TYPE:
+    http: 415
+    grpc: INVALID_ARGUMENT
+    message: The request format isn't supported.
+    retry: 'NO'
+    notes: body not application/json (CON-04)
+    usedBy:
+    - all REST and GraphQL with a body (CON-04)
+  UPLOAD_CREDENTIAL_INVALID:
+    http: 401
+    grpc: UNAUTHENTICATED
+    message: This upload has expired. Start it again.
+    retry: 'NO'
+    notes: Missing, expired or for another upload
+    usedBy:
+    - REST DELETE /v1/uploads/{uploadId}
+    - REST GET /v1/uploads/{uploadId}
+    - REST POST /v1/uploads/{uploadId}/complete
+    - REST POST /v1/uploads/{uploadId}/part-urls
+    - REST POST /v1/uploads/{uploadId}/pause
+    - REST POST /v1/uploads/{uploadId}/resume
+  UPLOAD_ENDED:
+    http: 410
+    grpc: FAILED_PRECONDITION
+    message: This upload was stopped. Start it again.
+    retry: 'NO'
+    notes: Cancelled or auto-deleted (FR-UP-11, FR-UP-12)
+    usedBy:
+    - REST POST /v1/uploads/{uploadId}/complete
+    - REST POST /v1/uploads/{uploadId}/part-urls
+    - REST POST /v1/uploads/{uploadId}/pause
+    - REST POST /v1/uploads/{uploadId}/resume
+  UPLOAD_IN_PROGRESS:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: Not possible while a video is uploading.
+    retry: LATER
+    notes: Logout, password change, a second upload (FR-UP-20, FR-UP-21)
+    usedBy:
+    - GraphQL changePassword
+    - REST POST /v1/auth/logout
+    - REST POST /v1/auth/logout-all
+    - REST POST /v1/uploads
+  UPLOAD_NOT_ACTIVE:
+    http: 409
+    grpc: FAILED_PRECONDITION
+    message: Resume the upload first.
+    retry: 'NO'
+    notes: Paused or being cancelled
+    usedBy:
+    - REST POST /v1/uploads/{uploadId}/complete
+    - REST POST /v1/uploads/{uploadId}/part-urls
+  UPLOAD_NOT_FOUND:
+    http: 404
+    grpc: NOT_FOUND
+    message: This upload no longer exists.
+    retry: 'NO'
+    usedBy:
+    - REST DELETE /v1/uploads/{uploadId}
+    - REST GET /v1/uploads/{uploadId}
+    - REST POST /v1/uploads/{uploadId}/complete
+    - REST POST /v1/uploads/{uploadId}/part-urls
+    - REST POST /v1/uploads/{uploadId}/pause
+    - REST POST /v1/uploads/{uploadId}/resume
+  USERNAME_TAKEN:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: This username is already taken.
+    retry: 'NO'
+    usedBy:
+    - GraphQL updateProfile
+    - REST POST /v1/signups
+    - REST POST /v1/signups/{signupId}/resend
+  VENDOR_NAME_TAKEN:
+    http: 409
+    grpc: ALREADY_EXISTS
+    message: A channel with this name already exists.
+    retry: 'NO'
+    notes: Includes removed vendors' names (CR-12)
+    usedBy:
+    - GraphQL createVendor
+    - GraphQL renameVendor
+  VIDEO_CHECK_UNAVAILABLE:
+    http: 503
+    grpc: UNAVAILABLE
+    message: We couldn't check the video. Try again in a moment.
+    retry: LATER
+    notes: Video down; fail closed (§5.10)
+    usedBy:
+    - GraphQL addVideoToRoom
+    - GraphQL createRoom
+  VIDEO_UNAVAILABLE:
+    http: 410
+    grpc: FAILED_PRECONDITION
+    message: This video is unavailable.
+    retry: 'NO'
+    notes: Deleted, not yet published, or rejected (FR-WT-10). Merged with the old VIDEO_NOT_AVAILABLE.
+    usedBy:
+    - GraphQL addVideoToRoom
+    - GraphQL askDoubt
+    - GraphQL createRoom
+    - GraphQL likeVideo
+    - GraphQL makePublic
+    - GraphQL recordView
+    - GraphQL savePosition
+    - GraphQL shareVideo
+    - GraphQL video
+    - GraphQL videoDoubts
+    - REST POST /v1/videos/{videoId}/stream-access

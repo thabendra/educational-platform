@@ -1,0 +1,151 @@
+# W04-02 · Access to the video files
+id: W04-02
+title: "Access to the video files"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W04-01
+used_by:
+  - W04-05
+goal: "The stream cookie is asked for, renewed every 40 seconds, and stops when access ends."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-05
+    - NFR-SE-13
+    - NFR-SE-14
+    - NFR-SE-20
+    - NFR-SE-21
+    - NFR-PR-06
+  change_requests:
+    - CR-13
+design:
+  - M04.8
+  - M04.16
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A viewer
+  i_want: the video to keep playing without breaks, while access to its files stays short-lived
+  so_that: nobody can use a copied link, and a deleted video or a suspended user stops within a minute (NFR-SE-05, NFR-SE-21, M04.8)
+priority: Must
+preconditions:
+  - "W04-01 (starting a video) is done."
+postconditions:
+  - "The player gets, renews and stops the access cookie of one video, and loads pieces only from the media domain."
+business_rules:
+  - "The call (CR-13): getStreamAccess (POST /v1/videos/{videoId}/stream-access) through W03-02 with the access token and credentials 'include' (the one exception of W03-02), so the answer's Set-Cookie is kept. The answer gives manifests.hls, qualities, expiresInSec (60) and renewAfterSec (40)."
+  - "The cookies (NFR-SE-05, NFR-PR-06): three CloudFront cookies, HttpOnly, Secure, SameSite Strict, for the path /streams/{videoId}/ only, 60 seconds. No script can read them; they work for one video; a copied piece address fails for anyone else and after a minute. They are the only cookies besides the session cookie."
+  - "Pieces: hls.js loads the list and pieces from the media domain with credentials, so the browser adds the cookie. The access token never goes to the media domain (M04.16)."
+  - "Address check: the list's address must be on SPARTA_MEDIA_URL's origin (from /config.js) and under /streams/{this videoId}/; otherwise nothing is loaded and the player shows 'Something went wrong. Try again.'"
+  - "Renewing (FD-31, NFR-SE-21): before each piece the player checks how old the access is (not only a timer, because hidden tabs slow timers down). From renewAfterSec (40 s) it renews in the background; the piece waits for the renewal only if the cookie ends within 5 s, so a piece is almost never delayed (NFR-SE-14, ≤ 50 ms)."
+  - "A piece is refused (403 from the media domain): renew once and load it again; refused again: treated as a network problem (W04-05)."
+  - "Paused (M04.8): access is renewed for web.player.paused-access-min (5 min), then no more calls. Play shows the loaded part at once and gets access behind it."
+  - "NFR-SE-13: the cookies are the only security data on each piece, well under 1 KB; nothing is added to piece addresses."
+  - "Refusals of the call: VIDEO_UNAVAILABLE, NOT_FOUND and FORBIDDEN → the loaded part plays, then 'This video is unavailable' (W04-05). RATE_LIMITED → wait the Retry-After time; the loaded part keeps playing. UNAUTHENTICATED → W03-02 renews the session once. Session ended (also after a suspension, NFR-SE-20) → the player stops and the App shell opens login."
+  - "Suspension or role change (NFR-SE-20): the next renewal is refused within at most 60 s; the player stops after the loaded part."
+  - "Loading ahead: at most web.player.buffer-ahead-sec (30 s) ahead (FD-32), so a deleted video stops soon and little is wasted."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05]
+  decisions: [FD-31, FD-32]
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: "Handled by W04-05.", offline: "Handled by W04-05."}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The player asks for access; the cookies are set; the list loads."
+    - "2. 40 s later, before the next piece, access is renewed in the background."
+    - "3. After 10 minutes in a hidden tab, no piece was refused."
+  alternative_flows:
+    - name: Long pause
+      steps:
+        - "Paused 20 minutes — renewals for 5 minutes, then none; Play plays the loaded part and gets access behind it."
+    - name: Deleted while watching
+      steps:
+        - "The renewal answers VIDEO_UNAVAILABLE — the loaded part plays, then 'This video is unavailable'."
+  edge_cases:
+    - "A piece address copied to another browser — refused."
+    - "A list address on another domain — not loaded."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: accessKeeper, does: "the age of the access, background renewal, the 5-minute pause limit, one retry after a refused piece"}
+  data:
+    - {name: getStreamAccess, does: "the REST call through W03-02 with credentials include"}
+    - {name: guardedLoader, does: "the hls.js loader that asks accessKeeper before each piece and checks addresses"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "openapi/video-api.yaml", operation: "POST /v1/videos/{videoId}/stream-access (getStreamAccess)", when: "the player opens (or Play in a room), from 40 s after the last access before a piece, after a refused piece, after Play following a long pause", after: "the cookies are set; pieces load", repeat: "yes (it only renews)"}
+live: []
+announcements: {sends: [], reacts_to: ["session ended (stop)"]}
+errors:
+  - {code: VIDEO_UNAVAILABLE, user_sees: "the loaded part, then This video is unavailable"}
+  - {code: NOT_FOUND, user_sees: "the loaded part, then This video is unavailable"}
+  - {code: FORBIDDEN, user_sees: "the loaded part, then This video is unavailable"}
+  - {code: RATE_LIMITED, user_sees: "nothing; it waits and the loaded part plays"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the time of the last access", kept_in: "memory", until: "the player closes"}
+  - {what: "the access cookies", kept_in: "browser cookies for the media path (HttpOnly)", until: "60 s"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: "Access loads together with the code and details (W04-01)."
+  inp: none
+  cls: none
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: []
+security:
+  network: ["The access token only to the API; pieces only with the cookie; addresses only on the media domain and this video's path; CSP media-src and connect-src allow only the media domain (PLT-10)."]
+  shown_text: []
+  access: ["The backend checks role, video state and ownership at every renewal."]
+  device: ["Only the short-lived HttpOnly cookies."]
+  never_log: ["Cookie values", "Piece addresses with their query"]
+configuration:
+  - web.player.paused-access-min (5)
+  - web.player.buffer-ahead-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["A viewer who may watch a video can record their screen; there is no copy protection in v1 (M04.16)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a piece address copied from a playing video", when: "it is opened logged out and after 2 minutes", then: "both are refused", covers: [NFR-SE-05]}
+  - {id: AC-2, given: "playback and the request log", when: "the request sizes are measured", then: "the security data per piece is under 1 KB and under 1 % of bytes", covers: [NFR-SE-13]}
+  - {id: AC-3, given: "1,000 viewers", when: "piece timing is measured", then: "access checks add at most 50 ms per piece", covers: [NFR-SE-14]}
+  - {id: AC-4, given: "a customer watching", when: "they are suspended", then: "playback stops within 1 minute after the loaded part", covers: [NFR-SE-20]}
+  - {id: AC-5, given: "a 10-minute watch in a hidden tab and a 20-minute pause", when: "they run", then: "no piece is refused, no break happens, and no access calls are made after the first 5 minutes of the pause", covers: [NFR-SE-21]}
+  - {id: AC-6, given: "a page with the player", when: "its cookies are listed", then: "only the session cookie and the stream cookies for this video's path exist", covers: [NFR-PR-06, CR-13]}
+  - {id: AC-7, given: "a list address on another domain", when: "the player gets it", then: "nothing is loaded", covers: [CR-13]}
+tests:
+  unit: ["accessKeeper with a fake clock: background renewal, wait near the end, pause limit, one retry"]
+  component: []
+  browser: ["AC-1, AC-4 to AC-7 with the fake media server", "AC-2, AC-3 in the load test"]
+  accessibility: []
+fake_data: ["A fake media server that checks a signed cookie with a 60 s life"]
+storybook: []
+out_of_scope: ["Showing errors (W04-05)", "The cookie signing (backend)"]
+done_when:
+  - All acceptance criteria pass.

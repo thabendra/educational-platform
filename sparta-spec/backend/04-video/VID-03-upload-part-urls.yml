@@ -1,0 +1,172 @@
+# VID-03 · Upload part URLs (adaptive)
+id: VID-03
+title: "Upload part URLs (adaptive)"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-02
+used_by:
+  - VID-04
+  - VID-05
+goal: "Hand out presigned part URLs a few at a time; each request extends the credential."
+requirements:
+  functional:
+    - FR-UP-08
+    - FR-UP-22
+  non_functional:
+    - NFR-PE-09
+    - NFR-SE-15
+    - NFR-SE-13
+    - NFR-SE-14
+  change_requests:
+    - CR-02
+    - CR-24
+architecture:
+  - §5.1
+  - §8.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor's browser during an upload
+  i_want: short-lived links to upload the next parts straight to storage, a few at a time
+  so_that: the upload adapts to the line speed (CR-02), the server is never the bottleneck (NFR-PE-09), and the upload stays alive as long as parts keep coming
+priority: Must
+actors: [Vendor's browser, Video, S3]
+preconditions:
+  - "VID-02 (upload, credential) is done."
+postconditions:
+  - "POST /v1/uploads/{uploadId}/part-urls and GET /v1/uploads/{uploadId} served."
+business_rules:
+  - "Ended credential (CR-24): when an upload ends, upcred:{hash} isn't deleted but gets ended: COMPLETED | CANCELLED | ENDED with a new TTL of video.upload.ended-credential-ttl-sec (600 s), never extended. It can only hear the result again, for a browser that lost the answer: GET → the state; complete after COMPLETED → the same 202 (VID-04); DELETE after CANCELLED or ENDED → 202 (VID-05). Every other call → 410 UPLOAD_ENDED. It never gives a part URL. Suspension and removal still delete the credential at once (VID-06)."
+  - "A-12 / NFR-SE-15: these calls use the upload credential (X-Upload-Token), never the JWT, so an upload survives logout or a password reset (FR-FP-15). The credential must belong to this uploadId → else UPLOAD_CREDENTIAL_INVALID."
+  - "Each part-URL request extends the credential's idle life to 900 s (never past 24 h from creation) and sets uploads.last_activity_at = now() — the heartbeat for the 10-minute rule (FR-UP-12)."
+  - "Parts: part numbers 1..10000 (PART_NUMBER_INVALID), at most video.upload.max-parallel-parts (4) per request (FIELD_INVALID), each declared size between part-min-bytes and part-max-bytes except the last part (PART_SIZE_INVALID). The browser chooses sizes and parallel parts (CR-02, FR-UP-22)."
+  - "Presigned UploadPart URLs live video.upload.part-url-ttl-sec (900 s), one part each."
+  - "Upload must be active: paused manually → 409 UPLOAD_NOT_ACTIVE (resume first, VID-05); ended (cancelled or swept) → 410 UPLOAD_ENDED; unknown → 404 UPLOAD_NOT_FOUND."
+  - "GET returns UploadState {uploadId, status, bytesStored, partsStored, pausedAt, autoDeleteAt} from S3 ListParts (S3 is the source of truth, §5.1); FR-UP-08's percentage comes from the browser's own counter."
+  - "NFR-SE-13/14: the credential header adds well under 1 KB and the check is one Redis call (≤ 50 ms)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-10]
+  stories: [ST-01]
+  journeys: [J-2]
+  decisions: ["CR-02 adaptive parts", "A-12", "§5.1 part URLs are the heartbeat"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Hash X-Upload-Token; Lua credential_touch(upcred:{hash}, uploadId, now): missing → UPLOAD_CREDENTIAL_INVALID; other uploadId → UPLOAD_CREDENTIAL_INVALID; createdAt + 24 h passed → delete, UPLOAD_CREDENTIAL_INVALID; ended set → ENDED(state) without extending; else PEXPIRE min(900 s, time left to 24 h)."
+    - "2. Load uploads (missing: the video's status UPLOAD_ENDED → 410, else 404); paused → 409 UPLOAD_NOT_ACTIVE."
+    - "3. Validate parts; presign each UploadPart(raw/{videoId}/source.mp4, s3UploadId, partNumber)."
+    - "4. UPDATE uploads SET last_activity_at = now(), version + 1."
+    - "5. 200 {urls: [{partNumber, url, expiresInSec}], uploadCredentialIdleTtlSec}."
+  alternative_flows:
+    - name: GET state
+      steps:
+        - "Credential check (no extension); S3 ListParts; reply UploadState with autoDeleteAt = paused_at + 20 min (manual) or last_activity_at + 10 min."
+  edge_cases:
+    - "A part re-requested (retry of a failed PUT) — a new URL for the same number; S3 keeps the last uploaded part."
+    - "Requests faster than 60 / min per upload — GW-03 limit."
+user_messages:
+  - {code: UPLOAD_CREDENTIAL_INVALID, text: "This upload has expired. Start it again."}
+  - {code: UPLOAD_NOT_FOUND, text: "This upload no longer exists."}
+  - {code: UPLOAD_NOT_ACTIVE, text: "Resume the upload first."}
+  - {code: UPLOAD_ENDED, text: "This upload was stopped. Start it again."}
+  - {code: PART_NUMBER_INVALID, text: "The upload went wrong. Start it again."}
+  - {code: PART_SIZE_INVALID, text: "The upload went wrong. Start it again."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: getPartUrls, path: "POST /v1/uploads/{uploadId}/part-urls"}
+    - {contract: openapi/video-api.yaml, operation: getUpload, path: "GET /v1/uploads/{uploadId}"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: uploads, owner_spec: VID-02, access: "read; update last_activity_at"}
+    - {name: videos, owner_spec: VID-02, access: read}
+  migrations: []
+redis:
+  - {key: "upcred:{hash}", value: "as VID-02", ttl: "extended to 900 s per request, capped at 24 h", written_by: credential_touch}
+storage:
+  - {bucket: sparta-raw, key: "raw/{videoId}/source.mp4 parts", access: "presigned UploadPart; ListParts"}
+lua_scripts:
+  - {name: credential_touch, does: "check, cap at 24 h, extend; returns OK(videoId, uploadId) | ENDED(videoId, uploadId, state) | INVALID"}
+  - {name: credential_end, does: "set ended = state and the 600 s TTL in one step; does nothing if the key is gone (CR-24)"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "upload credential (X-Upload-Token)"
+  authorization: ["the credential is bound to one upload"]
+  input_validation: ["part numbers, count, sizes"]
+  data_classes: ["credential and URLs: secret"]
+  never_log: [X-Upload-Token, presigned URLs]
+  threats:
+    - {threat: "Stolen credential", mitigation: "one upload only, 15 min idle, 24 h max, deleted when the upload ends or the vendor is suspended"}
+rate_limits:
+  - {scope: per upload, limit: "60 / min (gateway.rate-limit.part-urls-per-upload-per-min)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: "Video Redis", timeout: 200 ms, retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}
+  - {dependency: "S3 (presign is local; ListParts calls S3)", timeout: 2 s, retry: 1, breaker: no, on_failure: "503", cap: CONSISTENCY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "safe to repeat (new URLs)"
+caching: []
+performance:
+  targets:
+    - {metric: "part URLs", target: "≤ 100 ms p95", source: "PLT-15, NFR-SE-14"}
+  expected_load: "about 1 per minute per upload; 50 uploads at peak"
+observability:
+  metrics: ["video_part_urls_total"]
+  logs: []
+  alerts: []
+configuration:
+  - video.upload.max-parallel-parts
+  - video.upload.part-url-ttl-sec
+  - video.upload.part-min-bytes
+  - video.upload.part-max-bytes
+  - video.upload.credential-idle-sec
+  - video.upload.credential-max-hours
+  - video.upload.ended-credential-ttl-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an active upload", when: "URLs for parts 1–4 are asked", then: "4 URLs that accept a PUT to S3; the credential's TTL is back to 900 s; last_activity_at moved", covers: [FR-UP-22, NFR-SE-15]}
+  - {id: AC-2, given: "a credential 24 h old", when: "used", then: "UPLOAD_CREDENTIAL_INVALID", covers: [NFR-SE-15]}
+  - {id: AC-3, given: "the credential of upload A", when: "used for upload B", then: "UPLOAD_CREDENTIAL_INVALID", covers: [NFR-SE-04]}
+  - {id: AC-4, given: "a manually paused upload", when: "URLs are asked", then: "409 UPLOAD_NOT_ACTIVE", covers: [FR-UP-09]}
+  - {id: AC-5, given: "5 parts asked at once", when: "sent", then: "FIELD_INVALID", covers: []}
+  - {id: AC-6, given: "two parts uploaded", when: "GET state", then: "partsStored 2 and bytesStored their sum", covers: []}
+  - {id: AC-7, given: "a part-URL request", when: "its size is measured", then: "the security header is under 1 KB", covers: [NFR-SE-13]}
+  - {id: AC-8, given: "a completed upload", when: "part URLs are asked within and after 10 minutes", then: "410 UPLOAD_ENDED, then UPLOAD_CREDENTIAL_INVALID", covers: [NFR-SE-15]}
+tests:
+  unit: ["part validation"]
+  integration: ["LocalStack S3 + Redis: AC-1 to AC-8"]
+  contract: ["shapes"]
+  api: ["REST Assured both operations"]
+  security: ["AC-3"]
+  performance: ["PLT-15 upload scenario"]
+test_data: []
+local_run:
+  - "curl -X POST localhost:8080/v1/uploads/<id>/part-urls -H 'X-Upload-Token: …' -d '{\"parts\":[{\"partNumber\":1,\"sizeBytes\":5242880}]}'"
+out_of_scope:
+  - "Completing (VID-04)"
+done_when:
+  - All acceptance criteria pass in CI.

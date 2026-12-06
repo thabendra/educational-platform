@@ -1,0 +1,166 @@
+# W05-03 · Like button
+id: W05-03
+title: "Like button"
+module: "M05 Video pieces"
+step: 1
+status: "ready"
+depends_on:
+  - W03-06
+  - W02-02
+used_by:
+  - W05-04
+  - W08-01
+  - W10-03
+goal: "Like changes at once and sends only the last choice after 500 ms."
+pages: []
+requirements:
+  functional:
+    - FR-WT-13
+    - FR-LK-05
+    - FR-LK-07
+  non_functional:
+    - NFR-PE-07
+  change_requests: []
+design:
+  - M05.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: Like to change at once when I press it, and my last choice to be saved even if I press it many times
+  so_that: liking feels instant and the count is always right (FR-WT-13, M05.5)
+priority: Must
+preconditions:
+  - "W03-06 (data store) and W02-02 (buttons) are done."
+postconditions:
+  - "LikeButton and useLike(videoId) exist in M05; every Like and Unlike in SPARTA goes through them."
+business_rules:
+  - "One state for each video ID (M05.6): useLike reads likedByMe and likeCount from the store entry of the video (W03-06), filled by the video details (W05-05) or a list. Every Like button and count for the same video on the page shows the same state."
+  - "At once on screen (M05.5, NFR-PE-07): a press flips likedByMe and moves the count by 1 before any call. The button is never disabled while saving."
+  - "Only the last choice is sent (M05.5): after a press, wait web.ui.choice-send-pause-ms (500 ms) with no new press; then, if the choice differs from the last one the backend confirmed, send likeVideo or unlikeVideo. Like, Unlike, Like in quick order sends one likeVideo; Like, Unlike sends nothing."
+  - "At most one call for each button at a time (M05.5): presses during a call change the screen only; when the call answers, the choice is compared again and one more call is sent if needed."
+  - "A double-click counts once (M05.5): a second press within 300 ms of the first is ignored."
+  - "Leaving (M05.5): if a choice waits when the page is hidden (pagehide or visibility hidden) or the user leaves the page (W01-05), it is sent at once with keepalive."
+  - "FR-LK-05: both calls are safe to repeat; liking a liked video or unliking an unliked one changes nothing on the backend, so a repeat after a lost answer is harmless."
+  - "The answer (LikePayload {videoId, likedByMe, likeCount}) becomes the confirmed state; the count shown is the backend's. If the user pressed again during the call, their newer choice stays on screen and is sent next."
+  - "The user's own choice wins (M05.6): for web.data.own-choice-wins-sec (30 s) after a press, newly loaded data for the video (another list, the details again) doesn't change likedByMe; it may change the count."
+  - "FD-29: a failed choice is never saved on the device to be sent later; one press repeats it."
+  - "Failure (also no connection): the button goes back to the last confirmed state and a toast (W02-10) says 'Couldn't save your like. Try again.'. VIDEO_UNAVAILABLE says 'This video is unavailable.' and the button stays off. RATE_LIMITED goes back with the catalogue text."
+  - "Unknown state (M05.5): likedByMe null (the backend couldn't tell within 1 s) shows a neutral button: not pressed, with the count. The first press sends likeVideo; the answer gives the real state."
+  - "FR-LK-07: only the count is shown; there is no list of who liked, and no part of SPARTA asks for one."
+  - "Roles: customers get the button. The vendor and the Super Admin see the count only, as text, without a button (FR-VL-03)."
+  - "Announcement 'like changed' {videoId, likedByMe, likeCount} after each confirmed answer, in this tab; Liked videos (W10-03) reacts."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-05, ST-21]
+  decisions: [FD-26, FD-29]
+  prototype: [C-05, C-07]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Like button with a thumb icon and the count"]
+  wide: "Next to Subscribe and Share under the title."
+  narrow: "The same; the count stays next to the icon."
+  states: {loading: "The button's grey shape (W02-11).", empty: none, filled: "Pressed (liked) or not, with the count.", working: "No change: the screen already shows the choice.", error: "Back to the last confirmed state with a toast.", offline: "The call fails at once; the button goes back with the toast. Nothing is kept on the device (FD-29)."}
+  texts:
+    - {where: "button", text: "Like"}
+    - {where: "count", text: "1.2K"}
+    - {where: "toast", text: "Couldn't save your like. Try again."}
+    - {where: "toast, deleted video", text: "This video is unavailable."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The count is 1,234 and not liked; the customer presses Like."
+    - "2. The button is pressed and shows 1.2K (1,235) at once."
+    - "3. After 500 ms without a press, likeVideo is sent."
+    - "4. The answer says liked, 1,235; 'like changed' is announced."
+  alternative_flows:
+    - name: Many presses
+      steps:
+        - "Like, Unlike, Like within 1 s — one likeVideo after the last press."
+    - name: Leaving early
+      steps:
+        - "Like and at once a click on Home — likeVideo is sent at once with keepalive."
+  edge_cases:
+    - "Two Like buttons for the same video on one page — both change together."
+    - "The call fails while the user already pressed again — the newer choice is sent; only if that fails too is the confirmed state shown."
+    - "Count 0 and the user unlikes — never below 0."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: LikeButton, gets: "videoId, the role", tells: "press"}
+  controller:
+    - {name: useLike, does: "the shown and confirmed state, the 500 ms pause, one call at a time, send on leave"}
+    - {name: choiceSender, does: "the shared pause, one-call-at-a-time and send-on-leave logic, used by Like and Subscribe"}
+  data:
+    - {name: "likeVideo, unlikeVideo", does: "the two calls through useChange (W03-06), writing the answer into the video's store entry"}
+offers:
+  - {name: LikeButton, gets: "a video ID", gives: "the button with its count"}
+  - {name: "useLike(videoId)", gets: "a video ID", gives: "likedByMe, likeCount and press()"}
+  - {name: choiceSender, gets: "send function, pause", gives: "choose(value), with the M05.5 rules (also used by W05-04)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.likeVideo(input: VideoIdInput) : LikePayload", when: "500 ms after the last press, if the choice is 'liked' and differs from the confirmed state, or at once on leave", after: "the answer becomes the confirmed state; 'like changed' is announced", repeat: "yes (FR-LK-05)"}
+  - {contract: "graphql/engagement.graphqls", operation: "Mutation.unlikeVideo(input: VideoIdInput) : LikePayload", when: "the same, for 'not liked'", after: "the same", repeat: "yes (FR-LK-05)"}
+live: []
+announcements: {sends: ["like changed"], reacts_to: ["like changed (another part of the page)"]}
+errors:
+  - {code: VIDEO_UNAVAILABLE, user_sees: "This video is unavailable. (button off)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment. (back to the confirmed state)"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Couldn't save your like. Try again. (back to the confirmed state)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "likedByMe and likeCount for each video", kept_in: "the video's store entry (W03-06)", until: "the store forgets it (5 minutes unused)"}
+  - {what: "the waiting choice and the time of the last press", kept_in: "memory in useLike", until: "it is sent, or 30 s after the press"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The press changes the screen in the same frame; no call before drawing."
+  cls: "The count has room for 4 characters (999K), so it doesn't move the buttons."
+  size: "under 2 KB compressed with choiceSender"
+accessibility:
+  keyboard: ["Enter and Space press it."]
+  focus: ["Focus stays on the button."]
+  screen_reader: ["A toggle button: 'Like, 1,234 likes, pressed' or 'not pressed' (formatFullCount)."]
+security:
+  network: []
+  shown_text: []
+  access: ["Only customers get the button; the backend checks the role again."]
+  device: []
+  never_log: []
+configuration:
+  - web.ui.choice-send-pause-ms (500)
+  - web.data.own-choice-wins-sec (30)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a video with 1,234 likes, not liked", when: "the customer presses Like and later Unlike", then: "the count shows 1,235 at once and later 1,234 again, and the backend agrees", covers: [FR-WT-13]}
+  - {id: AC-2, given: "the fake backend", when: "the customer presses Like, Unlike, Like within 1 s", then: "exactly one likeVideo is sent, 500 ms after the last press", covers: [NFR-PE-07]}
+  - {id: AC-3, given: "the first likeVideo's answer is lost", when: "it is sent again", then: "the video is liked once and the count is 1,235", covers: [FR-LK-05]}
+  - {id: AC-4, given: "a press", when: "the screen is measured", then: "the button changes within 100 ms and the saved answer comes within 1 s p95 at capacity", covers: [NFR-PE-07]}
+  - {id: AC-5, given: "the watch page and the Liked page", when: "they are searched for who liked a video", then: "only the count exists", covers: [FR-LK-07]}
+  - {id: AC-6, given: "likeVideo answers SERVICE_UNAVAILABLE", when: "the customer presses Like", then: "the button goes back and the toast says 'Couldn't save your like. Try again.'", covers: [FR-WT-13]}
+  - {id: AC-7, given: "likedByMe null", when: "the watch page shows", then: "a neutral button with the count shows, and a press sends likeVideo", covers: []}
+  - {id: AC-8, given: "a press followed at once by a click on Home", when: "the page changes", then: "likeVideo is sent before the old page goes", covers: []}
+  - {id: AC-9, given: "the vendor on their own video", when: "the details show", then: "the like count is text without a button", covers: [FR-LK-07]}
+tests:
+  unit: ["choiceSender with fake timers: pause, one call at a time, double press, send on leave, failure going back"]
+  component: ["LikeButton in every state, for a customer and a vendor"]
+  browser: ["AC-1 to AC-3, AC-6 to AC-8 with the fake backend"]
+  accessibility: ["axe on the button", "aria-pressed changes"]
+fake_data: ["A video liked and not liked, likedByMe null, likeVideo failing and answering slowly"]
+storybook: ["LikeButton: not liked, liked, unknown, count text only"]
+out_of_scope: ["Unlike in the Liked list and its Undo (W10-03)", "Where the button is placed (W08-01)"]
+done_when:
+  - All acceptance criteria pass.

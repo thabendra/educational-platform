@@ -1,0 +1,95 @@
+# CHT-19 · Chat retention jobs
+id: CHT-19
+title: "Chat retention jobs"
+service: "Discussion and chat service"
+layer: 1
+status: "ready"
+depends_on:
+  - CHT-09
+  - CHT-04
+  - CHT-12
+  - CHT-15
+  - PLT-07
+used_by: []
+goal: "Delete expired invites and old processed events on the NFR-PR-02 schedule."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-PR-02
+  change_requests: []
+architecture:
+  - §8.12
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "SPARTA (data owner)"
+  i_want: "old invites, handled reports and old live-event rows in Chat deleted automatically"
+  so_that: "Chat keeps nothing longer than the retention schedule allows (NFR-PR-02)"
+priority: Must
+actors: [Chat (one pod per job)]
+preconditions:
+  - "CHT-09, CHT-04 and PLT-07 are done; the tables of CHT-12 and CHT-15 exist."
+postconditions:
+  - "Three purge jobs registered with PLT-07."
+business_rules:
+  - "§8.12 group invites: invites no longer PENDING (ACCEPTED, DECLINED, EXPIRED, INVALID) are deleted chat.retention.group-invites-days (30) after their last change (updated_at, index group_invites_closed_idx). Pending invites are never purged; they expire after 7 days (CHT-04)."
+  - "§8.12 reports: deleted chat.retention.reports-days (90) after handled_at (the post was removed or deleted); unhandled reports stay while the post exists."
+  - "§8.10 doubt events: deleted chat.doubt-events.retention-hours (24) after created_at; this job runs every hour (catch-up older than 24 h answers resync.required anyway)."
+  - "Invites and reports run daily at shared.purge.daily-cron plus jitter; all three on one pod (PLT-07 lease), in batches of shared.purge.batch-size with a pause, stopping after shared.purge.max-run-minutes; safe to run late or twice."
+  - "Not purged by time (§8.12): groups, rooms, messages, public doubts and answers stay until a user or admin removes them; the deleted-video discussions go after their read-only week (CHT-17). Outbox and processed events are purged by PLT-04 / PLT-05."
+  - "Each job is listed in the PLT-18 privacy data inventory."
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["§8.12 retention", "§8.10 doubt_events 24 h"]
+behaviour:
+  main_flow:
+    - "chat.purge-invites: PurgeJob.register(group_invites, updated_at, 30 days, status <> 'PENDING')."
+    - "chat.purge-reports: PurgeJob.register(reports, handled_at, 90 days, handled_at IS NOT NULL)."
+    - "chat.purge-doubt-events: @SpartaJob hourly, PurgeJob on doubt_events, created_at, 24 hours."
+  alternative_flows: []
+  edge_cases: ["An invite reused after a decline — a new row; the old one is purged later."]
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: group_invites, owner_spec: CHT-03, access: delete}
+    - {name: reports, owner_spec: CHT-15, access: delete}
+    - {name: doubt_events, owner_spec: CHT-12, access: delete}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "-", authorization: [], input_validation: [], data_classes: [], never_log: [], threats: []}
+rate_limits: []
+resilience: [{dependency: "Chat DB", timeout: "job statement timeout 60 s (PLT-01)", retry: "next run", breaker: no, on_failure: "rows wait for the next run (allowed)", cap: CONSISTENCY}]
+consistency: {transactions: ["one per batch"], races: [], idempotency: "deletes by time"}
+caching: []
+performance: {targets: [{metric: "each purge", target: "≤ 1 min", source: "-"}], expected_load: "a few thousand doubt events a day"}
+observability: {metrics: ["sparta_purge_rows_total{job} (PLT-07)"], logs: [], alerts: ["job not run for 2 days (PLT-17)"]}
+configuration:
+  - chat.retention.group-invites-days
+  - chat.retention.reports-days
+  - chat.doubt-events.retention-hours
+  - shared.purge.daily-cron
+  - shared.purge.batch-size
+  - shared.purge.max-run-minutes
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "declined invites of 29 and 31 days and a pending one of 6 days", when: "the purge runs", then: "only the 31-day one is gone", covers: [NFR-PR-02]}
+  - {id: AC-2, given: "reports handled 89 and 91 days ago and an unhandled one of 200 days", when: "the purge runs", then: "only the 91-day one is gone", covers: [NFR-PR-02]}
+  - {id: AC-3, given: "doubt events of 23 and 25 hours", when: "the hourly job runs", then: "only the 25-hour one is gone", covers: [NFR-PR-02]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL with a fixed clock: AC-1 to AC-3"]
+  contract: []
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Trigger the jobs from the management port (PLT-07)"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

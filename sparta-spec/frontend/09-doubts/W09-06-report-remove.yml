@@ -1,0 +1,142 @@
+# W09-06 · Report, and what the vendor can do
+id: W09-06
+title: "Report, and what the vendor can do"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W09-04
+used_by:
+  - W18-02
+  - W18-05
+goal: "Customers report a post, and the vendor answers and removes."
+pages: []
+requirements:
+  functional:
+    - FR-PD-04
+    - FR-PD-10
+    - FR-VL-11
+  non_functional: []
+  change_requests: []
+design:
+  - M09.8
+  - M09.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer who sees a bad post, and the vendor of the video
+  i_want: to report it, and the vendor to see the report, answer doubts and remove bad posts
+  so_that: the discussion on each video stays useful and clean (FR-PD-10, FR-VL-11, M09.9)
+priority: Must
+preconditions:
+  - "W09-04 (edit and delete) is done."
+postconditions:
+  - "Customers can report others' posts; the vendor sees 'Reported', removes posts of others on their own videos, and answers with the Channel badge."
+business_rules:
+  - "FR-PD-10 Report: in the ⋮ menu of other people's posts, customers only. It asks first (useConfirm: 'Report this post?', 'The channel will check it.', action 'Report'). There is no text box, because nobody would read the text in v1 (M09.8). reportPost {id}; then a toast 'Thank you. The channel will check it.'; the post stays visible. ALREADY_REPORTED: 'You've already reported this.'"
+  - "FR-VL-11: on V-04 the vendor sees the public doubts of their own video (DoubtsPanel with role vendor) and answers them (W09-03 AnswerBox). They can't ask doubts or mark Helpful (they see the counts). Doubts from customers' private rooms are never shown to the vendor; the panel only ever reads public doubts."
+  - "FR-PD-04: the vendor's answers show the channel name with the 'Channel' badge (W09-01)."
+  - "Reported (CR-21, M09.9): a post with reported true (only the vendor gets it) has the label 'Reported' with Remove next to it. Who reported isn't shown. The label isn't live; W09-02 loads the doubt again when a report notification arrives. The notification opens that doubt (/doubt/:id → V-04 with ?doubt=, W09-08)."
+  - "Remove: in the ⋮ menu of others' posts on the vendor's own video, and next to 'Reported'. It asks first ('Remove this post?', 'Everyone will see Removed by channel.', action 'Remove'). removePost; the post shows 'Removed by channel' for everyone, without its text; the label is gone. The old text never reaches any browser again."
+  - "Errors: NOT_FOUND 'This item doesn't exist or is no longer available.'; FORBIDDEN; RATE_LIMITED; SERVICE_UNAVAILABLE in a toast."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-07]
+  decisions: []
+  prototype: [C-05, V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Report in the ⋮ menu (customers)", "Reported label with Remove (vendor)", "Remove in the ⋮ menu (vendor)", "Confirmations"]
+  wide: "In the post's header row."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "Labels and menus by role.", working: "Report or Remove working in the confirmation.", error: "Toast with the error.", offline: "Toast with the no-network text."}
+  texts:
+    - {where: "menu", text: "Report · Remove"}
+    - {where: "report confirm", text: "Report this post? The channel will check it."}
+    - {where: "after report", text: "Thank you. The channel will check it."}
+    - {where: "already reported", text: "You've already reported this."}
+    - {where: "label", text: "Reported"}
+    - {where: "remove confirm", text: "Remove this post? Everyone will see Removed by channel."}
+    - {where: "removed", text: "Removed by channel"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer reports an answer; 'Thank you. The channel will check it.'"
+    - "2. The vendor's notification opens that doubt on V-04; the answer shows 'Reported' with Remove."
+    - "3. The vendor removes it; everyone sees 'Removed by channel'."
+  alternative_flows:
+    - name: Vendor answers
+      steps:
+        - "On V-04 the vendor answers a doubt; the answer has the Channel badge."
+  edge_cases:
+    - "Reporting twice — 'You've already reported this.'"
+    - "A customer's own post — no Report."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ReportedLabel, gets: "reported", tells: "remove"}
+  controller:
+    - {name: useModeration, does: "report and remove with confirmation and errors"}
+  data:
+    - {name: "reportPost, removePost", does: "the mutations through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.reportPost(input: ReportPostInput {id}) : OkPayload", when: "Report confirmed", after: "the thank-you toast", repeat: "yes (once per person; ALREADY_REPORTED on repeat)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.removePost(input: IdInput) : PostPayload", when: "Remove confirmed by the vendor", after: "'Removed by channel' in place", repeat: "yes (same result)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: ALREADY_REPORTED, user_sees: "You've already reported this."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, user_sees: "You don't have access to that."}
+  - {code: FIELD_INVALID, user_sees: "Check this field."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "The confirmation opens at once."
+  cls: "The label has a fixed place in the header."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Remove next to the label is a button."]
+  focus: ["Back to the post after the confirmation."]
+  screen_reader: ["'Reported' is read with the post for the vendor."]
+security:
+  network: []
+  shown_text: ["A removed post's text never reaches the browser."]
+  access: ["Report for customers on others' posts; Remove for the vendor on their own videos; the backend checks."]
+  device: []
+  never_log: ["Post texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer reports an answer", when: "the vendor opens the notification and presses Remove", then: "only the vendor saw 'Reported', and after Remove everyone sees 'Removed by channel' and the old text is in no answer from the backend", covers: [FR-PD-10]}
+  - {id: AC-2, given: "the vendor on V-04", when: "they answer a doubt", then: "the answer is posted with the Channel badge", covers: [FR-VL-11, FR-PD-04]}
+  - {id: AC-3, given: "a doubt in a customer's private room about this video", when: "the vendor opens V-04", then: "it isn't shown", covers: [FR-VL-11]}
+  - {id: AC-4, given: "a post already reported by this customer", when: "they report it again", then: "'You've already reported this.'", covers: [FR-PD-10]}
+tests:
+  unit: ["useModeration"]
+  component: ["ReportedLabel", "the menus by role"]
+  browser: ["AC-1 to AC-4 with the fake backend"]
+  accessibility: ["axe on a reported post for the vendor"]
+fake_data: ["A reported answer; a private room message on the same video"]
+storybook: ["A post: reported (vendor), removed, customer menu"]
+out_of_scope: ["The notification (W13)", "V-04's page (W14)"]
+done_when:
+  - All acceptance criteria pass.

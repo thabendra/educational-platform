@@ -1,0 +1,139 @@
+# ACC-20 · Feedback page and admin home (Super Admin)
+id: ACC-20
+title: "Feedback page and admin home (Super Admin)"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-19
+  - ACC-13
+used_by: []
+goal: "List, filter and mark feedback reviewed, with the New count."
+requirements:
+  functional:
+    - FR-FB-04
+    - FR-FB-05
+  non_functional: []
+  change_requests:
+    - CR-15
+architecture:
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Super Admin
+  i_want: a Feedback page with filters, item details, a Reviewed button and the count of new items, plus home-page totals
+  so_that: I can work through feedback and see at a glance how many customers, vendors and new items there are
+priority: Must
+actors: [Super Admin, Account]
+preconditions:
+  - "ACC-19 (feedback table) and ACC-13 (lists) are done."
+postconditions:
+  - "gRPC AccountService/ListFeedback, GetFeedback, MarkFeedbackReviewed and GetAdminHome served."
+business_rules:
+  - "FR-FB-04: newest first, paged (default 20, at most 100), filters type, category, severity, priority, status; details show every field and the customer's username."
+  - "FR-FB-05: Reviewed sets status REVIEWED and reviewed_at (safe to repeat: already reviewed → no change); the Feedback menu shows the number of NEW items; no notification per item."
+  - "Admin home: customerCount (CUSTOMER, not REMOVED), vendorCount (VENDOR, not REMOVED), newFeedbackCount (status NEW, partial index feedback_new_idx)."
+  - "NOT_FOUND for an unknown id. Only SUPER_ADMIN."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-29]
+  stories: [ST-22]
+  journeys: []
+  decisions: ["E-7 Reviewed status", "§8.6 feedback indexes"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "ListFeedback: SELECT f.*, u.username FROM feedback f JOIN users u ON u.id = f.customer_id WHERE filters ORDER BY f.created_at DESC, f.id DESC LIMIT/OFFSET; plus the count."
+    - "GetFeedback: one row with the username."
+    - "MarkFeedbackReviewed: UPDATE feedback SET status = 'REVIEWED', reviewed_at = now(), version + 1 WHERE id = ? AND status = 'NEW'; 0 rows and the row exists → return it unchanged; missing → NOT_FOUND."
+    - "GetAdminHome: three counts in one query (filter clauses)."
+  alternative_flows: []
+  edge_cases:
+    - "Filter severity with type IMPROVEMENT — returns nothing (not an error)."
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/account.graphqls, operation: "Query.feedbackItems, Query.feedbackItem, Query.adminHome, Mutation.markFeedbackReviewed"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/ListFeedback}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/GetFeedback}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/MarkFeedbackReviewed}
+    - {contract: proto/sparta/account/v1/account.proto, method: AccountService/GetAdminHome}
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: feedback, owner_spec: ACC-19, access: "read; update status"}
+    - {name: users, owner_spec: ACC-03, access: "read (username, counts)"}
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT"
+  authorization: ["SUPER_ADMIN only"]
+  input_validation: ["filters from the enums", "paging"]
+  data_classes: ["feedback: private"]
+  never_log: [feedback text]
+  threats: []
+rate_limits:
+  - {scope: per user, limit: "general 100 / min", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: Account DB, timeout: "5 s", retry: none, breaker: no, on_failure: "UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: []
+  races:
+    - {case: "two admins mark the same item", solution: "conditional update; both see REVIEWED"}
+  idempotency: "mark reviewed is safe to repeat"
+caching: []
+performance:
+  targets:
+    - {metric: "feedback page and admin home", target: "≤ 2 s p95", source: NFR-PE-08}
+  expected_load: "rare"
+observability:
+  metrics: []
+  logs: [{event: feedback.reviewed, level: INFO, fields: "feedbackId, actorId, requestId"}]
+  alerts: []
+configuration:
+  - account.admin-list.page-size
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "feedback of both types", when: "filtered by type PROBLEM and severity HIGH", then: "only those, newest first", covers: [FR-FB-04]}
+  - {id: AC-2, given: "an item", when: "opened", then: "all fields and the customer's username", covers: [FR-FB-04]}
+  - {id: AC-3, given: "3 NEW items", when: "one is marked Reviewed (twice)", then: "the New count is 2", covers: [FR-FB-05]}
+  - {id: AC-4, given: "10,000 customers, 500 vendors, 3 new items", when: "adminHome is read", then: "10000, 500, 3 within 2 s", covers: [NFR-PE-08]}
+tests:
+  unit: []
+  integration: ["Testcontainers: AC-1 to AC-4"]
+  contract: ["proto messages"]
+  api: ["@ApiTest feedbackItems, feedbackItem, adminHome, markFeedbackReviewed; @AccessTest per role"]
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "GraphQL as the Super Admin: { adminHome { newFeedbackCount } }"
+out_of_scope:
+  - "Submitting (ACC-19); purge after 1 year (ACC-23)"
+done_when:
+  - All acceptance criteria pass in CI.

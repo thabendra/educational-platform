@@ -1,0 +1,99 @@
+# VID-17 · Delete again
+id: VID-17
+title: "Delete again"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-16
+used_by: []
+goal: "Retry a failed delete from the vendor list."
+requirements:
+  functional:
+    - FR-UP-15
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Vendor
+  i_want: to retry a delete that failed
+  so_that: a video marked "Delete failed" can still be removed for good (FR-UP-15)
+priority: Must
+actors: [Vendor, Video]
+preconditions:
+  - "VID-16 (delete jobs) is done."
+postconditions:
+  - "POST /v1/videos/{videoId}/delete-again served."
+business_rules:
+  - "Only from DELETE_FAILED (else INVALID_STATE); own video (NOT_FOUND otherwise)."
+  - "One transaction: DELETE_FAILED → DELETING, a fresh delete_jobs row (attempts 0, next_try_at now). No new video.deleted: the listeners already ran when the video was first hidden (§5.7)."
+  - "Reply 202 {videoId, status DELETING}; the job then runs as in VID-16."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-13]
+  stories: [ST-04]
+  journeys: []
+  decisions: ["§5.7 Flow 7 diagram 2"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "Conditional UPDATE … WHERE status = 'DELETE_FAILED'; INSERT delete_jobs ON CONFLICT (video_id) DO UPDATE SET attempts = 0, next_try_at = now(); 202."
+  alternative_flows: []
+  edge_cases: ["Pressed twice — the second gets INVALID_STATE (already DELETING)."]
+user_messages:
+  - {code: NOT_FOUND, text: "This item doesn't exist or is no longer available."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+  - {code: INVALID_STATE, text: "This can't be done right now."}
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: deleteVideoAgain, path: "POST /v1/videos/{videoId}/delete-again"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: update}
+    - {name: delete_jobs, owner_spec: VID-16, access: "insert / update"}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "access JWT"
+  authorization: ["VENDOR, own video"]
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: [{scope: per user, limit: "general", reply: "429 RATE_LIMITED"}]
+resilience: [{dependency: Video DB, timeout: "5 s", retry: none, breaker: no, on_failure: "503", cap: CONSISTENCY}]
+consistency: {transactions: ["status + job"], races: [], idempotency: "second call INVALID_STATE"}
+caching: []
+performance: {targets: [{metric: "reply", target: "≤ 1 s p95", source: NFR-PE-07}], expected_load: "rare"}
+observability: {metrics: [], logs: [{event: video.delete_again, level: INFO, fields: "videoId"}], alerts: []}
+configuration: [video.delete.max-attempts]
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a DELETE_FAILED video", when: "delete again with S3 working", then: "202, then DELETED", covers: [FR-UP-15]}
+  - {id: AC-2, given: "an AVAILABLE video", when: "delete again", then: "INVALID_STATE", covers: []}
+  - {id: AC-3, given: "delete again", when: "it runs", then: "no second video.deleted in the outbox", covers: [NFR-DI-02]}
+tests:
+  unit: []
+  integration: ["LocalStack S3 + Testcontainers: AC-1 to AC-3"]
+  contract: []
+  api: ["REST Assured"]
+  security: []
+  performance: []
+test_data: []
+local_run: ["curl -X POST localhost:8080/v1/videos/<id>/delete-again -H 'Authorization: Bearer …'"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in CI."]

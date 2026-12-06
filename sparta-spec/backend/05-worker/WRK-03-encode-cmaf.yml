@@ -1,0 +1,115 @@
+# WRK-03 · Encode CMAF ladder
+id: WRK-03
+title: "Encode CMAF ladder"
+service: "Processing worker"
+layer: 1
+status: "ready"
+depends_on:
+  - WRK-02
+used_by:
+  - WRK-05
+goal: "Encode the quality ladder as CMAF with HLS and DASH manifests."
+requirements:
+  functional:
+    - FR-PR-01
+    - BR-PR-01
+  non_functional:
+    - NFR-CO-05
+    - NFR-CO-06
+    - NFR-PE-02
+    - NFR-PE-03
+    - NFR-PE-05
+  change_requests: []
+architecture:
+  - §5.2
+  - A-16
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer watching on any device
+  i_want: every video prepared in its own quality and every lower one, in one format that plays everywhere
+  so_that: quality adapts to my network, I can pick a quality, and it plays on iPhone Safari too (FR-PR-01, NFR-CO-05)
+priority: Must
+actors: [Worker, FFmpeg]
+preconditions:
+  - "WRK-02 (probe result) is done."
+postconditions:
+  - "Per video: one CMAF rendition per ladder step plus one audio rendition, an HLS master playlist and a DASH manifest that share the same segments."
+business_rules:
+  - "FR-PR-01 / BR-PR-01: the ladder is the video's own height and every lower step of [1080, 720, 480, 360, 240] (worker.ladder.heights); a 720p upload gives 720, 480, 360, 240."
+  - "A-16: CMAF (fragmented MP4) segments of worker.cmaf.segment-sec (4 s), keyframes every worker.cmaf.keyframe-sec (2 s) aligned across renditions (forced keyframes, no scene-cut keyframes), so players can switch quality at any segment."
+  - "Video H.264 (libx264, high profile, yuv420p, preset worker.encode.preset veryfast), bitrates per height worker.ladder.video-kbps [5000, 2800, 1400, 800, 400] (1080 → 240), width from the aspect ratio rounded to even; frame rate kept up to 30 fps (above → 30)."
+  - "D-14: one separate audio rendition, AAC-LC stereo worker.audio.bitrate-kbps (128 kbps)."
+  - "NFR-CO-05: HLS with fMP4 segments (version 7) for Safari; DASH for other browsers; both list the same files (no duplicate storage, §8.13)."
+  - "Layout: streams/{videoId}/v{height}/init.mp4 + seg_{n:05}.m4s, streams/{videoId}/audio/init.mp4 + seg_{n:05}.m4s, streams/{videoId}/v{height}/index.m3u8, streams/{videoId}/audio/index.m3u8; master.m3u8, manifest.mpd and meta.json last (WRK-01's done marker)."
+  - "Renditions are encoded one after another from the highest; each finished rendition is uploaded while the next encodes (WRK-05)."
+  - "Stall watchdog: if FFmpeg reports no progress for worker.encode.stall-timeout-min (10 min) the attempt fails (retry rule, WRK-06); there is no overall time limit (BR-PR-04)."
+  - "Before each rendition, the raw-file check of WRK-01."
+traceability:
+  use_cases: [UC-11]
+  stories: [ST-02]
+  journeys: []
+  decisions: ["A-16 CMAF with HLS and DASH", "D-14 one audio quality", "§8.11 layout"]
+behaviour:
+  main_flow:
+    - "For each height (highest first): ffmpeg -protocol_whitelist file -i raw -map 0:v:0 -vf scale=-2:{h} -c:v libx264 -profile:v high -preset veryfast -b:v {kbps}k -maxrate {1.07×kbps}k -bufsize {2×kbps}k -g {2×fps} -keyint_min {2×fps} -sc_threshold 0 -force_key_frames 'expr:gte(t,n_forced*2)' -an -f dash … (CMAF output, single rendition into v{h}/)."
+    - "Audio once: -map 0:a:0 -c:a aac -b:a 128k -ac 2 into audio/."
+    - "Write the HLS media playlists and the master playlist (one variant per height with BANDWIDTH, RESOLUTION, CODECS, AUDIO group) and the DASH MPD (one AdaptationSet for video, one for audio) referring to the same segments."
+    - "meta.json {qualities, durationSec, width, height, hlsManifestKey, dashManifestKey, thumbnailKey} → then master.m3u8 and manifest.mpd uploaded last."
+  alternative_flows:
+    - name: Encode error
+      steps: ["The attempt fails → WRK-06 retry rule."]
+  edge_cases:
+    - "Odd source sizes — scale=-2 keeps widths even."
+    - "A 240p upload — one video rendition (240)."
+    - "Very short videos (< 4 s) — one segment."
+user_messages: []
+api: {external: [], realtime: [], grpc_serves: [], grpc_calls: []}
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage:
+  - {bucket: sparta-media, key: "streams/{videoId}/… (layout above)", access: "write (WRK-05)"}
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["only the probed temp file"]
+  data_classes: []
+  never_log: []
+  threats: [{threat: "Crafted input", mitigation: "WRK-02 sandbox rules apply to FFmpeg too"}]
+rate_limits: []
+resilience: [{dependency: "FFmpeg", timeout: "stall watchdog 10 min", retry: "WRK-06 rule", breaker: no, on_failure: "retry, then FAILED", cap: CONSISTENCY}]
+consistency: {transactions: [], races: [], idempotency: "same inputs → same keys (overwritten)"}
+caching: []
+performance:
+  targets:
+    - {metric: "encode speed on c6i.2xlarge (veryfast)", target: "≥ 1× real time for the full ladder of 1080p (aim)", source: "-"}
+    - {metric: "playback start", target: "supports ≤ 3 s p95 (4 s segments, low first rendition available)", source: NFR-PE-02}
+  expected_load: "-"
+observability: {metrics: ["worker_job_seconds{step=encode}", "worker_encode_speed_ratio"], logs: [{event: rendition.done, level: INFO, fields: "jobId, height, seconds"}], alerts: []}
+configuration:
+  - worker.ladder.heights
+  - worker.ladder.video-kbps
+  - worker.cmaf.segment-sec
+  - worker.cmaf.keyframe-sec
+  - worker.audio.bitrate-kbps
+  - worker.encode.preset
+  - worker.encode.stall-timeout-min
+accepted_risks: ["veryfast trades some quality per bit for speed; the preset is a setting."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a 1080p clip", when: "encoded", then: "renditions 1080, 720, 480, 360, 240 and one audio; master.m3u8 lists 5 variants; manifest.mpd 5 video representations; all segments 4 s with aligned keyframes", covers: [FR-PR-01, BR-PR-01]}
+  - {id: AC-2, given: "a 720p clip", when: "encoded", then: "720, 480, 360, 240 only", covers: [BR-PR-01]}
+  - {id: AC-3, given: "the outputs", when: "played with hls.js, dash.js and Safari's native HLS (CI uses validators: mediastreamvalidator-like check for HLS and the DASH-IF conformance tool)", then: "valid and playable", covers: [NFR-CO-05, NFR-CO-06]}
+  - {id: AC-4, given: "an FFmpeg run with no progress for 10 min (simulated)", when: "the watchdog fires", then: "the attempt fails", covers: [BR-PR-05]}
+tests:
+  unit: ["ladder building", "manifest writer"]
+  integration: ["real FFmpeg on generated 10-second clips: AC-1, AC-2, AC-4"]
+  contract: ["AC-3 validators"]
+  api: []
+  security: []
+  performance: ["encode speed on the demo clips"]
+test_data: ["FFmpeg testsrc clips at each accepted height"]
+local_run: ["./gradlew :services:worker:test --tests *Encode*"]
+out_of_scope: ["Upload (WRK-05); thumbnails (WRK-04); the player (frontend)"]
+done_when: ["All acceptance criteria pass in CI."]

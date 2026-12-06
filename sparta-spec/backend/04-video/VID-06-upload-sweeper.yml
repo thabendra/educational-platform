@@ -1,0 +1,150 @@
+# VID-06 · Upload sweeper
+id: VID-06
+title: "Upload sweeper"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-05
+  - PLT-07
+  - VID-01
+used_by: []
+goal: "Delete uploads paused over 20 minutes or silent over 10 minutes."
+requirements:
+  functional:
+    - FR-UP-11
+    - FR-UP-12
+    - FR-UP-17
+    - FR-VM-08
+    - BR-UP-04
+  non_functional:
+    - NFR-RE-08
+  change_requests:
+    - CR-24
+architecture:
+  - §5.1
+  - §8.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Video service
+  i_want: to delete uploads that were paused too long or went silent, and to stop a suspended or removed vendor's upload
+  so_that: no partial upload stays behind (FR-UP-11, FR-UP-12, FR-VM-08) and the vendor is told when it happens automatically
+priority: Must
+actors: [Video (scheduled job and listener), S3, Notification (auto-delete notice)]
+preconditions:
+  - "VID-05 (end-upload logic), PLT-07 (jobs), VID-01 (account events listener) are done."
+postconditions:
+  - "Job video.upload-sweeper every video.upload.sweeper-interval-sec (60 s, fixed rate, no jitter, one pod)."
+  - "On VendorSuspended / VendorRemoved (VID-01's signals, inside the event's transaction) the vendor's uploads row gets end_reason; the next sweeper run (≤ 60 s) ends it."
+business_rules:
+  - "FR-UP-11 / BR-UP-04: manual pause older than video.upload.manual-pause-delete-min (20 min) → end."
+  - "FR-UP-12: no part-URL request (heartbeat) for video.upload.network-silent-delete-min (10 min) and not manually paused → end."
+  - "End = S3 abort and raw thumbnail delete (3 tries; lifecycle rule as the safety net), then one transaction: videos UPLOADING → UPLOAD_ENDED, delete uploads, outbox video.upload_auto_deleted {uploadId, vendorId, fileName (the title), rule: MANUAL_PAUSE_20_MIN | NETWORK_10_MIN}; mark the credential as ended ENDED (credential_end, VID-03, CR-24), so a browser that comes back hears 410 UPLOAD_ENDED. For suspension and removal it is deleted."
+  - "FR-UP-17: Notification adds a list-only notice, no popup: NETWORK_10_MIN → \"Failed to upload\", MANUAL_PAUSE_20_MIN → \"Successfully deleted\" (NTF-07)."
+  - "FR-VM-08 / E-5: a vendor suspended or removed during an upload → end the upload at once (no auto-delete notice: the vendor can't log in anyway); a video already PREPARING is not touched on suspension (it finishes and publishes, §5.6); on removal VID-18 handles it."
+  - "Safe to run late or twice (conditional update)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-10]
+  stories: [ST-01]
+  journeys: []
+  decisions: ["§5.1 clean-up job every minute", "§5.6 vendor suspended during an upload", "PLT-07"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Every 60 s on one pod: SELECT uploads WHERE end_reason IS NOT NULL OR (pause_kind = 'MANUAL' AND paused_at < now() - 20 min) OR (pause_kind IS NULL AND last_activity_at < now() - 10 min) LIMIT 100."
+    - "2. For each: end it as in business_rules; rows with end_reason (VENDOR_SUSPENDED | VENDOR_REMOVED) get no auto-delete notice."
+    - "Signals: on VendorSuspended / VendorRemoved, UPDATE uploads SET end_reason = … WHERE vendor_id = ? (same transaction as the event); the credential is deleted at once too (upcred:{credential_hash}), so the browser's next call fails immediately."
+  alternative_flows:
+    - name: S3 abort fails
+      steps:
+        - "End anyway; WARN; lifecycle rule removes the parts within 1 day."
+  edge_cases:
+    - "A slow upload still sending — one part-URL request about every minute keeps it alive (§5.1)."
+    - "Resume arriving just as the sweeper ends it — the conditional update decides; resume then gets 410."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: uploads, owner_spec: VID-02, access: "read; update end_reason; delete"}
+    - {name: videos, owner_spec: VID-02, access: "update status"}
+    - {name: outbox, owner_spec: PLT-04, access: insert}
+  migrations:
+    - "V5__uploads_end_reason.sql: ADD end_reason varchar(16) NULL CHECK (end_reason IN ('VENDOR_SUSPENDED','VENDOR_REMOVED'))"
+redis:
+  - {key: "upcred:{credential_hash}", value: "-", ttl: "-", written_by: "marked ended here, or deleted on suspension and removal (the hash is in uploads.credential_hash)"}
+storage:
+  - {bucket: sparta-raw, key: "raw/{videoId}/…", access: "abort, delete"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces:
+    - {event: video.upload_auto_deleted, when: "the sweeper ends an upload", contract: asyncapi/events.yaml}
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: []
+  data_classes: []
+  never_log: []
+  threats: []
+rate_limits: []
+resilience:
+  - {dependency: S3, timeout: 2 s, retry: 3, breaker: no, on_failure: "end anyway", cap: AVAILABILITY}
+consistency:
+  transactions: ["status + uploads delete + outbox"]
+  races:
+    - {case: "sweeper vs complete / resume / cancel", solution: "conditional update"}
+  idempotency: "safe to run twice"
+caching: []
+performance:
+  targets:
+    - {metric: "an expired upload removed", target: "≤ 1 min after its limit", source: "FR-UP-11, FR-UP-12"}
+  expected_load: "-"
+observability:
+  metrics: ["video_upload_ended_total{reason=manual_pause|network|vendor_suspended|vendor_removed}"]
+  logs: [{event: upload.swept, level: INFO, fields: "videoId, uploadId, rule"}]
+  alerts: ["job-overdue for video.upload-sweeper (PLT-17)"]
+configuration:
+  - video.upload.manual-pause-delete-min
+  - video.upload.network-silent-delete-min
+  - video.upload.sweeper-interval-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a manual pause 21 minutes old", when: "the sweeper runs", then: "the upload is gone from S3 and the database, and video.upload_auto_deleted with rule MANUAL_PAUSE_20_MIN is in the outbox", covers: [FR-UP-11, FR-UP-17]}
+  - {id: AC-2, given: "no heartbeat for 11 minutes", when: "the sweeper runs", then: "ended with rule NETWORK_10_MIN", covers: [FR-UP-12]}
+  - {id: AC-3, given: "an upload with a heartbeat 2 minutes ago", when: "the sweeper runs", then: "untouched", covers: []}
+  - {id: AC-4, given: "a vendor uploading", when: "account.suspended arrives", then: "the upload is ended and its credential stops working", covers: [FR-VM-08]}
+  - {id: AC-5, given: "3 sweeper pods", when: "the job is due", then: "one runs it", covers: [NFR-RE-07]}
+tests:
+  unit: []
+  integration: ["Testcontainers + LocalStack with back-dated rows: AC-1 to AC-5"]
+  contract: ["event validated with EventContract"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run:
+  - "Pause an upload, wait 20 minutes (or set the setting to 1 min locally) and check it is gone"
+out_of_scope:
+  - "The notice (NTF-07)"
+done_when:
+  - All acceptance criteria pass in CI.

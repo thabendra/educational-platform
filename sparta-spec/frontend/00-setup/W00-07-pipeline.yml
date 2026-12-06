@@ -1,0 +1,138 @@
+# W00-07 · Build pipeline of the web app
+id: W00-07
+title: "Build pipeline of the web app"
+module: "Setup"
+step: 0
+status: "ready"
+depends_on:
+  - W00-02
+  - W00-05
+  - W00-06
+used_by:
+  - W00-08
+goal: "Every push runs checks, tests, build and a size limit, and main builds one web server image. No secret can get into the files."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-04
+    - NFR-MA-11
+    - NFR-SE-09
+    - NFR-SE-11
+    - NFR-PE-01
+    - NFR-MA-06
+  change_requests: []
+design:
+  - "5 Targets"
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of the web app
+  i_want: every push to run the checks, tests, build and size limit of the web app, and main to build one web server image, as the services' pipelines do
+  so_that: main is always releasable and nobody can merge a broken or too big web app (NFR-MA-04)
+priority: Must
+preconditions:
+  - "PLT-09 is done (ci.yml with its changes job, ci-gate, and the image steps of the services). W00-02, W00-05 and W00-06 are done."
+postconditions:
+  - ".github/workflows/_web.yml exists and is called by ci.yml when web/** or contracts/** changes. ci-gate also waits for it."
+  - "On main, the image sparta/web:<commit id> is built once, scanned and pushed. W00-08 installs it in the temporary kind cluster with its chart."
+business_rules:
+  - "PLT-09's way, for the web app: the changes job adds a filter web (paths web/**, contracts/**, deploy/charts/web/**, .github/workflows/_web.yml). ci.yml calls _web.yml when it matches. ci-gate passes only when _web.yml passed or was rightly skipped."
+  - "NFR-MA-04: the pull-request stage finishes within 15 minutes. Jobs run in parallel; node_modules, the Next.js build cache and the Playwright browsers are cached by the hash of package-lock.json."
+  - "Checks on every pull request: npm ci; lint (W00-02); typecheck; codegen:check (W00-03); unit and component tests with the 70 % limit (W00-05); the criteria script (W00-05); Storybook story tests (W00-06); build; the rendering check of W00-08; size limits; browser tests in Chromium."
+  - "On main also: browser tests in Firefox and WebKit, and the narrow (phone) runs."
+  - "NFR-MA-11 (A-33): SonarQube analyses web/ in the same temporary server way as PLT-09, with the coverage report of Vitest. An open BLOCKER or HIGH issue fails the build."
+  - "NFR-SE-11: npm audit is not used. Trivy scans package-lock.json, and on main the image too, as PLT-09 does for the services. HIGH or CRITICAL with a fixed version fails the build."
+  - "NFR-SE-09: gitleaks already runs for the whole repository (PLT-09). The web job also scans .next/static (the files the browser gets) for anything that looks like a key or token, because a secret put into the build could end up in a file."
+  - "Size limits (size-limit, compressed with brotli, on .next/static), starting values that later specs may only lower: the shared first download (Next.js runtime, React, App shell, UI kit, API client) ≤ 170 KB; each role's pages ≤ 120 KB; the player with hls.js ≤ 130 KB; any other single page ≤ 50 KB. A bigger build fails, and the report shows what grew."
+  - "Build check: no file from src/test or web/fake-server, no MSW, no Storybook in .next/standalone or .next/static; productionBrowserSourceMaps is off. Server source maps stay inside the image for error reports; browser source maps are kept only as a pipeline file for 30 days."
+  - "NFR-MA-06, image like a service (CR-27): web/Dockerfile builds in stages (npm ci, next build with the commit id as deploymentId, then copy .next/standalone, .next/static and public) onto a small Node 24 runtime image, as a non-root user with a read-only root file system. The image is built once on main, tagged with the commit id, scanned and pushed with the same steps as the services. That digest goes to every environment; only the chart's values differ."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [A-25, A-33, FD-03, CR-27]
+  prototype: []
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["The job summary of a failed run shows the failing check: lint list, test report, coverage table, size table, rendering table or scan findings."]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts: []
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "Pull request (concurrency group web-<ref>; an older run of the same pull request is cancelled):"
+    - "  1. setup: npm ci with cache."
+    - "  2. static: lint, typecheck, codegen:check."
+    - "  3. test: unit and component tests with coverage (with a Redis service container for the session tests), criteria script, Storybook tests."
+    - "  4. build: npm run build; rendering check; size limits; build check; gitleaks on .next/static."
+    - "  5. browser: Playwright in Chromium on the build of step 4, with next start and the fake server."
+    - "  6. sonar and trivy (package-lock.json), in parallel with 3 to 5."
+    - "Merge to main: the same, plus Firefox, WebKit and the phone runs; then the image (build, Trivy, push)."
+  alternative_flows:
+    - name: A check fails on a pull request
+      steps:
+        - "The pull request can't be merged; the summary names the check."
+    - name: Only contracts/ changed
+      steps:
+        - "The web job runs too, so a contract change that breaks the web app or its web server is seen before the merge."
+  edge_cases:
+    - "A pull request changes a service and the web app — both pipelines run in parallel; ci-gate waits for both."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers: {ui: [], controller: [], data: []}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: none
+  lcp: "The size limits protect NFR-PE-01 (customer pages usable within 2 s at 10 Mbit/s)."
+  inp: none
+  cls: none
+  size: "the limits above"
+accessibility: {keyboard: [], focus: [], screen_reader: []}
+security:
+  network: []
+  shown_text: []
+  access: ["The pipeline has no deploy rights on pull requests; images are pushed and released only from main (PLT-09)."]
+  device: []
+  never_log: ["Secrets never appear in the log; the web job needs none (the session key in tests is a dummy value)."]
+configuration:
+  - "web/.size-limit.json (the limits)"
+  - "web/Dockerfile"
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a pull request with a lint error in web/", when: "CI runs", then: "ci-gate fails and the summary names the rule", covers: [NFR-MA-04]}
+  - {id: AC-2, given: "a pull request that changes only a service", when: "CI runs", then: "the web job is skipped and ci-gate still passes", covers: []}
+  - {id: AC-3, given: "a change that makes the shared first download 180 KB", when: "CI runs", then: "the size check fails and shows the growth", covers: [NFR-PE-01]}
+  - {id: AC-4, given: "a fake key string put into the code", when: "CI runs", then: "gitleaks fails on the pull request or on .next/static", covers: [NFR-SE-09]}
+  - {id: AC-5, given: "a dependency with a fixed HIGH finding", when: "CI runs", then: "Trivy fails", covers: [NFR-SE-11]}
+  - {id: AC-6, given: "a green run on main", when: "it ends", then: "the image sparta/web:<commit id> is pushed and runs as non-root without MSW or test files, and the whole run took ≤ 15 minutes", covers: [NFR-MA-04, NFR-MA-06, NFR-MA-11]}
+tests:
+  unit: []
+  component: []
+  browser: []
+  accessibility: []
+fake_data: []
+storybook: []
+out_of_scope: ["The chart, the kind smoke test, the headers and the release (W00-08)"]
+done_when:
+  - All acceptance criteria pass on GitHub Actions.

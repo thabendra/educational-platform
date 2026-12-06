@@ -1,0 +1,106 @@
+# ENG-08 · gRPC GetSubscribedChannels and ListSubscribers
+id: ENG-08
+title: "gRPC GetSubscribedChannels and ListSubscribers"
+service: "Engagement service"
+layer: 1
+status: "ready"
+depends_on:
+  - ENG-07
+  - CON-02
+used_by:
+  - INT-06
+goal: "Return a user's channels, and page through a channel's subscribers."
+requirements:
+  functional:
+    - FR-HF-02
+    - FR-PR-08
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.11
+  - §8.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Video and Notification services
+  i_want: the channels a customer follows, and every subscriber of a channel in pages
+  so_that: home shows From your subscriptions (FR-HF-02) and every subscriber is told about a new video (FR-PR-08)
+priority: Must
+actors: [Video (home feed, caller), Notification (new-video fan-out, caller), Engagement]
+preconditions:
+  - "ENG-07 (subscriptions) and CON-02 are done."
+postconditions:
+  - "gRPC SubscriptionLookupService/GetSubscribedChannels and ListSubscribers served."
+business_rules:
+  - "GetSubscribedChannels(user_id): the channel ids the user follows (at most 1,000, FR-SB-06), newest subscription first, excluding channels whose user_copy row is DELETED (FR-SB-05). Allowed caller video (home feed, §5.11); FAIL_OPEN on Video's side: if Engagement is slow or down, home hides the section quietly (CR-05)."
+  - "ListSubscribers(channel_id, after, page_size): user ids of the channel's subscribers in user_id order, using subscriptions_channel_idx; page_size default and maximum engagement.subscribers.max-page-size (500), 0 means the default, above 500 → INVALID_ARGUMENT (FIELD_INVALID); after is the last user id of the previous page (empty = start; not a UUID → FIELD_INVALID); next_cursor empty when done. Allowed caller notification (§8.7 fan-out)."
+  - "Keyset paging by user_id makes a resumed fan-out safe: a subscriber added during the fan-out with a smaller id is missed (accepted), never doubled; Notification's unique key prevents duplicates on retries."
+  - "Suspended customers are included; Notification decides what to show them (FR-CM-08)."
+  - "Service-to-service only (CON-02 allowed callers by Linkerd identity); any other caller → PERMISSION_DENIED (FORBIDDEN). Reads use the primary database (small queries)."
+traceability:
+  use_cases: []
+  stories: [ST-19]
+  journeys: []
+  decisions: ["§5.11 Flow 12 (GetSubscribedChannels with a breaker)", "§8.7 fan-out in pages of 500", "client-policies.yaml"]
+behaviour:
+  main_flow:
+    - "GetSubscribedChannels: SELECT s.channel_id FROM subscriptions s JOIN user_copy u ON u.user_id = s.channel_id WHERE s.user_id = ? AND u.status <> 'DELETED' ORDER BY s.created_at DESC LIMIT 1000."
+    - "ListSubscribers: SELECT user_id FROM subscriptions WHERE channel_id = ? AND user_id > ? ORDER BY user_id LIMIT page_size + 1; next_cursor = the last returned id when there was one more."
+  alternative_flows: []
+  edge_cases: ["A channel with no subscribers — empty list, next_cursor empty."]
+user_messages:
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: FORBIDDEN, text: "You don't have access to that."}
+api:
+  external: []
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: SubscriptionLookupService/GetSubscribedChannels}
+    - {contract: proto/sparta/engagement/v1/engagement.proto, method: SubscriptionLookupService/ListSubscribers}
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: subscriptions, owner_spec: ENG-07, access: read}
+    - {name: user_copy, owner_spec: ENG-01, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security:
+  authentication: "Linkerd mTLS identity of the caller"
+  authorization: ["video → GetSubscribedChannels", "notification → ListSubscribers"]
+  input_validation: ["UUIDs", "page_size 0–500"]
+  data_classes: ["who follows whom (internal only)"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: "Engagement DB", timeout: "500 ms", retry: none, breaker: no, on_failure: "UNAVAILABLE (Video hides the section; Notification retries later)", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [{case: "new subscriber during a fan-out", solution: "keyset paging; accepted miss"}], idempotency: "read"}
+caching: []
+performance:
+  targets:
+    - {metric: "GetSubscribedChannels", target: "≤ 30 ms p95", source: "client-policies.yaml deadline 1,000 ms"}
+    - {metric: "ListSubscribers page of 500", target: "≤ 50 ms p95", source: "§8.7"}
+  expected_load: "home opens at peak (1,000 customers); fan-out of 10,000 subscribers = 20 pages"
+observability: {metrics: ["grpc server metrics (PLT-08)"], logs: [], alerts: []}
+configuration:
+  - engagement.subscribers.max-page-size
+accepted_risks: ["A customer who subscribes during a new-video fan-out may miss that one notice."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer following 3 channels, one of them removed", when: "GetSubscribedChannels", then: "2 ids, newest first", covers: [FR-HF-02, FR-SB-05]}
+  - {id: AC-2, given: "a channel with 1,234 subscribers", when: "ListSubscribers is paged", then: "500, 500, 234, each id once, next_cursor empty at the end", covers: [FR-PR-08]}
+  - {id: AC-3, given: "page_size 600", when: "called", then: "INVALID_ARGUMENT", covers: []}
+  - {id: AC-4, given: "a call from chat's identity", when: "made", then: "PERMISSION_DENIED", covers: [NFR-SE-04]}
+tests:
+  unit: []
+  integration: ["Testcontainers PostgreSQL + in-process gRPC: AC-1 to AC-3"]
+  contract: ["proto; Video's and Notification's GrpcStub expectations match"]
+  api: []
+  security: ["AC-4"]
+  performance: []
+test_data: []
+local_run: ["grpcurl … SubscriptionLookupService/ListSubscribers from a notification-identity pod"]
+out_of_scope: ["The home feed (VID-14); the fan-out (NTF specs)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,142 @@
+# W12-02 · Group invitations
+id: W12-02
+title: "Group invitations"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W12-01
+used_by:
+  - W18-06
+goal: "My invitations, with Accept and Decline as a part for other pages too."
+pages: []
+requirements:
+  functional:
+    - FR-GR-02
+    - FR-NT-05
+  non_functional: []
+  change_requests:
+    - CR-23
+design:
+  - M12.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer invited to a group
+  i_want: to see my invitations and accept or decline them, on the Groups page or in the notification
+  so_that: I join the groups I want (FR-GR-02, FR-NT-05, CR-23, M12.4)
+priority: Must
+preconditions:
+  - "W12-01 (My groups) is done."
+postconditions:
+  - "The Invitations part of /groups shows the open invitations; InvitationActions is offered to notifications."
+business_rules:
+  - "CR-23: myInvitations gives the user's open invitations, newest first, at most 50. Each: the group name, 'Invited by Ravi Kumar', 'Open until 9 December' (expiresAt), Accept and Decline. The part is hidden when there are none."
+  - "FR-GR-02 Accept: acceptInvite {id} waits for the backend (the button works; a double-click makes one call). Then 'You joined ‘Physics weekend’.', the invitation goes and the group is in the list (W12-01 loads again)."
+  - "Decline: declineInvite {id}; the invitation goes; the owner isn't told."
+  - "Errors (M12.14): INVITE_NO_LONGER_VALID ('This invitation is no longer valid', no longer friends, CR-03), INVITE_EXPIRED ('This invitation has expired.'), ALREADY_HANDLED ('Already handled') → the catalogue text instead of the buttons; the invitation is gone after the next load. FRIEND_CHECK_UNAVAILABLE → 'We couldn't check your friends. Try again in a moment.' with the buttons still there; nothing changed. NOT_FOUND → the catalogue text and it goes."
+  - "FR-NT-05: InvitationActions {invitationId} is the same Accept and Decline, put by M13 into a GROUP_INVITE notification; when the notification's action is HANDLED, M13 shows 'Already handled' (W13)."
+  - "Each answer announces 'group invitation answered' {invitationId} (W03-01), so M13 updates that notification."
+  - "'notification arrived' of kind GROUP_INVITE, or without a kind, loads the invitations again."
+  - "If only the invitations can't load: a small error with Try again in their place; the groups still show."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08, ST-18]
+  decisions: []
+  prototype: [C-10, X-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading 'Invitations'", "Rows: group, invited by, open until, Accept, Decline"]
+  wide: "Rows with buttons on the right."
+  narrow: "Buttons below the text."
+  states: {loading: "Grey rows.", empty: "The part is hidden.", filled: "Rows.", working: "The pressed button working.", error: "Small error with Try again; catalogue texts in rows.", offline: "The no-network text at the bottom; buttons stay."}
+  texts:
+    - {where: "heading", text: "Invitations"}
+    - {where: "row", text: "Physics weekend · Invited by Ravi Kumar · Open until 9 December"}
+    - {where: "buttons", text: "Accept · Decline"}
+    - {where: "joined", text: "You joined ‘Physics weekend’."}
+    - {where: "no longer valid", text: "This invitation is no longer valid"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer opens Groups; one invitation shows above the groups."
+    - "2. They press Accept; 'You joined ‘Physics weekend’.' and the group is in the list."
+  alternative_flows:
+    - name: In the notification
+      steps:
+        - "Accept in the GROUP_INVITE notification does the same; the Groups page agrees on its next load."
+  edge_cases:
+    - "Ravi removed the user as a friend before Accept — 'This invitation is no longer valid' instead of the buttons."
+    - "8 days later — 'This invitation has expired.'"
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: InvitationsPart, gets: "invitations", tells: "try again"}
+    - {component: InvitationActions, gets: "invitation ID", tells: "accepted, declined"}
+  controller:
+    - {name: useInvitations, does: "myInvitations; accept and decline with waiting, errors, announcement"}
+  data:
+    - {name: "myInvitations, acceptInvite, declineInvite", does: "through W03-06"}
+offers:
+  - {name: InvitationActions, gets: "invitation ID", gives: "Accept and Decline (used by W13 in notifications)"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.myInvitations : [Invitation]", when: "the Groups page opens, GROUP_INVITE notifications", after: "rows show", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.acceptInvite(input: IdInput) : GroupPayload", when: "Accept", after: "joined; the group is listed", repeat: "yes (ALREADY_HANDLED on repeat is treated as done when the user is a member)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.declineInvite(input: IdInput) : OkPayload", when: "Decline", after: "the invitation goes", repeat: "yes (same result)"}
+live: []
+announcements: {sends: ["group invitation answered {invitationId}"], reacts_to: ["notification arrived (GROUP_INVITE or no kind)"]}
+errors:
+  - {code: INVITE_NO_LONGER_VALID, user_sees: "This invitation is no longer valid"}
+  - {code: INVITE_EXPIRED, user_sees: "This invitation has expired."}
+  - {code: ALREADY_HANDLED, user_sees: "Already handled"}
+  - {code: FRIEND_CHECK_UNAVAILABLE, user_sees: "We couldn't check your friends. Try again in a moment."}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "invitations", kept_in: "store (W03-06)", until: "30 s fresh, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "Loads at the same time as the groups."
+  inp: "A click redraws one row."
+  cls: "Buttons and catalogue texts share a fixed height."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Both buttons reachable with Tab."]
+  focus: ["After a row goes, the next row's Accept or the groups heading."]
+  screen_reader: ["Buttons are named with the group: 'Accept invitation to Physics weekend'."]
+security:
+  network: []
+  shown_text: ["Group and person names as plain text."]
+  access: ["Only the invitee's own invitations; the backend checks friendship again."]
+  device: []
+  never_log: ["Group names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an invitation from a friend, and one from someone no longer a friend", when: "the user accepts each", then: "the first adds them to the group and the second shows 'This invitation is no longer valid'", covers: [FR-GR-02]}
+  - {id: AC-2, given: "a GROUP_INVITE notification, and one already answered on the Groups page", when: "Accept is pressed in each", then: "the first joins the group and the second shows 'Already handled'", covers: [FR-NT-05]}
+  - {id: AC-3, given: "two open invitations", when: "the Groups page opens", then: "both show with group, who invited and the end date, and declining one tells the owner nothing", covers: [CR-23, FR-GR-02]}
+tests:
+  unit: ["useInvitations: each answer and error"]
+  component: ["InvitationsPart: rows, error, catalogue texts", "InvitationActions: working"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on the part"]
+fake_data: ["Open, expired and no-longer-valid invitations"]
+storybook: ["InvitationsPart", "InvitationActions"]
+out_of_scope: ["The notification (W13)", "Inviting (W12-03)"]
+done_when:
+  - All acceptance criteria pass.

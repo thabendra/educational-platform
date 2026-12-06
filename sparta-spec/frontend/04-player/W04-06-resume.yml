@@ -1,0 +1,149 @@
+# W04-06 · Resume and saved position
+id: W04-06
+title: "Resume and saved position"
+module: "M04 Player"
+step: 1
+status: "ready"
+depends_on:
+  - W04-01
+  - W03-06
+used_by:
+  - W04-07
+goal: "The position is saved every 10 seconds and at the end, and the video continues from it on every device."
+pages: []
+requirements:
+  functional:
+    - FR-RS-01
+    - FR-RS-02
+    - FR-RS-03
+    - FR-RS-04
+    - FR-RS-05
+    - FR-RS-06
+  non_functional: []
+  change_requests: []
+design:
+  - M04.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: SPARTA to remember where I stopped in a video, on every device
+  so_that: I can continue from there later, or start over with one click (FR-RS-01, FR-RS-05, M04.10)
+priority: Must
+preconditions:
+  - "W04-01 (starting a video) and W03-06 (data store) are done."
+postconditions:
+  - "The player saves the position of customers and starts from the saved one with 'Resumed from mm:ss · Start over'."
+business_rules:
+  - "Who (M04.2): only when the page says saveAndCount (customers on the watch page and in rooms). Vendors never save."
+  - "FR-RS-03: nothing is saved before web.player.min-watch-sec (10 s) of real playing in this visit."
+  - "FR-RS-01: then the position is saved every web.player.save-every-sec (10 s) while playing, on pause, when the tab is hidden, and when leaving the page. On a phone, 'hidden' is often the last thing a page is told. The save on leaving uses fetch with keepalive, so it is sent while the page closes."
+  - "The same position isn't sent twice. Many fast pauses cause at most one save every web.player.save-min-gap-sec (4 s), under the backend's limit of 20 a minute."
+  - "Each save sends savePosition {videoId, positionSec, playedSec (W04-07), ended}; it marks History old (markOld, W03-06) and announces 'position saved'."
+  - "FR-RS-06: when the video ends, a save with ended true clears the position; History shows 'Watched'; the next open starts at 0:00."
+  - "FR-RS-02: the backend keeps the latest save, so the position is the same on every device."
+  - "FR-RS-04: the backend drops a position after 1 week without watching; resumePositionSec is then null and the video starts at 0:00."
+  - "FR-RS-05: opening with a saved position starts there and shows 'Resumed from 12:34 · Start over' for web.player.resume-note-sec (10 s), counted from when the video really plays. Start over jumps to 0:00."
+  - "No connection (FD-33): the newest position waits in memory only (never on the device) and is sent when the connection is back, but not if it is older than web.player.unsaved-max-age-min (5 min) and the user has left the video, so it can't replace a newer one from the phone."
+  - "A failed save shows nothing; the next one comes 10 s later. VIDEO_UNAVAILABLE stops saving."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-06]
+  decisions: [FD-33]
+  prototype: [C-05]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Resume note over the bottom of the video with Start over"]
+  wide: "Bottom left over the video."
+  narrow: "The same."
+  states: {loading: none, empty: none, filled: "Resumed from 12:34 · Start over", working: none, error: "Nothing shown.", offline: "Nothing shown; the position waits."}
+  texts:
+    - {where: "resume note", text: "Resumed from 12:34 · Start over"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A customer watches to 2:00 and closes the tab; the save on hidden/leaving is sent."
+    - "2. They open the video on the phone; it starts at about 2:00 with 'Resumed from 2:00 · Start over'."
+    - "3. They watch to the end; the position is cleared."
+  alternative_flows:
+    - name: Start over
+      steps:
+        - "Start over — the video jumps to 0:00 and the note goes."
+  edge_cases:
+    - "5 seconds watched and left — nothing saved."
+    - "Offline for 2 minutes while playing — the newest position is sent when back."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ResumeNote, gets: "start position", tells: "start over"}
+  controller:
+    - {name: positionSaver, does: "the 10 s rules, the 4 s gap, no doubles, the waiting position, leave and hidden saves"}
+  data:
+    - {name: savePosition, does: "the GraphQL call through W03-02, keepalive on leaving"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/video.graphqls", operation: "Mutation.savePosition(input: SavePositionInput) : SavePositionPayload", when: "after 10 s of real playing: every 10 s, on pause, hidden, leaving, end", after: "History marked old; 'position saved' announced", repeat: "yes (the last save wins)"}
+live: []
+announcements: {sends: ["position saved"], reacts_to: ["connection back (send the waiting position)", "session ended (drop it)"]}
+errors:
+  - {code: VIDEO_UNAVAILABLE, user_sees: "nothing; saving stops"}
+  - {code: RATE_LIMITED, user_sees: "nothing; the next save comes later"}
+  - {code: FIELD_INVALID, user_sees: "nothing"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the position not saved yet", kept_in: "memory", until: "saved, too old, or the session ends"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Saving never blocks the page."
+  cls: "The note lies over the video."
+  size: "under 2 KB compressed"
+accessibility:
+  keyboard: ["Start over is a button reachable with Tab while shown."]
+  focus: ["The note doesn't take focus."]
+  screen_reader: ["The note is read politely once."]
+security:
+  network: []
+  shown_text: []
+  access: ["Customers only; the backend checks again."]
+  device: ["Nothing stored on the device."]
+  never_log: []
+configuration:
+  - web.player.min-watch-sec (10)
+  - web.player.save-every-sec (10)
+  - web.player.save-min-gap-sec (4)
+  - web.player.resume-note-sec (10)
+  - web.player.unsaved-max-age-min (5)
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a video watched to 2:00", when: "the tab is closed, on a computer and on a phone", then: "the saved position is between 1:50 and 2:00", covers: [FR-RS-01]}
+  - {id: AC-2, given: "stopped at 5:00 on a laptop", when: "the video opens on a phone", then: "it starts at about 5:00", covers: [FR-RS-02]}
+  - {id: AC-3, given: "5 s watched and 15 s watched", when: "the page is left each time", then: "the first saves nothing and the second saves the position", covers: [FR-RS-03]}
+  - {id: AC-4, given: "a position not watched for 8 days", when: "the video opens", then: "it starts at 0:00", covers: [FR-RS-04]}
+  - {id: AC-5, given: "a saved position", when: "the video opens and Start over is pressed", then: "it starts there with 'Resumed from mm:ss · Start over' for about 10 s, and Start over goes to 0:00", covers: [FR-RS-05]}
+  - {id: AC-6, given: "a video watched to the end", when: "it opens again", then: "it starts at 0:00 and History shows Watched", covers: [FR-RS-06]}
+  - {id: AC-7, given: "20 quick pauses in 10 s", when: "the saves are counted", then: "at most 3 are sent", covers: [FR-RS-01]}
+tests:
+  unit: ["positionSaver with a fake clock: 10 s rule, 4 s gap, doubles, waiting position, too old"]
+  component: ["ResumeNote"]
+  browser: ["AC-1 to AC-7 with the fake backend"]
+  accessibility: ["Start over with the keyboard"]
+fake_data: ["Saved positions: none, 12:34, 8 days old"]
+storybook: ["ResumeNote"]
+out_of_scope: ["Played time and views (W04-07)", "History (W10-02)"]
+done_when:
+  - All acceptance criteria pass.

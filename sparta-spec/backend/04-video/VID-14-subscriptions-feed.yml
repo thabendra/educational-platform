@@ -1,0 +1,132 @@
+# VID-14 · Home: From your subscriptions
+id: VID-14
+title: "Home: From your subscriptions"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - VID-13
+  - CON-02
+used_by:
+  - INT-06
+goal: "Newest videos of subscribed channels via gRPC to Engagement; hidden quietly if Engagement is down."
+requirements:
+  functional:
+    - FR-HF-02
+  non_functional:
+    - NFR-RE-05
+  change_requests:
+    - CR-05
+architecture:
+  - §5.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Customer
+  i_want: a "From your subscriptions" section on home and a See all page
+  so_that: I see new videos from channels I follow first, and home still works if that part fails (CR-05)
+priority: Must
+actors: [Customer, Video, Engagement (GetSubscribedChannels)]
+preconditions:
+  - "VID-13 (Latest, cards), CON-02 (client policies) are done; ENG-08 serves GetSubscribedChannels (GrpcStub until then)."
+postconditions:
+  - "gRPC VideoService/GetHomeFeed and ListSubscriptionFeed served."
+business_rules:
+  - "FR-HF-02 / CR-05: home has two sections: From your subscriptions (the newest AVAILABLE videos of subscribed channels, up to video.home.subscriptions-max 12, with See all) and Latest (VID-13's first page). Both are built in parallel in one call."
+  - "No subscriptions → the section is hidden (subscriptions empty, hidden true)."
+  - "Engagement GetSubscribedChannels (deadline 1 s, retry 1, breaker; FAIL_OPEN, client-policies.yaml): if it fails, home shows Latest only and the section is hidden quietly — no error in the home reply (content fails open, §8.3)."
+  - "See all (ListSubscriptionFeed): same videos, newest first, 12 at a time with a cursor (publishedAt, id); here Engagement failing → SERVICE_UNAVAILABLE (the page has nothing else to show)."
+  - "Not cached (per customer)."
+  - "Only CUSTOMER."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-06]
+  stories: [ST-19]
+  journeys: [J-1]
+  decisions: ["§5.11 Flow 12", "CR-05", "§4.3 call 3 (Video → Engagement)"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "GetHomeFeed {first 12}: in parallel (virtual threads) a) ListLatest first page (VID-13); b) GetSubscribedChannels(userId) → channel ids (≤ 1,000) → SELECT … FROM videos WHERE vendor_id = ANY(:ids) AND status = 'AVAILABLE' ORDER BY published_at DESC, id DESC LIMIT 12."
+    - "Reply HomeFeed {subscriptions: {items, hasMore, hidden}, latest: VideoCardPage}."
+    - "ListSubscriptionFeed {first, after}: channel ids again; the same query with the cursor."
+  alternative_flows:
+    - name: Engagement down or slow (home)
+      steps:
+        - "subscriptions hidden; WARN log; metric; the reply has no error."
+  edge_cases:
+    - "Subscribed to channels with no videos — section hidden (empty)."
+    - "A channel removed — its videos are DELETING and never match."
+user_messages:
+  - {code: INVALID_CURSOR, text: "The list changed. Reload it."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Query.homeFeed, Query.subscriptionFeed"}
+  realtime: []
+  grpc_serves:
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/GetHomeFeed}
+    - {contract: proto/sparta/video/v1/video.proto, method: VideoService/ListSubscriptionFeed}
+  grpc_calls:
+    - {method: sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels, policy: "client-policies.yaml (caller video)", on_failure: FAIL_OPEN}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: "read (videos_channel_idx)"}
+    - {name: vendor_copy, owner_spec: VID-01, access: read}
+  migrations: []
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "access JWT → metadata"
+  authorization: ["CUSTOMER; subscriptions of the caller only"]
+  input_validation: ["first 1–24", "cursor"]
+  data_classes: ["the subscription list is private; only cards go out"]
+  never_log: [channel ids of a user]
+  threats: []
+rate_limits: [{scope: per user, limit: "general", reply: "429 RATE_LIMITED"}]
+resilience:
+  - {dependency: "Engagement GetSubscribedChannels", timeout: 1 s, retry: 1, breaker: yes, on_failure: "home: hide the section; See all: SERVICE_UNAVAILABLE", cap: AVAILABILITY}
+consistency: {transactions: [], races: [], idempotency: "reads"}
+caching: []
+performance:
+  targets:
+    - {metric: "home (both sections)", target: "≤ 2 s p95 (aim ≤ 400 ms)", source: NFR-PE-01}
+  expected_load: "every home open"
+observability:
+  metrics: ["video_home_subscriptions_total{result=shown|empty|hidden_error}"]
+  logs: [{event: home.subscriptions_unavailable, level: WARN, fields: "requestId (once per minute per pod)"}]
+  alerts: []
+configuration:
+  - video.home.page-size
+  - video.home.subscriptions-max
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "subscriptions to 3 channels with 20 videos", when: "home is read", then: "12 newest of those first, plus Latest", covers: [FR-HF-02]}
+  - {id: AC-2, given: "no subscriptions", when: "home is read", then: "section hidden", covers: [FR-HF-02]}
+  - {id: AC-3, given: "the Engagement stub failing", when: "home is read", then: "Latest only, no error", covers: [CR-05, NFR-RE-05]}
+  - {id: AC-4, given: "See all with 30 videos", when: "paged", then: "12, 12, 6, no duplicates", covers: [FR-HF-02, FR-HF-07]}
+  - {id: AC-5, given: "the Engagement stub failing", when: "See all is read", then: "SERVICE_UNAVAILABLE", covers: []}
+tests:
+  unit: []
+  integration: ["Testcontainers + GrpcStub (Engagement): AC-1 to AC-5"]
+  contract: ["proto, client policy"]
+  api: ["@ApiTest homeFeed, subscriptionFeed; @AccessTest per role"]
+  security: []
+  performance: ["PLT-15 browse scenario"]
+test_data: []
+local_run: ["GraphQL: { homeFeed(first: 12) { subscriptions { hidden } latest { edges { node { title } } } } }"]
+out_of_scope: ["Engagement's side (ENG-08)"]
+done_when: ["All acceptance criteria pass in CI."]

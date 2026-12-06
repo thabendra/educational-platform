@@ -1,0 +1,206 @@
+# ACC-02 · Sessions and refresh rotation
+id: ACC-02
+title: "Sessions and refresh rotation"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - ACC-01
+  - PLT-04
+used_by:
+  - ACC-04
+  - ACC-06
+  - ACC-07
+  - ACC-10
+  - ACC-11
+  - ACC-13
+  - ACC-14
+  - ACC-15
+  - ACC-19
+goal: "Create sessions, rotate refresh tokens on each use, detect reuse, end sessions on logout or suspension."
+requirements:
+  functional:
+    - FR-LI-06
+    - FR-LI-07
+    - FR-LI-10
+    - FR-LI-11
+  non_functional:
+    - NFR-SE-03
+    - NFR-SE-16
+    - NFR-SE-17
+  change_requests:
+    - CR-17
+    - CR-27
+architecture:
+  - §5.5
+  - §8.6
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Any logged-in user
+  i_want: to stay logged in without typing my password again, while a stolen token is useless quickly and logging out really ends my session
+  so_that: sessions are safe (NFR-SE-03, SE-16, SE-17) and a suspension takes effect within a minute (FR-LI-11, NFR-SE-20)
+priority: Must
+actors: [Customer, Vendor, Super Admin, Account, web app (stores the refresh token)]
+preconditions:
+  - "ACC-01 (token issuer), PLT-04 (outbox), ACC-03 (users table) are done."
+postconditions:
+  - "SessionService: create, refresh with rotation and reuse detection, end one, end all (with an optional kept session), used by ACC-04, 06, 07, 10, 12, 14, 15, 16, 17."
+  - "POST /v1/auth/refresh served."
+business_rules:
+  - "Callers (CR-27): for the web app, login, refresh, logout, logout-all, verifySignup, completePasswordReset, acceptInvite and changePassword come from the web server (W03-11), which keeps the refresh token in Web Redis. They reach Account through the gateway with the user IP (GW-01). Account itself does not change."
+  - "§8.5: the refresh token is opaque, 256 random bits, base64url (43 characters); Account Redis stores only its SHA-256 hash; compared by hash lookup."
+  - "FR-LI-06: without Remember me a session lives account.session.idle-ttl-sec (30 min) and is extended only when the refresh says active: true; with Remember me (customers only) it lives account.session.remember-me-ttl-sec (30 days) with no idle rule. During an upload the web app sends active: true (FR-UP-20)."
+  - "Rotation: every refresh returns a new refresh token and marks the old one used. Using an already-used refresh token (reuse = theft, NFR-SE-17) ends every session of that user and answers REFRESH_TOKEN_REUSED."
+  - "Lost answer (CR-17): the old token is accepted once more when all three are true: it was rotated at most account.session.refresh-repeat-sec (30 s) ago, the token it was replaced by has not been used, and it has not been repeated before. The unused replacement is cancelled (marked used), so using it later is reuse. A session always has exactly one working refresh token."
+  - "Every refresh also compares the session's createdAt with users.password_changed_at (ACC-10, ACC-12): a session created before the last password change is deleted and gets SESSION_EXPIRED, so a password change ends old sessions even if their Redis clean-up was missed."
+  - "Every refresh re-reads users.status and users.role from the database: SUSPENDED → ACCOUNT_SUSPENDED and the session is deleted; REMOVED → SESSION_EXPIRED (removed looks like an ended session); a changed role goes into the new token (NFR-SE-20)."
+  - "FR-LI-07: customers and vendors may have many sessions; a Super Admin login ends any older Super Admin session."
+  - "Ending sessions (logout-all, password change, suspension, removal) deletes every session at once, so the last access token dies within its 60 s (FR-LI-11, NFR-SE-16)."
+  - "Refresh tokens travel only in the request body, never in URLs or logs (NFR-SE-18, NFR-SE-10)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-02]
+  stories: [ST-10]
+  journeys: [J-1]
+  decisions: ["§5.5 login, refresh, logout", "§8.5 tokens", "§8.6 Account Redis keys", "token storage: the web app's web server keeps the refresh token (CR-27); D-17 for other clients"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "create(userId, role, rememberMe): sid = UUIDv7, refresh = random; Lua create_session writes session:{sid}, rt:{hash} → sid and SADD user_sessions:{userId} sid, all with the session TTL; for SUPER_ADMIN first endAll(userId). Returns {accessToken (ACC-01), refreshToken, expiresIn values}."
+    - "refresh(refreshToken, active): hash it; Lua rotate_refresh: if rt_used:{hash} exists → when the repeat rule holds (now - usedAt ≤ 30 s, nextHash = session:{sid}.refreshHash, repeated = 0) cancel rt:{nextHash} (move it to rt_used with repeated = 1), write rt:{newHash}, set this entry to nextHash = newHash and repeated = 1, update session:{sid}.refreshHash, extend the TTLs as for a normal refresh and return OK; otherwise return REUSED with userId; if rt:{hash} missing → return EXPIRED; else make the new token's rt:{newHash} → sid, move the old hash to rt_used:{hash} (sid, usedAt, nextHash, repeated = 0; TTL = the session's remaining life), update session:{sid}.refreshHash, and extend the TTLs when active is true or rememberMe is set."
+    - "On OK: read users (status, role) by session.userId; ACTIVE → issue a new access token with the current role; reply {accessToken, accessTokenExpiresInSec, refreshToken, refreshTokenExpiresInSec}."
+    - "endOne(sid), endAll(userId, keepSid?): Lua end_sessions deletes session:{sid}, its rt keys and the user_sessions entries (all, or all but keepSid)."
+  alternative_flows:
+    - name: Reuse detected
+      steps:
+        - "endAll(userId); log security event session.reuse (WARN) with userId and requestId; 401 REFRESH_TOKEN_REUSED. Only the real user can log in again."
+    - name: Session gone (idle timeout, logout, ended)
+      steps:
+        - "401 SESSION_EXPIRED; the web app keeps the page address and shows login (FR-LI-08)."
+    - name: User suspended since the last refresh
+      steps:
+        - "Delete the session; 403 ACCOUNT_SUSPENDED; the page shows \"Your account is suspended\"."
+    - name: Account Redis down
+      steps:
+        - "503 SERVICE_UNAVAILABLE (sessions can't be checked; never issue a token without one). Account Redis has a standby (A-23)."
+  edge_cases:
+    - "Two tabs refresh with the same token at the same moment — rotate_refresh is atomic: one wins, the other sees the token in rt_used and looks like reuse. Within 30 s the repeat rule answers the second tab too, but it cancels the first tab's new token, and the first tab's next refresh would end every session. So the web app must still refresh in one tab at a time (a browser-wide lock, frontend design §6.4)."
+    - "The answer to a refresh is lost (network drop) — the web app tries the same token again within 30 s and gets new tokens (CR-17). A second lost answer in a row, or a later try, is reuse."
+    - "The session is gone (logout, suspension) when an old token is repeated — session:{sid} is missing, so the repeat rule fails and it is reuse; endAll on a user with no sessions changes nothing more."
+    - "Refresh after the access token expired long ago — fine, only the refresh session matters."
+    - "user_sessions:{userId} holds a sid whose session expired — end_sessions ignores missing keys; create_session also removes expired members (SREM of sids with no session key)."
+user_messages:
+  - {code: SESSION_EXPIRED, text: "Your session has ended. Please log in again."}
+  - {code: REFRESH_TOKEN_REUSED, text: "For your security you've been logged out everywhere. Please log in again."}
+  - {code: ACCOUNT_SUSPENDED, text: "Your account is suspended."}
+  - {code: FIELD_INVALID, text: "Check this field."}
+  - {code: SERVICE_UNAVAILABLE, text: "This part is unavailable right now. Try again in a moment."}
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: refresh, path: "POST /v1/auth/refresh"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: users, owner_spec: ACC-03, access: "read (status, role)"}
+  migrations: []
+redis:
+  - {key: "session:{sid}", value: "hash: userId, role, refreshHash, rememberMe, createdAt, lastActiveAt", ttl: "30 min idle or 30 days (Remember me)", written_by: "create_session, rotate_refresh", notes: "§8.6"}
+  - {key: "user_sessions:{userId}", value: "set of sids", ttl: "the longest session's TTL", written_by: "create_session, end_sessions"}
+  - {key: "rt:{refreshHash}", value: sid, ttl: "the session's TTL", written_by: "create_session, rotate_refresh"}
+  - {key: "rt_used:{refreshHash}", value: "hash: sid, userId, usedAt, nextHash, repeated", ttl: "the session's remaining TTL", written_by: rotate_refresh, notes: "reuse detection (NFR-SE-17) and the one allowed repeat (CR-17)"}
+storage: []
+lua_scripts:
+  - {name: create_session, does: "session hash + rt key + user_sessions member, TTLs set; prunes dead members"}
+  - {name: rotate_refresh, does: "reuse check with the one allowed repeat (CR-17), expiry check, rotate, extend; the time is passed in by the service; returns OK(sid, userId, rememberMe) | EXPIRED | REUSED(userId)"}
+  - {name: end_sessions, does: "delete sessions of a user (all or all but one) with their rt keys"}
+redis_note: "Account Redis runs with cluster mode off (PLT-10), so one script may touch keys of different hash slots; key names already put the shared part in braces where it matters (§6.2), so a later move to cluster mode needs only per-user grouping."
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "SessionService.create(UUID userId, Role role, boolean rememberMe): Tokens"
+  - "SessionService.refresh(String refreshToken, boolean active): Tokens (throws SESSION_EXPIRED, REFRESH_TOKEN_REUSED, ACCOUNT_SUSPENDED)"
+  - "SessionService.endOne(String refreshToken) · endAll(UUID userId) · endAllExcept(UUID userId, String keepRefreshToken)"
+security:
+  authentication: "refresh token in the body (public route; GW-03 per-IP limit)"
+  authorization: []
+  input_validation: ["refreshToken: 43 characters base64url", "active: boolean, required"]
+  data_classes: ["refresh tokens: secret (hash only stored)"]
+  never_log: ["refresh tokens", "their hashes"]
+  threats:
+    - {threat: "Stolen refresh token", mitigation: "rotation + reuse detection ends all sessions; the 30 s repeat can be used only once and cancels the other token, so the second party is still detected"}
+    - {threat: "XSS in the web app", mitigation: "the refresh token never reaches the browser: the web server keeps it behind an HttpOnly cookie (CR-27); strict CSP and safe output (NFR-SE-07, PLT-16, frontend); rotation limits the window"}
+rate_limits:
+  - {scope: "per IP (public route)", limit: "general 60 / min (GW-03)", reply: "429 RATE_LIMITED"}
+resilience:
+  - {dependency: "Account Redis", timeout: "200 ms", retry: none, breaker: no, on_failure: "503 SERVICE_UNAVAILABLE", cap: CONSISTENCY}
+  - {dependency: "Account DB (status read)", timeout: "500 ms", retry: none, breaker: no, on_failure: "503 SERVICE_UNAVAILABLE", cap: CONSISTENCY}
+consistency:
+  transactions: ["Redis scripts are atomic; no database write on refresh"]
+  races:
+    - {case: "two refreshes with one token", solution: "atomic rotate_refresh; the second is the allowed repeat and cancels the first one's new token, so only one working token remains"}
+    - {case: "suspension during a refresh", solution: "status read after rotation; at worst one more 60 s token"}
+  idempotency: "not idempotent (rotation), but one repeat within 30 s is allowed (CR-17); it returns new tokens, not the lost ones"
+caching: []
+performance:
+  targets:
+    - {metric: "refresh", target: "≤ 100 ms p95", source: "silent refresh must not be felt"}
+  expected_load: "one refresh per active user per minute (60 s tokens): about 10/s at year-1 peak"
+observability:
+  metrics: ["account_refresh_total{result=ok|repeated|expired|reused|suspended}", "account_sessions_active (approximate, from a periodic SCAN count)"]
+  logs:
+    - {event: session.reuse, level: WARN, fields: "userId, requestId"}
+    - {event: session.created, level: INFO, fields: "userId, role, rememberMe"}
+  alerts: []
+configuration:
+  - account.session.idle-ttl-sec
+  - account.session.remember-me-ttl-sec
+  - account.session.refresh-repeat-sec
+  - account.token.access-ttl-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["D-17: a client that keeps the refresh token on the device (a future mobile app) must use the device's secure storage; rotation and reuse detection limit a stolen token. The web app keeps it on its web server (CR-27).", "CR-17: a stolen, just-used refresh token can work once within 30 s if the real user has not used the new one; the real user's next refresh then ends every session."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a session", when: "refresh is called", then: "a new access token and a new refresh token; once the new refresh token is used, the old one never works again", covers: [NFR-SE-03]}
+  - {id: AC-2, given: "an old refresh token rotated more than 30 s ago", when: "it is used", then: "401 REFRESH_TOKEN_REUSED and every session of the user is gone", covers: [NFR-SE-17]}
+  - {id: AC-3, given: "a session without Remember me idle for 31 minutes (active false)", when: "refresh is called", then: "401 SESSION_EXPIRED", covers: [FR-LI-06]}
+  - {id: AC-4, given: "refreshes with active true every minute for 2 hours", when: "they run", then: "the session stays", covers: [FR-LI-06, FR-UP-20]}
+  - {id: AC-5, given: "a user suspended in the database", when: "they refresh", then: "403 ACCOUNT_SUSPENDED and the session is deleted", covers: [FR-LI-11, NFR-SE-20]}
+  - {id: AC-6, given: "a role changed in the database", when: "the user refreshes", then: "the new access token has the new role", covers: [NFR-SE-20]}
+  - {id: AC-7, given: "a Super Admin logged in on device A", when: "they log in on device B", then: "A's refresh fails with SESSION_EXPIRED", covers: [FR-LI-07]}
+  - {id: AC-8, given: "two parallel refreshes with the same token", when: "both run", then: "both are answered, exactly one of the two new refresh tokens works, and using the other ends every session", covers: [NFR-SE-17, CR-17]}
+  - {id: AC-9, given: "Account Redis stopped", when: "refresh is called", then: "503 SERVICE_UNAVAILABLE", covers: []}
+  - {id: AC-10, given: "a refresh whose answer was lost", when: "the same old token is sent again after 10 s", then: "200 with new tokens, and the session goes on", covers: [NFR-SE-17, CR-17]}
+  - {id: AC-11, given: "an old token whose replacement has already been used", when: "the old token is sent within 30 s", then: "401 REFRESH_TOKEN_REUSED and every session of the user is gone", covers: [NFR-SE-17, CR-17]}
+  - {id: AC-12, given: "an old token already repeated once", when: "it is sent a third time within 30 s", then: "401 REFRESH_TOKEN_REUSED and every session of the user is gone", covers: [NFR-SE-17, CR-17]}
+  - {id: AC-13, given: "a replacement token cancelled by a repeat", when: "it is used", then: "401 REFRESH_TOKEN_REUSED and every session of the user is gone", covers: [NFR-SE-17, CR-17]}
+tests:
+  unit: ["token generation and hashing"]
+  integration: ["Testcontainers Redis and PostgreSQL with the real Lua scripts: AC-1 to AC-13"]
+  contract: ["refresh request and replies match account-api.yaml"]
+  api: ["REST Assured: each status of POST /v1/auth/refresh"]
+  security: ["refresh tokens never in logs (PLT-08 inspection)"]
+  performance: ["1,000 refreshes per second for 1 minute: p95 ≤ 100 ms"]
+test_data: ["demo users (PLT-13)"]
+local_run:
+  - "login (ACC-06), then curl -X POST localhost:8080/v1/auth/refresh -d '{\"refreshToken\":\"…\",\"active\":true}'"
+out_of_scope:
+  - "Login (ACC-06), logout (ACC-07), sign-up's first session (ACC-04)"
+done_when:
+  - All acceptance criteria pass in CI.

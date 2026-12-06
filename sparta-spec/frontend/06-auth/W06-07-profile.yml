@@ -1,0 +1,153 @@
+# W06-07 · My profile
+id: W06-07
+title: "My profile"
+module: "M06 Auth and account"
+step: 3
+status: "ready"
+depends_on:
+  - W01-04
+  - W02-06
+used_by:
+  - W06-08
+goal: "The customer sees and edits names and username."
+pages:
+  - C-15
+requirements:
+  functional:
+    - FR-PF-01
+    - FR-PF-02
+    - FR-PF-03
+    - FR-PF-08
+    - FR-PF-09
+  non_functional: []
+  change_requests: []
+design:
+  - M06.9
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: to see my profile and change my names and username
+  so_that: other people see me as I want, everywhere at once (FR-PF-01, FR-PF-02, M06.9)
+priority: Must
+preconditions:
+  - "W01-04 (app layout) and W02-06 (forms) are done."
+postconditions:
+  - "/profile (C-15) shows the customer's profile, saves name and username changes and has a place for the password form (W06-08)."
+business_rules:
+  - "FR-PF-01: the page shows First name, Last name, Username and Email, read through myProfile (W03-06 store)."
+  - "FR-PF-03: the email is shown as read-only text with 'The email can't be changed.'; there is no box and no call for it."
+  - "FR-PF-02: First name, Last name (1–50) and Username (3–30 letters, digits or _) are editable, rules from the contract's UpdateProfileInput (FD-16); spaces at both ends removed."
+  - "Save is active only after a change (isDirty, W02-06); Cancel brings the saved values back and is active only after a change."
+  - "Sending: updateProfile through useChange (W03-06), marking the profile and the App shell's account data old. It is safe to repeat (the same values give the same result), so W03-02 may send it again after a lost answer."
+  - "Done: 'Profile saved.' (toast), the form's saved values become the new ones, and 'profile changed' is announced so the account menu and every place that shows the user's name update at once (FR-PF-08)."
+  - "FR-PF-08: a new username shows everywhere straight away (the backend spreads account.renamed); the old one becomes free."
+  - "FR-PF-09: the last save wins; the username is checked when saving. USERNAME_TAKEN at the username: 'This username is already taken.'"
+  - "FIELD_INVALID at its field; RATE_LIMITED and SERVICE_UNAVAILABLE above the form with their catalogue texts."
+  - "Leaving with unsaved changes (M06.9, W01-05): 'Leave without saving?' Closing the tab doesn't ask (NFR-US-02)."
+  - "Under the profile form the page has a place for the password form (W06-08)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-12]
+  decisions: []
+  prototype: [C-15]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading 'My profile'", "First name, Last name", "Username", "Email (read-only)", "Save, Cancel", "Change password (place)"]
+  wide: "A box in the page area, names side by side."
+  narrow: "One column."
+  states: {loading: "Grey shapes of the form.", empty: none, filled: "The saved values.", working: "Save working; boxes read-only.", error: "Errors at the fields or above; whole-load failure shows the ErrorBox with Try again.", offline: "Save fails with the no-network text; the typed values stay."}
+  texts:
+    - {where: "heading", text: "My profile"}
+    - {where: "email note", text: "The email can't be changed."}
+    - {where: "buttons", text: "Save · Cancel"}
+    - {where: "toast", text: "Profile saved."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer opens /profile; the saved values show; Save is off."
+    - "2. They change the username to nimal_k; Save becomes active."
+    - "3. Save; 'Profile saved.'; the account menu shows nimal_k at once."
+  alternative_flows:
+    - name: Taken username
+      steps:
+        - "USERNAME_TAKEN — the error at the username; the other changes stay."
+    - name: Leaving
+      steps:
+        - "A menu click with changes — 'Leave without saving?'"
+  edge_cases:
+    - "Saved on two devices — the later values remain."
+    - "A change typed back to the saved value — Save is off again."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: ProfileForm, gets: "the profile", tells: "save, cancel"}
+  controller:
+    - {name: useProfile, does: "loads, checks, saves, announces, registers the leave guard"}
+  data:
+    - {name: "myProfile, updateProfile", does: "the two GraphQL operations through W03-06"}
+offers: []
+places:
+  - "Under the profile form: the password form (W06-08)."
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Query.myProfile : Me", when: "the page opens, unless fresh in the store", after: "the form shows the values", repeat: "yes (a read)"}
+  - {contract: "graphql/account.graphqls", operation: "Mutation.updateProfile(input: UpdateProfileInput) : MePayload", when: "Save with valid changes", after: "saved values updated; 'profile changed' announced", repeat: "yes (same values, same result)"}
+live: []
+announcements: {sends: ["profile changed"], reacts_to: []}
+errors:
+  - {code: USERNAME_TAKEN, user_sees: "This username is already taken. (at the username)"}
+  - {code: FIELD_INVALID, user_sees: "Check this field. (at the field)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the profile", kept_in: "store (W03-06)", until: "5 minutes unused"}
+  - {what: "the typed changes", kept_in: "the form", until: "saved, cancelled or the page is left"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The form's grey shapes have its final size."
+  inp: "Typing redraws one field."
+  cls: "Error space kept under each field."
+  size: "under 4 KB compressed"
+accessibility:
+  keyboard: ["Enter in a box saves."]
+  focus: ["The wrong field after a refusal."]
+  screen_reader: ["The email is read with its note; 'Profile saved.' is read politely."]
+security:
+  network: []
+  shown_text: ["Values as text."]
+  access: ["Customers only (W01-02); the backend checks again."]
+  device: []
+  never_log: ["Email"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer", when: "/profile opens", then: "first name, last name, username and email show correctly", covers: [FR-PF-01]}
+  - {id: AC-2, given: "valid changes, a taken username and Cancel", when: "each is tried", then: "valid ones are saved, the taken username is refused at the field, and Cancel brings back the saved values", covers: [FR-PF-02]}
+  - {id: AC-3, given: "the profile page", when: "it is searched for a way to edit the email", then: "there is none", covers: [FR-PF-03]}
+  - {id: AC-4, given: "a customer with doubts and a group", when: "they change their username", then: "the account menu, their doubts and the group show the new one at once, and another user can take the old one", covers: [FR-PF-08]}
+  - {id: AC-5, given: "two devices saving different names, and two users saving the same username at once", when: "they save", then: "the later names remain and the second user gets 'This username is already taken.'", covers: [FR-PF-09]}
+  - {id: AC-6, given: "unsaved changes", when: "the user clicks Home", then: "'Leave without saving?' asks first", covers: [FR-PF-02]}
+tests:
+  unit: ["useProfile dirty state and error mapping"]
+  component: ["ProfileForm in every state"]
+  browser: ["AC-1 to AC-6 with the fake backend"]
+  accessibility: ["axe on the page"]
+fake_data: ["A customer with doubts and a group; a taken username"]
+storybook: ["ProfileForm: loading, saved, changed, error"]
+out_of_scope: ["The password form (W06-08)", "The account menu (W01-04)"]
+done_when:
+  - All acceptance criteria pass.

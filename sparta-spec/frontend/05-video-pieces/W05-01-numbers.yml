@@ -1,0 +1,129 @@
+# W05-01 · Short numbers and lengths
+id: W05-01
+title: "Short numbers and lengths"
+module: "M05 Video pieces"
+step: 1
+status: "ready"
+depends_on:
+  - W00-01
+used_by:
+  - W05-02
+  - W14-01
+goal: "1,234 becomes 1.2K, and 754 seconds become 12:34, the same everywhere."
+pages: []
+requirements:
+  functional:
+    - FR-HF-01
+  non_functional: []
+  change_requests: []
+design:
+  - M05.3
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Every user
+  i_want: views, likes, subscribers, video lengths and ages written the same short way on every page
+  so_that: cards and details are easy to read and never look different from page to page (FR-HF-01, M05.3)
+priority: Must
+preconditions:
+  - "W00-01 (project frame) is done."
+postconditions:
+  - "base/ui format.ts offers formatCount, formatFullCount, formatDuration and formatAge, and no other code formats these numbers itself."
+business_rules:
+  - "formatCount (M05.3): under 1,000 the number itself; 1,000 to 999,999 as K; from 1,000,000 as M; one decimal below 10 (1.2K, 1.2M), none from 10 (12K, 120K, 12M). The decimal is cut, never rounded up, so a count never looks bigger than it is (999,999 is 999K, not 1000K or 1M). A trailing .0 is dropped (1K, not 1.0K)."
+  - "With a word: formatCount(n, 'view') gives '1 view', '950 views', '12K views'. One is singular; every other number, also 0, is plural. The words used are view, like, subscriber, video."
+  - "formatFullCount gives the whole number with commas (1,234,567), for screen readers and tooltips, so the short form never hides the real number."
+  - "formatDuration: under an hour m:ss (0:07, 12:34); from an hour h:mm:ss (1:02:03). Whole seconds; a missing or negative length shows nothing."
+  - "formatAge (FR-HF-01, VG-14): the time since publishedAt as 'just now' (under 1 minute), then minutes, hours, days, weeks, months and years, with one or many ('1 day ago', '3 days ago'). Months are 30 days, years 365 days. A time in the future (clocks apart) shows 'just now'."
+  - "Same text on the server and in the browser (CR-27, no hydration mismatch): the rules are fixed English rules written in this file, not the browser's language settings (no Intl with the user's locale). formatAge takes 'now' as an argument; SSR pages pass the time the data was read, sent with the page, and the browser uses the same time until the data is loaded again."
+  - "Pure functions without imports from other modules, so any module may use them (W00-02)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: []
+  prototype: [C-01, C-05, V-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own: the texts used by cards, details, lists and the dashboard"]
+  wide: none
+  narrow: none
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: none}
+  texts:
+    - {where: "counts", text: "1 view · 950 views · 12K views · 1.2M views"}
+    - {where: "lengths", text: "0:07 · 12:34 · 1:02:03"}
+    - {where: "ages", text: "just now · 5 minutes ago · 1 day ago · 3 weeks ago · 2 years ago"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A card gets viewCount 1234, durationSec 754 and a publishedAt 3 days ago."
+    - "2. It shows '1.2K views', '12:34' and '3 days ago'; a screen reader hears '1,234 views'."
+  alternative_flows: []
+  edge_cases:
+    - "999,999 — 999K."
+    - "1,000,000 — 1M; 1,250,000 — 1.2M."
+    - "0 — 0 views."
+    - "3,600 seconds — 1:00:00."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: format.ts, does: "formatCount, formatFullCount, formatDuration, formatAge"}
+  data: []
+offers:
+  - {name: "formatCount(n, word?)", gets: "a whole number and a word", gives: "the short text"}
+  - {name: "formatFullCount(n, word?)", gets: "a whole number and a word", gives: "the whole number with commas"}
+  - {name: "formatDuration(sec)", gets: "seconds", gives: "m:ss or h:mm:ss"}
+  - {name: "formatAge(time, now)", gets: "a time and now", gives: "the age text"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "server and browser alike"
+  lcp: none
+  inp: none
+  cls: none
+  size: "under 1 KB compressed"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["Short counts carry the whole number for screen readers (formatFullCount)."]
+security:
+  network: []
+  shown_text: []
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the counts 1, 950, 1234, 9999, 12000, 999999, 1250000", when: "formatCount with 'view' runs", then: "they read 1 view, 950 views, 1.2K views, 9.9K views, 12K views, 999K views, 1.2M views", covers: [FR-HF-01]}
+  - {id: AC-2, given: "the lengths 7, 754 and 3723 seconds", when: "formatDuration runs", then: "they read 0:07, 12:34 and 1:02:03", covers: [FR-HF-01]}
+  - {id: AC-3, given: "a video published 3 days before now", when: "formatAge runs", then: "it reads '3 days ago'", covers: [FR-HF-01]}
+  - {id: AC-4, given: "an SSR Home page", when: "it is drawn on the server and hydrated in a browser with another language and time zone", then: "the texts are the same and React reports no mismatch", covers: []}
+tests:
+  unit: ["every border of formatCount, formatDuration and formatAge", "AC-1 to AC-3"]
+  component: []
+  browser: ["AC-4"]
+  accessibility: []
+fake_data: []
+storybook: []
+out_of_scope: ["Where the texts are placed (W05-02, W05-05 and the pages)"]
+done_when:
+  - All acceptance criteria pass.

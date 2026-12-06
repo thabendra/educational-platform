@@ -1,0 +1,88 @@
+# INT-06 · Home feed with subscriptions
+id: INT-06
+title: "Home feed with subscriptions"
+service: "Integration (cross-service flows)"
+layer: 3
+status: "ready"
+depends_on:
+  - INT-01
+  - VID-14
+  - ENG-08
+  - BFF-02
+used_by:
+  - PLT-15
+goal: "Subscribe, publish, and see the video in From your subscriptions."
+requirements:
+  functional:
+    - FR-HF-02
+  non_functional: []
+  change_requests: []
+architecture:
+  - §5.11
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Client (product owner)"
+  i_want: "proof that a new video from a channel I follow appears in From your subscriptions, and home still opens when that part is down"
+  so_that: "the home page is personal and never breaks because of one service (FR-HF-02, CR-05)"
+priority: Must
+actors: [System test, GraphQL, Video (home feed), Engagement (subscriptions)]
+preconditions:
+  - "INT-01's harness exists; VID-14, ENG-08 and BFF-02 are done."
+postconditions:
+  - "The home-feed system test."
+business_rules:
+  - "Setup: customer K subscribes to vendor X's channel (and not to vendor Y's); both vendors publish one video each through INT-01's upload helper (seeded rows written directly send no video.published, so they can't be used here)."
+  - "Within 15 s of AVAILABLE (feed cache fresh 10 s, cleared on publish, VID-13 / VID-14): K's homeFeed lists X's video first under subscriptions and not Y's; Latest lists both, newest first."
+  - "See all (CR-05): X publishes a second video; subscriptionFeed with first 1 pages through K's 2 subscribed videos, newest first, no duplicates (full 12-at-a-time paging is tested in VID-14)."
+  - "Unsubscribe: after K unsubscribes from X, X's video leaves the subscriptions section within 15 s."
+  - "Engagement down: the test scales Engagement to 0 (kind only); homeFeed still answers with Latest and an empty subscriptions section and no page error (CR-05); then Engagement is scaled back."
+  - "A customer with no subscriptions sees only Latest."
+traceability:
+  use_cases: [UC-06, UC-42]
+  stories: [ST-19]
+  journeys: [J-1]
+  decisions: ["§5.11 Flow 12", "CR-05"]
+behaviour:
+  main_flow:
+    - "Setup; wait for both videos AVAILABLE; the checks above in order; the Engagement-down check last."
+  alternative_flows: []
+  edge_cases: []
+user_messages: []
+api:
+  external:
+    - {contract: graphql/video.graphqls, operation: "Query.homeFeed, Query.subscriptionFeed"}
+    - {contract: graphql/engagement.graphqls, operation: "Mutation.subscribe, Mutation.unsubscribe"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+database: {owns_tables: [], uses_tables: [], migrations: []}
+redis: []
+storage: []
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "real logins", authorization: [], input_validation: [], data_classes: ["test data only"], never_log: [], threats: [{threat: "Scaling a service down outside kind", mitigation: "kind-only helper"}]}
+rate_limits: []
+resilience: []
+consistency: {transactions: [], races: [], idempotency: "-"}
+caching: []
+performance: {targets: [{metric: "publish → in home", target: "≤ 15 s", source: "§5.11 (cache fresh 10 s, cleared on publish)"}], expected_load: "-"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "K subscribed to X only", when: "X and Y publish", then: "X's video in K's subscriptions within 15 s; Y's only in Latest", covers: [FR-HF-02]}
+  - {id: AC-2, given: "2 videos from subscribed channels", when: "subscriptionFeed is paged with first 1", then: "newest first, then the other, no duplicates", covers: [CR-05]}
+  - {id: AC-3, given: "Engagement scaled to 0", when: "home is opened", then: "Latest shows, subscriptions empty, no error", covers: [CR-05, NFR-RE-05]}
+tests:
+  unit: []
+  integration: []
+  contract: []
+  api: []
+  security: []
+  performance: []
+  e2e: ["this spec's test on kind (system.yml)"]
+test_data: []
+local_run: ["./gradlew :tests:system:test --tests *HomeFeed*"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in system.yml on kind."]

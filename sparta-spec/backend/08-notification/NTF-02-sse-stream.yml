@@ -1,0 +1,140 @@
+# NTF-02 · SSE stream
+id: NTF-02
+title: "SSE stream"
+service: "Notification service"
+layer: 1
+status: "ready"
+depends_on:
+  - NTF-01
+used_by:
+  - NTF-03
+  - NTF-07
+  - NTF-09
+  - INT-04
+goal: "Push new notices live over SSE, routed between pods with Redis."
+requirements:
+  functional:
+    - FR-NT-08
+  non_functional:
+    - NFR-PE-11
+  change_requests: []
+architecture:
+  - §8.7
+  - A-14
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Logged-in user with SPARTA open"
+  i_want: "new notices to appear by themselves within seconds"
+  so_that: "I don't have to refresh to see friend requests, answers or new videos (FR-NT-08, A-11)"
+priority: Must
+actors: [Browser (fetch stream), Gateway (bearer route, GW-02 / GW-04), Notification pods, Notification Redis]
+preconditions:
+  - "NTF-01 (notices) is done; GW-04 routes /v1/notifications/stream."
+postconditions:
+  - "The SSE endpoint, per-user routing between pods, catch-up with Last-Event-ID, and the push used by NTF-01 and NTF-03."
+business_rules:
+  - "A-14: GET /v1/notifications/stream with Accept text/event-stream and Authorization (fetch, not EventSource). The gateway checks the JWT and passes X-User-Id, X-Role and X-Token-Exp (GW-02); Notification trusts only these gateway headers (identity headers from browsers are removed by GW-01)."
+  - "Open: Lua stream_open on sse:{userId} (sorted set streamId → last heartbeat): drop entries older than notification.sse.routing-ttl-sec (60 s); 5 left (notification.sse.max-streams-per-user) → 429 TOO_MANY_STREAMS before streaming; else add. The pod SUBSCRIBEs channel notify:{userId} while it holds a stream for that user."
+  - "Start: retry: notification.sse.retry-ms (3000), then catch-up if Last-Event-ID is sent, then a bell event (NTF-03). A comment line ': ping' every notification.sse.ping-interval-sec (20 s); each ping refreshes the stream's score."
+  - "Catch-up: notices of the user with id > Last-Event-ID, oldest first, up to notification.sse.catch-up-max (100), sent as notification.created; more, or an id older than notification.sse.catch-up-max-age-hours (24 h) → resync.required (the web app reloads the list with GraphQL)."
+  - "Push: after a change commits, the writer PUBLISHes the event on notify:{userId} only when sse:{userId} exists (cheap EXISTS first, pipelined for fan-outs); the pod holding the stream writes it out. Every event has id (the notice id for notification.created, a new UUIDv7 otherwise), event and one line of JSON data. A lost push is harmless (the next pull shows it); a duplicate is harmless (the tab keys notices by id)."
+  - "Token expiry: the stream ends at X-Token-Exp; the browser reopens it at once with the fresh token and Last-Event-ID."
+  - "Suspension and vendor removal end the user's streams at once: the account.suspended / account.removed handlers publish a close on notify:{userId}. Logout and log-out-of-all-devices send no event; the stream ends at token expiry (at most 60 s) and can't be reopened. account.reactivated needs no action (handled as done)."
+  - "Shutdown: streams are ended; browsers reconnect after 3 s to another pod with Last-Event-ID."
+  - "Servlet stack with SseEmitter on virtual threads; no response timeout; X-Accel-Buffering: no; Cache-Control no-store."
+  - "Metric notification_open_streams drives KEDA scaling (2–4 pods, PLT-11)."
+  - "Notification Redis holds no notice data (§8.7); if it is down, streams stay open without live pushes and the stream limit fails open."
+traceability:
+  use_cases: []
+  stories: [ST-18]
+  journeys: []
+  decisions: ["A-11 pull, then SSE", "A-14 fetch with Authorization", "§8.7 sse:{userId} and notify:{userId}"]
+behaviour:
+  main_flow:
+    - "1. Read the gateway headers; stream_open; subscribe notify:{userId} if first local stream."
+    - "2. retry; catch-up; bell; then events and pings until X-Token-Exp, a close command or the client goes away."
+    - "3. stream_close; unsubscribe when the last local stream ends."
+  alternative_flows:
+    - name: Lost suspension event
+      steps: ["The stream ends at token expiry and can't be reopened."]
+  edge_cases: ["A 6th tab — 429 TOO_MANY_STREAMS; the web app polls the bell with GraphQL on that tab."]
+user_messages:
+  - {code: UNAUTHENTICATED, text: "Please log in again."}
+  - {code: TOO_MANY_STREAMS, text: "Too many open tabs. Close one and try again."}
+  - {code: RATE_LIMITED, text: "Too many requests. Try again in a moment."}
+api:
+  external: []
+  realtime:
+    - {contract: asyncapi/notification-sse.yaml, message: notificationCreated}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationUpdated}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationDeleted}
+    - {contract: asyncapi/notification-sse.yaml, message: popup}
+    - {contract: asyncapi/notification-sse.yaml, message: resyncRequired}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: notifications, owner_spec: NTF-01, access: "read (catch-up)"}
+    - {name: processed_events, owner_spec: PLT-05, access: "insert (account.* events)"}
+  migrations: []
+redis:
+  - {key: "sse:{userId}", value: "sorted set streamId → last heartbeat (epoch ms)", ttl: "60 s, refreshed by pings", written_by: "stream_open, stream_close"}
+  - {key: "notify:{userId}", value: "pub/sub channel (stores nothing)", ttl: "-", written_by: "PUBLISH after commit"}
+lua_scripts:
+  - {name: stream_open, does: "drop stale streams, refuse at 5, else add; refresh TTL"}
+  - {name: stream_close, does: "remove the stream id"}
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: account.suspended, queue: sparta-notification--account-events, idempotency: "processed_events; closing twice is harmless"}
+    - {event: account.reactivated, queue: sparta-notification--account-events, idempotency: "no action"}
+    - {event: account.removed, queue: sparta-notification--account-events, idempotency: "processed_events (NTF-09 also deletes the notices)"}
+  work_queues: []
+security:
+  authentication: "bearer JWT checked by the gateway; X-User-Id, X-Role, X-Token-Exp"
+  authorization: ["own stream only"]
+  input_validation: ["Last-Event-ID a UUID (else ignored)"]
+  data_classes: ["personal notices"]
+  never_log: ["notice text", "tokens"]
+  threats: [{threat: "Token in URL (EventSource)", mitigation: "fetch with Authorization only; query strings refused by the gateway"}, {threat: "Stream exhaustion", mitigation: "5 per user"}]
+rate_limits: [{scope: per user, limit: "5 open streams", reply: "429 TOO_MANY_STREAMS"}]
+resilience: [{dependency: "Notification Redis", timeout: 50 ms, retry: none, breaker: yes, on_failure: "streams stay; no live push; the pull still works", cap: AVAILABILITY}]
+consistency: {transactions: [], races: [{case: "notice written while the stream reconnects", solution: "Last-Event-ID catch-up by id"}], idempotency: "tab keys by id"}
+caching: []
+performance:
+  targets: [{metric: "notice → shown on an open page", target: "≤ 30 s (typical < 1 s)", source: "NFR-PE-11"}]
+  expected_load: "a few hundred open streams (§8.13)"
+observability:
+  metrics: ["notification_open_streams (gauge)", "notification_pushes_total{event}", "notification_stream_ends_total{reason=expiry|client|close|shutdown}"]
+  logs: []
+  alerts: []
+configuration:
+  - notification.sse.ping-interval-sec
+  - notification.sse.retry-ms
+  - notification.sse.catch-up-max
+  - notification.sse.catch-up-max-age-hours
+  - notification.sse.max-streams-per-user
+  - notification.sse.routing-ttl-sec
+accepted_risks: ["After log-out-of-all-devices an open stream lives until its token expires (at most 60 s)."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an open stream on pod 1", when: "a notice is written on pod 2", then: "notification.created arrives within 5 s", covers: [FR-NT-08, NFR-PE-11]}
+  - {id: AC-2, given: "Last-Event-ID and 3 newer notices", when: "the stream reopens", then: "those 3, then a bell", covers: [FR-NT-08]}
+  - {id: AC-3, given: "150 missed", when: "reopened", then: "resync.required", covers: []}
+  - {id: AC-4, given: "5 open streams", when: "a 6th opens", then: "429 TOO_MANY_STREAMS", covers: []}
+  - {id: AC-5, given: "X-Token-Exp reached", when: "time passes", then: "the stream ends", covers: [FR-LI-11]}
+  - {id: AC-6, given: "account.suspended", when: "handled", then: "every stream of the user ends within 5 s", covers: [NFR-SE-20]}
+tests:
+  unit: ["SSE event formatting"]
+  integration: ["two Notification instances + Testcontainers Redis and PostgreSQL: AC-1 to AC-6"]
+  contract: ["events validated against notification-sse.yaml"]
+  api: []
+  security: []
+  performance: ["PLT-15 notification scenario"]
+test_data: []
+local_run: ["curl -N -H 'Authorization: Bearer …' -H 'Accept: text/event-stream' http://localhost:8080/v1/notifications/stream"]
+out_of_scope: ["Bell count (NTF-03)"]
+done_when: ["All acceptance criteria pass in CI."]

@@ -1,0 +1,192 @@
+# PLT-17 · Monitoring dashboards and alerts
+id: PLT-17
+title: "Monitoring dashboards and alerts"
+service: "Platform (shared foundation)"
+layer: 0
+status: "ready"
+depends_on:
+  - PLT-08
+  - PLT-11
+  - PLT-10
+  - PLT-12
+used_by: []
+goal: "One dashboard per service plus a system view, and the alerts with their thresholds and who is told."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-01
+    - NFR-MA-02
+    - NFR-MA-03
+    - NFR-RE-07
+  change_requests: []
+architecture:
+  - A-24
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Owner of SPARTA
+  i_want: one dashboard with the key numbers, a dashboard per service, and alerts that tell me within 5 minutes when something is wrong, each with a runbook
+  so_that: I see viewers, uploads, errors and response times at a glance (NFR-MA-03) and am told when a service is down or failing (NFR-MA-02)
+priority: Must
+actors: [Owner (the one person alerted), Prometheus + Alertmanager + Grafana (local), CloudWatch alarms + SNS (AWS, scripted), Mailpit (local mail catcher)]
+preconditions:
+  - "PLT-08 (telemetry reaches Prometheus / CloudWatch), PLT-10 (Terraform modules), PLT-11 (platform), PLT-12 (queues) are done."
+postconditions:
+  - "deploy/observability/alerts.yaml: every alert once, with its PromQL (local) and its CloudWatch form (AWS), threshold, duration, severity and runbook."
+  - "scripts/ci/gen-alerts.py turns it into Prometheus rule files (local) and Terraform alarm definitions (modules/alarms, AWS); CI checks both are up to date."
+  - "Grafana dashboards as JSON in deploy/observability-local/dashboards (system, one per service, messaging, jobs, load); the system dashboard also as a CloudWatch dashboard in Terraform."
+  - "docs/ops/runbooks/<alert>.md for every alert, and scripts/ops/redrive.sh for DLQs."
+business_rules:
+  - "NFR-MA-02: alert within 5 minutes when a service is down (no healthy pod or no telemetry for 5 minutes) or its error rate (5xx and INTERNAL / UNAVAILABLE gRPC) is above 5 % for 5 minutes."
+  - "NFR-MA-03: the system dashboard shows, on one screen: current viewers, uploads in progress and processing, error rate per service, p95 response time per service, chat connections, open notification streams, queue backlog and DLQ count."
+  - "Every alert has: a name, what it means, severity (critical = act now, warning = act today), a runbook link, and a threshold from the spec that asked for it. An alert without a runbook fails gen-alerts.py."
+  - "Who is told: the owner only. Local: Alertmanager sends email to Mailpit (web UI on localhost:8025), so alerts can be seen and tested. AWS: CloudWatch alarms → SNS topic sparta-alerts → the owner's email (subscription confirmed by the owner once)."
+  - "Alerts never contain personal data (ids and counts only), like logs (NFR-PR-07)."
+  - "No alert storm: critical alerts repeat every 1 h while firing, warnings every 12 h; a service-down alert silences that service's other alerts (Alertmanager inhibit rule)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  journeys: []
+  decisions: ["A-24 OpenTelemetry", "events.yaml x-queue-defaults alarms", "§6.1 Redis memory alarm at 70 %"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  alerts:
+    - {name: service-down, severity: critical, when: "no ready pod of a service (kube_deployment_status_replicas_available == 0) or no telemetry from it, for 5 min; AWS: ALB HealthyHostCount < 1 for the gateway, and per service a no-data alarm on its request metric", source: "NFR-MA-02"}
+    - {name: error-rate-high, severity: critical, when: "5xx + INTERNAL/UNAVAILABLE share of requests > 5 % for 5 min, per service", source: "NFR-MA-02"}
+    - {name: latency-high, severity: warning, when: "p95 of a service's server requests > 2 s for 10 min", source: "NFR-PE (early warning)"}
+    - {name: outbox-stuck, severity: critical, when: "outbox_oldest_unpublished_age_seconds > shared.outbox.alert-age-sec (60 s) for 2 min", source: "PLT-04"}
+    - {name: dlq-not-empty, severity: warning, when: "any message in any DLQ", source: "events.yaml, PLT-05"}
+    - {name: queue-backlog, severity: warning, when: "oldest message in a consumer queue older than 5 min", source: "events.yaml"}
+    - {name: jobs-backlog, severity: warning, when: "oldest message in sparta-jobs older than 30 min", source: "events.yaml"}
+    - {name: copy-lag, severity: warning, when: "copy_apply_lag_seconds p95 > shared.copy.lag-alert-sec (60 s) for 5 min", source: "PLT-06, NFR-DI-09"}
+    - {name: resync-overdue, severity: warning, when: "copy_resync_last_success_timestamp older than 8 days", source: "PLT-06"}
+    - {name: job-overdue, severity: warning, when: "job_last_success_timestamp older than 2 periods (48 h for daily jobs)", source: "PLT-07, NFR-RE-07"}
+    - {name: redis-memory, severity: warning, when: "any Redis above 70 % of maxmemory for 10 min", source: "§6.1"}
+    - {name: email-failed, severity: warning, when: "any outbox email row with failed_at set in the last 24 h (Account)", source: "§5.6, PLT-04"}
+    - {name: email-failing, severity: warning, when: "email sends failing > 5 % for 5 min (Account metrics)", source: "ACC-03, NFR-RE-06"}
+    - {name: platform-tool-down, severity: critical, when: "a Deployment in namespace platform unavailable for 5 min", source: "PLT-11"}
+    - {name: cert-expiring, severity: warning, when: "a cert-manager certificate expires within 14 days", source: "PLT-11"}
+    - {name: rds-backup-failed, severity: critical, when: "an RDS backup failure event (AWS only, RDS event subscription → SNS)", source: "PLT-14"}
+    - {name: budget, severity: warning, when: "AWS Budgets USD 50 / month reached (AWS only, PLT-10)", source: "PLT-10"}
+  dashboards:
+    - {name: SPARTA system, panels: "viewers now (video_active_viewers), uploads in progress (video_uploads_in_progress) and in processing (jobs queue length), error rate per service, p95 per service, chat_open_sockets, notification_open_streams, queue backlog, DLQ count, alerts firing", covers: [NFR-MA-03]}
+    - {name: "Service <name> (one per service, from one template)", panels: "requests per second, errors, p50 / p95 / p99, JVM heap and GC, DB pool use and wait, Redis command time, outbox rows and age, listener rate and failures, job runs, pod restarts"}
+    - {name: Messaging, panels: "per queue: visible, in flight, oldest age; per DLQ: count; per topic: publishes"}
+    - {name: Jobs and copies, panels: "job runs and last success, purge rows deleted, copy lag, resync results"}
+    - {name: Load test, panels: "k6 virtual users, request rate, thresholds, next to service CPU and memory (PLT-15)"}
+  metrics_needed_from_feature_specs:
+    - "video_active_viewers (VID-10: viewers with a stream cookie renewed in the last 90 s, gauge)"
+    - "video_uploads_in_progress (VID-02, gauge)"
+    - "chat_open_sockets (CHT-08, gauge; also used by KEDA, PLT-11)"
+    - "notification_open_streams (NTF-02, gauge; also used by KEDA)"
+    - "account_email_send_total{result} (ACC-03 ses_send metrics, counter)"
+  alternative_flows:
+    - name: DLQ redrive (runbook dlq-not-empty)
+      steps:
+        - "Look at the messages (scripts/ops/redrive.sh <queue> --peek shows type, eventId, receive count; never payloads with names)."
+        - "Fix the handler, deploy, then scripts/ops/redrive.sh <queue> --move: on AWS StartMessageMoveTask back to the source queue; on LocalStack a receive-and-send loop."
+        - "Handlers are idempotent (PLT-05), so moving all messages back is safe."
+    - name: Test an alert
+      steps:
+        - "scripts/ops/fire-test-alert.sh <name> pushes a fake series (local) or sets the alarm state (AWS, aws cloudwatch set-alarm-state) and the email arrives in Mailpit / the owner's mailbox."
+  edge_cases:
+    - "A service is scaled to 0 on purpose (the worker) — service-down excludes the worker; jobs-backlog covers it."
+    - "Telemetry pipeline itself down — the collector's own up series disappears; Prometheus' absent() rule on otelcol metrics raises platform-tool-down."
+    - "Many alerts at once after a database outage — inhibit rules keep only service-down per service plus outbox-stuck."
+user_messages: []
+
+# ── 4. API ───────────────────────────────────────────────────────────────────
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+  local_endpoints:
+    - {name: Grafana, url: "http://localhost:3000"}
+    - {name: Alertmanager, url: "kubectl -n platform port-forward svc/alertmanager 9093"}
+    - {name: Mailpit, url: "http://localhost:8025 (container next to the cluster, added to PLT-02's compose with --with observability)"}
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+  aws_alert_topic: "sparta-alerts (SNS, KMS, email subscription to var.alert_email; created in modules/alarms, not in events.yaml because it is not an event channel)"
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+security:
+  authentication: "Grafana local admin from .secrets.env; reached by port-forward only"
+  authorization: []
+  input_validation: []
+  data_classes: ["alerts and dashboards show ids and counts only"]
+  never_log: []
+  threats:
+    - {threat: "Dashboards expose data", mitigation: "no personal data in metrics (PLT-08 label rule); Grafana not exposed outside the cluster"}
+rate_limits: []
+resilience:
+  - {dependency: "Prometheus / Alertmanager", timeout: "-", retry: "-", breaker: "-", on_failure: "the absent() rule and the CloudWatch no-data alarms catch a silent monitoring stack", cap: AVAILABILITY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "gen-alerts.py output is deterministic (CI compares)"
+caching: []
+performance:
+  targets:
+    - {metric: "condition → email", target: "≤ 5 min plus the alert's own duration", source: NFR-MA-02}
+  expected_load: "-"
+observability:
+  metrics: []
+  logs: []
+  alerts: ["this spec"]
+configuration: []          # thresholds come from the specs and the config catalogue keys named in alerts.yaml
+files:
+  - {path: deploy/observability/alerts.yaml, contents: "the alert list above with PromQL and CloudWatch forms"}
+  - {path: scripts/ci/gen-alerts.py, contents: "→ deploy/observability-local/rules/*.yaml and infra/terraform/modules/alarms/alarms.auto.tfvars.json"}
+  - {path: infra/terraform/modules/alarms/, contents: "CloudWatch alarms, SNS sparta-alerts, CloudWatch system dashboard, RDS event subscription"}
+  - {path: deploy/observability-local/dashboards/, contents: "Grafana JSON, provisioned at start"}
+  - {path: deploy/observability-local/alertmanager.yaml, contents: "routes, repeat intervals, inhibit rules, Mailpit SMTP"}
+  - {path: "docs/ops/runbooks/<alert>.md", contents: "meaning, first checks, fix, how to confirm"}
+  - {path: scripts/ops/redrive.sh, contents: "--peek / --move for a DLQ"}
+  - {path: scripts/ops/fire-test-alert.sh, contents: "fires a test alert"}
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: ["AWS alarms are only planned (CR-01); local alerts are the ones actually tried."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "hello on kind with --with observability", when: "its pods are scaled to 0", then: "a service-down email arrives in Mailpit within 5 minutes plus 5 minutes' duration", covers: [NFR-MA-02]}
+  - {id: AC-2, given: "a test endpoint returning 500 for 10 % of requests under steady traffic", when: "5 minutes pass", then: "error-rate-high fires for that service only", covers: [NFR-MA-02]}
+  - {id: AC-3, given: "the system dashboard", when: "the demo seed and a few players run", then: "viewers, uploads, errors and p95 per service are shown on one screen", covers: [NFR-MA-03]}
+  - {id: AC-4, given: "alerts.yaml", when: "gen-alerts.py runs in CI", then: "the generated Prometheus rules and Terraform alarms are identical to the committed ones, and every alert has a runbook file", covers: []}
+  - {id: AC-5, given: "a message in a DLQ (LocalStack)", when: "5 minutes pass", then: "dlq-not-empty fires; redrive.sh --move puts it back and the listener handles it", covers: [NFR-RE-07]}
+  - {id: AC-6, given: "service-down firing for video", when: "video's other alerts would also fire", then: "only service-down is sent (inhibit)", covers: []}
+  - {id: AC-7, given: "the AWS plan", when: "plan-summary.py reads modules/alarms", then: "one alarm per alerts.yaml entry marked aws, an SNS topic with KMS and an email subscription", covers: [NFR-MA-02]}
+  - {id: AC-8, given: "any fired alert", when: "its text is read", then: "it contains no email address or name", covers: [NFR-PR-07]}
+tests:
+  unit: ["gen-alerts.py on a sample file"]
+  integration: ["AC-1, AC-2, AC-5, AC-6 on kind with the observability stack"]
+  contract: ["AC-4"]
+  api: []
+  security: ["AC-8"]
+  performance: []
+  plan_checks: ["AC-7"]
+test_data: []
+local_run:
+  - "scripts/local/up.sh --with observability"
+  - "scripts/ops/fire-test-alert.sh service-down, then open http://localhost:8025"
+out_of_scope:
+  - "The feature metrics listed above (emitted by their own specs)"
+  - "On-call rota or paging services (one owner, email only in v1)"
+done_when:
+  - All acceptance criteria pass.
+  - Every alert has a runbook, and the system dashboard is the Grafana home page.

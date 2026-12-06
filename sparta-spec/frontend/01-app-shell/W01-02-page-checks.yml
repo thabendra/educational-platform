@@ -1,0 +1,154 @@
+# W01-02 · Checks before a page opens
+id: W01-02
+title: "Checks before a page opens"
+module: "M01 App shell"
+step: 2
+status: "ready"
+depends_on:
+  - W01-01
+  - W03-05
+used_by:
+  - W01-04
+  - W01-07
+goal: "Everyone sees only the pages of their role, and returns to the wanted page after login."
+pages: []
+requirements:
+  functional:
+    - FR-LI-01
+    - FR-LI-08
+    - FR-LI-09
+    - FR-WT-01
+    - FR-UP-01
+    - FR-SU-09
+    - FR-FP-06
+    - FR-AB-01
+    - FR-SU-16
+  non_functional:
+    - NFR-SE-04
+  change_requests:
+    - CR-16
+design:
+  - M01.4
+  - M01.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Any person opening a SPARTA address
+  i_want: to see only pages of my role, to get back to the page I wanted after logging in, and never to see the login page flash
+  so_that: access is clear and safe, and links shared with me work (M01.4, M01.5, CR-16)
+priority: Must
+preconditions:
+  - "W01-01 (page list) and W03-05 (session state and its end) are done."
+postconditions:
+  - "Every page request and every move inside the app runs the checks of M01.4 in order, on the web server first and then in the browser, using the page list."
+business_rules:
+  - "Order (M01.4), stop at the first match: (1) is the user known yet; (2) does the address exist; (3) visitor on a page that needs login; (4) logged-in user on a visitor-only page; (5) logged-in user on another role's page; (6) otherwise open the page."
+  - "On the web server (CR-27): src/middleware.ts (Node.js runtime) runs for every page address. No cookie → visitor, without any Redis read. A cookie → getServerSession (W03-11) gives the user and role, or visitor if the session is over (the cookie is then cleared). So the first answer is already right: a redirect, or the page."
+  - "In the browser: the same checks run on every client move (a wrapper around the router used by the App shell), using useSession (W03-04). Until the session is known, a CSR page shows the starting screen (the logo on a plain page, W01-08); it never shows the login page for a moment (M01.4 step 1)."
+  - "Check 3 (FR-LI-08, FR-WT-01, FR-UP-01): a visitor on a page that needs login goes to /login?next= plus the wanted address (path and query; never the part after #)."
+  - "Check 4: a logged-in user on /login, /signup, /signup/code, /forgot, /forgot/code or /forgot/new goes to homeOf(role) before any page is drawn (307 from the web server). /invite is different: it opens and says who is logged in (M06.8)."
+  - "Check 5 (FR-LI-09): a logged-in user on another role's page goes to homeOf(role) with the page message 'You don't have access to that page' (passed as ?notice=noAccess, read once and removed from the address with replace). The page list's roles decide: for example /discussion/:id is customer and vendor; /notifications is every logged-in role; /about is visitor and customer, so a vendor goes home with the message."
+  - "Rules for next (M01.5, FR-LI-08): next is used only if it starts with a single '/', has no '//' or '\\' and no scheme, and its path matches a page in the list; anything else is ignored and the user goes home. It is used only after login, never after sign-up or reset (FR-SU-09, FR-FP-06: always home). If it is another role's page, check 5 applies. Log out sets no next; a session that ends by itself does (W03-05)."
+  - "Earlier steps (M01.4): a page entry may name a step check given by its module (M06): /signup/code needs a started sign-up, /forgot/code and /forgot/new a started reset; without it the browser goes to /signup or /forgot. These pages are CSR, so the check runs before they draw."
+  - "NFR-SE-04 / CR-16: the checks are for comfort and speed only. The backend checks role and ownership again on every call; a page opened by mistake gets nothing from the backend (W01-07 shows the refusal)."
+  - "A changed session in another tab (logged in or out) is followed: the 'session ended' announcement leads to login (W03-05); a login in another tab sends this tab, if it shows a visitor page, to homeOf(role) (M06.5)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-01, FD-02, FD-04]
+  prototype: [P-01, C-05, A-02, V-02]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["No screen of its own; it sends to pages and passes the no-access message"]
+  wide: none
+  narrow: none
+  states: {loading: "Starting screen until the session is known (CSR pages).", empty: none, filled: none, working: none, error: "Home with 'You don't have access to that page'.", offline: "The starting screen says it can't reach SPARTA (W01-08)."}
+  texts:
+    - {where: "home after another role's page", text: "You don't have access to that page"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A visitor opens /watch/v1."
+    - "2. The middleware finds no cookie: 307 to /login?next=%2Fwatch%2Fv1."
+    - "3. After login, M06 asks for the next address; it passes the rules; the user opens /watch/v1."
+  alternative_flows:
+    - name: Another role's page
+      steps:
+        - "A customer opens /admin/customers: 307 to /home?notice=noAccess; the message shows and the address becomes /home."
+    - name: Logged-in user on login
+      steps:
+        - "A vendor opens /login: 307 to /vendor before anything is drawn."
+  edge_cases:
+    - "next=https://other-site.example or //other-site.example — ignored; home."
+    - "next=/admin for a customer — check 5: /home with the message."
+    - "A cookie of an ended session — visitor; the cookie is cleared; check 3 applies."
+    - "Refresh on any page while logged in — the same page; login never flashes."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui: []
+  controller:
+    - {name: pageChecks, does: "the six checks with the page list, used by the middleware and the browser router wrapper"}
+    - {name: safeNext, does: "the rules for next"}
+  data: []
+offers:
+  - {name: safeNext, gets: "a next value and a role", gives: "the address to open after login"}
+  - {name: "stepChecks registry", gets: "a page ID and a check function (M06)", gives: "nothing"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: ["session ended"]}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the page to return to", kept_in: "address (?next=)", until: "login is done"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "web server (middleware) and browser"
+  lcp: "Redirects happen before any HTML; a visitor's request never touches Redis."
+  inp: "Browser checks are synchronous with the known session."
+  cls: none
+  size: "under 2 KB compressed in the browser"
+accessibility:
+  keyboard: []
+  focus: []
+  screen_reader: ["The no-access message is read when home opens (W02-10 page message)."]
+security:
+  network: []
+  shown_text: ["notice is read from a fixed list; unknown values are ignored."]
+  access: ["Comfort only; the backend checks every call (NFR-SE-04)."]
+  device: []
+  never_log: ["The next address's query."]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a visitor", when: "they open /watch/v1 and log in as a customer", then: "they are on /watch/v1", covers: [FR-LI-08, FR-WT-01]}
+  - {id: AC-2, given: "a visitor", when: "they open /login?next=https://other-site.example and log in", then: "they are on their own home", covers: [FR-LI-08]}
+  - {id: AC-3, given: "a customer", when: "they open /admin/customers and /vendor/upload", then: "both go to /home with 'You don't have access to that page'", covers: [FR-LI-09, FR-UP-01, CR-16]}
+  - {id: AC-4, given: "a logged-in vendor", when: "they open /login", then: "they are on /vendor and the login page was never sent", covers: []}
+  - {id: AC-5, given: "a new account after the right sign-up code, and a user after a password reset, both with next in the address", when: "they finish", then: "both land on their role's home", covers: [FR-SU-09, FR-FP-06]}
+  - {id: AC-6, given: "a visitor, a customer, a vendor and the Super Admin", when: "each opens every page of the list", then: "only the allowed ones open; /about opens for a visitor and a customer; /privacy for everyone", covers: [FR-AB-01, FR-SU-16, NFR-SE-04]}
+  - {id: AC-7, given: "a customer page called with a forged request for admin data", when: "the backend answers", then: "it refuses (FORBIDDEN), whatever the browser shows", covers: [NFR-SE-04]}
+  - {id: AC-8, given: "/signup/code opened directly", when: "there is no started sign-up", then: "the browser goes to /signup", covers: []}
+  - {id: AC-9, given: "a customer, a vendor and the Super Admin", when: "each logs in on the same /login page", then: "there is no other login page, and each lands on their own home", covers: [FR-LI-01]}
+tests:
+  unit: ["the six checks for every role and page", "safeNext with bad values"]
+  component: []
+  browser: ["AC-1 to AC-6 and AC-8 with the fake backend", "refresh on every page while logged in: no login flash"]
+  accessibility: []
+fake_data: ["One user of each role; a started and a missing sign-up"]
+storybook: []
+out_of_scope: ["Refusals that come with the page's data (W01-07)", "The login form (W06)"]
+done_when:
+  - All acceptance criteria pass.

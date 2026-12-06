@@ -1,0 +1,176 @@
+# W06-01 · Log in
+id: W06-01
+title: "Log in"
+module: "M06 Auth and account"
+step: 3
+status: "ready"
+depends_on:
+  - W01-03
+  - W02-06
+used_by:
+  - W06-02
+goal: "One login page for all roles, with Remember me, lockout and clear messages."
+pages:
+  - P-01
+requirements:
+  functional:
+    - FR-LI-01
+    - FR-LI-02
+    - FR-LI-03
+    - FR-LI-04
+    - FR-LI-05
+    - FR-LI-06
+    - FR-LI-08
+  non_functional:
+    - NFR-SE-08
+    - NFR-SE-10
+    - NFR-SE-18
+  change_requests: []
+design:
+  - M06.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer, vendor or the Super Admin
+  i_want: one simple login page that tells me clearly what went wrong and takes me back to the page I wanted
+  so_that: I can get in quickly and safely, whatever my role (FR-LI-01, M06.5)
+priority: Must
+preconditions:
+  - "W01-03 (visitor layout) and W02-06 (forms) are done."
+postconditions:
+  - "/login (P-01) logs every role in through the web server (W03-04, W03-11) and opens next or the user's home."
+business_rules:
+  - "FR-LI-01 / M06.5: one page for all roles. Boxes: Email (autocomplete username) and Password (PasswordBox with Show, autocomplete current-password). Under them: the checkbox 'Remember me for 30 days (customers only)', not ticked; the Log in button; links to Forgot password (/forgot), Sign up (/signup) and About. No Google button."
+  - "Field rules (M06.4, FD-16, from the contract's LoginRequest): email in a valid format, spaces at both ends removed; password not empty, at most 128 characters, spaces kept, no strength check (FR-LI-01). The backend ignores capital letters in the email."
+  - "Sending: sessionCalls.login (W03-04) posts email, password and rememberMe to the web server's /session/login, which calls Account and sets the session cookie (W03-11). The browser never sees the renewal token."
+  - "FR-LI-06: rememberMe is sent as ticked; Account honours it for customers only and ignores it for admins, so the page doesn't need to know the role first."
+  - "After login (FR-LI-04, FR-LI-08): if the address has next and safeNext (W01-02) accepts it for the user's role, the page opens it with replace; otherwise it opens the home from the answer (CUSTOMER_DASHBOARD /home, VENDOR_DASHBOARD /vendor, CONTENT_RIGHTS /vendor/upload where W15-01 asks for the statement (M15.2), ADMIN_HOME /admin). The login page is not kept in the Back history."
+  - "FR-LI-02: INVALID_CREDENTIALS shows 'Invalid email or password' above the form, the same for a wrong email, a wrong password and a removed account (FR-LI-05). The email stays, the password is emptied and gets the focus."
+  - "FR-LI-03: ACCOUNT_LOCKED shows 'Too many attempts, try again in 12 minutes', using details.retryAfterSec, counting down once a minute (the last minute in seconds) from the clock, with a link to Forgot password because a reset removes the lock (FR-FP-07). At 0 the message goes. The button stays on; the backend refuses again if it is still locked."
+  - "FR-LI-05: ACCOUNT_SUSPENDED shows 'Your account is suspended.' (danger)."
+  - "No answer (M06.5): 'Can't reach SPARTA. Try again.' Login is never repeated by itself, because a wrong password would count twice towards the lock. RATE_LIMITED shows the catalogue text."
+  - "Session messages: ?reason= shows its text above the form (W01-08); a logged-in user never sees this page (W01-02 check 4)."
+  - "Another tab logged in (M06.5): when this tab becomes visible again, it asks W03-04 once whether a session exists; if yes it goes to next or the user's home, like after its own login."
+  - "SSG (FD-24): the page is static HTML; the Log in button is off until the page's code has loaded and the form has method post and no action, so a password can never get into the address (NFR-SE-18)."
+  - "Secrets (NFR-SE-10, NFR-SE-18): the password is only in its box; it is never in the address, storage, logs or error reports, and the box is emptied after a wrong password and after the page closes."
+  - "NFR-SE-08: login never shows whether an email has an account. The 'already registered' message exists only on sign-up, as the accepted risk."
+  - "While the user types, the code for /signup and /forgot loads (prefetch), so the next step opens at once."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-10]
+  decisions: [FD-24]
+  prototype: [P-01]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading 'Log in'", "Message place above the form", "Email", "Password with Show", "Remember me", "Log in button", "Links: Forgot password, Sign up, About"]
+  wide: "In the visitor box (W01-03)."
+  narrow: "The same box, full width."
+  states: {loading: "The static form; Log in is off until the code is ready.", empty: "Empty boxes.", filled: none, working: "Log in is working; the boxes are read-only.", error: "Message above the form; field errors at the fields.", offline: "Can't reach SPARTA. Try again."}
+  texts:
+    - {where: "heading", text: "Log in"}
+    - {where: "checkbox", text: "Remember me for 30 days (customers only)"}
+    - {where: "button", text: "Log in"}
+    - {where: "links", text: "Forgot password? · Sign up · About"}
+    - {where: "wrong email or password", text: "Invalid email or password"}
+    - {where: "locked", text: "Too many attempts, try again in 12 minutes"}
+    - {where: "locked, link", text: "Forgot password?"}
+    - {where: "suspended", text: "Your account is suspended."}
+    - {where: "no answer", text: "Can't reach SPARTA. Try again."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A logged-out customer opens /watch/v1; W01-02 sends them to /login?next=%2Fwatch%2Fv1."
+    - "2. They type email and password and press Log in."
+    - "3. /session/login answers with the user and home; W03-04 starts the session."
+    - "4. The page opens /watch/v1 with replace."
+  alternative_flows:
+    - name: Wrong password
+      steps:
+        - "'Invalid email or password'; the email stays; the password box is empty and has focus."
+    - name: Locked
+      steps:
+        - "The 6th try answers ACCOUNT_LOCKED with 720 s; the message counts 12, 11 … minutes with a link to Forgot password."
+    - name: Vendor with next to a customer page
+      steps:
+        - "safeNext refuses it; the vendor lands on /vendor."
+  edge_cases:
+    - "Log in pressed on a very slow connection before the code loaded — nothing happens; the address has no password."
+    - "Enter in the password box — sends the form."
+    - "The tab sleeps on a phone during the lock — the countdown is right when it wakes (clock-based)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: LoginForm, gets: "next, reason, lock time", tells: "submit"}
+    - {component: LockCountdown, gets: "the lock end time", tells: "ended"}
+  controller:
+    - {name: useLogin, does: "field rules, sending, mapping each error to its place, the lock countdown, where to go after"}
+  data:
+    - {name: "sessionCalls.login (W03-04)", does: "POST /session/login"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "web server (W03-11) → openapi/account-api.yaml", operation: "POST /session/login → POST /v1/auth/login (login)", when: "Log in is pressed and both fields are valid", after: "the session starts; next or home opens", repeat: "no (a wrong password would count twice)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: INVALID_CREDENTIALS, user_sees: "Invalid email or password (password emptied, focus on it)"}
+  - {code: ACCOUNT_LOCKED, user_sees: "Too many attempts, try again in N minutes, with Forgot password"}
+  - {code: ACCOUNT_SUSPENDED, user_sees: "Your account is suspended."}
+  - {code: FIELD_INVALID, user_sees: "Check this field. (at the field)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "Can't reach SPARTA. Try again."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "email, password, Remember me", kept_in: "the form", until: "the page closes; the password also after a wrong password"}
+  - {what: "the lock end time", kept_in: "memory", until: "it ends or the page closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSG"
+  lcp: "The heading and form are in the static HTML."
+  inp: "Typing redraws one field; the countdown redraws only its text."
+  cls: "The message place above the form is kept; hint and error space under each field is kept."
+  size: "under 6 KB compressed for the page's own code"
+accessibility:
+  keyboard: ["Tab order: email, password, Show, Remember me, Log in, links.", "Enter sends."]
+  focus: ["After a wrong password: the password box.", "After other refusals: the message."]
+  screen_reader: ["Refusals are read at once; the countdown is not read every minute."]
+security:
+  network: ["POST JSON to the web server only, Origin checked (W03-11)."]
+  shown_text: ["Fixed texts only."]
+  access: ["A logged-in user is sent away before the page is drawn (W01-02)."]
+  device: ["Nothing of the form is stored."]
+  never_log: ["Password", "Email in error reports"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a customer, a vendor and the Super Admin", when: "each logs in on /login with an email in capital letters", then: "each lands on /home, /vendor and /admin", covers: [FR-LI-01, FR-LI-04]}
+  - {id: AC-2, given: "a wrong password, an unknown email and a removed account", when: "each is tried", then: "all three show exactly 'Invalid email or password', and the password box is empty with focus", covers: [FR-LI-02, FR-LI-05, NFR-SE-08]}
+  - {id: AC-3, given: "5 wrong passwords", when: "a 6th login is tried with the right password", then: "'Too many attempts, try again in 15 minutes' shows with Forgot password and counts down", covers: [FR-LI-03]}
+  - {id: AC-4, given: "a suspended account", when: "it logs in", then: "'Your account is suspended.' shows", covers: [FR-LI-05]}
+  - {id: AC-5, given: "a customer with Remember me and a vendor with it ticked", when: "both log in and wait 31 minutes without activity", then: "the customer is still logged in and the vendor is at login", covers: [FR-LI-06]}
+  - {id: AC-6, given: "/login?next=%2Fwatch%2Fv1", when: "a customer logs in", then: "/watch/v1 opens and Back doesn't return to login", covers: [FR-LI-08]}
+  - {id: AC-7, given: "a slow connection", when: "Log in is pressed before the code has loaded", then: "nothing is sent and the address has no password", covers: [NFR-SE-18]}
+  - {id: AC-8, given: "a login with a wrong and a right password", when: "the browser's storage, history, console and the error reports are read", then: "the password is in none of them", covers: [NFR-SE-10, NFR-SE-18]}
+  - {id: AC-9, given: "the web server doesn't answer", when: "Log in is pressed", then: "'Can't reach SPARTA. Try again.' shows and only one login call was made", covers: [FR-LI-03]}
+tests:
+  unit: ["useLogin error mapping and countdown with fake timers"]
+  component: ["LoginForm in every state"]
+  browser: ["AC-1 to AC-9 with the fake backend"]
+  accessibility: ["axe on /login with each message", "keyboard only"]
+fake_data: ["A customer, vendor and Super Admin; a locked, a suspended and a removed account"]
+storybook: ["LoginForm: empty, working, each refusal, locked countdown"]
+out_of_scope: ["The session itself (W03-04, W03-11)", "The ?reason messages (W01-08)", "safeNext (W01-02)"]
+done_when:
+  - All acceptance criteria pass.

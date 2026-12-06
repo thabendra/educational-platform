@@ -1,0 +1,154 @@
+# W16-06 · Create, invite and rename a vendor
+id: W16-06
+title: "Create, invite and rename a vendor"
+module: "M16 Super Admin"
+step: 3
+status: "ready"
+depends_on:
+  - W16-04
+  - W02-09
+used_by: []
+goal: "A vendor is created once, also if the email fails or the answer is lost."
+pages: []
+requirements:
+  functional:
+    - FR-VM-03
+    - FR-VM-04
+  non_functional: []
+  change_requests:
+    - CR-12
+design:
+  - M16.8
+  - M16.13
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The Super Admin
+  i_want: to create a vendor, resend the invitation and rename a channel
+  so_that: a vendor is created exactly once and can always get a working link (FR-VM-03, FR-VM-04, M16.8)
+priority: Must
+preconditions:
+  - "W16-04 (vendors) and W02-09 (dialogs) are done."
+postconditions:
+  - "Create vendor, Resend invitation and Rename work from the Vendors page."
+business_rules:
+  - "FR-VM-03 Create vendor: a dialog with channel name (2 to 50 characters) and email: 'They get a link to set a password. It works for 48 hours.' createVendor {idempotencyKey, vendorName, email} with a key made when the dialog opens. Done: 'Vendor created. The invitation is on its way.' and the list loads again."
+  - "CR-12: VENDOR_NAME_TAKEN → below the name 'A channel with this name already exists.' (names of removed vendors count too). EMAIL_ALREADY_REGISTERED → below the email 'This email is already registered.'"
+  - "Create: EMAIL_UNAVAILABLE → the vendor was created; the dialog closes with a page message 'We couldn't send the email. Try again in a few minutes.' and 'The vendor was created. Use Resend invitation.' The vendor is in the list with Invitation expired."
+  - "Create: no answer → asked once more with the same key, so there is one vendor and one email."
+  - "Resend invitation (Invited only): confirm first, because the old link stops working: 'Send a new invitation? The old link will stop working.' resendVendorInvite {accountId}. Done: 'A new invitation was sent. The old link no longer works.'"
+  - "Resend: EMAIL_UNAVAILABLE → 'We couldn't send the email. Try again in a few minutes.' inside the dialog, which stays open. No answer → no second call by itself (each call sends an email): 'We couldn't check if it was sent. Try again.'"
+  - "FR-VM-04 Rename: a dialog with the new channel name (2 to 50), filled with the old one. renameVendor {accountId, newName}. Done: 'The new name shows everywhere now.' and the row shows the new name. Same name: changed false, the dialog just closes. VENDOR_NAME_TAKEN below the name."
+  - "FD-56: every action waits for the backend; the dialog stays open and keeps the typed text after every error."
+  - "INVALID_STATE (for example resend for a vendor who already set a password) or NOT_FOUND → the catalogue text, the dialog closes and the list loads again."
+  - "The browser never gets the invitation link; only the email has it."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-14]
+  decisions: [FD-56]
+  prototype: [A-03]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Create vendor dialog", "Resend invitation confirm", "Rename dialog"]
+  wide: "Medium dialogs."
+  narrow: "Dialogs fill the screen."
+  states: {loading: none, empty: "Empty create form.", filled: "Typed fields.", working: "The button works; the dialog stays.", error: "Texts at the fields or inside; typed text kept.", offline: "The no-network text inside."}
+  texts:
+    - {where: "create hint", text: "They get a link to set a password. It works for 48 hours."}
+    - {where: "created", text: "Vendor created. The invitation is on its way."}
+    - {where: "email failed after create", text: "The vendor was created. Use Resend invitation."}
+    - {where: "resend confirm", text: "Send a new invitation? The old link will stop working."}
+    - {where: "resent", text: "A new invitation was sent. The old link no longer works."}
+    - {where: "resend unknown", text: "We couldn't check if it was sent. Try again."}
+    - {where: "renamed", text: "The new name shows everywhere now."}
+    - {where: "name taken", text: "A channel with this name already exists."}
+    - {where: "email taken", text: "This email is already registered."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The Super Admin presses Create vendor, types 'Code Club' and an email and confirms."
+    - "2. 'Vendor created. The invitation is on its way.'; the list shows Code Club as Invited."
+  alternative_flows:
+    - name: Email service down
+      steps:
+        - "The email can't be sent — the dialog closes with the message and Resend invitation; the vendor is listed."
+    - name: Rename
+      steps:
+        - "They rename Code Club to Code Club Pro — the row and every video show the new name."
+  edge_cases:
+    - "A removed vendor's name — 'A channel with this name already exists.'"
+    - "A customer's email — 'This email is already registered.'"
+    - "No answer to Create — one vendor and one email."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: CreateVendorDialog, gets: "nothing", tells: "created"}
+    - {component: RenameVendorDialog, gets: "a vendor", tells: "renamed"}
+  controller:
+    - {name: useVendorAccount, does: "create with a key, the email-failed path, resend without repeat, rename"}
+  data:
+    - {name: "createVendor, resendVendorInvite, renameVendor", does: "through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/account.graphqls", operation: "Mutation.createVendor(input: CreateVendorInput)", when: "Create confirmed", after: "the list loads again", repeat: "yes with the same idempotencyKey"}
+  - {contract: "graphql/account.graphqls", operation: "Mutation.resendVendorInvite(input: AccountIdInput)", when: "Resend confirmed", after: "the row shows Invitation sent", repeat: "no (each call sends an email)"}
+  - {contract: "graphql/account.graphqls", operation: "Mutation.renameVendor(input: RenameVendorInput)", when: "Rename confirmed", after: "the row shows the new name", repeat: "yes (same name changes nothing)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: VENDOR_NAME_TAKEN, user_sees: "A channel with this name already exists."}
+  - {code: EMAIL_ALREADY_REGISTERED, user_sees: "This email is already registered."}
+  - {code: EMAIL_UNAVAILABLE, user_sees: "We couldn't send the email. Try again in a few minutes. (after create: with 'The vendor was created. Use Resend invitation.')"}
+  - {code: FIELD_INVALID, user_sees: "the limit at its field"}
+  - {code: INVALID_STATE, user_sees: "This can't be done right now. (the list loads again)"}
+  - {code: NOT_FOUND, user_sees: "This item doesn't exist or is no longer available. (the list loads again)"}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "typed fields and the create key", kept_in: "the dialog", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "browser"
+  lcp: none
+  inp: "Dialogs open without a call."
+  cls: "Dialogs lie over the page."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Dialogs trap focus; Enter in a field confirms."]
+  focus: ["The first field on open; back to the row or Create vendor after closing."]
+  screen_reader: ["Field errors are tied to their fields; results are read politely."]
+security:
+  network: ["Name and email in the call's body only."]
+  shown_text: ["Names as plain text."]
+  access: ["Super Admin only (backend). No invitation link reaches the browser."]
+  device: []
+  never_log: ["Emails and names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a new name and email, a customer's email, a lost answer and a stopped email service", when: "vendors are created", then: "one vendor and one email each time, the customer's email is refused, and with the stopped service the vendor is listed with the Resend hint; resend works and the old link stops", covers: [FR-VM-03]}
+  - {id: AC-2, given: "a vendor with videos", when: "it is renamed", then: "customers see the new channel name on all its videos", covers: [FR-VM-04]}
+  - {id: AC-3, given: "a removed vendor 'Old Club'", when: "a new vendor 'Old Club' is created, or another is renamed to it", then: "both are refused with 'A channel with this name already exists.'", covers: [CR-12]}
+tests:
+  unit: ["useVendorAccount: key reuse, email-failed path, no resend repeat"]
+  component: ["CreateVendorDialog: empty, errors, working", "RenameVendorDialog", "Resend confirm"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on the dialogs", "keyboard only"]
+fake_data: ["A removed vendor; a customer's email; a stopped email service; a lost answer"]
+storybook: ["CreateVendorDialog", "RenameVendorDialog"]
+out_of_scope: ["Setting the password (W06-06)"]
+done_when:
+  - All acceptance criteria pass.

@@ -1,0 +1,109 @@
+# VID-19 · Like and subscriber counts listener
+id: VID-19
+title: "Like and subscriber counts listener"
+service: "Video service"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-06
+  - CON-01
+used_by:
+  - VID-09
+  - VID-21
+goal: "Keep like and subscriber counts current from engagement.counts, newest version wins."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-DI-03
+  change_requests: []
+architecture:
+  - §5.13
+  - §8.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Video service
+  i_want: copies of each video's like count and each channel's subscriber count from Engagement
+  so_that: cards, the vendor pages and the Vendors list show counts without calling Engagement, and stay right even if events repeat or arrive late (NFR-DI-03)
+priority: Must
+actors: [Video, Engagement (sends engagement.counts every 5 s with totals)]
+preconditions:
+  - "PLT-06 (copies), CON-01 (engagement.counts) are done."
+postconditions:
+  - "Handler for engagement.counts on sparta-video--engagement-events."
+business_rules:
+  - "§5.13: Engagement sends totals (not +1) with a version; Video applies only newer versions: VIDEO → videos.like_count with likes_version; CHANNEL → vendor_copy.subscribers with subs_version (PLT-06 subscribers group)."
+  - "A total for a video Video doesn't have or that is DELETED → ignored (no row created)."
+  - "A total for a channel not yet in vendor_copy → the row is created with only the subscribers group (PLT-06 group-before-create rule)."
+  - "Counts are never negative (CHECK) and exact within 1 minute (NFR-DI-03); Engagement's nightly recount fixes drift."
+  - "Updating videos raises version (PLT-03 trigger) — harmless: version only has to grow."
+  - "Listener dedupe = false (version check)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-16, UC-44]
+  stories: []
+  journeys: []
+  decisions: ["§5.13 Flow 15 (totals, versions)", "§8.8 like_count + likes_version, vendor_copy subscribers"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "@SpartaListener(queue = sparta-video--engagement-events, type = engagement.counts, dedupe = false)."
+    - "VIDEO: UPDATE videos SET like_count = :likes, likes_version = :v, version = version + 1 WHERE id = :id AND likes_version < :v AND status <> 'DELETED'."
+    - "CHANNEL: Copies.apply(vendor_copy, \"subscribers\", itemId, {subscribers}, v)."
+  alternative_flows: []
+  edge_cases:
+    - "A late, older total — 0 rows."
+    - "100 likes in 5 s — one event with the total."
+user_messages: []
+api:
+  external: []
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: videos, owner_spec: VID-02, access: "update like_count, likes_version"}
+    - {name: vendor_copy, owner_spec: VID-01, access: "upsert subscribers group"}
+  migrations: []
+redis: []
+storage: []
+messaging:
+  produces: []
+  consumes:
+    - {event: engagement.counts, queue: sparta-video--engagement-events, idempotency: "version check"}
+  work_queues: []
+security:
+  authentication: "-"
+  authorization: []
+  input_validation: ["counts ≥ 0"]
+  data_classes: ["counts: public"]
+  never_log: []
+  threats: []
+rate_limits: []
+resilience: [{dependency: Video DB, timeout: "5 s", retry: "redelivery", breaker: no, on_failure: "the newest total wins later", cap: AVAILABILITY}]
+consistency: {transactions: ["one update"], races: [{case: "out of order", solution: "version check"}], idempotency: "version check"}
+caching: []
+performance: {targets: [{metric: "like change visible on cards", target: "≤ 1 min", source: NFR-DI-03}], expected_load: "at most one event per item per 5 s"}
+observability: {metrics: ["copy_apply_total{table}"], logs: [], alerts: []}
+configuration: []
+accepted_risks: ["Counts on cards and vendor pages can be about 5 s old."]
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "likes total 7 version 3", when: "handled", then: "like_count 7", covers: [NFR-DI-03]}
+  - {id: AC-2, given: "version 2 after version 3", when: "handled", then: "unchanged", covers: [NFR-DI-03]}
+  - {id: AC-3, given: "a CHANNEL total for a vendor not yet copied", when: "handled", then: "vendor_copy row with subscribers only", covers: []}
+  - {id: AC-4, given: "a total for a DELETED video", when: "handled", then: "nothing changes", covers: [NFR-DI-08]}
+tests:
+  unit: []
+  integration: ["Testcontainers + SQS: AC-1 to AC-4"]
+  contract: ["EventExamples for engagement.counts"]
+  api: []
+  security: []
+  performance: []
+test_data: []
+local_run: ["Like a video (ENG-09) and watch like_count change within seconds"]
+out_of_scope: ["Engagement's job (ENG-11)"]
+done_when: ["All acceptance criteria pass in CI."]

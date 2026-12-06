@@ -1,0 +1,145 @@
+# W05-02 · Video card and grid
+id: W05-02
+title: "Video card and grid"
+module: "M05 Video pieces"
+step: 1
+status: "ready"
+depends_on:
+  - W05-01
+  - W02-08
+  - W02-11
+used_by:
+  - W07-01
+  - W07-08
+  - W10-02
+goal: "The card of a video and the grid of cards, with fixed picture space."
+pages: []
+requirements:
+  functional:
+    - FR-HF-01
+    - FR-RS-08
+  non_functional:
+    - NFR-US-09
+  change_requests: []
+design:
+  - M05.4
+  - M05.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: every list of videos to show the same clear card, picture first, in a grid that fits my screen
+  so_that: I can scan videos quickly and open one with a click, on a phone or a big screen (FR-HF-01, M05.4)
+priority: Must
+preconditions:
+  - "W05-01 (numbers), W02-08 (profile pictures) and W02-11 (grey shapes) are done."
+postconditions:
+  - "VideoCard and VideoGrid exist in M05 and every video list (Home, feed, search, channel, History, Liked, rooms' video picker) uses them."
+business_rules:
+  - "FR-HF-01 / M05.4: the card shows, top to bottom: the picture (16:9) with the length in its bottom right corner (formatDuration), then the channel's round picture next to the title (at most 2 lines, cut with …) and under it the channel name and 'views · age' (formatCount, formatAge). It is drawn from VideoCard {id, title, thumbnailUrl, channel {id, name}, durationSec, viewCount, publishedAt}."
+  - "The channel's round picture: VideoCard has no channel picture, so ProfilePicture (W02-08) draws the channel name's letters on its colour. When the contract adds one, the same component shows it."
+  - "Two keyboard stops (M05.4): the title is the link to /watch/[id] and the channel name is the link to /channel/[id]. A click anywhere on the picture or the empty card space opens the video too (the title link's area is stretched over the card), but the picture is not a third stop."
+  - "FR-RS-08: the card has no progress bar and no 'watched' mark; history labels belong to W10."
+  - "Button place (M05.4, M10): the card has an empty place on its right under the picture for one small button that the page gives (Remove in History, Unlike in Liked, Choose in the video picker). Without a button, the place takes no space."
+  - "Broken or missing picture (M05.3): a grey box with a play icon in the same 16:9 space; the card works as normal."
+  - "Picture address (M05.3, CSP): thumbnailUrl is used only when it is https on the media domain from /config.js (W00-01); any other address is treated as missing. The picture has width and height, decoding async, and empty alt (the title says what it is)."
+  - "Grid (M05.8): VideoGrid lays cards in columns of at least 240px, 16px apart: 1 column at 375px, 2 to 5 as the screen grows; the page area decides, not the window, so an open side menu is counted. NFR-US-09: nothing scrolls sideways at 375px."
+  - "Loading (M05.8): the pictures in the first row load at once (fetchpriority high on the first card only); the rest load lazily. The 16:9 space and the 2-line title space are kept before anything loads, so nothing moves (CLS)."
+  - "Grey shapes (W02-11): VideoGrid with loading shows grey cards of the same size, as many as fill two rows."
+  - "VideoCard draws on the server too (SSR pages, CR-27): no browser-only code while drawing."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-25]
+  prototype: [C-01, C-03, C-04, C-06, C-07]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Picture with length", "Channel round picture", "Title (2 lines)", "Channel name", "Views · age", "Button place"]
+  wide: "Up to 5 columns of cards."
+  narrow: "One column at 375px; the card fills the width."
+  states: {loading: "Grey cards in the same sizes.", empty: none, filled: "Cards in the grid.", working: none, error: "Grey box with a play icon for a broken picture.", offline: none}
+  texts:
+    - {where: "under the title", text: "Channel name"}
+    - {where: "under the channel name", text: "12K views · 3 days ago"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Home gives VideoGrid 12 VideoCards."
+    - "2. The first row's pictures load first; the others load as they come near."
+    - "3. A click on a card's picture opens /watch/[id]; a click on the channel name opens /channel/[id]."
+  alternative_flows:
+    - name: Card with a button
+      steps:
+        - "History gives each card a Remove button; it shows in the button place and is a third keyboard stop."
+  edge_cases:
+    - "A 100-letter title — cut after 2 lines with …; the whole title is in the link's accessible name."
+    - "thumbnailUrl on another domain — grey box with a play icon."
+    - "Ctrl+click on the card — opens the video in a new tab (a real link)."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VideoCard, gets: "a VideoCard, a button (optional), first (for the picture priority)", tells: "nothing (links)"}
+    - {component: VideoGrid, gets: "cards, loading", tells: "nothing"}
+    - {component: VideoThumb, gets: "thumbnailUrl, durationSec", tells: "nothing"}
+  controller:
+    - {name: thumbAddress, does: "checks the picture address against the media domain"}
+  data: []
+offers:
+  - {name: VideoCard, gets: "a VideoCard and an optional button", gives: "the card"}
+  - {name: VideoGrid, gets: "a list of cards and loading", gives: "the grid"}
+places:
+  - "The card's button place: filled by the page (W10, W07-08)."
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "server and browser alike (the lists' pages decide)"
+  lcp: "The first card's picture is the LCP element on Home; it loads with high priority."
+  inp: "A card is a link; nothing runs on click."
+  cls: "Fixed 16:9 picture space and 2-line title space; under 0.1 on every list."
+  size: "under 3 KB compressed for card and grid"
+accessibility:
+  keyboard: ["Two stops per card (title, channel), three with a button."]
+  focus: ["A visible focus ring around the whole card when the title has focus."]
+  screen_reader: ["The title link reads the title, the length, the full views and the age; the picture is hidden from it."]
+security:
+  network: ["Pictures only from the media domain."]
+  shown_text: ["Title and channel name as text, never as HTML."]
+  access: []
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a card for a 754 s video with 1,234 views published 3 days ago", when: "it shows", then: "it has the picture with 12:34, the channel letters, the title in at most 2 lines, the channel name and '1.2K views · 3 days ago'", covers: [FR-HF-01]}
+  - {id: AC-2, given: "a card for a half-watched video", when: "it shows on Home", then: "there is no progress bar or watched mark", covers: [FR-RS-08]}
+  - {id: AC-3, given: "the grid at 375px and at 1440px", when: "it shows 12 cards", then: "1 column without sideways scrolling, and 5 columns", covers: [NFR-US-09]}
+  - {id: AC-4, given: "a card whose picture fails and one whose picture is on another domain", when: "they show", then: "both show the grey box with a play icon and still open the video", covers: [FR-HF-01]}
+  - {id: AC-5, given: "Home on a slow 3G profile", when: "it loads", then: "only the first row's pictures load at first and the layout shift is under 0.1", covers: []}
+  - {id: AC-6, given: "a keyboard user", when: "they Tab through a card", then: "they reach the title and the channel name, in that order, and nothing else", covers: []}
+tests:
+  unit: ["thumbAddress"]
+  component: ["VideoCard with and without a button, broken picture, long title", "VideoGrid loading and filled"]
+  browser: ["AC-3, AC-5 in Playwright"]
+  accessibility: ["axe on a grid", "AC-6"]
+fake_data: ["12 VideoCards with long and short titles, one broken picture"]
+storybook: ["VideoCard (plain, with button, broken picture)", "VideoGrid (loading, filled) at 375px and 1440px, light and dark"]
+out_of_scope: ["Loading more cards (W07-01)", "The buttons in the button place (W10, W07-08)"]
+done_when:
+  - All acceptance criteria pass.

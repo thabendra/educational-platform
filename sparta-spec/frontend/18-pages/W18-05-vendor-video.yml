@@ -1,0 +1,136 @@
+# W18-05 · My video and its doubts
+id: W18-05
+title: "My video and its doubts"
+module: "Pages put together"
+step: 4
+status: "ready"
+depends_on:
+  - W04-08
+  - W09-06
+  - W14-04
+used_by:
+  - W19-01
+goal: "The vendor plays a video, reads and answers the doubts, and can delete it."
+pages:
+  - V-04
+requirements:
+  functional:
+    - FR-VL-10
+    - FR-VL-11
+    - FR-UP-03
+  non_functional: []
+  change_requests:
+    - CR-24
+design:
+  - M14.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A vendor
+  i_want: my video's page with the player, its details, the doubts and Delete
+  so_that: I can check a video, answer customers and remove it from one place (FR-VL-10, FR-VL-11, M14.7)
+priority: Must
+preconditions:
+  - "W04-08 (player on every device), W09-06 (what the vendor can do) and W14-04 (delete) are done."
+postconditions:
+  - "/vendor/video/[id] (V-04) puts together Player, the vendor's details and DoubtsPanel, with DeleteVideoDialog."
+business_rules:
+  - "FR-VL-10: the player at the top starts by itself (Player, W04-01, autoStart yes, saveAndCount no): no position saved, no view counted."
+  - "Below it: title, upload date, published date, views, likes, description, and Delete video. Details come from useVideoDetails (W05-05) with the vendor's fields."
+  - "FR-UP-03 / CR-24: the vendor sees both the upload date (set by the system) and the published date; customers never get the upload date."
+  - "FR-VL-11: the doubts at the side: DoubtsPanel (W09-01) with role VENDOR — replies with the Channel badge, removing others' posts on own videos, 'Reported' marks (W09-06). Private rooms aren't here; the backend never sends them to a vendor."
+  - "?doubt=[id] puts that doubt at the top (from the dashboard, W14-01)."
+  - "Delete video opens DeleteVideoDialog (W14-04); after it My videos opens (or the page before if it was the last on its page)."
+  - "Any other status, another vendor's video or a wrong address: 'This video is unavailable' with Back to My videos (W01-07)."
+  - "NFR-RE-05: Chat down → the doubts show their own error; the video plays."
+  - "W04-08: starting it pauses players in other tabs."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-03, ST-07]
+  decisions: []
+  prototype: [V-04]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Player", "Title, upload date, published date, views, likes, description, Delete video", "Doubts panel"]
+  wide: "Player and details on the left; doubts on the right."
+  narrow: "Player, details, then doubts."
+  states: {loading: "Grey details and doubts in the final size.", empty: "No doubts yet (W09-01).", filled: "Everything.", working: none, error: "Each part's own error.", offline: "Loaded parts stay."}
+  texts:
+    - {where: "dates", text: "Uploaded 3 Dec 2026 · Published 3 Dec 2026"}
+    - {where: "button", text: "Delete video"}
+    - {where: "unavailable", text: "This video is unavailable"}
+    - {where: "back", text: "Back to My videos"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The vendor clicks an Available video in My videos; it plays."
+    - "2. They answer a public doubt; the answer has the Channel badge."
+  alternative_flows:
+    - name: Delete
+      steps:
+        - "They press Delete video and confirm — My videos opens and the video is gone."
+  edge_cases:
+    - "A preparing video's address — 'This video is unavailable' with Back to My videos."
+    - "Another vendor's video — the same."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: VendorVideoPage, gets: "video ID, optional doubt ID", tells: "nothing"}
+  controller:
+    - {name: vendorVideoParts, does: "places for player, details, doubts and delete; error boundaries"}
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "This video is unavailable (W01-07)"}
+  - {code: FORBIDDEN, user_sees: "This video is unavailable (W01-07)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The player's picture."
+  inp: "Each piece redraws only itself."
+  cls: "Player 16:9 place; grey details and doubts in the final size."
+  size: "The pieces' sizes."
+accessibility:
+  keyboard: ["Player, details, Delete and doubts in reading order."]
+  focus: ["The title on open."]
+  screen_reader: ["Regions: Video, Details, Doubts."]
+security:
+  network: []
+  shown_text: ["Doubts and description as plain text."]
+  access: ["Own videos only (backend); no room content ever reaches a vendor."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "an Available video in My videos", when: "the vendor clicks it", then: "it opens and plays, and no position or view is sent", covers: [FR-VL-10]}
+  - {id: AC-2, given: "public doubts and a group room discussing the video", when: "the vendor opens the page and replies", then: "the reply is posted with the Channel badge and nothing from the room shows", covers: [FR-VL-11]}
+  - {id: AC-3, given: "a video uploaded on 3 Dec and published later", when: "the vendor and a customer open it", then: "the vendor sees both dates and the customer only the published date", covers: [FR-UP-03, CR-24]}
+tests:
+  unit: []
+  component: ["VendorVideoPage: filled, Chat down, unavailable"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on the page"]
+fake_data: ["A vendor's videos in each status; doubts; a room with the video"]
+storybook: ["VendorVideoPage"]
+out_of_scope: ["The doubts themselves (W09)", "The delete dialog (W14-04)"]
+done_when:
+  - All acceptance criteria pass.

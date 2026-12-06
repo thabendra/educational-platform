@@ -1,0 +1,127 @@
+# W18-04 · Group page
+id: W18-04
+title: "Group page"
+module: "Pages put together"
+step: 4
+status: "ready"
+depends_on:
+  - W11-05
+  - W07-08
+  - W12-04
+  - W12-05
+used_by:
+  - W19-01
+goal: "The group page with the friend picker and the video picker."
+pages:
+  - C-11
+requirements:
+  functional:
+    - FR-GR-02
+    - FR-GR-05
+  non_functional: []
+  change_requests: []
+design:
+  - M12.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A group member or owner
+  i_want: the group page with its members, rooms, the friend picker for inviting and the video picker for a new room
+  so_that: I can manage the group and start rooms from one page (M12.5)
+priority: Must
+preconditions:
+  - "W11-05 (friend picker), W07-08 (video picker), W12-04 (owner actions) and W12-05 (rooms) are done."
+postconditions:
+  - "/group/[id] (C-11) puts together the group's members (W12-03), the owner menu (W12-04), the rooms with Create room (W12-05), FriendPicker in the invite dialog and VideoPicker in the create-room dialog."
+business_rules:
+  - "Layout: the group name with the ⋮ menu (owner: Rename, Delete group, W12-04; member: Leave, W12-03), the rooms list with Create room (W12-05), then the members list with Invite friends for the owner (W12-03)."
+  - "FR-GR-02: the invite dialog (W12-03) gets FriendPicker (W11-05) with max = 20 − members − open invitations and notChoosable = members ('Already a member') and invited people ('Invitation sent'). '4 places left. An invitation is open for 7 days.' GROUP_FULL and NOT_FRIENDS as W12-03 says."
+  - "FR-GR-05: the create-room dialog (W12-05) gets VideoPicker (W07-08) with most 20; only Available videos can be chosen; the name is 1 to 50 characters."
+  - "The page isn't live: it loads again after 30 s on return (W03-06); unread numbers per room are live while the chat is connected (W12-12)."
+  - "Each picker's code loads only when its dialog opens."
+  - "FR-GR-12: a non-member, vendor or Super Admin sees 'Page not found' (W01-07)."
+  - "NFR-RE-05: if the friend check can't answer, the invite dialog shows its own Try again (W12-03); the rest of the page works."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: []
+  prototype: [C-11]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Group name with ⋮ menu", "Rooms with Create room", "Members with Invite friends (owner)", "Invite dialog with FriendPicker", "Create room dialog with VideoPicker"]
+  wide: "Rooms and members side by side."
+  narrow: "Rooms, then members."
+  states: {loading: "Grey lists in the final size.", empty: "No rooms yet (W12-05).", filled: "Rooms and members.", working: "A dialog's button works.", error: "ErrorBox with Try again, or the dialog's own error.", offline: "The loaded page stays."}
+  texts:
+    - {where: "places", text: "4 places left. An invitation is open for 7 days."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The owner opens the group and presses Invite friends; members and invited people can't be chosen."
+    - "2. They invite two friends; the members list shows them as invited."
+    - "3. A member presses Create room, names it and picks 3 videos; the room opens."
+  alternative_flows: []
+  edge_cases:
+    - "Group with 18 members and 1 invitation — only 1 friend can be chosen."
+    - "A non-member opens the link — 'Page not found'."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: GroupPage, gets: "group ID", tells: "nothing"}
+  controller:
+    - {name: groupPageParts, does: "places for members, rooms and menus; gives the pickers their limits and not-choosable lists"}
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "Page not found (W01-07)"}
+  - {code: GROUP_FULL, user_sees: "as W12-03"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The rooms list."
+  inp: "Pickers load when their dialog opens."
+  cls: "Grey lists in the final size."
+  size: "The pieces' sizes; the pickers are separate downloads."
+accessibility:
+  keyboard: ["Menus, lists and dialogs in reading order."]
+  focus: ["The group name on open."]
+  screen_reader: ["Regions: Rooms, Members."]
+security:
+  network: []
+  shown_text: ["Names as plain text."]
+  access: ["Members only (backend)."]
+  device: []
+  never_log: []
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a group with 18 members and 1 open invitation, and the owner's friends", when: "the owner opens Invite friends", then: "members and the invited person can't be chosen and only 1 friend can be chosen", covers: [FR-GR-02]}
+  - {id: AC-2, given: "a member on the group page", when: "they create a room with 1 video and another with 3", then: "both rooms open, and a preparing video couldn't be chosen", covers: [FR-GR-05]}
+tests:
+  unit: ["groupPageParts: picker limits and not-choosable lists"]
+  component: ["GroupPage: owner, member"]
+  browser: ["AC-1, AC-2 with the fake backend"]
+  accessibility: ["axe on the page and both dialogs"]
+fake_data: ["A group near the limit; friends; available and preparing videos"]
+storybook: ["GroupPage: owner, member"]
+out_of_scope: ["Members and rooms themselves (W12-03 to W12-05)"]
+done_when:
+  - All acceptance criteria pass.

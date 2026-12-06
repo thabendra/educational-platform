@@ -1,0 +1,97 @@
+# INT-02 · Delete cascade
+id: INT-02
+title: "Delete cascade"
+service: "Integration (cross-service flows)"
+layer: 3
+status: "ready"
+depends_on:
+  - INT-01
+  - VID-16
+  - ENG-13
+  - CHT-17
+  - NTF-08
+used_by: []
+goal: "Delete a video and check every service cleaned up its own data."
+requirements:
+  functional:
+    - FR-DL-01
+  non_functional:
+    - NFR-DI-08
+  change_requests: []
+architecture:
+  - §5.7
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: "Client (product owner)"
+  i_want: "proof that deleting a video removes it everywhere, keeps its discussions read-only for a week, and leaves nothing behind"
+  so_that: "a deleted video can't be watched, liked, shared or found, and no service keeps orphan data (FR-DL-01, NFR-DI-08)"
+priority: Must
+actors: [System test, Video, Engagement, Chat, Notification, LocalStack S3]
+preconditions:
+  - "INT-01's harness exists; VID-16, ENG-13, CHT-17 and NTF-08 are done."
+postconditions:
+  - "The delete-cascade system test."
+business_rules:
+  - "Setup: a vendor with an AVAILABLE video V (uploaded as in INT-01); customer A subscribed and liked V, shared it with friend B, asked a doubt that B answered; A and B in a group with room R1 (only V) and room R2 (V and another video W)."
+  - "Act: the vendor deletes V with a reason (not reported)."
+  - "Within 1 minute: Video — V is not in latestVideos, search or the channel; video(V) is null; stream-access refused; the files are gone from S3 within 5 minutes (VID-16) and V stays as a tombstone (FR-DL-14). Engagement — V is not in A's Liked list; Like on V gives VIDEO_UNAVAILABLE. Chat — R1 READ_ONLY with readOnlyUntil about 7 days ahead; R2 still writable and lists only W (FR-DL-13); V's doubts read-only (an edit by A gives READ_ONLY, VG-12); C (not a participant) can't read them. Notification — A's NEW_VIDEO notice and B's VIDEO_SHARED notice say no longer available (FR-DL-08); A and B got DISCUSSION_READONLY; nobody got a new delete notice (FR-DL-09)."
+  - "End of the week: the test sets read_only_until of V's doubts and R1 to the past (SQL on the Chat database; allowed only on local and CI, the test refuses any other context), then triggers the Chat daily job (POST /actuator/jobs/chat.read-only-cleanup/run on the management port). Then: R1 and V's doubts are gone; A and B got DISCUSSION_DELETED; their read-only notices are unavailable (FR-DL-12)."
+  - "Orphan check (NFR-DI-08): read-only SQL in each database finds no likes, shares or video_counters rows for V (Engagement), no room_videos, doubts or answers for V (Chat), and no available notice targeting V (Notification)."
+traceability:
+  use_cases: [UC-13]
+  stories: [ST-04]
+  journeys: []
+  decisions: ["§5.7 delete cascade", "VG-12"]
+behaviour:
+  main_flow:
+    - "1. Setup through the public API."
+    - "2. Delete; then the checks above, each with its time limit."
+    - "3. Shift the read-only week by SQL; trigger the job; final checks; orphan check."
+  alternative_flows: []
+  edge_cases: []
+user_messages: []
+api:
+  external:
+    - {contract: openapi/video-api.yaml, operation: "POST /v1/videos/{id}/delete"}
+    - {contract: graphql/video.graphqls, operation: "Query.video, latestVideos, search, channel"}
+  realtime:
+    - {contract: asyncapi/chat-websocket.yaml, message: roomUpdated}
+    - {contract: asyncapi/notification-sse.yaml, message: notificationUpdated}
+  grpc_serves: []
+  grpc_calls: []
+database:
+  owns_tables: []
+  uses_tables:
+    - {name: "likes, shares, video_counters (Engagement); room_videos, rooms, doubts, answers (Chat); notifications (Notification)", owner_spec: "ENG-09, ENG-12, CHT-06, CHT-12, CHT-13, NTF-01", access: "read-only checks; Chat rooms and doubts read_only_until updated by the test (local / CI only)"}
+  migrations: []
+redis: []
+storage: [{bucket: "sparta-raw, sparta-media", key: "raw/{V}/, streams/{V}/, thumbnails/{V}/", access: "list (must be empty)"}]
+messaging: {produces: [], consumes: [], work_queues: []}
+security: {authentication: "real logins", authorization: [], input_validation: [], data_classes: ["test data only"], never_log: [], threats: [{threat: "Time-shift SQL run against a real environment", mitigation: "the helper refuses unless SPARTA_ENVIRONMENT is local or ci and the kube context is kind-sparta"}]}
+rate_limits: []
+resilience: []
+consistency: {transactions: [], races: [], idempotency: "-"}
+caching: []
+performance: {targets: [{metric: "delete → hidden everywhere", target: "≤ 1 min (cards up to 5 s from caches, CR-05)", source: "FR-DL-01"}], expected_load: "-"}
+observability: {metrics: [], logs: [], alerts: []}
+configuration: []
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the setup", when: "V is deleted", then: "every check of the first minute passes", covers: [FR-DL-01, FR-DL-08, FR-DL-09, FR-DL-13]}
+  - {id: AC-2, given: "the read-only week", when: "A edits their doubt, C reads the doubts", then: "READ_ONLY; NOT_FOUND", covers: [FR-DL-10, VG-12]}
+  - {id: AC-3, given: "the week shifted and the job run", when: "checked", then: "discussions gone, DISCUSSION_DELETED received", covers: [FR-DL-12]}
+  - {id: AC-4, given: "the end", when: "the orphan check runs", then: "zero orphan rows in every service", covers: [NFR-DI-08]}
+tests:
+  unit: []
+  integration: []
+  contract: []
+  api: []
+  security: []
+  performance: []
+  e2e: ["this spec's test on kind (system.yml)"]
+test_data: ["INT-01 fixtures"]
+local_run: ["./gradlew :tests:system:test --tests *DeleteCascade*"]
+out_of_scope: []
+done_when: ["All acceptance criteria pass in system.yml on kind."]

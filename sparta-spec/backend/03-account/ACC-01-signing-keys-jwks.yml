@@ -1,0 +1,156 @@
+# ACC-01 · Signing keys and JWKS
+id: ACC-01
+title: "Signing keys and JWKS"
+service: "Account service"
+layer: 1
+status: "ready"
+depends_on:
+  - PLT-03
+  - PLT-01
+used_by:
+  - ACC-02
+goal: "Sign access JWTs (RS256), publish public keys at a JWKS endpoint, rotate keys every 90 days."
+requirements:
+  functional: []
+  non_functional:
+    - NFR-SE-15
+    - NFR-SE-19
+  change_requests: []
+architecture:
+  - §8.5
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: The gateway and Chat (token checkers), and Account (token issuer)
+  i_want: Account to sign access tokens with a private key and publish the matching public keys, rotating keys without breaking anyone
+  so_that: only Account can create tokens, anyone can check them without calling Account, and a key can be replaced every 90 days (§8.5)
+priority: Must
+actors: [Account, Gateway (GW-02), Chat (CHT-08), Owner (runs the rotation script)]
+preconditions:
+  - "PLT-03 (Ids, errors) is done; PLT-10 created the secret sparta/account/jwt-keys (locally: Kubernetes Secret account-jwt-keys made by up.sh)."
+postconditions:
+  - "Account loads its key set at start and every account.secrets.refresh-sec, signs access JWTs with the CURRENT key, and serves GET /.well-known/jwks.json."
+  - "scripts/ops/rotate-jwt-key.sh rotates keys in three steps (add NEXT, promote, retire), with a monthly reminder like PLT-14's."
+business_rules:
+  - "§8.5: RS256, 2048-bit RSA keys; each key has a kid (UUIDv7). Access token payload exactly {sub, role, exp} (NFR-SE-19); header {alg: RS256, kid, typ: JWT}; lifetime account.token.access-ttl-sec (60 s)."
+  - "Key set (one secret, JSON): [{kid, state: NEXT | CURRENT | PREVIOUS, privateKeyPem (CURRENT and NEXT only), publicJwk, createdAt}]. At most one key per state."
+  - "JWKS publishes the public keys of NEXT, CURRENT and PREVIOUS, so a gateway with a 300 s cache (gateway.jwks.cache-sec) already knows a key before Account signs with it, and still knows the old key while old tokens live."
+  - "Rotation (every account.jwt.key-rotation-days, 90): step 1 add NEXT; wait at least account.jwt.publish-ahead-sec (600 s, more than the gateway cache); step 2 NEXT → CURRENT and CURRENT → PREVIOUS (Account signs with the new key from its next refresh of the secret); step 3 after at least 1 hour remove PREVIOUS's private key; step 4 at the next rotation the old PREVIOUS is deleted."
+  - "The private key never leaves Account: never logged, never in an error, never in the JWKS (JWKS has only kty, n, e, kid, alg, use = sig)."
+  - "JWKS reply: 200 application/jwk-set+json, Cache-Control public, max-age=300; public, no token needed; served to the internet through the gateway and inside the cluster to the gateway and Chat (PLT-11 allowed calls)."
+  - "If the secret is unreadable at start, Account refuses to start (it can't issue tokens). If a later refresh fails, it keeps the keys it has and logs WARN."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: [UC-02]
+  stories: [ST-10]
+  journeys: [J-1]
+  decisions: ["§8.5 tokens and signing keys", "§5.5 JWT checked at the gateway", "C-11 tokens, no cookies"]
+
+# ── 3. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. Start-up: read the key set; check exactly one CURRENT with a private key; build the signer and the JWKS document."
+    - "2. TokenIssuer.issue(userId, role): exp = now + access-ttl; sign with CURRENT; return the token and expiresInSec."
+    - "3. GET /.well-known/jwks.json returns the cached JWKS document."
+    - "4. Every refresh-sec (300 s) re-read the secret; if the set changed, swap the signer and the JWKS atomically."
+  alternative_flows:
+    - name: Rotation step 2 seen by one pod before another
+      steps:
+        - "For a few minutes some pods sign with the new key and some with the old; both are in the JWKS, so every token is accepted."
+    - name: Emergency rotation (key leaked)
+      steps:
+        - "rotate-jwt-key.sh --emergency: new key straight to CURRENT and the leaked one removed at once; tokens signed with the leaked key fail within 60 s (their life) plus the gateway cache (300 s); sessions stay, the next refresh gives new tokens."
+  edge_cases:
+    - "Two CURRENT keys in the secret by mistake — start-up and refresh refuse the set and keep the last good one (WARN + metric)."
+    - "Clock skew between Account and the gateway — tokens are 60 s; the gateway allows 5 s skew (GW-02)."
+    - "JWKS asked very often (a forged-kid flood) — GW-02 limits its own refreshes; the reply is a cached static document."
+user_messages: []
+
+# ── 4. API (pointers into contracts/) ────────────────────────────────────────
+api:
+  external:
+    - {contract: openapi/account-api.yaml, operation: getJwks, path: "GET /.well-known/jwks.json"}
+  realtime: []
+  grpc_serves: []
+  grpc_calls: []
+
+# ── 5. Data ──────────────────────────────────────────────────────────────────
+database:
+  owns_tables: []
+  uses_tables: []
+  migrations: []
+redis: []
+storage: []
+secrets:
+  - {name: "sparta/account/jwt-keys (AWS) / account-jwt-keys (local)", holds: "the key set JSON", written_by: "rotate-jwt-key.sh (owner) and up.sh locally", read_by: "Account only"}
+
+# ── 6. Messaging ─────────────────────────────────────────────────────────────
+messaging:
+  produces: []
+  consumes: []
+  work_queues: []
+
+# ── 7. Cross-cutting ─────────────────────────────────────────────────────────
+java_api:
+  - "TokenIssuer.issue(UUID userId, Role role): IssuedToken {token, expiresInSec}"
+  - "KeySet (immutable snapshot) and KeySetLoader (refresh every account.secrets.refresh-sec)"
+security:
+  authentication: "JWKS is public"
+  authorization: ["only Account's IAM role can read the secret; only the owner's admin role can write it"]
+  input_validation: ["the key set is validated on every load"]
+  data_classes: ["private keys: secret; public keys: public"]
+  never_log: ["private keys", "issued tokens"]
+  threats:
+    - {threat: "A service mints tokens", mitigation: "only Account holds the private key"}
+    - {threat: "Key compromise", mitigation: "90-day rotation; emergency rotation path; 60 s tokens"}
+rate_limits: []
+resilience:
+  - {dependency: "Secrets Manager / Kubernetes Secret", timeout: "2 s", retry: "next refresh", breaker: no, on_failure: "start: refuse to start; later: keep current keys", cap: CONSISTENCY}
+consistency:
+  transactions: []
+  races: []
+  idempotency: "-"
+caching:
+  - {what: "key set and JWKS document", where: "Account memory", ttl: "account.secrets.refresh-sec (300 s)", invalidation: "next refresh"}
+performance:
+  targets:
+    - {metric: "token signing", target: "≤ 2 ms p95", source: "login and refresh targets"}
+  expected_load: "one signature per login and refresh (about one per user per minute while active)"
+observability:
+  metrics: ["account_jwt_keys{state} (gauge)", "account_tokens_issued_total"]
+  logs:
+    - {event: keys.loaded, level: INFO, fields: "currentKid, nextKid, previousKid"}
+    - {event: keys.invalid, level: WARN, fields: "reason"}
+  alerts: ["job-overdue style reminder: key older than 100 days (PLT-17 rule on account_jwt_current_key_age_days)"]
+configuration:
+  - account.token.access-ttl-sec
+  - account.jwt.key-rotation-days
+  - account.jwt.publish-ahead-sec
+  - account.secrets.refresh-sec
+
+# ── 8. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a key set with CURRENT k1", when: "a token is issued", then: "header alg RS256, kid k1; payload only sub, role, exp; exp = now + 60 s; size ≤ 1 KB", covers: [NFR-SE-19, NFR-SE-15]}
+  - {id: AC-2, given: "the JWKS endpoint", when: "it is read", then: "it lists NEXT, CURRENT and PREVIOUS public keys with no private parts, Cache-Control public, max-age=300", covers: []}
+  - {id: AC-3, given: "rotation steps 1 and 2 run with the real wait", when: "a gateway with a 300 s cache checks tokens all through", then: "no token is refused", covers: [NFR-SE-15]}
+  - {id: AC-4, given: "a key set with two CURRENT keys", when: "Account refreshes", then: "it keeps the old set and logs keys.invalid", covers: []}
+  - {id: AC-5, given: "no readable secret", when: "Account starts", then: "start-up fails", covers: []}
+  - {id: AC-6, given: "an emergency rotation", when: "a token signed with the removed key is used after 6 minutes", then: "the gateway refuses it", covers: []}
+tests:
+  unit: ["key set validation", "token shape"]
+  integration: ["Account with a test secret and the real gateway decoder (GW-02's) : AC-1 to AC-6"]
+  contract: ["JWKS matches account-api.yaml Jwks schema"]
+  api: ["REST Assured: GET /.well-known/jwks.json"]
+  security: ["no private key material in any reply or log"]
+  performance: []
+test_data: ["test key pairs generated in the test"]
+local_run:
+  - "curl -s http://localhost:8080/.well-known/jwks.json"
+  - "scripts/ops/rotate-jwt-key.sh local step1|step2|step3"
+out_of_scope:
+  - "Checking tokens (GW-02, CHT-08); sessions and refresh tokens (ACC-02)"
+done_when:
+  - All acceptance criteria pass in CI; the rotation script is in the PLT-16 rotation runbook.

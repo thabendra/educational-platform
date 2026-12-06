@@ -1,0 +1,148 @@
+# W12-01 · My groups
+id: W12-01
+title: "My groups"
+module: "M12 Groups and rooms"
+step: 3
+status: "ready"
+depends_on:
+  - W01-05
+  - W02-12
+used_by:
+  - W12-02
+  - W12-03
+goal: "All groups with their unread numbers, and Create group."
+pages:
+  - C-10
+requirements:
+  functional:
+    - FR-GR-01
+    - FR-GR-10
+    - FR-GR-12
+  non_functional: []
+  change_requests: []
+design:
+  - M12.4
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer
+  i_want: one page with all my groups, their unread messages, and a way to create a group
+  so_that: I see where friends are talking and can start a new study group (FR-GR-01, FR-GR-10, M12.4)
+priority: Must
+preconditions:
+  - "W01-05 (moving between pages) and W02-12 (Load more) are done."
+postconditions:
+  - "/groups (C-10) lists the user's groups and lets them create one; it has places for Not sent (W12-08) and Invitations (W12-02)."
+business_rules:
+  - "Order on the page (M12.4): Not sent (only when there are such messages, W12-08), Invitations (only when there are some, W12-02), then Groups."
+  - "Groups: myGroups(first: 50) through W03-06, newest joined first, 50 more while scrolling (W02-12). Each row: the group name (a link to /group/[id]), 'Owner' if myRole is OWNER, '5 members · 3 rooms' (roomCount includes read-only rooms, CR-23) and the unread number as a CountBadge (W02-08), shown as 99+ above 99."
+  - "FR-GR-10: unread numbers change live while the chat connection is open (unread.updated on user:{userId}, W12-12 puts them into the loaded groups); otherwise the page follows the normal rule of W03-06 (fresh for 30 s). No notification is made for a message."
+  - "FR-GR-01 Create group: a button opens a dialog (W02-09) with 'Group name', 1–50 characters, not only spaces (W02-06 rules). createGroup {idempotencyKey, name}; the key is made when the dialog opens and kept for repeats, so a repeated call never makes a second group. It waits for the backend; then the new group opens (/group/[id]) and the user is its owner."
+  - "Empty: 'You're not in a group yet.' with 'Create your first group'."
+  - "FR-GR-12: only customers can open the page (W01-01); for a vendor or the Super Admin it is refused as W01-02 says, and nothing of any group is read."
+  - "Errors (M12.14): the page can't load → ErrorBox with Try again; only the invitations can't load → their own small error (W12-02), the groups still show. FIELD_INVALID → 'Write between 1 and 50 characters.' at the name. RATE_LIMITED → the catalogue text in the dialog."
+  - "CSR page in the app layout. 'notification arrived' with kinds GROUP_INVITE, MEMBER_REMOVED, GROUP_DELETED, or without a kind, loads the groups again (M12.15)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-08]
+  decisions: []
+  prototype: [C-10]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title 'Groups' with Create group", "Not sent part (place)", "Invitations part (place)", "Group rows: name, Owner, members and rooms, unread number"]
+  wide: "Rows in one column; Create group on the right of the title."
+  narrow: "Create group below the title, full width."
+  states: {loading: "Grey rows.", empty: "You're not in a group yet.", filled: "Rows.", working: "Create working in the dialog.", error: "ErrorBox with Try again.", offline: "The loaded list stays; a first load shows the ErrorBox with the no-network text."}
+  texts:
+    - {where: "title", text: "Groups"}
+    - {where: "button", text: "Create group"}
+    - {where: "row", text: "Owner · 5 members · 3 rooms"}
+    - {where: "dialog", text: "Create group · Group name · Create"}
+    - {where: "empty", text: "You're not in a group yet."}
+    - {where: "empty button", text: "Create your first group"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. The customer opens Groups; three groups show with their unread numbers."
+    - "2. They press Create group, type 'Java study' and press Create."
+    - "3. /group/g4 opens and shows them as the owner."
+  alternative_flows:
+    - name: Lost answer
+      steps:
+        - "The answer to Create is lost and W03-02 repeats with the same key — one group."
+  edge_cases:
+    - "A friend writes in a room while the page is open — the unread number of that group rises."
+    - "A 51-character name — refused before sending."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: GroupsPage, gets: "groups, the two parts", tells: "create, load more"}
+    - {component: GroupRow, gets: "a GroupCard", tells: "nothing"}
+    - {component: CreateGroupDialog, gets: "nothing", tells: "created"}
+  controller:
+    - {name: useMyGroups, does: "myGroups with pages; reload on notifications; unread numbers from W12-12"}
+    - {name: useCreateGroup, does: "the key per dialog, name rules, errors"}
+  data:
+    - {name: "myGroups, createGroup", does: "through W03-06"}
+offers: []
+places:
+  - "Not sent part at the top (W12-08)"
+  - "Invitations part below it (W12-02)"
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.myGroups(first: 50, after) : GroupCardConnection", when: "the page opens, scrolling, notifications about groups", after: "rows show", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Mutation.createGroup(input: CreateGroupInput) : GroupPayload", when: "Create in the dialog", after: "the new group opens", repeat: "yes with the same idempotencyKey (one group)"}
+live: []
+announcements: {sends: [], reacts_to: ["notification arrived (group kinds or no kind)", "session ended"]}
+errors:
+  - {code: FIELD_INVALID, user_sees: "Write between 1 and 50 characters."}
+  - {code: RATE_LIMITED, user_sees: "Too many requests. Try again in a moment."}
+  - {code: INVALID_CURSOR, user_sees: "The list changed. (Load again)"}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "groups", kept_in: "store (W03-06)", until: "30 s fresh, forgotten after 5 minutes unused or when the session ends"}
+  - {what: "the create key", kept_in: "the dialog", until: "it closes"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "One call for the groups; invitations load at the same time."
+  inp: "An unread change redraws one row."
+  cls: "The two parts above appear in grey first when the page knows they exist; numbers have room for 99+."
+  size: "under 3 KB compressed"
+accessibility:
+  keyboard: ["Rows are links; Create group and the dialog reachable with Tab."]
+  focus: ["The new group's h1 after Create."]
+  screen_reader: ["Each row reads its name, Owner, counts and '4 unread messages'."]
+security:
+  network: []
+  shown_text: ["Group names as plain text."]
+  access: ["Customers only; members only (the backend)."]
+  device: []
+  never_log: ["Group names"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "names of 0, 1, 50 and 51 characters, and a repeated Create", when: "each is tried", then: "1 and 50 make a group with the user as owner, 0 and 51 are refused, and the repeat makes one group", covers: [FR-GR-01]}
+  - {id: AC-2, given: "the Groups page open and a friend writing in a room", when: "the message arrives", then: "the group's unread number rises and no notification is made", covers: [FR-GR-10]}
+  - {id: AC-3, given: "a vendor and the Super Admin", when: "they open /groups", then: "they are refused and no group call is made", covers: [FR-GR-12]}
+tests:
+  unit: ["useCreateGroup: key per dialog", "useMyGroups: reload on notification kinds"]
+  component: ["GroupsPage: loading, empty, filled, error", "CreateGroupDialog"]
+  browser: ["AC-1 to AC-3 with the fake backend"]
+  accessibility: ["axe on the page and the dialog"]
+fake_data: ["60 groups, one owned, unread numbers up to 120"]
+storybook: ["GroupsPage: empty, filled", "GroupRow: owner, 99+"]
+out_of_scope: ["Invitations (W12-02)", "Not sent messages (W12-08)"]
+done_when:
+  - All acceptance criteria pass.

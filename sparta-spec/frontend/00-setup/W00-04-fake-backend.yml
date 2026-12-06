@@ -1,0 +1,143 @@
+# W00-04 · Fake backend
+id: W00-04
+title: "Fake backend"
+module: "Setup"
+step: 0
+status: "ready"
+depends_on:
+  - W00-03
+used_by:
+  - W00-05
+  - W00-06
+  - W03-02
+  - W03-11
+goal: "The app runs and is tested without the real backend, in the browser and on the web server, with answers that follow the contracts, also slow ones, errors and live events."
+pages: []
+requirements:
+  functional: []
+  non_functional:
+    - NFR-MA-10
+  change_requests:
+    - CR-27
+design:
+  - M03.15
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Developer of the web app
+  i_want: a fake backend that answers like the real one, also slowly, with errors and with live events, for the browser and for the web server at the same time
+  so_that: each module can be built, shown and tested alone, before and without the real backend (step 3 of the build order)
+priority: Must
+preconditions:
+  - "W00-03 is done (the fake answers use the generated types)."
+postconditions:
+  - "npm run dev:fake starts the fake backend on http://localhost:8090 and the web app on http://localhost:3000, which uses it as its API. npm run dev uses the real one on the local cluster."
+  - "Tests (W00-05) and Storybook (W00-06) use the same fake answers."
+business_rules:
+  - "One fake world for both sides (CR-27): the browser and the web server (SSR data and the /session routes) must see the same data, or a like in the browser would be missing from the next SSR page. So the fake backend is a small Node server, web/fake-server, that both call over the network, like the real gateway: GraphQL, REST, the chat WebSocket and the SSE stream on one port (8090)."
+  - "The answers are MSW handlers. The fake server runs them through @mswjs/http-middleware, and ws for the WebSocket. Unit and component tests run the same handlers inside the test with MSW for Node (setupServer), without the fake server. Storybook runs them in the browser (msw-storybook-addon). So each answer is written once."
+  - "The app code doesn't know whether it talks to the fake backend: in dev:fake, the public and the internal API address both point to http://localhost:8090. base/api and src/server are unchanged."
+  - "The fake backend is never part of a release. web/fake-server is outside src, and nothing in src imports it. W00-07 checks that the image has no MSW code and no fake data."
+  - "The session in dev:fake: the web server's session routes (W03-11) run for real against the fake Account answers. Web Redis isn't needed: with SPARTA_ENVIRONMENT local and SPARTA_FAKE=1, the session store is kept in the web server's memory. The memory store can't start in any other environment."
+  - "Each module adds its own handlers in src/modules/<name>/data/fake.ts. web/fake-server/handlers.ts only collects them. So the fake backend grows with the specs, like the modules."
+  - "Fake data: one shared world of people, channels, videos, groups and notifications in src/test/fake/world.ts, with the same names as the prototype (for example the customer Maya Lee and the channel CodeCraft Academy), so screens look like the accepted prototype. Each test starts from a fresh copy (the fake server gets POST /__control/reset)."
+  - "Answers follow the contracts: every fake GraphQL answer is checked against the schema with the operation's types, and REST answers against the OpenAPI schema. A wrong fake answer is an error, not a silent pass."
+  - "Errors use the shape of contracts/openapi/common.yaml and GraphQL errors[] with extensions.code, so W03-03 sees exactly what the real backend sends."
+  - "Scenarios, as in the prototype's simulation buttons: normal, slow (every answer takes 2 s), very slow (12 s, past the time limit), offline, one service down (for example Chat answers UNAVAILABLE while Video works), session ended, rate limited, empty data. They are switched through POST /__control/scenario. In dev:fake a small panel at the bottom left switches them; tests use a helper."
+  - "Live events: a test or the panel can push any chat or SSE event, drop the connection, or send 'too much was missed' (POST /__control/push)."
+  - "Video files: a short test video (10 seconds, 2 qualities, made once with ffmpeg) in web/test-media is served as HLS by the fake server, so the player works. The stream-access call answers OK without a real cookie."
+  - "Uploads: the fake server accepts presigned part PUTs and counts bytes, so the progress bar and resume work (W15)."
+  - "The fake server listens on 127.0.0.1 only and has no login of its own; it is a tool for one developer's computer and for CI."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-16, A-30, CR-27]
+  prototype: [MAP]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Scenario panel (dev:fake only): a small button 'Fake backend' at the bottom left; it opens a list of scenarios, buttons to push live events, and Reset data."]
+  wide: "The panel is a small box above the button."
+  narrow: "The panel covers the bottom of the screen and can be closed."
+  states: {loading: none, empty: none, filled: none, working: none, error: none, offline: "The offline scenario makes every call fail as a network error."}
+  texts:
+    - {where: "panel button", text: "Fake backend"}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. npm run dev:fake starts the fake server and next dev together (concurrently) with SPARTA_FAKE=1 and the API addresses set to http://localhost:8090."
+    - "2. A call goes out as usual, from the browser or from the web server; the fake server finds the handler of its operation and answers from the one fake world."
+    - "3. A change (like, post, delete) changes the fake world, so the next read shows it, also on the next SSR page."
+    - "4. A call without a handler fails loudly: the fake server's log names the operation, and the answer is 501 with code NOT_FAKED, so a missing handler is never mistaken for an empty list."
+    - "5. The scenario panel is drawn only when /config.js says environment local and fake is on. It talks to /__control."
+  alternative_flows:
+    - name: A test needs a special answer
+      steps:
+        - "A unit or component test adds a one-time handler (server.use), which wins over the normal one. A browser test sends it to the fake server with POST /__control/once."
+  edge_cases:
+    - "Two tabs in dev:fake — both use the same fake world, as two tabs use the same real backend."
+    - "Idempotency keys — the fake backend remembers them and gives the same answer twice, so tests for double-clicks and lost answers are real."
+    - "The fake server isn't running — the web server's start check in dev:fake says 'Fake backend not reachable on 8090' instead of failing on every page."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers: {ui: [], controller: [], data: []}
+offers:
+  - {name: "fake backend server (dev:fake and browser tests)", gets: "scenario, extra answers, live events through /__control", gives: "answers and live events on port 8090"}
+  - {name: "fake handlers (unit, component and Storybook)", gets: "scenario, extra handlers", gives: "answers inside the test or story"}
+  - {name: "world builder", gets: "changes for one test", gives: "a fresh fake world"}
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live:
+  - {topic: "all chat topics and the SSE stream", event: "any", does: "pushed by tests or the panel"}
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "fake world", kept_in: "memory of the fake server", until: "it restarts or Reset data"}
+  - {what: "chosen scenario", kept_in: "memory of the fake server", until: "it restarts or another scenario is chosen"}
+  - {what: "sessions in dev:fake", kept_in: "memory of the web server (SPARTA_FAKE=1 only)", until: "the web server restarts"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed: {rendering: none, lcp: none, inp: none, cls: none, size: "0 bytes in the image"}
+accessibility:
+  keyboard: ["The panel works with the keyboard."]
+  focus: []
+  screen_reader: []
+security:
+  network: ["The fake server listens on 127.0.0.1 only."]
+  shown_text: []
+  access: ["The fake backend and the memory session store are never in the image (checked in W00-07); the memory store refuses to start outside local fake mode."]
+  device: []
+  never_log: []
+configuration:
+  - "web/fake-server port 8090 (FAKE_PORT)"
+  - "SPARTA_FAKE=1 (dev:fake and browser tests only)"
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks:
+  - "The fake backend can be wrong in ways that the schema checks don't see (for example a rule of the business). Step 5 (W19) runs the main journeys against the real backend."
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "npm run dev:fake", when: "the app makes a GraphQL call with a handler", then: "it gets a schema-valid answer from the fake world", covers: [NFR-MA-10]}
+  - {id: AC-2, given: "a handler that answers a field with the wrong type", when: "it answers", then: "the check names the operation and field", covers: []}
+  - {id: AC-3, given: "the scenario very slow", when: "a call is made from the browser", then: "it ends with the time-limit error of base/api", covers: []}
+  - {id: AC-4, given: "a call without a handler", when: "it is made", then: "the fake server's log names it and the call fails with NOT_FAKED", covers: []}
+  - {id: AC-5, given: "a test", when: "it pushes a chat event", then: "the app receives it over its WebSocket", covers: []}
+  - {id: AC-6, given: "dev:fake and a customer who likes a video in the browser", when: "the page is reloaded", then: "the SSR page made by the web server shows the like, because both use the same fake world", covers: [CR-27]}
+  - {id: AC-7, given: "SPARTA_FAKE=1 with SPARTA_ENVIRONMENT aws", when: "the web server starts", then: "it refuses to start with the memory session store", covers: []}
+tests:
+  unit: ["schema check of fake answers", "idempotency memory", "the memory session store refuses outside local fake mode"]
+  component: []
+  browser: ["AC-5 and AC-6 with Playwright"]
+  accessibility: []
+fake_data: ["world.ts with the prototype's sample data", "test-media/sample (HLS, 2 qualities)"]
+storybook: []
+out_of_scope: ["The handlers of each module (written in that module's spec)", "The session routes themselves (W03-11)"]
+done_when:
+  - All acceptance criteria pass.

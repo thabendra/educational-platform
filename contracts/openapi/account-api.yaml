@@ -1,0 +1,1354 @@
+openapi: 3.1.0
+info:
+  title: SPARTA Account REST API
+  version: 1.0.0
+  description: |
+    REST endpoints owned by the Account service: sign-up, login and sessions, password reset,
+    invite links and the token signing keys (A-10: authentication is REST, everything else is GraphQL).
+    All requests go through the API gateway. Shared pieces: common.yaml. Conventions: §11.1.
+
+    Extensions used on each operation:
+    - x-requirements: requirement ids this endpoint serves.
+    - x-rate-limit: limits on top of the gateway's general limits (GW-03).
+    - x-error-codes: every error code the endpoint can return, by HTTP status.
+servers:
+  - url: https://api.sparta.example
+    description: AWS (scripted, not deployed, CR-01)
+  - url: http://localhost:8080
+    description: local kind cluster (§9.3)
+tags:
+  - name: signup
+    description: Sign-up with an email code (Flow 9, §5.8)
+  - name: session
+    description: Login, refresh and logout (Flow 5, §5.5)
+  - name: password-reset
+    description: Forgot password (Flow 16, §5.16)
+  - name: invites
+    description: Vendor and Super Admin invite links (FR-VM-03, §8.15)
+  - name: keys
+    description: Token signing keys (§8.5)
+
+paths:
+  /v1/signups:
+    post:
+      tags: [signup]
+      operationId: startSignup
+      summary: Start a sign-up and email a 6-digit code
+      description: |
+        Checks every field again on the server, checks the email and username aren't already accounts
+        (ignoring capital letters), reserves the username for 10 minutes, and emails a code.
+        A newer sign-up for the same email replaces the older one (FR-SU-12).
+        Only customers can sign up (FR-SU-11).
+      x-requirements: [FR-SU-01, FR-SU-02, FR-SU-03, FR-SU-04, FR-SU-05, FR-SU-06, FR-SU-11, FR-SU-12, FR-SU-16, NFR-SE-01, NFR-SE-08, NFR-RE-06]
+      x-rate-limit: {perIp: "10 per minute", perEmail: "60 s cooldown, 5 codes per hour (shared with password reset)"}
+      x-error-codes:
+        "400": [FIELD_INVALID, PASSWORD_MISMATCH]
+        "409": [EMAIL_ALREADY_REGISTERED, USERNAME_TAKEN]
+        "429": [RESEND_TOO_SOON, CODE_LIMIT, RATE_LIMITED]
+        "503": [EMAIL_UNAVAILABLE]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SignupRequest'}
+            example: {firstName: Thabe, lastName: Sathi, username: thabe_1, email: thabe@example.test, password: "Secret123", passwordConfirm: "Secret123"}
+      responses:
+        "202":
+          description: Code sent. The web app shows the code screen.
+          headers:
+            X-Request-Id: {$ref: './common.yaml#/components/headers/X-Request-Id'}
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeSent'}
+              example: {signupId: "0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61", emailMasked: "t****@example.test", codeExpiresInSec: 600, resendAfterSec: 60}
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
+        "409":
+          description: |
+            EMAIL_ALREADY_REGISTERED ("This email is already registered", with a link to Log in, FR-SU-03; accepted risk NFR-SE-08)
+            or USERNAME_TAKEN ("This username is already taken.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "429":
+          description: RESEND_TOO_SOON (details.retryAfterSec), CODE_LIMIT (5 codes this hour), or RATE_LIMITED.
+          headers:
+            Retry-After: {$ref: './common.yaml#/components/headers/Retry-After'}
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+        "503":
+          description: EMAIL_UNAVAILABLE ("We couldn't send the code. Try again in a few minutes."). No code limit is used up (NFR-RE-06).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/signups/{signupId}/verify:
+    post:
+      tags: [signup]
+      operationId: verifySignup
+      summary: Verify the code, create the customer and log in
+      description: |
+        Creates the customer account, logs the user in on this device (no Remember me) and sends account.created.
+        After 5 wrong codes the code is deleted (FR-SU-08). Not idempotent: a retry after success returns
+        404 SIGNUP_NOT_FOUND, and the web app should then offer Log in.
+      x-requirements: [FR-SU-08, FR-SU-09, FR-SU-10, FR-SU-13, NFR-US-07]
+      x-rate-limit: {perIp: "10 per minute", perSignup: "5 wrong codes, then the code is deleted"}
+      x-error-codes:
+        "400": [FIELD_INVALID, CODE_INVALID, CODE_EXPIRED]
+        "404": [SIGNUP_NOT_FOUND]
+        "409": [EMAIL_ALREADY_REGISTERED]
+        "410": [SIGNUP_REPLACED]
+        "429": [RATE_LIMITED]
+      parameters:
+        - $ref: '#/components/parameters/SignupId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CodeRequest'}
+            example: {code: "482913"}
+      responses:
+        "201":
+          description: Account created and logged in.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/AuthTokens'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400":
+          description: CODE_INVALID (details.triesLeft), CODE_EXPIRED ("This code has expired. Request a new one."), or FIELD_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+              example: {error: {code: CODE_INVALID, message: "That code isn't right.", field: code, requestId: "0193f6a2-2c1e-7b3d-9a10-5e8f2c7d4b61", details: {triesLeft: 4}}}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: EMAIL_ALREADY_REGISTERED — the email became an account meanwhile (FR-SU-13). Pending data is cleared.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "410":
+          description: SIGNUP_REPLACED ("A newer sign-up was started for this email.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/signups/{signupId}/resend:
+    post:
+      tags: [signup]
+      operationId: resendSignupCode
+      summary: Send a new sign-up code
+      description: The old code stops working. The username is checked again before sending.
+      x-requirements: [FR-SU-07, FR-SU-14, FR-SU-15]
+      x-rate-limit: {perEmail: "60 s cooldown, 5 codes per hour, 5 resends per sign-up"}
+      x-error-codes:
+        "404": [SIGNUP_NOT_FOUND]
+        "409": [USERNAME_TAKEN]
+        "410": [SIGNUP_REPLACED]
+        "429": [RESEND_TOO_SOON, CODE_LIMIT, RATE_LIMITED]
+        "503": [EMAIL_UNAVAILABLE]
+      parameters:
+        - $ref: '#/components/parameters/SignupId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "202":
+          description: New code sent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeSent'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: USERNAME_TAKEN — someone took the username after the hold ran out.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "410":
+          description: SIGNUP_REPLACED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "429":
+          description: RESEND_TOO_SOON (details.retryAfterSec) or CODE_LIMIT.
+          headers:
+            Retry-After: {$ref: './common.yaml#/components/headers/Retry-After'}
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+        "503":
+          description: EMAIL_UNAVAILABLE.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/auth/login:
+    post:
+      tags: [session]
+      operationId: login
+      summary: Log in (all roles)
+      description: |
+        One login for every role (FR-LI-01). Password strength isn't re-checked. A wrong email or password
+        gives the same reply (FR-LI-02). 5 failures in a row lock the account for 15 minutes; a success resets
+        the count (FR-LI-03). A removed account gets INVALID_CREDENTIALS (FR-LI-05). rememberMe is honoured for
+        customers only and ignored for admins (FR-LI-06). A new Super Admin login ends the older session (FR-LI-07).
+      x-requirements: [FR-LI-01, FR-LI-02, FR-LI-03, FR-LI-04, FR-LI-05, FR-LI-06, FR-LI-07, NFR-SE-06]
+      x-rate-limit: {perIp: "20 per minute", perAccount: "5 failures, then locked 15 min (record_failure Lua)"}
+      x-error-codes:
+        "400": [FIELD_INVALID]
+        "401": [INVALID_CREDENTIALS]
+        "403": [ACCOUNT_SUSPENDED]
+        "429": [ACCOUNT_LOCKED, RATE_LIMITED]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+            example: {email: thabe@example.test, password: "Secret123", rememberMe: true}
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/AuthTokens'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
+        "401":
+          description: INVALID_CREDENTIALS ("Invalid email or password").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "403":
+          description: ACCOUNT_SUSPENDED ("Your account is suspended.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "429":
+          description: ACCOUNT_LOCKED ("Too many attempts, try again in 15 minutes", details.retryAfterSec) or RATE_LIMITED.
+          headers:
+            Retry-After: {$ref: './common.yaml#/components/headers/Retry-After'}
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/auth/refresh:
+    post:
+      tags: [session]
+      operationId: refresh
+      summary: Get a new access token (silent)
+      description: |
+        Returns a new access token and a new refresh token; the old refresh token is marked used.
+        Reusing a used refresh token is treated as theft and ends every session of the account (NFR-SE-17).
+        Lost answer (CR-17): the old token works once more within 30 s if its replacement has not been used;
+        the replacement is cancelled and new tokens are returned.
+        `active` says whether the user did something (or a video played, or an upload is running) since the
+        last refresh; only an active refresh extends the 30-minute idle window (FR-LI-06, FR-UP-20).
+      x-requirements: [FR-LI-06, FR-LI-11, FR-UP-20, NFR-SE-03, NFR-SE-15, NFR-SE-16, NFR-SE-17, NFR-SE-20]
+      x-error-codes:
+        "400": [FIELD_INVALID]
+        "401": [SESSION_EXPIRED, REFRESH_TOKEN_REUSED]
+        "403": [ACCOUNT_SUSPENDED]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RefreshRequest'}
+      responses:
+        "200":
+          description: New tokens.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RefreshedTokens'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
+        "401":
+          description: SESSION_EXPIRED (send to login, keep the page address, FR-LI-08) or REFRESH_TOKEN_REUSED (all sessions ended).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "403":
+          description: ACCOUNT_SUSPENDED (FR-LI-11).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/auth/logout:
+    post:
+      tags: [session]
+      operationId: logout
+      summary: Log out this device
+      description: |
+        Ends the session that owns this refresh token. The access JWT holds no session id (NFR-SE-19),
+        so the refresh token says which session to end. Refused while an upload is running (FR-UP-20).
+      x-requirements: [FR-LI-10, FR-LI-12, FR-UP-20, NFR-SE-16]
+      x-error-codes:
+        "401": [UNAUTHENTICATED]
+        "409": [UPLOAD_IN_PROGRESS]
+      security: [bearerAuth: []]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RefreshRequestNoActive'}
+      responses:
+        "204": {description: Logged out. Safe to repeat., headers: {X-Request-Id: {$ref: ./common.yaml#/components/headers/X-Request-Id}, Cache-Control: {$ref: ./common.yaml#/components/headers/Cache-Control}, Strict-Transport-Security: {$ref: ./common.yaml#/components/headers/Strict-Transport-Security}, X-Content-Type-Options: {$ref: ./common.yaml#/components/headers/X-Content-Type-Options}, Referrer-Policy: {$ref: ./common.yaml#/components/headers/Referrer-Policy}, Content-Security-Policy: {$ref: ./common.yaml#/components/headers/Content-Security-Policy}}}
+        "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
+        "409":
+          description: UPLOAD_IN_PROGRESS ("You can't log out while a video is uploading.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/auth/logout-all:
+    post:
+      tags: [session]
+      operationId: logoutAll
+      summary: Log out of all devices
+      x-requirements: [FR-LI-10, FR-UP-20, NFR-SE-16]
+      x-error-codes:
+        "401": [UNAUTHENTICATED]
+        "409": [UPLOAD_IN_PROGRESS]
+      security: [bearerAuth: []]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "204": {description: Every session of the account ended. Access tokens stop working within 1 minute., headers: {X-Request-Id: {$ref: ./common.yaml#/components/headers/X-Request-Id}, Cache-Control: {$ref: ./common.yaml#/components/headers/Cache-Control}, Strict-Transport-Security: {$ref: ./common.yaml#/components/headers/Strict-Transport-Security}, X-Content-Type-Options: {$ref: ./common.yaml#/components/headers/X-Content-Type-Options}, Referrer-Policy: {$ref: ./common.yaml#/components/headers/Referrer-Policy}, Content-Security-Policy: {$ref: ./common.yaml#/components/headers/Content-Security-Policy}}}
+        "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
+        "409":
+          description: UPLOAD_IN_PROGRESS.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/password-resets:
+    post:
+      tags: [password-reset]
+      operationId: startPasswordReset
+      summary: Ask for a reset code
+      description: |
+        Always replies 202 with the same body shape and about the same timing, whether or not the email is an
+        account, so nobody can test which emails exist (FR-FP-02). The lookup and the email happen after the reply.
+        Suspended or removed accounts and sign-up-only emails get no code (FR-FP-10). A new request cancels the
+        earlier code (FR-FP-04). The per-email limits apply to any email string, so they reveal nothing either.
+      x-requirements: [FR-FP-01, FR-FP-02, FR-FP-03, FR-FP-04, FR-FP-09, FR-FP-10]
+      x-rate-limit: {perIp: "10 per minute", perEmail: "60 s cooldown, 5 codes per hour (shared with sign-up)"}
+      x-error-codes:
+        "400": [FIELD_INVALID]
+        "429": [RATE_LIMITED]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/IdempotencyKey'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmailRequest'}
+      responses:
+        "202":
+          description: '"If an account exists for this email, we''ve sent a code."'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResetStarted'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
+        "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/password-resets/{resetId}/verify:
+    post:
+      tags: [password-reset]
+      operationId: verifyPasswordReset
+      summary: Check the reset code and get a reset token
+      description: |
+        Returns a single-use reset token valid 10 minutes (FR-FP-12). The code is deleted on success, so a second
+        device with the same code gets CODE_ALREADY_USED (FR-FP-11).
+      x-requirements: [FR-FP-03, FR-FP-04, FR-FP-11, FR-FP-12]
+      x-rate-limit: {perIp: "10 per minute", perReset: "5 wrong codes, then the code is deleted"}
+      x-error-codes:
+        "400": [FIELD_INVALID, CODE_INVALID, CODE_EXPIRED]
+        "404": [RESET_NOT_FOUND]
+        "409": [CODE_ALREADY_USED]
+        "410": [CODE_REPLACED]
+        "429": [RATE_LIMITED]
+      parameters:
+        - $ref: '#/components/parameters/ResetId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CodeRequest'}
+      responses:
+        "200":
+          description: Code accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResetToken'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400":
+          description: CODE_INVALID (details.triesLeft), CODE_EXPIRED, or FIELD_INVALID.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: CODE_ALREADY_USED ("This code has already been used.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "410":
+          description: CODE_REPLACED ("This code is no longer valid. Use the latest one.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/password-resets/{resetId}/resend:
+    post:
+      tags: [password-reset]
+      operationId: resendPasswordResetCode
+      summary: Send a new reset code
+      description: Always 202 with the same shape, for any resetId that was handed out (no enumeration).
+      x-requirements: [FR-FP-03, FR-FP-04]
+      x-rate-limit: {perEmail: "60 s cooldown, 5 codes per hour (shared with sign-up)"}
+      x-error-codes:
+        "404": [RESET_NOT_FOUND]
+        "429": [RESEND_TOO_SOON, CODE_LIMIT, RATE_LIMITED]
+      parameters:
+        - $ref: '#/components/parameters/ResetId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      responses:
+        "202":
+          description: New code sent if the account exists.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResetStarted'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "429":
+          description: RESEND_TOO_SOON (details.retryAfterSec) or CODE_LIMIT.
+          headers:
+            Retry-After: {$ref: './common.yaml#/components/headers/Retry-After'}
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/password-resets/{resetId}/complete:
+    post:
+      tags: [password-reset]
+      operationId: completePasswordReset
+      summary: Set the new password and log in
+      description: |
+        In one transaction: checks the account is still active (FR-FP-14), saves the new hash (must differ,
+        FR-FP-05), clears the lockout (FR-FP-07), cancels other reset codes (FR-FP-13) and queues the
+        "password changed" email (FR-FP-08). Then ends all sessions (FR-FP-06), except that a running upload
+        may finish (FR-FP-15), and logs this device in.
+      x-requirements: [FR-FP-05, FR-FP-06, FR-FP-07, FR-FP-08, FR-FP-09, FR-FP-12, FR-FP-13, FR-FP-14, FR-FP-15]
+      x-error-codes:
+        "400": [FIELD_INVALID, PASSWORD_MISMATCH, PASSWORD_SAME_AS_CURRENT]
+        "401": [RESET_TOKEN_INVALID]
+        "403": [ACCOUNT_SUSPENDED]
+        "404": [RESET_NOT_FOUND]
+      parameters:
+        - $ref: '#/components/parameters/ResetId'
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResetCompleteRequest'}
+      responses:
+        "200":
+          description: Password changed and logged in on this device.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/AuthTokens'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400":
+          description: FIELD_INVALID, PASSWORD_MISMATCH, or PASSWORD_SAME_AS_CURRENT ("Choose a password different from your current one.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "401":
+          description: RESET_TOKEN_INVALID — expired or used ("Please start again.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "403":
+          description: ACCOUNT_SUSPENDED — suspended between the code and the new password (FR-FP-14).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/invites/inspect:
+    post:
+      tags: [invites]
+      operationId: inspectInvite
+      summary: Check an invite link before showing the set-password form
+      description: The token comes from the email link; the web page sends it in the body, never in the API URL (NFR-SE-18).
+      x-requirements: [FR-VM-03, FR-PF-06]
+      x-rate-limit: {perIp: "10 per minute"}
+      x-error-codes:
+        "400": [FIELD_INVALID]
+        "404": [INVITE_NOT_FOUND]
+        "409": [INVITE_USED]
+        "410": [INVITE_EXPIRED]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InviteTokenRequest'}
+      responses:
+        "200":
+          description: The invite is valid.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InviteInfo'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: INVITE_USED ("This link has already been used. Log in instead.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "410":
+          description: INVITE_EXPIRED ("This link has expired. Ask the Super Admin to resend it.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /v1/invites/accept:
+    post:
+      tags: [invites]
+      operationId: acceptInvite
+      summary: Set a password from an invite link and log in
+      description: |
+        Sets the password (FR-SU-04 rules), moves the account from INVITED to ACTIVE, marks the link USED and
+        logs in. A vendor's home is CONTENT_RIGHTS until the statement is accepted (FR-VM-11).
+      x-requirements: [FR-VM-03, FR-VM-11, FR-PF-06]
+      x-rate-limit: {perIp: "10 per minute"}
+      x-error-codes:
+        "400": [FIELD_INVALID, PASSWORD_MISMATCH]
+        "404": [INVITE_NOT_FOUND]
+        "409": [INVITE_USED]
+        "410": [INVITE_EXPIRED]
+      parameters:
+        - $ref: './common.yaml#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InviteAcceptRequest'}
+      responses:
+        "200":
+          description: Password set and logged in.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/AuthTokens'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
+        "404": {$ref: './common.yaml#/components/responses/NotFound'}
+        "409":
+          description: INVITE_USED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "410":
+          description: INVITE_EXPIRED.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '413':
+          $ref: ./common.yaml#/components/responses/PayloadTooLarge
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+  /.well-known/jwks.json:
+    get:
+      tags: [keys]
+      operationId: getJwks
+      summary: Public keys for checking access JWTs
+      description: |
+        Read by the gateway (GW-02). Holds the current key and the previous one during a rotation
+        (every 90 days, §8.5). The only cacheable API reply.
+      x-requirements: [NFR-SE-15, NFR-SE-19]
+      responses:
+        "200":
+          description: The key set.
+          headers:
+            Cache-Control:
+              schema: {type: string, examples: ["public, max-age=300"]}
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Jwks'}
+        '504':
+          $ref: ./common.yaml#/components/responses/GatewayTimeout
+        '500':
+          $ref: ./common.yaml#/components/responses/ServerError
+      x-timeout-ms: 10000
+
+components:
+  parameters:
+    SignupId:
+      name: signupId
+      in: path
+      required: true
+      schema: {$ref: './common.yaml#/components/schemas/Uuid'}
+    ResetId:
+      name: resetId
+      in: path
+      required: true
+      schema: {$ref: './common.yaml#/components/schemas/Uuid'}
+  schemas:
+    Name:
+      type: string
+      minLength: 1
+      maxLength: 50
+      description: Trimmed; 1–50 characters (FR-PF-02).
+    Username:
+      type: string
+      pattern: '^[A-Za-z0-9_]{3,30}$'
+      description: 3–30 letters, digits or _; unique ignoring capital letters (FR-SU-02).
+    Email:
+      type: string
+      format: email
+      maxLength: 254
+      description: Compared in lower case (FR-SU-03, FR-LI-01).
+    SignupRequest:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, username, email, password, passwordConfirm]
+      properties:
+        firstName: {$ref: '#/components/schemas/Name'}
+        lastName: {$ref: '#/components/schemas/Name'}
+        username: {$ref: '#/components/schemas/Username'}
+        email: {$ref: '#/components/schemas/Email'}
+        password: {$ref: './common.yaml#/components/schemas/Password'}
+        passwordConfirm:
+          type: string
+          writeOnly: true
+          description: Must equal password, else PASSWORD_MISMATCH.
+    CodeSent:
+      type: object
+      required: [signupId, emailMasked, codeExpiresInSec, resendAfterSec]
+      properties:
+        signupId: {$ref: './common.yaml#/components/schemas/Uuid'}
+        emailMasked:
+          type: string
+          examples: ["t****@example.test"]
+        codeExpiresInSec: {type: integer, examples: [600]}
+        resendAfterSec: {type: integer, examples: [60]}
+        resendsLeft: {type: integer, examples: [4]}
+    CodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: {$ref: './common.yaml#/components/schemas/Code6'}
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: {$ref: '#/components/schemas/Email'}
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+          writeOnly: true
+          description: Not strength-checked at login (FR-LI-01).
+        rememberMe:
+          type: boolean
+          default: false
+          description: Customers only; ignored for admins (FR-LI-06).
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken, active]
+      properties:
+        refreshToken: {type: string, writeOnly: true}
+        active:
+          type: boolean
+          description: User input, a playing video, or a running upload since the last refresh.
+    RefreshRequestNoActive:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken: {type: string, writeOnly: true}
+    RefreshedTokens:
+      type: object
+      required: [accessToken, accessTokenExpiresInSec, refreshToken, refreshTokenExpiresInSec]
+      properties:
+        accessToken: {type: string}
+        accessTokenExpiresInSec: {type: integer, examples: [60]}
+        refreshToken: {type: string}
+        refreshTokenExpiresInSec: {type: integer, examples: [1800]}
+    EmailRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: {$ref: '#/components/schemas/Email'}
+    ResetStarted:
+      type: object
+      required: [resetId, codeExpiresInSec, resendAfterSec]
+      properties:
+        resetId: {$ref: './common.yaml#/components/schemas/Uuid'}
+        codeExpiresInSec: {type: integer, examples: [600]}
+        resendAfterSec: {type: integer, examples: [60]}
+    ResetToken:
+      type: object
+      required: [resetToken, resetTokenExpiresInSec]
+      properties:
+        resetToken: {type: string}
+        resetTokenExpiresInSec: {type: integer, examples: [600]}
+    ResetCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [resetToken, newPassword, newPasswordConfirm]
+      properties:
+        resetToken: {type: string, writeOnly: true}
+        newPassword: {$ref: './common.yaml#/components/schemas/Password'}
+        newPasswordConfirm: {type: string, writeOnly: true}
+    InviteTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: {type: string, minLength: 20, maxLength: 200, writeOnly: true}
+    InviteInfo:
+      type: object
+      required: [role, emailMasked, expiresAt]
+      properties:
+        role:
+          type: string
+          enum: [VENDOR, SUPER_ADMIN]
+        vendorName:
+          type: [string, "null"]
+          description: Vendors only.
+        emailMasked: {type: string}
+        expiresAt: {type: string, format: date-time}
+    InviteAcceptRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password, passwordConfirm]
+      properties:
+        token: {type: string, minLength: 20, maxLength: 200, writeOnly: true}
+        password: {$ref: './common.yaml#/components/schemas/Password'}
+        passwordConfirm: {type: string, writeOnly: true}
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kty, kid, use, alg, n, e]
+            properties:
+              kty: {type: string, const: RSA}
+              kid: {type: string}
+              use: {type: string, const: sig}
+              alg: {type: string, const: RS256}
+              n: {type: string}
+              e: {type: string}

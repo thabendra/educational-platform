@@ -1,0 +1,157 @@
+# W17-03 · Privacy
+id: W17-03
+title: "Privacy"
+module: "M17 Feedback and info"
+step: 3
+status: "ready"
+depends_on:
+  - W17-02
+used_by: []
+goal: "The privacy text for everyone, logged in or not."
+pages:
+  - P-09
+requirements:
+  functional:
+    - FR-SU-16
+  non_functional:
+    - NFR-PR-01
+    - NFR-PR-02
+    - NFR-PR-03
+    - NFR-PR-04
+    - NFR-PR-05
+    - NFR-PR-06
+    - NFR-PR-07
+    - NFR-PR-08
+    - NFR-PR-09
+  change_requests:
+    - CR-13
+    - CR-16
+    - CR-18
+    - CR-19
+    - CR-26
+design:
+  - M17.7
+  - M17.8
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: Anyone, logged in or not
+  i_want: one clear page that says what SPARTA stores about me, why, for how long and who sees it
+  so_that: I can trust the platform before and after I sign up (FR-SU-16, NFR-PR-08, M17.7, M17.8)
+priority: Must
+preconditions:
+  - "W17-02 (About, the same static page kind) is done."
+postconditions:
+  - "/privacy (P-09) shows the full privacy text to everyone."
+business_rules:
+  - "FR-SU-16 / CR-16: everyone opens it — visitors, customers, vendors and the Super Admin; no role goes elsewhere. The sign-up notice (W06-02) links to it in a new tab (noopener), so the typed form isn't lost."
+  - "The text is M17.8, in the code (FD-57, base/content/privacy), with headings and 'Last changed:' and the release date at the top. It isn't legal advice; a lawyer reads it before a real launch."
+  - "Sections in order: The short version; What we store, and why; Who can see it; How long we keep it; What stays on your device; Cookies; What isn't possible yet; Questions."
+  - "NFR-PR-01: 'What we store' names only name, username, email, the protected password, activity (watching, likes, subscriptions, friends, groups, rooms, what you write) and channels' data, and says no phone, address, payment data or location is asked. The IP is used for a few minutes against attacks; technical records have only a changed form of it."
+  - "NFR-PR-03 / NFR-PR-04 / CR-26: 'Who can see it' — logged-in people: name, username, public doubts and answers, channels' names, videos and numbers; group members: name, username and room messages (also older ones); channels: only numbers, but who writes doubts and answers on their videos; the administrator: name, username, email, status, dates and feedback, never history, friends, groups or room messages; nobody else: history, likes, subscription and friend lists."
+  - "NFR-PR-05: never sold, never shared for advertising; the companies that run the servers and send emails get only what they need."
+  - "NFR-PR-02: 'How long we keep it' is the retention table — position 1 week after the last watch; history and notifications 90 days; discussion of a deleted video 1 week; unfinished sign-up 24 hours, codes 10 minutes, channel invitations 48 hours; likes, subscriptions, friends, groups, doubts, answers and messages while the account exists unless deleted earlier; feedback and the admin action list 1 year; technical records 30 days (account number, no name, no email); backups 30 days."
+  - "CR-18 / CR-19: 'What stays on your device' — light or dark and volume; recent searches for 30 days at most; room messages not sent yet for 7 days at most; a doubt or answer being written and an unfinished sign-up or password reset until the tab closes. These aren't locked; on a shared computer always log out, which deletes searches and unsent messages."
+  - "NFR-PR-06 / CR-13 (with CR-27): 'Cookies' — 'We use two cookies. One keeps you logged in on this site and is deleted when you log out. The other lets your browser play a video; it works for about a minute at a time. Neither is used to follow you, so there is no cookie question.' This replaces the design's one-cookie text and its 'key that keeps you logged in' line, because CR-27 moved the login into a web server cookie."
+  - "NFR-PR-07: technical records have an account number only, never a name or email (said in the retention part)."
+  - "NFR-PR-09: 'What isn't possible yet' — you can't delete your account or download your data yet; you can change name, username and password and delete your history."
+  - "Questions: 'Write to us with Feedback in the menu, or by email: …' with web.info.contact-email; while it is empty, the sentence points only to Feedback. The address must be a public team address."
+  - "NFR-PR-08: before each release the text is compared with the retention table, design 6.9 and the device storage list; whoever changes what SPARTA stores changes this text too."
+  - "SSG: readable before any JavaScript; no calls; no outside pictures, fonts or scripts."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: []
+  decisions: [FD-57]
+  prototype: [P-09]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Heading 'Privacy' with 'Last changed'", "Eight sections with h2 headings", "The retention list"]
+  wide: "Text column of 720 px."
+  narrow: "Full width."
+  states: {loading: none, empty: none, filled: "The text.", working: none, error: none, offline: "The text (it is in the file)."}
+  texts:
+    - {where: "top", text: "This page says what SPARTA stores about you, why, for how long, and who can see it."}
+    - {where: "short version", text: "We never sell your data, and we never share it for advertising."}
+    - {where: "cookies", text: "We use two cookies. One keeps you logged in on this site and is deleted when you log out. The other lets your browser play a video; it works for about a minute at a time. Neither is used to follow you, so there is no cookie question."}
+    - {where: "not yet", text: "You can't delete your account or download your data in SPARTA yet."}
+    - {where: "questions", text: "Write to us with Feedback in the menu, or by email: (contact email)."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A visitor filling the sign-up form clicks Privacy; it opens in a new tab."
+    - "2. They read it and go back; the form is still filled."
+  alternative_flows:
+    - name: Every role
+      steps:
+        - "A customer, a vendor and the Super Admin open /privacy — all read it."
+  edge_cases:
+    - "JavaScript off — the text is there."
+    - "No contact email set — the Questions part points only to Feedback."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: PrivacyPage, gets: "the fixed text, the contact email setting", tells: "nothing"}
+  controller: []
+  data: []
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls: []
+live: []
+announcements: {sends: [], reacts_to: []}
+errors: []
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state: []
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "SSG"
+  lcp: "The text itself, in the first file."
+  inp: none
+  cls: "None from the text."
+  size: "under 1 KB of JavaScript of its own"
+accessibility:
+  keyboard: ["Links with Tab."]
+  focus: ["The h1 on open."]
+  screen_reader: ["Headings in order; the retention list is a list."]
+security:
+  network: ["No calls; no outside pictures, fonts or scripts."]
+  shown_text: []
+  access: ["Everyone."]
+  device: []
+  never_log: []
+configuration:
+  - web.info.contact-email ("")
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "the sign-up form half filled", when: "Privacy is opened from its notice, and /privacy by a visitor, customer, vendor and the Super Admin", then: "it opens in a new tab with the form kept, and every one of them reads it", covers: [FR-SU-16, CR-16]}
+  - {id: AC-2, given: "the data model", when: "it is compared with 'What we store'", then: "the text names every stored kind and no phone, address, payment or location is stored", covers: [NFR-PR-01]}
+  - {id: AC-3, given: "the retention table", when: "it is compared with 'How long we keep it'", then: "every limit matches", covers: [NFR-PR-02]}
+  - {id: AC-4, given: "the access rules", when: "they are compared with 'Who can see it'", then: "public fields (name and username included) and admin fields match the text, and nothing private is listed as visible", covers: [NFR-PR-03, NFR-PR-04, CR-26]}
+  - {id: AC-5, given: "the integrations", when: "they are compared with the text", then: "nothing is sold or shared and each service gets only what it needs", covers: [NFR-PR-05]}
+  - {id: AC-6, given: "the built app in a browser", when: "the cookies are listed", then: "only the session cookie on the app domain and the stream cookie on the media domain exist, as the Cookies part says", covers: [NFR-PR-06, CR-13]}
+  - {id: AC-7, given: "the text", when: "it is read", then: "it says technical records have an account number only, never a name or email", covers: [NFR-PR-07]}
+  - {id: AC-8, given: "the sign-up notice and this page", when: "the release review checks them", then: "together they describe all of the above", covers: [NFR-PR-08]}
+  - {id: AC-9, given: "the text", when: "it is read", then: "it says account delete and data download aren't possible yet", covers: [NFR-PR-09]}
+  - {id: AC-10, given: "the device storage list", when: "it is compared with 'What stays on your device'", then: "unsent room messages (7 days) and recent searches (30 days) are named with their limits", covers: [CR-18, CR-19]}
+tests:
+  unit: []
+  component: ["PrivacyPage: with and without the contact email"]
+  browser: ["AC-1 with JavaScript on and off", "AC-6 with the built app"]
+  accessibility: ["axe on the page"]
+fake_data: []
+storybook: ["PrivacyPage"]
+out_of_scope: ["The sign-up notice (W06-02)", "Applying the retention (backend)"]
+done_when:
+  - All acceptance criteria pass.
+  - "AC-2 to AC-5 and AC-7 to AC-10 pass in the release review."

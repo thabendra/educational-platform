@@ -1,0 +1,137 @@
+# W09-07 · Discussion of a deleted video
+id: W09-07
+title: "Discussion of a deleted video"
+module: "M09 Doubts"
+step: 3
+status: "ready"
+depends_on:
+  - W09-01
+used_by: []
+goal: "The read-only discussion for one week, with links to the user's rooms."
+pages:
+  - C-14
+requirements:
+  functional:
+    - FR-DL-10
+    - FR-DL-11
+    - FR-DL-12
+  non_functional: []
+  change_requests:
+    - CR-23
+design:
+  - M09.10
+
+# ── 1. What and why (non-technical) ─────────────────────────────────────────
+user_story:
+  as: A customer or vendor who took part in a deleted video's discussion
+  i_want: to read that discussion for one more week, with links to my rooms about it
+  so_that: I can keep what was said before it is deleted (FR-DL-10, FR-DL-11, M09.10)
+priority: Must
+preconditions:
+  - "W09-01 (list) is done."
+postconditions:
+  - "/discussion/[id] (C-14) shows a deleted video's doubts read-only to people who took part, for one week."
+business_rules:
+  - "Opening: the 'video deleted' notification's link (FR-DL-11). The page reads discussion(videoId) and videoDoubts(videoId) at the same time."
+  - "FR-DL-10 / CR-21: the page shows the video's title (h1), 'This video was deleted.' and 'This discussion is read-only. It will be deleted on 11 December 2026.' (readOnlyUntil, as a date in English words in the user's time zone). Then the doubts and answers (W09-01's list), without any input or button: no Ask, Answer, Helpful, Solution, Edit, Delete, Report or Remove."
+  - "Who: only people who took part; a vendor who took part can open it too (the backend tells the vendor; M09.10). discussion null (didn't take part, or the week is over, FR-DL-12) → refusePage NOT_FOUND → Page not found (W01-07)."
+  - "CR-23: 'Your rooms about this video' lists Discussion.myRooms as links to /room/[id] (read-only rooms, W12). Hidden when there are none (always for the vendor)."
+  - "No doubts but rooms: 'No public doubts.'"
+  - "No live updates: nothing can change (M09.10)."
+  - "The filter All, Open, Solved and Show more still work."
+  - "CSR page in the app layout; customers and vendors (W01-01)."
+
+# ── 2. Traceability ──────────────────────────────────────────────────────────
+traceability:
+  use_cases: []
+  stories: [ST-04]
+  decisions: []
+  prototype: [C-14]
+
+# ── 3. Screen ────────────────────────────────────────────────────────────────
+screen:
+  parts: ["Title (h1)", "Deleted and read-only notice with the date", "Your rooms about this video", "Read-only doubts with filter"]
+  wide: "In the page area, one column."
+  narrow: "The same."
+  states: {loading: "Grey title and doubts.", empty: "No public doubts.", filled: "Notice, rooms, doubts.", working: none, error: "ErrorBox with Try again.", offline: "ErrorBox with the no-network text."}
+  texts:
+    - {where: "deleted", text: "This video was deleted."}
+    - {where: "read-only", text: "This discussion is read-only. It will be deleted on 11 December 2026."}
+    - {where: "rooms heading", text: "Your rooms about this video"}
+    - {where: "no doubts", text: "No public doubts."}
+
+# ── 4. Behaviour ─────────────────────────────────────────────────────────────
+behaviour:
+  main_flow:
+    - "1. A participant opens the 'video deleted' notification."
+    - "2. /discussion/v1 shows the title, the read-only notice, two room links and the doubts without buttons."
+  alternative_flows:
+    - name: Not a participant
+      steps:
+        - "Another customer opens the same link — Page not found."
+  edge_cases:
+    - "After the week — Page not found for everyone."
+    - "A vendor who answered there — sees it, without the rooms part."
+
+# ── 5. Layers ────────────────────────────────────────────────────────────────
+layers:
+  ui:
+    - {component: DeletedDiscussionPage, gets: "the discussion and its doubts", tells: "try again"}
+  controller:
+    - {name: useDeletedDiscussion, does: "reads both, refuses when null, read-only list"}
+  data:
+    - {name: "discussion, videoDoubts", does: "the two queries through W03-06"}
+offers: []
+places: []
+
+# ── 6. Backend ───────────────────────────────────────────────────────────────
+calls:
+  - {contract: "graphql/chat.graphqls", operation: "Query.discussion(videoId) : Discussion", when: "the page opens", after: "title, date and rooms show; null → Page not found", repeat: "yes (a read)"}
+  - {contract: "graphql/chat.graphqls", operation: "Query.videoDoubts(videoId, filter, first: 20, after) : DoubtConnection", when: "the page opens, filter, Show more", after: "read-only doubts show", repeat: "yes (a read)"}
+live: []
+announcements: {sends: [], reacts_to: []}
+errors:
+  - {code: NOT_FOUND, user_sees: "Page not found"}
+  - {code: SERVICE_UNAVAILABLE, user_sees: "This part is unavailable right now. Try again in a moment."}
+
+# ── 7. State ─────────────────────────────────────────────────────────────────
+state:
+  - {what: "the discussion and doubts", kept_in: "store (W03-06)", until: "5 minutes unused"}
+
+# ── 8. Cross-cutting ─────────────────────────────────────────────────────────
+speed:
+  rendering: "CSR"
+  lcp: "The title."
+  inp: none
+  cls: "Grey title and doubts in the final size."
+  size: "under 2 KB compressed besides the list"
+accessibility:
+  keyboard: ["Room links and the filter reachable with Tab."]
+  focus: ["The h1 on open."]
+  screen_reader: ["The read-only notice follows the h1."]
+security:
+  network: []
+  shown_text: ["Title and posts as text."]
+  access: ["Participants only, for one week; the backend decides (null)."]
+  device: []
+  never_log: ["Post texts"]
+configuration: []
+
+# ── 9. Done ──────────────────────────────────────────────────────────────────
+accepted_risks: []
+open_questions: []
+acceptance:
+  - {id: AC-1, given: "a deleted video's discussion in its week", when: "a participant opens it", then: "the doubts are readable and there is no input or button anywhere", covers: [FR-DL-10]}
+  - {id: AC-2, given: "a participant's 'video deleted' notification and a non-participant", when: "each opens the link", then: "the participant sees the page with the deletion date and the other Page not found", covers: [FR-DL-11]}
+  - {id: AC-3, given: "the same link after 7 days", when: "the participant opens it", then: "Page not found", covers: [FR-DL-12]}
+  - {id: AC-4, given: "a participant in two group rooms about the video", when: "the page opens", then: "'Your rooms about this video' links to both read-only rooms", covers: [CR-23]}
+tests:
+  unit: ["useDeletedDiscussion: null, rooms, no doubts"]
+  component: ["DeletedDiscussionPage: full, rooms only, vendor"]
+  browser: ["AC-1 to AC-4 with the fake backend and a fake clock"]
+  accessibility: ["axe on the page"]
+fake_data: ["A deleted video with doubts, two rooms; a non-participant; day 8"]
+storybook: ["DeletedDiscussionPage: full, no doubts, vendor"]
+out_of_scope: ["The read-only rooms (W12)", "The notifications (W13)"]
+done_when:
+  - All acceptance criteria pass.
