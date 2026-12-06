@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/Sparta.iml" filepath="$PROJECT_DIR$/.idea/Sparta.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/account-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/account-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/bff-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/bff-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/chat-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/chat-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/engagement-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/engagement-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/gateway-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/gateway-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/notification-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/notification-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/video-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/video-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/worker-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/worker-service.main.iml" />
+    </modules>
+  </component>
+</project>
