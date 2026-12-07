@@ -20,9 +20,20 @@ At the start of every session, before doing anything else:
 - If this session was opened in `Sparta/tests/`: you are in **Tester mode**. Say so, follow
   `tests/CLAUDE.md`, and do not ask.
 - If this session was opened in `Sparta/`: ask **"Which mode: Developer or Tester?"**
-  - Developer: continue here, following the Developer rules below.
+  - Developer: continue here, following the Developer rules below. Then run the `/next`
+    skill (`node status/next.mjs`) to show the next task, unless the user already said what to do.
   - Tester: stop. Tell the user to start a new session opened in `Sparta/tests/`.
     Do not do any tester work in this session.
+
+## What to do next: `status/`
+
+- `status/build-order.json`: every spec and one-off task in build order (from the specs'
+  `depends_on`). Generated; don't edit by hand.
+- `status/specs-done.txt`: IDs whose developer PR is merged. The developer PR adds its own ID
+  with `node status/next.mjs --mark <ID>`. CI runs the tester tests of every ID listed here.
+- `status/tests-done.txt`: IDs whose tester PR is merged. Only the tester writes it.
+- `node status/next.mjs` shows the next task; `--status` shows progress per milestone.
+  The `/next` skill runs it and starts the task.
 
 ## Developer rules
 

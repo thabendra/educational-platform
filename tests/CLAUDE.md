@@ -6,9 +6,17 @@ This session is the **tester**. You write black-box tests from the specs only.
 
 - `tests/` (this folder): read and write.
 - `../sparta-spec/` and `../contracts/`: read only. These are your only sources.
+- `../status/`: read; write only `tests-done.txt` (through the `--mark` command).
 - Never read, search or open the service folders (`*-service/`), `frontend/` or `tools/`,
   not even to find an endpoint or a button name. Use the contracts and the specs instead.
   The hook in `../.claude/hooks/guard.mjs` blocks it.
+
+## What to do next
+
+At the start of a session, run the `/next` skill (`node ../status/next.mjs`) to show the next
+tester task, unless the user already said what to do. When a tester PR is ready, record it
+with `node ../status/next.mjs --mark <ID>` (this writes `../status/tests-done.txt`, the only
+file outside `tests/` you may change).
 
 ## How to write tests
 

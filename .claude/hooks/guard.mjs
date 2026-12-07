@@ -24,7 +24,9 @@ const CODE_DIRS = [
   'account-service', 'bff-service', 'chat-service', 'engagement-service', 'gateway-service',
   'notification-service', 'video-service', 'worker-service', 'frontend', 'tools',
 ];
-const TESTER_ALLOWED = ['tests', 'sparta-spec', 'contracts'];
+const TESTER_ALLOWED = ['tests', 'sparta-spec', 'contracts', 'status'];
+// status/ is shared: both modes read it, and each writes only its own progress file.
+const STATUS_WRITABLE = { developer: 'status/specs-done.txt', tester: 'status/tests-done.txt' };
 
 let input;
 try {
@@ -54,9 +56,10 @@ function relToRepo(abs) {
 
 const under = (rel, dir) => rel === dir || rel.startsWith(dir + '/');
 
-function pathForbidden(abs) {
+function pathForbidden(abs, write = false) {
   const rel = relToRepo(abs);
   if (rel === null) return false;
+  if (write && under(rel, 'status') && rel !== STATUS_WRITABLE[mode]) return true;
   if (mode === 'developer') return under(rel, 'tests');
   return !TESTER_ALLOWED.some((d) => under(rel, d));
 }
@@ -81,7 +84,7 @@ const RULES = {
   ],
   tester: [
     [new RegExp(`(\\.\\.[\\/\\\\]|[\\/\\\\:])(${codeAlt})\\b|\\b(${codeAlt})[\\/\\\\]`, 'i'), 'it names developer code'],
-    [/(?<!\.)\.\.(?!\.)(?![\/\\](sparta-spec|contracts)\b)(?=$|[\/\\\s"'`;)|&])/, 'it leaves tests/ (only ../sparta-spec and ../contracts are allowed)'],
+    [/(?<!\.)\.\.(?!\.)(?![\/\\](sparta-spec|contracts|status)\b)(?=$|[\/\\\s"'`;)|&])/, 'it leaves tests/ (only ../sparta-spec, ../contracts and ../status are allowed)'],
     [/\bgit\s+(show|cat-file|archive|blame|grep|whatchanged)\b|\bgit\s+log\b[^|]*(\s-p\b|--patch|--stat|--name-)/i,
       'this git command can print developer code; limit it to this folder with  -- .'],
     [/\bgit\s+diff\b(?![^|]*\s--\s+\.)/i, 'git diff can print developer code; use  git diff -- .'],
@@ -108,7 +111,7 @@ switch (t) {
   case 'Write':
   case 'NotebookEdit': {
     const p = ti.file_path || ti.notebook_path;
-    if (p && pathForbidden(resolve(p))) block(`${p} is outside what this mode may open.`);
+    if (p && pathForbidden(resolve(p), t !== 'Read')) block(`${p} is outside what this mode may open.`);
     break;
   }
   case 'Grep':

@@ -2,7 +2,8 @@
   "permissions": {
     "additionalDirectories": [
       "../sparta-spec",
-      "../contracts"
+      "../contracts",
+      "../status"
     ],
     "deny": [
       "Edit(../sparta-spec/**)",
