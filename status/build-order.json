@@ -1,0 +1,4239 @@
+{
+ "_note": "Generated from sparta-spec/*/index.yml (depends_on). Order of work for status/next.mjs. Regenerate when the specs' depends_on change.",
+ "milestone_tags": {
+  "1": "v0.1.0",
+  "2": "v0.2.0",
+  "3": "v0.3.0",
+  "4": "v0.4.0",
+  "5": "v0.5.0",
+  "6": "v0.6.0",
+  "7": "v0.7.0",
+  "8": "v0.8.0",
+  "9": "v0.9.0",
+  "10": "v0.10.0",
+  "11": "v0.11.0",
+  "12": "v0.12.0",
+  "13": "v1.0.0"
+ },
+ "milestone_names": {
+  "1": "Backend foundation",
+  "2": "Gateway and Account service",
+  "3": "Video service and the Worker",
+  "4": "Engagement, Chat and Notification",
+  "5": "GraphQL layer (BFF)",
+  "6": "Backend integration on kind",
+  "7": "Frontend setup and base modules",
+  "8": "App shell and auth pages",
+  "9": "Video pages",
+  "10": "Social pages",
+  "11": "Super Admin, feedback and full pages",
+  "12": "Whole app on the real backend",
+  "13": "Hardening and the v1 release"
+ },
+ "items": [
+  {
+   "id": "PLT-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Service template",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-01-service-template.yml",
+   "depends_on": [],
+   "test_branch": null,
+   "feat_branch": "feat/plt-01-service-template"
+  },
+  {
+   "id": "PLT-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Local environment",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-02-local-environment.yml",
+   "depends_on": [
+    "PLT-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-02-local-environment"
+  },
+  {
+   "id": "PLT-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Common columns, IDs and error format",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-03-common-columns-ids-errors.yml",
+   "depends_on": [
+    "PLT-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-03-common-columns-ids-error"
+  },
+  {
+   "id": "PLT-07",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Scheduled jobs, leader lock and batched purge",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-07-jobs-leader-lock-purge.yml",
+   "depends_on": [
+    "PLT-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-07-scheduled-jobs-leader-lock"
+  },
+  {
+   "id": "PLT-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Outbox and relay",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-04-outbox-relay.yml",
+   "depends_on": [
+    "PLT-03",
+    "PLT-02",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-04-outbox-relay"
+  },
+  {
+   "id": "PLT-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Processed events and listener base",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-05-processed-events-listener.yml",
+   "depends_on": [
+    "PLT-03",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-05-processed-events-listener-base"
+  },
+  {
+   "id": "PLT-08",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Observability",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-08-observability.yml",
+   "depends_on": [
+    "PLT-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-08-observability"
+  },
+  {
+   "id": "PLT-09",
+   "kind": "spec",
+   "track": "backend",
+   "title": "CI pipeline template",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-09-ci-pipeline-template.yml",
+   "depends_on": [
+    "PLT-01",
+    "PLT-02"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-09-ci-pipeline-template"
+  },
+  {
+   "id": "PLT-10",
+   "kind": "spec",
+   "track": "backend",
+   "title": "AWS infrastructure with Terraform",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-10-aws-infrastructure-terraform.yml",
+   "depends_on": [
+    "PLT-02"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-10-aws-infrastructure-terraform"
+  },
+  {
+   "id": "PLT-11",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Kubernetes platform",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-11-kubernetes-platform.yml",
+   "depends_on": [
+    "PLT-10",
+    "PLT-01",
+    "PLT-08"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-11-kubernetes-platform"
+  },
+  {
+   "id": "CON-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Event envelope and schemas",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/01-contracts/CON-01-event-schemas.yml",
+   "depends_on": [
+    "PLT-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/con-01-event-envelope-schemas"
+  },
+  {
+   "id": "PLT-12",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Messaging topology",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-12-messaging-topology.yml",
+   "depends_on": [
+    "PLT-10",
+    "CON-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-12-messaging-topology"
+  },
+  {
+   "id": "CON-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "gRPC contracts",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/01-contracts/CON-02-grpc-protos.yml",
+   "depends_on": [
+    "PLT-01",
+    "PLT-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/con-02-grpc-contracts"
+  },
+  {
+   "id": "PLT-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Copy tables and resync",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-06-copy-tables-resync.yml",
+   "depends_on": [
+    "PLT-05",
+    "PLT-07",
+    "CON-02"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-06-copy-tables-resync"
+  },
+  {
+   "id": "CON-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Error code catalogue",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/01-contracts/CON-03-error-codes.yml",
+   "depends_on": [
+    "PLT-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/con-03-error-code-catalogue"
+  },
+  {
+   "id": "CON-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "API conventions",
+   "milestone": 1,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/01-contracts/CON-04-api-conventions.yml",
+   "depends_on": [
+    "PLT-03",
+    "CON-03",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/con-04-api-conventions"
+  },
+  {
+   "id": "GW-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Routing",
+   "milestone": 2,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/02-gateway/GW-01-routing.yml",
+   "depends_on": [
+    "PLT-01",
+    "PLT-08",
+    "PLT-11",
+    "CON-04"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/gw-01-routing"
+  },
+  {
+   "id": "GW-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "JWT check",
+   "milestone": 2,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/02-gateway/GW-02-jwt-check.yml",
+   "depends_on": [
+    "GW-01",
+    "CON-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/gw-02-jwt-check"
+  },
+  {
+   "id": "GW-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Rate limits",
+   "milestone": 2,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/02-gateway/GW-03-rate-limits.yml",
+   "depends_on": [
+    "GW-01",
+    "GW-02"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/gw-03-rate-limits"
+  },
+  {
+   "id": "TST-1",
+   "kind": "task",
+   "owner": "tester",
+   "title": "Set up the API test project in tests/api/ (Gradle, JUnit 5, REST Assured, base URL from -Dbase.url, spec tags)",
+   "milestone": 2,
+   "branch": "test/tst-1-api-test-project",
+   "depends_on": []
+  },
+  {
+   "id": "CI-T1",
+   "kind": "task",
+   "owner": "developer",
+   "title": "CI job: start the changed service and run the API tester tests whose tag is in status/specs-done.txt; fold into ci-gate",
+   "milestone": 2,
+   "branch": "chore/ci-t1-run-api-tester-tests",
+   "depends_on": [
+    "TST-1"
+   ]
+  },
+  {
+   "id": "GW-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "WebSocket pinning and SSE",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/02-gateway/GW-04-websocket-sse.yml",
+   "depends_on": [
+    "GW-01",
+    "GW-02",
+    "GW-03"
+   ],
+   "test_branch": "test/gw-04-websocket-pinning-sse",
+   "feat_branch": "feat/gw-04-websocket-pinning-sse"
+  },
+  {
+   "id": "ACC-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Signing keys and JWKS",
+   "milestone": 2,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/03-account/ACC-01-signing-keys-jwks.yml",
+   "depends_on": [
+    "PLT-03",
+    "PLT-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/acc-01-signing-keys-jwks"
+  },
+  {
+   "id": "ACC-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Sessions and refresh rotation",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-02-sessions-refresh.yml",
+   "depends_on": [
+    "ACC-01",
+    "PLT-04"
+   ],
+   "test_branch": "test/acc-02-sessions-refresh-rotation",
+   "feat_branch": "feat/acc-02-sessions-refresh-rotation"
+  },
+  {
+   "id": "ACC-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Start sign-up",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-03-signup-start.yml",
+   "depends_on": [
+    "PLT-04",
+    "CON-01",
+    "CON-03",
+    "CON-04"
+   ],
+   "test_branch": "test/acc-03-start-sign-up",
+   "feat_branch": "feat/acc-03-start-sign-up"
+  },
+  {
+   "id": "ACC-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Verify sign-up code",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-04-signup-verify.yml",
+   "depends_on": [
+    "ACC-03",
+    "ACC-02",
+    "CON-02"
+   ],
+   "test_branch": "test/acc-04-verify-sign-up-code",
+   "feat_branch": "feat/acc-04-verify-sign-up-code"
+  },
+  {
+   "id": "ACC-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Resend sign-up code",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-05-signup-resend.yml",
+   "depends_on": [
+    "ACC-03"
+   ],
+   "test_branch": "test/acc-05-resend-sign-up-code",
+   "feat_branch": "feat/acc-05-resend-sign-up-code"
+  },
+  {
+   "id": "ACC-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Login and lockout",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-06-login-lockout.yml",
+   "depends_on": [
+    "ACC-02",
+    "ACC-03"
+   ],
+   "test_branch": "test/acc-06-login-lockout",
+   "feat_branch": "feat/acc-06-login-lockout"
+  },
+  {
+   "id": "ACC-07",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Logout and log out of all devices",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-07-logout.yml",
+   "depends_on": [
+    "ACC-02",
+    "CON-02"
+   ],
+   "test_branch": "test/acc-07-logout-log-out-all",
+   "feat_branch": "feat/acc-07-logout-log-out-all"
+  },
+  {
+   "id": "ACC-08",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Password reset: request",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-08-reset-request.yml",
+   "depends_on": [
+    "ACC-03",
+    "ACC-06"
+   ],
+   "test_branch": "test/acc-08-password-reset-request",
+   "feat_branch": "feat/acc-08-password-reset-request"
+  },
+  {
+   "id": "ACC-09",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Password reset: verify code",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-09-reset-verify.yml",
+   "depends_on": [
+    "ACC-08"
+   ],
+   "test_branch": "test/acc-09-password-reset-verify-code",
+   "feat_branch": "feat/acc-09-password-reset-verify-code"
+  },
+  {
+   "id": "ACC-10",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Password reset: set new password",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-10-reset-complete.yml",
+   "depends_on": [
+    "ACC-09",
+    "ACC-02",
+    "PLT-04"
+   ],
+   "test_branch": "test/acc-10-password-reset-set-new",
+   "feat_branch": "feat/acc-10-password-reset-set-new"
+  },
+  {
+   "id": "ACC-11",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Profile view and edit",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-11-profile.yml",
+   "depends_on": [
+    "ACC-02",
+    "PLT-04",
+    "CON-02"
+   ],
+   "test_branch": "test/acc-11-profile-view-edit",
+   "feat_branch": "feat/acc-11-profile-view-edit"
+  },
+  {
+   "id": "ACC-12",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Change password",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-12-change-password.yml",
+   "depends_on": [
+    "ACC-06",
+    "ACC-07",
+    "ACC-10"
+   ],
+   "test_branch": "test/acc-12-change-password",
+   "feat_branch": "feat/acc-12-change-password"
+  },
+  {
+   "id": "ACC-13",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Customers and Vendors lists (Super Admin)",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-13-customers-admin-list.yml",
+   "depends_on": [
+    "ACC-02",
+    "ACC-03",
+    "CON-02",
+    "CON-04"
+   ],
+   "test_branch": "test/acc-13-customers-vendors-lists-super",
+   "feat_branch": "feat/acc-13-customers-vendors-lists-super"
+  },
+  {
+   "id": "ACC-14",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Suspend and reactivate a customer",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-14-suspend-customer.yml",
+   "depends_on": [
+    "ACC-13",
+    "ACC-02",
+    "PLT-04"
+   ],
+   "test_branch": "test/acc-14-suspend-reactivate-customer",
+   "feat_branch": "feat/acc-14-suspend-reactivate-customer"
+  },
+  {
+   "id": "ACC-15",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Create a vendor and invite link",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-15-vendor-create-invite.yml",
+   "depends_on": [
+    "ACC-02",
+    "PLT-04",
+    "ACC-14",
+    "CON-04"
+   ],
+   "test_branch": "test/acc-15-create-vendor-invite-link",
+   "feat_branch": "feat/acc-15-create-vendor-invite-link"
+  },
+  {
+   "id": "ACC-16",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Rename, suspend and reactivate a vendor",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-16-vendor-rename-suspend.yml",
+   "depends_on": [
+    "ACC-15",
+    "ACC-14"
+   ],
+   "test_branch": "test/acc-16-rename-suspend-reactivate-vendor",
+   "feat_branch": "feat/acc-16-rename-suspend-reactivate-vendor"
+  },
+  {
+   "id": "ACC-17",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Remove a vendor",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-17-vendor-remove.yml",
+   "depends_on": [
+    "ACC-16"
+   ],
+   "test_branch": "test/acc-17-remove-vendor",
+   "feat_branch": "feat/acc-17-remove-vendor"
+  },
+  {
+   "id": "ACC-18",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Action log",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-18-action-log.yml",
+   "depends_on": [
+    "ACC-14"
+   ],
+   "test_branch": "test/acc-18-action-log",
+   "feat_branch": "feat/acc-18-action-log"
+  },
+  {
+   "id": "ACC-19",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Submit feedback",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-19-feedback-submit.yml",
+   "depends_on": [
+    "ACC-02",
+    "ACC-03"
+   ],
+   "test_branch": "test/acc-19-submit-feedback",
+   "feat_branch": "feat/acc-19-submit-feedback"
+  },
+  {
+   "id": "ACC-20",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Feedback page and admin home (Super Admin)",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-20-feedback-admin.yml",
+   "depends_on": [
+    "ACC-19",
+    "ACC-13"
+   ],
+   "test_branch": "test/acc-20-feedback-page-admin-home",
+   "feat_branch": "feat/acc-20-feedback-page-admin-home"
+  },
+  {
+   "id": "ACC-21",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Super Admin bootstrap",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-21-superadmin-bootstrap.yml",
+   "depends_on": [
+    "ACC-15"
+   ],
+   "test_branch": "test/acc-21-super-admin-bootstrap",
+   "feat_branch": "feat/acc-21-super-admin-bootstrap"
+  },
+  {
+   "id": "ACC-22",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Content-rights acceptance",
+   "milestone": 2,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/03-account/ACC-22-content-rights.yml",
+   "depends_on": [
+    "ACC-15",
+    "ACC-11"
+   ],
+   "test_branch": "test/acc-22-content-rights-acceptance",
+   "feat_branch": "feat/acc-22-content-rights-acceptance"
+  },
+  {
+   "id": "ACC-23",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Account retention jobs",
+   "milestone": 2,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/03-account/ACC-23-retention-jobs.yml",
+   "depends_on": [
+    "ACC-14",
+    "ACC-15",
+    "ACC-19",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/acc-23-account-retention-jobs"
+  },
+  {
+   "id": "VID-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Vendor copy listener",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-01-vendor-copy-listener.yml",
+   "depends_on": [
+    "PLT-06",
+    "CON-01",
+    "PLT-05"
+   ],
+   "test_branch": "test/vid-01-vendor-copy-listener",
+   "feat_branch": "feat/vid-01-vendor-copy-listener"
+  },
+  {
+   "id": "VID-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Start upload and upload credential",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-02-upload-start-credential.yml",
+   "depends_on": [
+    "VID-01",
+    "PLT-04",
+    "CON-04",
+    "CON-02"
+   ],
+   "test_branch": "test/vid-02-start-upload-upload-credential",
+   "feat_branch": "feat/vid-02-start-upload-upload-credential"
+  },
+  {
+   "id": "VID-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Upload part URLs (adaptive)",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-03-upload-part-urls.yml",
+   "depends_on": [
+    "VID-02"
+   ],
+   "test_branch": "test/vid-03-upload-part-urls-adaptive",
+   "feat_branch": "feat/vid-03-upload-part-urls-adaptive"
+  },
+  {
+   "id": "VID-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Complete upload",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-04-upload-complete.yml",
+   "depends_on": [
+    "VID-03",
+    "PLT-04",
+    "CON-01"
+   ],
+   "test_branch": "test/vid-04-complete-upload",
+   "feat_branch": "feat/vid-04-complete-upload"
+  },
+  {
+   "id": "VID-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Pause, resume and cancel upload",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-05-upload-pause-resume-cancel.yml",
+   "depends_on": [
+    "VID-03"
+   ],
+   "test_branch": "test/vid-05-pause-resume-cancel-upload",
+   "feat_branch": "feat/vid-05-pause-resume-cancel-upload"
+  },
+  {
+   "id": "VID-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Upload sweeper",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-06-upload-sweeper.yml",
+   "depends_on": [
+    "VID-05",
+    "PLT-07",
+    "VID-01"
+   ],
+   "test_branch": "test/vid-06-upload-sweeper",
+   "feat_branch": "feat/vid-06-upload-sweeper"
+  },
+  {
+   "id": "VID-07",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Processing dispatch and results",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-07-processing-dispatch-results.yml",
+   "depends_on": [
+    "VID-04",
+    "CON-01",
+    "PLT-05",
+    "VID-01"
+   ],
+   "test_branch": "test/vid-07-processing-dispatch-results",
+   "feat_branch": "feat/vid-07-processing-dispatch-results"
+  },
+  {
+   "id": "VID-08",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Vendor video list and search",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-08-vendor-video-list.yml",
+   "depends_on": [
+    "VID-07"
+   ],
+   "test_branch": "test/vid-08-vendor-video-list-search",
+   "feat_branch": "feat/vid-08-vendor-video-list-search"
+  },
+  {
+   "id": "VID-10",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Watch data and stream access",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-10-watch-stream-access.yml",
+   "depends_on": [
+    "VID-07",
+    "VID-01"
+   ],
+   "test_branch": "test/vid-10-watch-data-stream-access",
+   "feat_branch": "feat/vid-10-watch-data-stream-access"
+  },
+  {
+   "id": "VID-11",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Resume positions and watch history",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-11-resume-history.yml",
+   "depends_on": [
+    "VID-10"
+   ],
+   "test_branch": "test/vid-11-resume-positions-watch-history",
+   "feat_branch": "feat/vid-11-resume-positions-watch-history"
+  },
+  {
+   "id": "VID-12",
+   "kind": "spec",
+   "track": "backend",
+   "title": "View counting",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-12-views.yml",
+   "depends_on": [
+    "VID-10",
+    "VID-11"
+   ],
+   "test_branch": "test/vid-12-view-counting",
+   "feat_branch": "feat/vid-12-view-counting"
+  },
+  {
+   "id": "VID-13",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Home: Latest videos with cache",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-13-home-latest-cache.yml",
+   "depends_on": [
+    "VID-07",
+    "VID-01",
+    "CON-04"
+   ],
+   "test_branch": "test/vid-13-home-latest-videos-cache",
+   "feat_branch": "feat/vid-13-home-latest-videos-cache"
+  },
+  {
+   "id": "VID-14",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Home: From your subscriptions",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-14-subscriptions-feed.yml",
+   "depends_on": [
+    "VID-13",
+    "CON-02"
+   ],
+   "test_branch": "test/vid-14-home-from-your-subscriptions",
+   "feat_branch": "feat/vid-14-home-from-your-subscriptions"
+  },
+  {
+   "id": "VID-15",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Search and channel page",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-15-search-channel-page.yml",
+   "depends_on": [
+    "VID-13"
+   ],
+   "test_branch": "test/vid-15-search-channel-page",
+   "feat_branch": "feat/vid-15-search-channel-page"
+  },
+  {
+   "id": "VID-16",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Delete a video",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-16-delete-video.yml",
+   "depends_on": [
+    "VID-07",
+    "PLT-07",
+    "VID-11",
+    "VID-12"
+   ],
+   "test_branch": "test/vid-16-delete-video",
+   "feat_branch": "feat/vid-16-delete-video"
+  },
+  {
+   "id": "VID-17",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Delete again",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-17-delete-again.yml",
+   "depends_on": [
+    "VID-16"
+   ],
+   "test_branch": "test/vid-17-delete-again",
+   "feat_branch": "feat/vid-17-delete-again"
+  },
+  {
+   "id": "VID-18",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Removed vendor's videos",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-18-removed-vendor-videos.yml",
+   "depends_on": [
+    "VID-16",
+    "VID-01"
+   ],
+   "test_branch": "test/vid-18-removed-vendor-s-videos",
+   "feat_branch": "feat/vid-18-removed-vendor-s-videos"
+  },
+  {
+   "id": "VID-19",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Like and subscriber counts listener",
+   "milestone": 3,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/04-video/VID-19-counts-copy-listener.yml",
+   "depends_on": [
+    "PLT-06",
+    "CON-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/vid-19-like-subscriber-counts-listener"
+  },
+  {
+   "id": "VID-09",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Vendor dashboard",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-09-vendor-dashboard.yml",
+   "depends_on": [
+    "VID-08",
+    "VID-19"
+   ],
+   "test_branch": "test/vid-09-vendor-dashboard",
+   "feat_branch": "feat/vid-09-vendor-dashboard"
+  },
+  {
+   "id": "VID-20",
+   "kind": "spec",
+   "track": "backend",
+   "title": "gRPC GetVideoSummary",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-20-grpc-get-video-summary.yml",
+   "depends_on": [
+    "CON-02",
+    "VID-07"
+   ],
+   "test_branch": "test/vid-20-grpc-getvideosummary",
+   "feat_branch": "feat/vid-20-grpc-getvideosummary"
+  },
+  {
+   "id": "VID-21",
+   "kind": "spec",
+   "track": "backend",
+   "title": "gRPC GetVendorStats",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-21-grpc-get-vendor-stats.yml",
+   "depends_on": [
+    "CON-02",
+    "VID-19"
+   ],
+   "test_branch": "test/vid-21-grpc-getvendorstats",
+   "feat_branch": "feat/vid-21-grpc-getvendorstats"
+  },
+  {
+   "id": "VID-22",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Raw file clean-up",
+   "milestone": 3,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/04-video/VID-22-raw-cleanup.yml",
+   "depends_on": [
+    "VID-07",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/vid-22-raw-file-clean-up"
+  },
+  {
+   "id": "VID-23",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Reported delete reasons page",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/04-video/VID-23-reported-reasons.yml",
+   "depends_on": [
+    "VID-16",
+    "VID-01"
+   ],
+   "test_branch": "test/vid-23-reported-delete-reasons-page",
+   "feat_branch": "feat/vid-23-reported-delete-reasons-page"
+  },
+  {
+   "id": "VID-24",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Video retention jobs",
+   "milestone": 3,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/04-video/VID-24-retention-jobs.yml",
+   "depends_on": [
+    "VID-11",
+    "VID-12",
+    "VID-04",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/vid-24-video-retention-jobs"
+  },
+  {
+   "id": "WRK-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Job consumer",
+   "milestone": 3,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/05-worker/WRK-01-job-consumer.yml",
+   "depends_on": [
+    "PLT-01",
+    "CON-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/wrk-01-job-consumer"
+  },
+  {
+   "id": "WRK-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Probe and validate",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/05-worker/WRK-02-probe-validate.yml",
+   "depends_on": [
+    "WRK-01"
+   ],
+   "test_branch": "test/wrk-02-probe-validate",
+   "feat_branch": "feat/wrk-02-probe-validate"
+  },
+  {
+   "id": "WRK-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Encode CMAF ladder",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/05-worker/WRK-03-encode-cmaf.yml",
+   "depends_on": [
+    "WRK-02"
+   ],
+   "test_branch": "test/wrk-03-encode-cmaf-ladder",
+   "feat_branch": "feat/wrk-03-encode-cmaf-ladder"
+  },
+  {
+   "id": "WRK-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Thumbnail processing",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/05-worker/WRK-04-thumbnail.yml",
+   "depends_on": [
+    "WRK-01"
+   ],
+   "test_branch": "test/wrk-04-thumbnail-processing",
+   "feat_branch": "feat/wrk-04-thumbnail-processing"
+  },
+  {
+   "id": "WRK-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Parallel segment upload",
+   "milestone": 3,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/05-worker/WRK-05-parallel-segment-upload.yml",
+   "depends_on": [
+    "WRK-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/wrk-05-parallel-segment-upload"
+  },
+  {
+   "id": "WRK-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Results, retries and DLQ",
+   "milestone": 3,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/05-worker/WRK-06-results-retries-dlq.yml",
+   "depends_on": [
+    "WRK-05"
+   ],
+   "test_branch": "test/wrk-06-results-retries-dlq",
+   "feat_branch": "feat/wrk-06-results-retries-dlq"
+  },
+  {
+   "id": "ENG-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "User and video copy listeners",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-01-copy-listeners.yml",
+   "depends_on": [
+    "PLT-06",
+    "CON-01"
+   ],
+   "test_branch": "test/eng-01-user-video-copy-listeners",
+   "feat_branch": "feat/eng-01-user-video-copy-listeners"
+  },
+  {
+   "id": "ENG-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Send a friend request",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-03-friend-request-send.yml",
+   "depends_on": [
+    "ENG-01",
+    "PLT-04"
+   ],
+   "test_branch": "test/eng-03-send-friend-request",
+   "feat_branch": "feat/eng-03-send-friend-request"
+  },
+  {
+   "id": "ENG-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Find people",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-02-find-people.yml",
+   "depends_on": [
+    "ENG-01",
+    "ENG-03"
+   ],
+   "test_branch": "test/eng-02-find-people",
+   "feat_branch": "feat/eng-02-find-people"
+  },
+  {
+   "id": "ENG-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Accept, decline or cancel a request",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-04-friend-request-answer.yml",
+   "depends_on": [
+    "ENG-03"
+   ],
+   "test_branch": "test/eng-04-accept-decline-or-cancel",
+   "feat_branch": "feat/eng-04-accept-decline-or-cancel"
+  },
+  {
+   "id": "ENG-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Friends list and remove friend",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-05-friends-list-remove.yml",
+   "depends_on": [
+    "ENG-04"
+   ],
+   "test_branch": "test/eng-05-friends-list-remove-friend",
+   "feat_branch": "feat/eng-05-friends-list-remove-friend"
+  },
+  {
+   "id": "ENG-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "gRPC AreFriends",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-06-grpc-are-friends.yml",
+   "depends_on": [
+    "ENG-04",
+    "CON-02"
+   ],
+   "test_branch": "test/eng-06-grpc-arefriends",
+   "feat_branch": "feat/eng-06-grpc-arefriends"
+  },
+  {
+   "id": "ENG-07",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Subscribe and My subscriptions",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-07-subscribe.yml",
+   "depends_on": [
+    "ENG-01",
+    "ENG-03",
+    "PLT-04"
+   ],
+   "test_branch": "test/eng-07-subscribe-my-subscriptions",
+   "feat_branch": "feat/eng-07-subscribe-my-subscriptions"
+  },
+  {
+   "id": "ENG-08",
+   "kind": "spec",
+   "track": "backend",
+   "title": "gRPC GetSubscribedChannels and ListSubscribers",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-08-grpc-subscriptions.yml",
+   "depends_on": [
+    "ENG-07",
+    "CON-02"
+   ],
+   "test_branch": "test/eng-08-grpc-getsubscribedchannels-listsubscribers",
+   "feat_branch": "feat/eng-08-grpc-getsubscribedchannels-listsubscribers"
+  },
+  {
+   "id": "ENG-09",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Like, unlike and Undo",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-09-like-unlike.yml",
+   "depends_on": [
+    "ENG-01",
+    "ENG-07"
+   ],
+   "test_branch": "test/eng-09-like-unlike-undo",
+   "feat_branch": "feat/eng-09-like-unlike-undo"
+  },
+  {
+   "id": "ENG-10",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Liked videos list and search",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-10-liked-list.yml",
+   "depends_on": [
+    "ENG-09"
+   ],
+   "test_branch": "test/eng-10-liked-videos-list-search",
+   "feat_branch": "feat/eng-10-liked-videos-list-search"
+  },
+  {
+   "id": "ENG-11",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Counts job and nightly recount",
+   "milestone": 4,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-11-counts-job-recount.yml",
+   "depends_on": [
+    "ENG-09",
+    "ENG-07",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/eng-11-counts-job-nightly-recount"
+  },
+  {
+   "id": "ENG-12",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Share a video",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-12-share-video.yml",
+   "depends_on": [
+    "ENG-05"
+   ],
+   "test_branch": "test/eng-12-share-video",
+   "feat_branch": "feat/eng-12-share-video"
+  },
+  {
+   "id": "ENG-13",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Clean-up on delete and removal",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-13-cleanup-listeners.yml",
+   "depends_on": [
+    "ENG-09",
+    "ENG-07",
+    "ENG-12"
+   ],
+   "test_branch": "test/eng-13-clean-up-delete-removal",
+   "feat_branch": "feat/eng-13-clean-up-delete-removal"
+  },
+  {
+   "id": "ENG-14",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Engagement retention jobs",
+   "milestone": 4,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/06-engagement/ENG-14-retention-jobs.yml",
+   "depends_on": [
+    "ENG-04",
+    "ENG-12",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/eng-14-engagement-retention-jobs"
+  },
+  {
+   "id": "CHT-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "User and video copy listeners",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-01-copy-listeners.yml",
+   "depends_on": [
+    "PLT-06",
+    "CON-01"
+   ],
+   "test_branch": "test/cht-01-user-video-copy-listeners",
+   "feat_branch": "feat/cht-01-user-video-copy-listeners"
+  },
+  {
+   "id": "CHT-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Create, rename and delete groups",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-02-groups.yml",
+   "depends_on": [
+    "CHT-01",
+    "PLT-04"
+   ],
+   "test_branch": "test/cht-02-create-rename-delete-groups",
+   "feat_branch": "feat/cht-02-create-rename-delete-groups"
+  },
+  {
+   "id": "CHT-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Invite a friend",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-03-invite.yml",
+   "depends_on": [
+    "CHT-02",
+    "CON-02"
+   ],
+   "test_branch": "test/cht-03-invite-friend",
+   "feat_branch": "feat/cht-03-invite-friend"
+  },
+  {
+   "id": "CHT-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Accept, decline and expire invites",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-04-invite-answer-expire.yml",
+   "depends_on": [
+    "CHT-03",
+    "PLT-07"
+   ],
+   "test_branch": "test/cht-04-accept-decline-expire-invites",
+   "feat_branch": "feat/cht-04-accept-decline-expire-invites"
+  },
+  {
+   "id": "CHT-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Leave, remove members and ownership",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-05-members.yml",
+   "depends_on": [
+    "CHT-04"
+   ],
+   "test_branch": "test/cht-05-leave-remove-members-ownership",
+   "feat_branch": "feat/cht-05-leave-remove-members-ownership"
+  },
+  {
+   "id": "CHT-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Rooms",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-06-rooms.yml",
+   "depends_on": [
+    "CHT-02",
+    "CON-02"
+   ],
+   "test_branch": "test/cht-06-rooms",
+   "feat_branch": "feat/cht-06-rooms"
+  },
+  {
+   "id": "CHT-07",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Add and remove room videos",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-07-room-videos.yml",
+   "depends_on": [
+    "CHT-06",
+    "CON-02"
+   ],
+   "test_branch": "test/cht-07-add-remove-room-videos",
+   "feat_branch": "feat/cht-07-add-remove-room-videos"
+  },
+  {
+   "id": "CHT-08",
+   "kind": "spec",
+   "track": "backend",
+   "title": "WebSocket connect and auth",
+   "milestone": 4,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-08-websocket-auth.yml",
+   "depends_on": [
+    "CHT-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/cht-08-websocket-connect-auth"
+  },
+  {
+   "id": "CHT-09",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Room messages",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-09-messages.yml",
+   "depends_on": [
+    "CHT-08",
+    "CHT-06"
+   ],
+   "test_branch": "test/cht-09-room-messages",
+   "feat_branch": "feat/cht-09-room-messages"
+  },
+  {
+   "id": "CHT-10",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Unread markers",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-10-unread.yml",
+   "depends_on": [
+    "CHT-09"
+   ],
+   "test_branch": "test/cht-10-unread-markers",
+   "feat_branch": "feat/cht-10-unread-markers"
+  },
+  {
+   "id": "CHT-11",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Reconnect catch-up",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-11-reconnect-catchup.yml",
+   "depends_on": [
+    "CHT-09"
+   ],
+   "test_branch": "test/cht-11-reconnect-catch-up",
+   "feat_branch": "feat/cht-11-reconnect-catch-up"
+  },
+  {
+   "id": "CHT-12",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Public doubts: ask, list, live",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-12-doubts-ask-list-live.yml",
+   "depends_on": [
+    "CHT-08",
+    "CHT-01"
+   ],
+   "test_branch": "test/cht-12-public-doubts-ask-list",
+   "feat_branch": "feat/cht-12-public-doubts-ask-list"
+  },
+  {
+   "id": "CHT-13",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Answers and Channel badge",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-13-answers.yml",
+   "depends_on": [
+    "CHT-12"
+   ],
+   "test_branch": "test/cht-13-answers-channel-badge",
+   "feat_branch": "feat/cht-13-answers-channel-badge"
+  },
+  {
+   "id": "CHT-14",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Solution and Helpful",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-14-solution-helpful.yml",
+   "depends_on": [
+    "CHT-13"
+   ],
+   "test_branch": "test/cht-14-solution-helpful",
+   "feat_branch": "feat/cht-14-solution-helpful"
+  },
+  {
+   "id": "CHT-15",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Edit, delete, report and remove posts",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-15-posts-edit-delete-report.yml",
+   "depends_on": [
+    "CHT-13"
+   ],
+   "test_branch": "test/cht-15-edit-delete-report-remove",
+   "feat_branch": "feat/cht-15-edit-delete-report-remove"
+  },
+  {
+   "id": "CHT-16",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Make public",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-16-make-public.yml",
+   "depends_on": [
+    "CHT-09",
+    "CHT-12"
+   ],
+   "test_branch": "test/cht-16-make-public",
+   "feat_branch": "feat/cht-16-make-public"
+  },
+  {
+   "id": "CHT-17",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Deleted video handling",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-17-video-deleted-handling.yml",
+   "depends_on": [
+    "CHT-07",
+    "CHT-12",
+    "CHT-15",
+    "PLT-07"
+   ],
+   "test_branch": "test/cht-17-deleted-video-handling",
+   "feat_branch": "feat/cht-17-deleted-video-handling"
+  },
+  {
+   "id": "CHT-18",
+   "kind": "spec",
+   "track": "backend",
+   "title": "gRPC doubt counts",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-18-grpc-doubt-counts.yml",
+   "depends_on": [
+    "CHT-14",
+    "CON-02"
+   ],
+   "test_branch": "test/cht-18-grpc-doubt-counts",
+   "feat_branch": "feat/cht-18-grpc-doubt-counts"
+  },
+  {
+   "id": "CHT-19",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Chat retention jobs",
+   "milestone": 4,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/07-chat/CHT-19-retention-jobs.yml",
+   "depends_on": [
+    "CHT-09",
+    "CHT-04",
+    "CHT-12",
+    "CHT-15",
+    "PLT-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/cht-19-chat-retention-jobs"
+  },
+  {
+   "id": "NTF-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Store and list notices",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-01-notices-store-list.yml",
+   "depends_on": [
+    "PLT-05",
+    "PLT-03"
+   ],
+   "test_branch": "test/ntf-01-store-list-notices",
+   "feat_branch": "feat/ntf-01-store-list-notices"
+  },
+  {
+   "id": "NTF-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "SSE stream",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-02-sse-stream.yml",
+   "depends_on": [
+    "NTF-01"
+   ],
+   "test_branch": "test/ntf-02-sse-stream",
+   "feat_branch": "feat/ntf-02-sse-stream"
+  },
+  {
+   "id": "NTF-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Bell count",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-03-bell-count.yml",
+   "depends_on": [
+    "NTF-01",
+    "NTF-02"
+   ],
+   "test_branch": "test/ntf-03-bell-count",
+   "feat_branch": "feat/ntf-03-bell-count"
+  },
+  {
+   "id": "NTF-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Friend notices with actions",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-05-friend-notices.yml",
+   "depends_on": [
+    "NTF-01"
+   ],
+   "test_branch": "test/ntf-05-friend-notices-actions",
+   "feat_branch": "feat/ntf-05-friend-notices-actions"
+  },
+  {
+   "id": "NTF-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Group and doubt notices",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-06-group-doubt-notices.yml",
+   "depends_on": [
+    "NTF-01"
+   ],
+   "test_branch": "test/ntf-06-group-doubt-notices",
+   "feat_branch": "feat/ntf-06-group-doubt-notices"
+  },
+  {
+   "id": "NTF-07",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Upload and video notices",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-07-upload-video-notices.yml",
+   "depends_on": [
+    "NTF-01",
+    "NTF-02"
+   ],
+   "test_branch": "test/ntf-07-upload-video-notices",
+   "feat_branch": "feat/ntf-07-upload-video-notices"
+  },
+  {
+   "id": "NTF-08",
+   "kind": "spec",
+   "track": "backend",
+   "title": "No longer available marking",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-08-unavailable-marking.yml",
+   "depends_on": [
+    "NTF-01"
+   ],
+   "test_branch": "test/ntf-08-no-longer-available-marking",
+   "feat_branch": "feat/ntf-08-no-longer-available-marking"
+  },
+  {
+   "id": "NTF-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "New video fan-out",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-04-new-video-fanout.yml",
+   "depends_on": [
+    "NTF-01",
+    "NTF-08",
+    "CON-02"
+   ],
+   "test_branch": "test/ntf-04-new-video-fan-out",
+   "feat_branch": "feat/ntf-04-new-video-fan-out"
+  },
+  {
+   "id": "NTF-09",
+   "kind": "spec",
+   "track": "backend",
+   "title": "90-day purge and removed accounts",
+   "milestone": 4,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/08-notification/NTF-09-purge-removed.yml",
+   "depends_on": [
+    "NTF-01",
+    "NTF-02",
+    "NTF-08",
+    "PLT-07"
+   ],
+   "test_branch": "test/ntf-09-90-day-purge-removed",
+   "feat_branch": "feat/ntf-09-90-day-purge-removed"
+  },
+  {
+   "id": "BFF-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Schema skeleton, auth context and DataLoader",
+   "milestone": 5,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/09-graphql/BFF-01-schema-auth-dataloader.yml",
+   "depends_on": [
+    "PLT-01",
+    "CON-02"
+   ],
+   "test_branch": "test/bff-01-schema-skeleton-auth-context",
+   "feat_branch": "feat/bff-01-schema-skeleton-auth-context"
+  },
+  {
+   "id": "BFF-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Home and search queries",
+   "milestone": 5,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/09-graphql/BFF-02-home-search.yml",
+   "depends_on": [
+    "BFF-01"
+   ],
+   "test_branch": "test/bff-02-home-search-queries",
+   "feat_branch": "feat/bff-02-home-search-queries"
+  },
+  {
+   "id": "BFF-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Watch page query",
+   "milestone": 5,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/09-graphql/BFF-03-watch-page.yml",
+   "depends_on": [
+    "BFF-01"
+   ],
+   "test_branch": "test/bff-03-watch-page-query",
+   "feat_branch": "feat/bff-03-watch-page-query"
+  },
+  {
+   "id": "BFF-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Vendor page queries",
+   "milestone": 5,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/09-graphql/BFF-04-vendor-pages.yml",
+   "depends_on": [
+    "BFF-01"
+   ],
+   "test_branch": "test/bff-04-vendor-page-queries",
+   "feat_branch": "feat/bff-04-vendor-page-queries"
+  },
+  {
+   "id": "BFF-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Admin page queries",
+   "milestone": 5,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/09-graphql/BFF-05-admin-pages.yml",
+   "depends_on": [
+    "BFF-01"
+   ],
+   "test_branch": "test/bff-05-admin-page-queries",
+   "feat_branch": "feat/bff-05-admin-page-queries"
+  },
+  {
+   "id": "BFF-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Social page queries",
+   "milestone": 5,
+   "tester": "T-API",
+   "spec_file": "sparta-spec/backend/09-graphql/BFF-06-social-pages.yml",
+   "depends_on": [
+    "BFF-01"
+   ],
+   "test_branch": "test/bff-06-social-page-queries",
+   "feat_branch": "feat/bff-06-social-page-queries"
+  },
+  {
+   "id": "PLT-13",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Seed data",
+   "milestone": 6,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-13-seed-data.yml",
+   "depends_on": [
+    "PLT-02",
+    "PLT-03",
+    "PLT-06"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-13-seed-data"
+  },
+  {
+   "id": "TST-3",
+   "kind": "task",
+   "owner": "tester",
+   "title": "Set up the system test project in tests/system/ (API flows across services on kind with seed data; W19 adds browser flows later)",
+   "milestone": 6,
+   "branch": "test/tst-3-system-test-project",
+   "depends_on": []
+  },
+  {
+   "id": "CI-T3",
+   "kind": "task",
+   "owner": "developer",
+   "title": "Workflow on main after the kind deploy and nightly: up.sh, deploy all services, run tests/system for the specs in status/specs-done.txt",
+   "milestone": 6,
+   "branch": "chore/ci-t3-run-system-tests",
+   "depends_on": [
+    "TST-3"
+   ]
+  },
+  {
+   "id": "INT-01",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Upload to watch",
+   "milestone": 6,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/backend/10-integration/INT-01-upload-to-watch.yml",
+   "depends_on": [
+    "VID-10",
+    "WRK-06",
+    "NTF-04"
+   ],
+   "test_branch": "test/int-01-upload-watch",
+   "feat_branch": "feat/int-01-upload-watch"
+  },
+  {
+   "id": "INT-02",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Delete cascade",
+   "milestone": 6,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/backend/10-integration/INT-02-delete-cascade.yml",
+   "depends_on": [
+    "INT-01",
+    "VID-16",
+    "ENG-13",
+    "CHT-17",
+    "NTF-08"
+   ],
+   "test_branch": "test/int-02-delete-cascade",
+   "feat_branch": "feat/int-02-delete-cascade"
+  },
+  {
+   "id": "INT-03",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Remove a vendor",
+   "milestone": 6,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/backend/10-integration/INT-03-remove-vendor.yml",
+   "depends_on": [
+    "INT-01",
+    "ACC-17",
+    "VID-18",
+    "ENG-13"
+   ],
+   "test_branch": "test/int-03-remove-vendor",
+   "feat_branch": "feat/int-03-remove-vendor"
+  },
+  {
+   "id": "INT-04",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Suspend a user",
+   "milestone": 6,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/backend/10-integration/INT-04-suspend-user.yml",
+   "depends_on": [
+    "INT-01",
+    "ACC-14",
+    "CHT-08",
+    "NTF-02",
+    "VID-10"
+   ],
+   "test_branch": "test/int-04-suspend-user",
+   "feat_branch": "feat/int-04-suspend-user"
+  },
+  {
+   "id": "INT-05",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Invite to a group",
+   "milestone": 6,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/backend/10-integration/INT-05-invite-to-group.yml",
+   "depends_on": [
+    "INT-01",
+    "CHT-04",
+    "ENG-06",
+    "NTF-06"
+   ],
+   "test_branch": "test/int-05-invite-group",
+   "feat_branch": "feat/int-05-invite-group"
+  },
+  {
+   "id": "INT-06",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Home feed with subscriptions",
+   "milestone": 6,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/backend/10-integration/INT-06-home-feed.yml",
+   "depends_on": [
+    "INT-01",
+    "VID-14",
+    "ENG-08",
+    "BFF-02"
+   ],
+   "test_branch": "test/int-06-home-feed-subscriptions",
+   "feat_branch": "feat/int-06-home-feed-subscriptions"
+  },
+  {
+   "id": "INT-07",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Live doubt and notice",
+   "milestone": 6,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/backend/10-integration/INT-07-live-doubt.yml",
+   "depends_on": [
+    "INT-01",
+    "CHT-13",
+    "NTF-06"
+   ],
+   "test_branch": "test/int-07-live-doubt-notice",
+   "feat_branch": "feat/int-07-live-doubt-notice"
+  },
+  {
+   "id": "W00-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Project skeleton",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-01-skeleton.yml",
+   "depends_on": [],
+   "test_branch": null,
+   "feat_branch": "feat/w00-01-project-skeleton"
+  },
+  {
+   "id": "W00-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Import rules and code checks",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-02-import-rules.yml",
+   "depends_on": [
+    "W00-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w00-02-import-rules-code-checks"
+  },
+  {
+   "id": "W00-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Types and texts from the contracts",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-03-contract-types.yml",
+   "depends_on": [
+    "W00-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w00-03-types-texts-from-contracts"
+  },
+  {
+   "id": "W00-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Fake backend",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-04-fake-backend.yml",
+   "depends_on": [
+    "W00-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w00-04-fake-backend"
+  },
+  {
+   "id": "W00-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Test setup",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-05-test-setup.yml",
+   "depends_on": [
+    "W00-04"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w00-05-test-setup"
+  },
+  {
+   "id": "W00-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Storybook",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-06-storybook.yml",
+   "depends_on": [
+    "W00-01",
+    "W00-04"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w00-06-storybook"
+  },
+  {
+   "id": "W00-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Build pipeline of the web app",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-07-pipeline.yml",
+   "depends_on": [
+    "W00-02",
+    "W00-05",
+    "W00-06"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w00-07-build-pipeline-web-app"
+  },
+  {
+   "id": "W00-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Rendering, headers and the web server release",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/00-setup/W00-08-release.yml",
+   "depends_on": [
+    "W00-01",
+    "W00-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w00-08-rendering-headers-web-server"
+  },
+  {
+   "id": "W02-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Colours, font, sizes, light and dark",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-01-tokens.yml",
+   "depends_on": [
+    "W00-06"
+   ],
+   "test_branch": "test/w02-01-colours-font-sizes-light",
+   "feat_branch": "feat/w02-01-colours-font-sizes-light"
+  },
+  {
+   "id": "W02-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Buttons, ⋮ menu and tabs",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-02-buttons.yml",
+   "depends_on": [
+    "W02-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w02-02-buttons-menu-tabs"
+  },
+  {
+   "id": "W02-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Text fields",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-03-text-fields.yml",
+   "depends_on": [
+    "W02-01"
+   ],
+   "test_branch": "test/w02-03-text-fields",
+   "feat_branch": "feat/w02-03-text-fields"
+  },
+  {
+   "id": "W02-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Choices and file chooser",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-04-choice-fields.yml",
+   "depends_on": [
+    "W02-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w02-04-choices-file-chooser"
+  },
+  {
+   "id": "W02-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Search box",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-05-search-box.yml",
+   "depends_on": [
+    "W02-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w02-05-search-box"
+  },
+  {
+   "id": "W02-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "How a form works",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-06-forms.yml",
+   "depends_on": [
+    "W02-03",
+    "W02-04"
+   ],
+   "test_branch": "test/w02-06-how-form-works",
+   "feat_branch": "feat/w02-06-how-form-works"
+  },
+  {
+   "id": "W02-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Boxes, lists and tables",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-07-lists-tables.yml",
+   "depends_on": [
+    "W02-02"
+   ],
+   "test_branch": "test/w02-07-boxes-lists-tables",
+   "feat_branch": "feat/w02-07-boxes-lists-tables"
+  },
+  {
+   "id": "W02-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Labels, badges, pictures, numbers and times",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-08-small-displays.yml",
+   "depends_on": [
+    "W02-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w02-08-labels-badges-pictures-numbers"
+  },
+  {
+   "id": "W02-09",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Dialogs",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-09-dialogs.yml",
+   "depends_on": [
+    "W02-02",
+    "W02-06"
+   ],
+   "test_branch": "test/w02-09-dialogs",
+   "feat_branch": "feat/w02-09-dialogs"
+  },
+  {
+   "id": "W02-10",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Messages",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-10-messages.yml",
+   "depends_on": [
+    "W02-02"
+   ],
+   "test_branch": "test/w02-10-messages",
+   "feat_branch": "feat/w02-10-messages"
+  },
+  {
+   "id": "W02-11",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Grey shapes and progress bar",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-11-loading.yml",
+   "depends_on": [
+    "W02-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w02-11-grey-shapes-progress-bar"
+  },
+  {
+   "id": "W02-12",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Page buttons and Load more",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/02-ui-kit/W02-12-paging.yml",
+   "depends_on": [
+    "W02-02",
+    "W02-10"
+   ],
+   "test_branch": "test/w02-12-page-buttons-load-more",
+   "feat_branch": "feat/w02-12-page-buttons-load-more"
+  },
+  {
+   "id": "W03-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Announcements",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-01-announcements.yml",
+   "depends_on": [
+    "W00-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w03-01-announcements"
+  },
+  {
+   "id": "W03-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "The way of one call",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-02-calls.yml",
+   "depends_on": [
+    "W00-03",
+    "W00-04"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w03-02-way-one-call"
+  },
+  {
+   "id": "W03-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Errors and trying again",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-03-errors-retries.yml",
+   "depends_on": [
+    "W03-02"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w03-03-errors-trying-again"
+  },
+  {
+   "id": "W03-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Reusing loaded data",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-06-loaded-data.yml",
+   "depends_on": [
+    "W03-03"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w03-06-reusing-loaded-data"
+  },
+  {
+   "id": "W03-11",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Web server session",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-11-web-session.yml",
+   "depends_on": [
+    "W00-03",
+    "W00-04"
+   ],
+   "test_branch": "test/w03-11-web-server-session",
+   "feat_branch": "feat/w03-11-web-server-session"
+  },
+  {
+   "id": "W03-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Session and renewing",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-04-session.yml",
+   "depends_on": [
+    "W03-02",
+    "W03-01",
+    "W03-11"
+   ],
+   "test_branch": "test/w03-04-session-renewing",
+   "feat_branch": "feat/w03-04-session-renewing"
+  },
+  {
+   "id": "W03-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Log out and end of the session",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-05-session-end.yml",
+   "depends_on": [
+    "W03-04"
+   ],
+   "test_branch": "test/w03-05-log-out-end-session",
+   "feat_branch": "feat/w03-05-log-out-end-session"
+  },
+  {
+   "id": "W03-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Chat connection",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-07-chat-connection.yml",
+   "depends_on": [
+    "W03-04",
+    "W03-06"
+   ],
+   "test_branch": "test/w03-07-chat-connection",
+   "feat_branch": "feat/w03-07-chat-connection"
+  },
+  {
+   "id": "W03-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Notification stream",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-08-notice-stream.yml",
+   "depends_on": [
+    "W03-04"
+   ],
+   "test_branch": "test/w03-08-notification-stream",
+   "feat_branch": "feat/w03-08-notification-stream"
+  },
+  {
+   "id": "W03-09",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Connection state",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-09-connection-state.yml",
+   "depends_on": [
+    "W03-07",
+    "W03-08"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w03-09-connection-state"
+  },
+  {
+   "id": "W03-10",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Saving on the device",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/03-api-client/W03-10-device-storage.yml",
+   "depends_on": [
+    "W03-05"
+   ],
+   "test_branch": "test/w03-10-saving-device",
+   "feat_branch": "feat/w03-10-saving-device"
+  },
+  {
+   "id": "W05-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Short numbers and lengths",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/05-video-pieces/W05-01-numbers.yml",
+   "depends_on": [
+    "W00-01"
+   ],
+   "test_branch": "test/w05-01-short-numbers-lengths",
+   "feat_branch": "feat/w05-01-short-numbers-lengths"
+  },
+  {
+   "id": "W05-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Video card and grid",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/05-video-pieces/W05-02-card.yml",
+   "depends_on": [
+    "W05-01",
+    "W02-08",
+    "W02-11"
+   ],
+   "test_branch": "test/w05-02-video-card-grid",
+   "feat_branch": "feat/w05-02-video-card-grid"
+  },
+  {
+   "id": "W05-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Like button",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/05-video-pieces/W05-03-like.yml",
+   "depends_on": [
+    "W03-06",
+    "W02-02"
+   ],
+   "test_branch": "test/w05-03-like-button",
+   "feat_branch": "feat/w05-03-like-button"
+  },
+  {
+   "id": "W05-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Subscribe button",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/05-video-pieces/W05-04-subscribe.yml",
+   "depends_on": [
+    "W05-03"
+   ],
+   "test_branch": "test/w05-04-subscribe-button",
+   "feat_branch": "feat/w05-04-subscribe-button"
+  },
+  {
+   "id": "W05-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Video details",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/05-video-pieces/W05-05-details.yml",
+   "depends_on": [
+    "W03-06"
+   ],
+   "test_branch": "test/w05-05-video-details",
+   "feat_branch": "feat/w05-05-video-details"
+  },
+  {
+   "id": "W04-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Starting a video",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/04-player/W04-01-start.yml",
+   "depends_on": [
+    "W05-05",
+    "W03-01"
+   ],
+   "test_branch": "test/w04-01-starting-video",
+   "feat_branch": "feat/w04-01-starting-video"
+  },
+  {
+   "id": "W04-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Access to the video files",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/04-player/W04-02-access.yml",
+   "depends_on": [
+    "W04-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w04-02-access-video-files"
+  },
+  {
+   "id": "W04-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Controls and keyboard",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/04-player/W04-03-controls.yml",
+   "depends_on": [
+    "W04-01",
+    "W02-02"
+   ],
+   "test_branch": "test/w04-03-controls-keyboard",
+   "feat_branch": "feat/w04-03-controls-keyboard"
+  },
+  {
+   "id": "W04-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Quality",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/04-player/W04-04-quality.yml",
+   "depends_on": [
+    "W04-01"
+   ],
+   "test_branch": "test/w04-04-quality",
+   "feat_branch": "feat/w04-04-quality"
+  },
+  {
+   "id": "W04-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "States and errors",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/04-player/W04-05-states-errors.yml",
+   "depends_on": [
+    "W04-02",
+    "W04-04"
+   ],
+   "test_branch": "test/w04-05-states-errors",
+   "feat_branch": "feat/w04-05-states-errors"
+  },
+  {
+   "id": "W04-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Resume and saved position",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/04-player/W04-06-resume.yml",
+   "depends_on": [
+    "W04-01",
+    "W03-06"
+   ],
+   "test_branch": "test/w04-06-resume-saved-position",
+   "feat_branch": "feat/w04-06-resume-saved-position"
+  },
+  {
+   "id": "W04-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Counting a view",
+   "milestone": 7,
+   "tester": "T-PLAN",
+   "spec_file": "sparta-spec/frontend/04-player/W04-07-view-count.yml",
+   "depends_on": [
+    "W04-06"
+   ],
+   "test_branch": "test/w04-07-counting-view",
+   "feat_branch": "feat/w04-07-counting-view"
+  },
+  {
+   "id": "W04-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Several tabs, browsers and phones",
+   "milestone": 7,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/04-player/W04-08-tabs-devices.yml",
+   "depends_on": [
+    "W04-03",
+    "W04-05"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w04-08-several-tabs-browsers-phones"
+  },
+  {
+   "id": "TST-2",
+   "kind": "task",
+   "owner": "tester",
+   "title": "Set up the browser test project in tests/e2e/ (Playwright, Chromium/Firefox/WebKit, against the built web app + fake backend, tags in test titles)",
+   "milestone": 8,
+   "branch": "test/tst-2-e2e-test-project",
+   "depends_on": []
+  },
+  {
+   "id": "CI-T2",
+   "kind": "task",
+   "owner": "developer",
+   "title": "CI job in _web.yml: build the web app, start it with the fake backend, run the e2e tester tests whose tag is in status/specs-done.txt",
+   "milestone": 8,
+   "branch": "chore/ci-t2-run-e2e-tester-tests",
+   "depends_on": [
+    "TST-2"
+   ]
+  },
+  {
+   "id": "W01-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Addresses and page map",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-01-routes.yml",
+   "depends_on": [
+    "W00-02",
+    "W02-11"
+   ],
+   "test_branch": "test/w01-01-addresses-page-map",
+   "feat_branch": "feat/w01-01-addresses-page-map"
+  },
+  {
+   "id": "W01-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Checks before a page opens",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-02-page-checks.yml",
+   "depends_on": [
+    "W01-01",
+    "W03-05"
+   ],
+   "test_branch": "test/w01-02-checks-before-page-opens",
+   "feat_branch": "feat/w01-02-checks-before-page-opens"
+  },
+  {
+   "id": "W01-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Visitor layout",
+   "milestone": 8,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-03-visitor-layout.yml",
+   "depends_on": [
+    "W01-01",
+    "W02-07"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/w01-03-visitor-layout"
+  },
+  {
+   "id": "W01-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "App layout",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-04-app-layout.yml",
+   "depends_on": [
+    "W01-02",
+    "W02-08",
+    "W02-09",
+    "W02-10"
+   ],
+   "test_branch": "test/w01-04-app-layout",
+   "feat_branch": "feat/w01-04-app-layout"
+  },
+  {
+   "id": "W01-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Moving between pages",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-05-moving.yml",
+   "depends_on": [
+    "W01-04"
+   ],
+   "test_branch": "test/w01-05-moving-between-pages",
+   "feat_branch": "feat/w01-05-moving-between-pages"
+  },
+  {
+   "id": "W01-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Light and dark switch",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-06-theme-switch.yml",
+   "depends_on": [
+    "W01-04",
+    "W02-01"
+   ],
+   "test_branch": "test/w01-06-light-dark-switch",
+   "feat_branch": "feat/w01-06-light-dark-switch"
+  },
+  {
+   "id": "W01-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "When the backend says no",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-07-refusals.yml",
+   "depends_on": [
+    "W01-02",
+    "W03-03",
+    "W02-10"
+   ],
+   "test_branch": "test/w01-07-when-backend-says-no",
+   "feat_branch": "feat/w01-07-when-backend-says-no"
+  },
+  {
+   "id": "W01-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Offline bar and session messages",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/01-app-shell/W01-08-bars.yml",
+   "depends_on": [
+    "W01-04",
+    "W03-09"
+   ],
+   "test_branch": "test/w01-08-offline-bar-session-messages",
+   "feat_branch": "feat/w01-08-offline-bar-session-messages"
+  },
+  {
+   "id": "W06-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Log in",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-01-login.yml",
+   "depends_on": [
+    "W01-03",
+    "W02-06"
+   ],
+   "test_branch": "test/w06-01-log",
+   "feat_branch": "feat/w06-01-log"
+  },
+  {
+   "id": "W06-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Sign up",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-02-signup-form.yml",
+   "depends_on": [
+    "W06-01"
+   ],
+   "test_branch": "test/w06-02-sign-up",
+   "feat_branch": "feat/w06-02-sign-up"
+  },
+  {
+   "id": "W06-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Sign up: enter code",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-03-signup-code.yml",
+   "depends_on": [
+    "W06-02"
+   ],
+   "test_branch": "test/w06-03-sign-up-enter-code",
+   "feat_branch": "feat/w06-03-sign-up-enter-code"
+  },
+  {
+   "id": "W06-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Forgot password: email and code",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-04-forgot.yml",
+   "depends_on": [
+    "W06-03"
+   ],
+   "test_branch": "test/w06-04-forgot-password-email-code",
+   "feat_branch": "feat/w06-04-forgot-password-email-code"
+  },
+  {
+   "id": "W06-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Forgot password: new password",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-05-new-password.yml",
+   "depends_on": [
+    "W06-04"
+   ],
+   "test_branch": "test/w06-05-forgot-password-new-password",
+   "feat_branch": "feat/w06-05-forgot-password-new-password"
+  },
+  {
+   "id": "W06-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Vendor invitation",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-06-invitation.yml",
+   "depends_on": [
+    "W06-02"
+   ],
+   "test_branch": "test/w06-06-vendor-invitation",
+   "feat_branch": "feat/w06-06-vendor-invitation"
+  },
+  {
+   "id": "W06-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "My profile",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-07-profile.yml",
+   "depends_on": [
+    "W01-04",
+    "W02-06"
+   ],
+   "test_branch": "test/w06-07-my-profile",
+   "feat_branch": "feat/w06-07-my-profile"
+  },
+  {
+   "id": "W06-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Change password and My account",
+   "milestone": 8,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/06-auth/W06-08-password.yml",
+   "depends_on": [
+    "W06-07"
+   ],
+   "test_branch": "test/w06-08-change-password-my-account",
+   "feat_branch": "feat/w06-08-change-password-my-account"
+  },
+  {
+   "id": "W07-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Long lists of videos",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-01-long-lists.yml",
+   "depends_on": [
+    "W05-02",
+    "W02-12"
+   ],
+   "test_branch": "test/w07-01-long-lists-videos",
+   "feat_branch": "feat/w07-01-long-lists-videos"
+  },
+  {
+   "id": "W07-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Home",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-02-home.yml",
+   "depends_on": [
+    "W07-01",
+    "W01-05"
+   ],
+   "test_branch": "test/w07-02-home",
+   "feat_branch": "feat/w07-02-home"
+  },
+  {
+   "id": "W07-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Subscriptions feed",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-03-feed.yml",
+   "depends_on": [
+    "W07-01"
+   ],
+   "test_branch": "test/w07-03-subscriptions-feed",
+   "feat_branch": "feat/w07-03-subscriptions-feed"
+  },
+  {
+   "id": "W07-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Search box with suggestions",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-04-search-box.yml",
+   "depends_on": [
+    "W02-05",
+    "W03-06"
+   ],
+   "test_branch": "test/w07-04-search-box-suggestions",
+   "feat_branch": "feat/w07-04-search-box-suggestions"
+  },
+  {
+   "id": "W07-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Recent searches",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-05-recent-searches.yml",
+   "depends_on": [
+    "W07-04",
+    "W03-10"
+   ],
+   "test_branch": "test/w07-05-recent-searches",
+   "feat_branch": "feat/w07-05-recent-searches"
+  },
+  {
+   "id": "W07-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Search results",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-06-results.yml",
+   "depends_on": [
+    "W07-01",
+    "W07-04",
+    "W05-04"
+   ],
+   "test_branch": "test/w07-06-search-results",
+   "feat_branch": "feat/w07-06-search-results"
+  },
+  {
+   "id": "W07-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Channel page",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-07-channel.yml",
+   "depends_on": [
+    "W07-01",
+    "W05-04"
+   ],
+   "test_branch": "test/w07-07-channel-page",
+   "feat_branch": "feat/w07-07-channel-page"
+  },
+  {
+   "id": "W07-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Video picker",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/07-discovery/W07-08-video-picker.yml",
+   "depends_on": [
+    "W07-04",
+    "W05-02"
+   ],
+   "test_branch": "test/w07-08-video-picker",
+   "feat_branch": "feat/w07-08-video-picker"
+  },
+  {
+   "id": "W08-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Details below the player",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/08-watch/W08-01-details.yml",
+   "depends_on": [
+    "W05-05",
+    "W05-03",
+    "W05-04"
+   ],
+   "test_branch": "test/w08-01-details-below-player",
+   "feat_branch": "feat/w08-01-details-below-player"
+  },
+  {
+   "id": "W08-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Share",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/08-watch/W08-02-share.yml",
+   "depends_on": [
+    "W08-01",
+    "W02-09"
+   ],
+   "test_branch": "test/w08-02-share",
+   "feat_branch": "feat/w08-02-share"
+  },
+  {
+   "id": "W08-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Chat panel",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/08-watch/W08-03-chat-panel.yml",
+   "depends_on": [
+    "W02-02"
+   ],
+   "test_branch": "test/w08-03-chat-panel",
+   "feat_branch": "feat/w08-03-chat-panel"
+  },
+  {
+   "id": "W10-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Library lists",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/10-library/W10-01-list-piece.yml",
+   "depends_on": [
+    "W02-12",
+    "W02-05"
+   ],
+   "test_branch": "test/w10-01-library-lists",
+   "feat_branch": "feat/w10-01-library-lists"
+  },
+  {
+   "id": "W10-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Watch history",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/10-library/W10-02-history.yml",
+   "depends_on": [
+    "W10-01",
+    "W05-02"
+   ],
+   "test_branch": "test/w10-02-watch-history",
+   "feat_branch": "feat/w10-02-watch-history"
+  },
+  {
+   "id": "W10-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Liked videos",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/10-library/W10-03-liked.yml",
+   "depends_on": [
+    "W10-01",
+    "W05-03"
+   ],
+   "test_branch": "test/w10-03-liked-videos",
+   "feat_branch": "feat/w10-03-liked-videos"
+  },
+  {
+   "id": "W10-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "My subscriptions",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/10-library/W10-04-subscriptions.yml",
+   "depends_on": [
+    "W10-01",
+    "W05-04"
+   ],
+   "test_branch": "test/w10-04-my-subscriptions",
+   "feat_branch": "feat/w10-04-my-subscriptions"
+  },
+  {
+   "id": "W14-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Vendor dashboard",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/14-vendor-videos/W14-01-dashboard.yml",
+   "depends_on": [
+    "W01-05",
+    "W05-01",
+    "W02-08"
+   ],
+   "test_branch": "test/w14-01-vendor-dashboard",
+   "feat_branch": "feat/w14-01-vendor-dashboard"
+  },
+  {
+   "id": "W14-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "My videos",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/14-vendor-videos/W14-02-my-videos.yml",
+   "depends_on": [
+    "W02-07",
+    "W02-12"
+   ],
+   "test_branch": "test/w14-02-my-videos",
+   "feat_branch": "feat/w14-02-my-videos"
+  },
+  {
+   "id": "W14-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Searching my videos",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/14-vendor-videos/W14-03-search.yml",
+   "depends_on": [
+    "W14-02",
+    "W02-05"
+   ],
+   "test_branch": "test/w14-03-searching-my-videos",
+   "feat_branch": "feat/w14-03-searching-my-videos"
+  },
+  {
+   "id": "W14-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Deleting a video",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/14-vendor-videos/W14-04-delete.yml",
+   "depends_on": [
+    "W14-02",
+    "W02-09"
+   ],
+   "test_branch": "test/w14-04-deleting-video",
+   "feat_branch": "feat/w14-04-deleting-video"
+  },
+  {
+   "id": "W15-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Content-rights statement",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-01-rights.yml",
+   "depends_on": [
+    "W01-05"
+   ],
+   "test_branch": "test/w15-01-content-rights-statement",
+   "feat_branch": "feat/w15-01-content-rights-statement"
+  },
+  {
+   "id": "W15-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Upload form and file checks",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-02-form.yml",
+   "depends_on": [
+    "W15-01",
+    "W02-06"
+   ],
+   "test_branch": "test/w15-02-upload-form-file-checks",
+   "feat_branch": "feat/w15-02-upload-form-file-checks"
+  },
+  {
+   "id": "W15-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Sending the file in parts",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-03-parts.yml",
+   "depends_on": [
+    "W15-02"
+   ],
+   "test_branch": "test/w15-03-sending-file-parts",
+   "feat_branch": "feat/w15-03-sending-file-parts"
+  },
+  {
+   "id": "W15-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Progress box",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-04-box.yml",
+   "depends_on": [
+    "W15-03",
+    "W02-11"
+   ],
+   "test_branch": "test/w15-04-progress-box",
+   "feat_branch": "feat/w15-04-progress-box"
+  },
+  {
+   "id": "W15-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Pause, resume and network lost",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-05-pause.yml",
+   "depends_on": [
+    "W15-04"
+   ],
+   "test_branch": "test/w15-05-pause-resume-network-lost",
+   "feat_branch": "feat/w15-05-pause-resume-network-lost"
+  },
+  {
+   "id": "W15-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Cancel and closing the tab",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-06-cancel.yml",
+   "depends_on": [
+    "W15-04",
+    "W02-09"
+   ],
+   "test_branch": "test/w15-06-cancel-closing-tab",
+   "feat_branch": "feat/w15-06-cancel-closing-tab"
+  },
+  {
+   "id": "W15-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Finishing",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-07-finish.yml",
+   "depends_on": [
+    "W15-04"
+   ],
+   "test_branch": "test/w15-07-finishing",
+   "feat_branch": "feat/w15-07-finishing"
+  },
+  {
+   "id": "W15-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "While an upload runs",
+   "milestone": 9,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/15-upload/W15-08-around.yml",
+   "depends_on": [
+    "W15-05",
+    "W15-06",
+    "W15-07"
+   ],
+   "test_branch": "test/w15-08-while-an-upload-runs",
+   "feat_branch": "feat/w15-08-while-an-upload-runs"
+  },
+  {
+   "id": "W09-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "List of doubts",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-01-list.yml",
+   "depends_on": [
+    "W03-06",
+    "W02-12"
+   ],
+   "test_branch": "test/w09-01-list-doubts",
+   "feat_branch": "feat/w09-01-list-doubts"
+  },
+  {
+   "id": "W09-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Live updates of doubts",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-02-live.yml",
+   "depends_on": [
+    "W09-01",
+    "W03-07"
+   ],
+   "test_branch": "test/w09-02-live-updates-doubts",
+   "feat_branch": "feat/w09-02-live-updates-doubts"
+  },
+  {
+   "id": "W09-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Asking and answering",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-03-write.yml",
+   "depends_on": [
+    "W09-02",
+    "W02-06"
+   ],
+   "test_branch": "test/w09-03-asking-answering",
+   "feat_branch": "feat/w09-03-asking-answering"
+  },
+  {
+   "id": "W09-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Edit and delete",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-04-own-posts.yml",
+   "depends_on": [
+    "W09-03",
+    "W02-09"
+   ],
+   "test_branch": "test/w09-04-edit-delete",
+   "feat_branch": "feat/w09-04-edit-delete"
+  },
+  {
+   "id": "W09-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Helpful and Solution",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-05-helpful-solution.yml",
+   "depends_on": [
+    "W09-02"
+   ],
+   "test_branch": "test/w09-05-helpful-solution",
+   "feat_branch": "feat/w09-05-helpful-solution"
+  },
+  {
+   "id": "W09-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Report, and what the vendor can do",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-06-report-remove.yml",
+   "depends_on": [
+    "W09-04"
+   ],
+   "test_branch": "test/w09-06-report-what-vendor-can",
+   "feat_branch": "feat/w09-06-report-what-vendor-can"
+  },
+  {
+   "id": "W09-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Discussion of a deleted video",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-07-deleted-video.yml",
+   "depends_on": [
+    "W09-01"
+   ],
+   "test_branch": "test/w09-07-discussion-deleted-video",
+   "feat_branch": "feat/w09-07-discussion-deleted-video"
+  },
+  {
+   "id": "W09-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Address of one doubt",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/09-doubts/W09-08-doubt-address.yml",
+   "depends_on": [
+    "W09-01",
+    "W01-07"
+   ],
+   "test_branch": "test/w09-08-address-one-doubt",
+   "feat_branch": "feat/w09-08-address-one-doubt"
+  },
+  {
+   "id": "W11-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Friends list",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/11-friends/W11-01-friends.yml",
+   "depends_on": [
+    "W01-05",
+    "W02-12"
+   ],
+   "test_branch": "test/w11-01-friends-list",
+   "feat_branch": "feat/w11-01-friends-list"
+  },
+  {
+   "id": "W11-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Friend requests",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/11-friends/W11-02-requests.yml",
+   "depends_on": [
+    "W11-01"
+   ],
+   "test_branch": "test/w11-02-friend-requests",
+   "feat_branch": "feat/w11-02-friend-requests"
+  },
+  {
+   "id": "W11-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Find people",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/11-friends/W11-03-find.yml",
+   "depends_on": [
+    "W11-02"
+   ],
+   "test_branch": "test/w11-03-find-people",
+   "feat_branch": "feat/w11-03-find-people"
+  },
+  {
+   "id": "W11-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Live changes and menu number",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/11-friends/W11-04-live.yml",
+   "depends_on": [
+    "W11-02",
+    "W03-08"
+   ],
+   "test_branch": "test/w11-04-live-changes-menu-number",
+   "feat_branch": "feat/w11-04-live-changes-menu-number"
+  },
+  {
+   "id": "W11-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Friend picker",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/11-friends/W11-05-picker.yml",
+   "depends_on": [
+    "W11-01"
+   ],
+   "test_branch": "test/w11-05-friend-picker",
+   "feat_branch": "feat/w11-05-friend-picker"
+  },
+  {
+   "id": "W12-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "My groups",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-01-my-groups.yml",
+   "depends_on": [
+    "W01-05",
+    "W02-12"
+   ],
+   "test_branch": "test/w12-01-my-groups",
+   "feat_branch": "feat/w12-01-my-groups"
+  },
+  {
+   "id": "W12-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Group invitations",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-02-invitations.yml",
+   "depends_on": [
+    "W12-01"
+   ],
+   "test_branch": "test/w12-02-group-invitations",
+   "feat_branch": "feat/w12-02-group-invitations"
+  },
+  {
+   "id": "W12-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Group and its members",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-03-group.yml",
+   "depends_on": [
+    "W12-01"
+   ],
+   "test_branch": "test/w12-03-group-its-members",
+   "feat_branch": "feat/w12-03-group-its-members"
+  },
+  {
+   "id": "W12-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "What the owner can do",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-04-owner.yml",
+   "depends_on": [
+    "W12-03"
+   ],
+   "test_branch": "test/w12-04-what-owner-can-do",
+   "feat_branch": "feat/w12-04-what-owner-can-do"
+  },
+  {
+   "id": "W12-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Rooms",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-05-rooms.yml",
+   "depends_on": [
+    "W12-03"
+   ],
+   "test_branch": "test/w12-05-rooms",
+   "feat_branch": "feat/w12-05-rooms"
+  },
+  {
+   "id": "W12-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Room chat: reading",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-06-chat-read.yml",
+   "depends_on": [
+    "W12-05",
+    "W03-07"
+   ],
+   "test_branch": "test/w12-06-room-chat-reading",
+   "feat_branch": "feat/w12-06-room-chat-reading"
+  },
+  {
+   "id": "W12-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Room chat: sending",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-07-chat-send.yml",
+   "depends_on": [
+    "W12-06"
+   ],
+   "test_branch": "test/w12-07-room-chat-sending",
+   "feat_branch": "feat/w12-07-room-chat-sending"
+  },
+  {
+   "id": "W12-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Messages without internet",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-08-chat-offline.yml",
+   "depends_on": [
+    "W12-07",
+    "W03-10"
+   ],
+   "test_branch": "test/w12-08-messages-without-internet",
+   "feat_branch": "feat/w12-08-messages-without-internet"
+  },
+  {
+   "id": "W12-09",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Edit, delete and Make public",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-09-chat-actions.yml",
+   "depends_on": [
+    "W12-07"
+   ],
+   "test_branch": "test/w12-09-edit-delete-make-public",
+   "feat_branch": "feat/w12-09-edit-delete-make-public"
+  },
+  {
+   "id": "W12-10",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Losing access to a room",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-10-access-lost.yml",
+   "depends_on": [
+    "W12-06"
+   ],
+   "test_branch": "test/w12-10-losing-access-room",
+   "feat_branch": "feat/w12-10-losing-access-room"
+  },
+  {
+   "id": "W12-11",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Add to room",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-11-add-to-room.yml",
+   "depends_on": [
+    "W12-05"
+   ],
+   "test_branch": "test/w12-11-add-room",
+   "feat_branch": "feat/w12-11-add-room"
+  },
+  {
+   "id": "W12-12",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Numbers in the menu",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/12-groups/W12-12-numbers.yml",
+   "depends_on": [
+    "W12-06",
+    "W12-08"
+   ],
+   "test_branch": "test/w12-12-numbers-menu",
+   "feat_branch": "feat/w12-12-numbers-menu"
+  },
+  {
+   "id": "W13-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "List of notifications",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/13-notifications/W13-01-list.yml",
+   "depends_on": [
+    "W01-05",
+    "W02-12"
+   ],
+   "test_branch": "test/w13-01-list-notifications",
+   "feat_branch": "feat/w13-01-list-notifications"
+  },
+  {
+   "id": "W13-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "What a click opens",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/13-notifications/W13-02-open.yml",
+   "depends_on": [
+    "W13-01"
+   ],
+   "test_branch": "test/w13-02-what-click-opens",
+   "feat_branch": "feat/w13-02-what-click-opens"
+  },
+  {
+   "id": "W13-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Mark as read and delete",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/13-notifications/W13-03-read-delete.yml",
+   "depends_on": [
+    "W13-01"
+   ],
+   "test_branch": "test/w13-03-mark-as-read-delete",
+   "feat_branch": "feat/w13-03-mark-as-read-delete"
+  },
+  {
+   "id": "W13-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Accept and Decline in the list",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/13-notifications/W13-04-answer.yml",
+   "depends_on": [
+    "W13-01"
+   ],
+   "test_branch": "test/w13-04-accept-decline-list",
+   "feat_branch": "feat/w13-04-accept-decline-list"
+  },
+  {
+   "id": "W13-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Bell and live changes",
+   "milestone": 10,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/13-notifications/W13-05-bell.yml",
+   "depends_on": [
+    "W13-01",
+    "W03-08"
+   ],
+   "test_branch": "test/w13-05-bell-live-changes",
+   "feat_branch": "feat/w13-05-bell-live-changes"
+  },
+  {
+   "id": "W16-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Admin lists",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-01-list-piece.yml",
+   "depends_on": [
+    "W02-07",
+    "W02-12",
+    "W02-05",
+    "W01-05"
+   ],
+   "test_branch": "test/w16-01-admin-lists",
+   "feat_branch": "feat/w16-01-admin-lists"
+  },
+  {
+   "id": "W16-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Admin home",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-02-home.yml",
+   "depends_on": [
+    "W16-01"
+   ],
+   "test_branch": "test/w16-02-admin-home",
+   "feat_branch": "feat/w16-02-admin-home"
+  },
+  {
+   "id": "W16-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Customers",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-03-customers.yml",
+   "depends_on": [
+    "W16-01"
+   ],
+   "test_branch": "test/w16-03-customers",
+   "feat_branch": "feat/w16-03-customers"
+  },
+  {
+   "id": "W16-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Vendors",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-04-vendors.yml",
+   "depends_on": [
+    "W16-01"
+   ],
+   "test_branch": "test/w16-04-vendors",
+   "feat_branch": "feat/w16-04-vendors"
+  },
+  {
+   "id": "W16-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Suspend and reactivate",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-05-suspend.yml",
+   "depends_on": [
+    "W16-03",
+    "W16-04",
+    "W02-09"
+   ],
+   "test_branch": "test/w16-05-suspend-reactivate",
+   "feat_branch": "feat/w16-05-suspend-reactivate"
+  },
+  {
+   "id": "W16-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Create, invite and rename a vendor",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-06-create-rename.yml",
+   "depends_on": [
+    "W16-04",
+    "W02-09"
+   ],
+   "test_branch": "test/w16-06-create-invite-rename-vendor",
+   "feat_branch": "feat/w16-06-create-invite-rename-vendor"
+  },
+  {
+   "id": "W16-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Remove a vendor",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-07-remove.yml",
+   "depends_on": [
+    "W16-04",
+    "W02-09"
+   ],
+   "test_branch": "test/w16-07-remove-vendor",
+   "feat_branch": "feat/w16-07-remove-vendor"
+  },
+  {
+   "id": "W16-08",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Reported delete reasons",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-08-reasons.yml",
+   "depends_on": [
+    "W16-01"
+   ],
+   "test_branch": "test/w16-08-reported-delete-reasons",
+   "feat_branch": "feat/w16-08-reported-delete-reasons"
+  },
+  {
+   "id": "W16-09",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Feedback of customers",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-09-feedback.yml",
+   "depends_on": [
+    "W16-01",
+    "W02-09"
+   ],
+   "test_branch": "test/w16-09-feedback-customers",
+   "feat_branch": "feat/w16-09-feedback-customers"
+  },
+  {
+   "id": "W16-10",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Action log",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/16-admin/W16-10-log.yml",
+   "depends_on": [
+    "W16-01"
+   ],
+   "test_branch": "test/w16-10-action-log",
+   "feat_branch": "feat/w16-10-action-log"
+  },
+  {
+   "id": "W17-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Send feedback",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/17-feedback-info/W17-01-feedback.yml",
+   "depends_on": [
+    "W01-05",
+    "W02-06"
+   ],
+   "test_branch": "test/w17-01-send-feedback",
+   "feat_branch": "feat/w17-01-send-feedback"
+  },
+  {
+   "id": "W17-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "About",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/17-feedback-info/W17-02-about.yml",
+   "depends_on": [
+    "W01-03",
+    "W01-04",
+    "W00-08"
+   ],
+   "test_branch": "test/w17-02-about",
+   "feat_branch": "feat/w17-02-about"
+  },
+  {
+   "id": "W17-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Privacy",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/17-feedback-info/W17-03-privacy.yml",
+   "depends_on": [
+    "W17-02"
+   ],
+   "test_branch": "test/w17-03-privacy",
+   "feat_branch": "feat/w17-03-privacy"
+  },
+  {
+   "id": "W18-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Top bar, side menu and upload box",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/18-pages/W18-01-menu-bar.yml",
+   "depends_on": [
+    "W01-08",
+    "W07-05",
+    "W13-05",
+    "W11-04",
+    "W12-12",
+    "W16-09",
+    "W15-08"
+   ],
+   "test_branch": "test/w18-01-top-bar-side-menu",
+   "feat_branch": "feat/w18-01-top-bar-side-menu"
+  },
+  {
+   "id": "W18-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Watch page",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/18-pages/W18-02-watch.yml",
+   "depends_on": [
+    "W04-08",
+    "W04-07",
+    "W08-02",
+    "W08-03",
+    "W09-06",
+    "W11-05",
+    "W12-11",
+    "W12-09"
+   ],
+   "test_branch": "test/w18-02-watch-page",
+   "feat_branch": "feat/w18-02-watch-page"
+  },
+  {
+   "id": "W18-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Room page",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/18-pages/W18-03-room.yml",
+   "depends_on": [
+    "W04-08",
+    "W04-07",
+    "W07-08",
+    "W12-09",
+    "W12-10",
+    "W12-08"
+   ],
+   "test_branch": "test/w18-03-room-page",
+   "feat_branch": "feat/w18-03-room-page"
+  },
+  {
+   "id": "W18-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Group page",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/18-pages/W18-04-group.yml",
+   "depends_on": [
+    "W11-05",
+    "W07-08",
+    "W12-04",
+    "W12-05"
+   ],
+   "test_branch": "test/w18-04-group-page",
+   "feat_branch": "feat/w18-04-group-page"
+  },
+  {
+   "id": "W18-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "My video and its doubts",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/18-pages/W18-05-vendor-video.yml",
+   "depends_on": [
+    "W04-08",
+    "W09-06",
+    "W14-04"
+   ],
+   "test_branch": "test/w18-05-my-video-its-doubts",
+   "feat_branch": "feat/w18-05-my-video-its-doubts"
+  },
+  {
+   "id": "W18-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Notifications page",
+   "milestone": 11,
+   "tester": "T-E2E",
+   "spec_file": "sparta-spec/frontend/18-pages/W18-06-notifications.yml",
+   "depends_on": [
+    "W13-02",
+    "W13-03",
+    "W13-04",
+    "W11-02",
+    "W12-02",
+    "W09-08"
+   ],
+   "test_branch": "test/w18-06-notifications-page",
+   "feat_branch": "feat/w18-06-notifications-page"
+  },
+  {
+   "id": "W19-01",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Access by role",
+   "milestone": 12,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/frontend/19-whole-app/W19-01-access.yml",
+   "depends_on": [
+    "W18-01",
+    "W18-02",
+    "W18-03",
+    "W18-04",
+    "W18-05",
+    "W18-06"
+   ],
+   "test_branch": "test/w19-01-access-by-role",
+   "feat_branch": "feat/w19-01-access-by-role"
+  },
+  {
+   "id": "W19-02",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Main journeys with the real backend",
+   "milestone": 12,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/frontend/19-whole-app/W19-02-journeys.yml",
+   "depends_on": [
+    "W19-01"
+   ],
+   "test_branch": "test/w19-02-main-journeys-real-backend",
+   "feat_branch": "feat/w19-02-main-journeys-real-backend"
+  },
+  {
+   "id": "W19-03",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Security check of the web app",
+   "milestone": 12,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/frontend/19-whole-app/W19-03-security.yml",
+   "depends_on": [
+    "W18-01"
+   ],
+   "test_branch": "test/w19-03-security-check-web-app",
+   "feat_branch": "feat/w19-03-security-check-web-app"
+  },
+  {
+   "id": "W19-04",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Accessibility and keyboard",
+   "milestone": 12,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/frontend/19-whole-app/W19-04-accessibility.yml",
+   "depends_on": [
+    "W18-06"
+   ],
+   "test_branch": "test/w19-04-accessibility-keyboard",
+   "feat_branch": "feat/w19-04-accessibility-keyboard"
+  },
+  {
+   "id": "W19-05",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Browsers, phones and sizes",
+   "milestone": 12,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/frontend/19-whole-app/W19-05-browsers.yml",
+   "depends_on": [
+    "W18-06"
+   ],
+   "test_branch": "test/w19-05-browsers-phones-sizes",
+   "feat_branch": "feat/w19-05-browsers-phones-sizes"
+  },
+  {
+   "id": "W19-06",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "Speed measurement",
+   "milestone": 12,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/frontend/19-whole-app/W19-06-speed.yml",
+   "depends_on": [
+    "W18-06"
+   ],
+   "test_branch": "test/w19-06-speed-measurement",
+   "feat_branch": "feat/w19-06-speed-measurement"
+  },
+  {
+   "id": "W19-07",
+   "kind": "spec",
+   "track": "frontend",
+   "title": "First use by new people",
+   "milestone": 12,
+   "tester": "T-SYS",
+   "spec_file": "sparta-spec/frontend/19-whole-app/W19-07-first-use.yml",
+   "depends_on": [
+    "W19-02"
+   ],
+   "test_branch": "test/w19-07-first-use-by-new",
+   "feat_branch": "feat/w19-07-first-use-by-new"
+  },
+  {
+   "id": "PLT-14",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Backups and restore drill",
+   "milestone": 13,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-14-backups-restore-drill.yml",
+   "depends_on": [
+    "PLT-10",
+    "PLT-02",
+    "PLT-13"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-14-backups-restore-drill"
+  },
+  {
+   "id": "PLT-15",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Load and capacity tests",
+   "milestone": 13,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-15-load-capacity-tests.yml",
+   "depends_on": [
+    "INT-01",
+    "INT-06",
+    "PLT-13"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-15-load-capacity-tests"
+  },
+  {
+   "id": "PLT-16",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Security hardening and review",
+   "milestone": 13,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-16-security-hardening-review.yml",
+   "depends_on": [
+    "PLT-11",
+    "GW-02",
+    "PLT-09",
+    "PLT-13"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-16-security-hardening-review"
+  },
+  {
+   "id": "PLT-17",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Monitoring dashboards and alerts",
+   "milestone": 13,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-17-monitoring-dashboards-alerts.yml",
+   "depends_on": [
+    "PLT-08",
+    "PLT-11",
+    "PLT-10",
+    "PLT-12"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-17-monitoring-dashboards-alerts"
+  },
+  {
+   "id": "PLT-18",
+   "kind": "spec",
+   "track": "backend",
+   "title": "Privacy data inventory",
+   "milestone": 13,
+   "tester": "DEV",
+   "spec_file": "sparta-spec/backend/00-platform/PLT-18-privacy-data-inventory.yml",
+   "depends_on": [
+    "PLT-03",
+    "CON-01"
+   ],
+   "test_branch": null,
+   "feat_branch": "feat/plt-18-privacy-data-inventory"
+  }
+ ]
+}
