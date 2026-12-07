@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "additionalDirectories": [
+      "../sparta-spec",
+      "../contracts"
+    ],
+    "deny": [
+      "Edit(../sparta-spec/**)",
+      "Edit(../contracts/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob|LS|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/../.claude/hooks/guard.mjs\""
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+# A pull request changes developer code or tests/, never both.
+# Later, PLT-09 folds this job into ci.yml so ci-gate waits for it.
+name: pr-side
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  one-side:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Developer code or tests, not both
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash .github/scripts/check-pr-side.sh "$BASE_REF"

@@ -1,3 +1,7 @@
 # contracts
 # sparta-spec
 tools
+
+# Claude Code personal settings
+.claude/settings.local.json
+tests/.claude/settings.local.json

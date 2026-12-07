@@ -1,0 +1,35 @@
+# SPARTA
+
+Microservices (Spring Boot) + frontend (Next.js), built spec by spec from `sparta-spec/`.
+Contracts between services live in `contracts/`.
+
+## Session mode (Developer or Tester)
+
+Development code and tester code are kept apart. The only things both sides share are
+`sparta-spec/` and `contracts/`.
+
+| Mode      | Session must be opened in | May read / change                                   |
+|-----------|---------------------------|-----------------------------------------------------|
+| Developer | `Sparta/`                 | Service folders, `frontend/`, specs, contracts       |
+| Tester    | `Sparta/tests/`           | `tests/`, and read-only `sparta-spec/`, `contracts/` |
+
+The folder decides the mode. A hook (`.claude/hooks/guard.mjs`) enforces it.
+
+At the start of every session, before doing anything else:
+
+- If this session was opened in `Sparta/tests/`: you are in **Tester mode**. Say so, follow
+  `tests/CLAUDE.md`, and do not ask.
+- If this session was opened in `Sparta/`: ask **"Which mode: Developer or Tester?"**
+  - Developer: continue here, following the Developer rules below.
+  - Tester: stop. Tell the user to start a new session opened in `Sparta/tests/`.
+    Do not do any tester work in this session.
+
+## Developer rules
+
+- Build from the spec in `sparta-spec/`. The tester tests are a check, not the requirement.
+- Never read, search or edit anything under `tests/`. If a tester test seems wrong, stop and
+  tell the user; never change it.
+- Never hardcode values just to make a test pass.
+- Write your own unit tests next to the code (`<service>/src/test/`, `frontend/**/*.test.ts(x)`).
+- A pull request changes either developer code or `tests/`, never both (CI checks this).
+- Branch per spec: `acc-03-signup-start`, `w06-login-page`. Short-lived, merged into `main`.
