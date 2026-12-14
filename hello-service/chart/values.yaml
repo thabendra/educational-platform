@@ -1,0 +1,31 @@
+# hello on Kubernetes. Everything not set here takes the PLT-01 defaults of deploy/helm/sparta-service.
+name: hello
+
+image:
+  repository: sparta/hello
+  digest: ""          # set at deploy time: --set image.digest=sha256:...
+
+replicas: 2
+
+resources:
+  requests: {cpu: 250m, memory: 512Mi}
+  limits: {cpu: "1", memory: 768Mi}
+
+# Settings (environment variables). Defaults come from contracts/config/config-catalogue.yaml;
+# only values that differ from the catalogue go here.
+env:
+  SPRING_DATASOURCE_USERNAME: hello_app
+
+# Secret names only; their values come from the Kubernetes Secret (local) or AWS Secrets Manager (aws).
+secretKeys:
+  - SPRING_DATASOURCE_PASSWORD
+
+secrets:
+  mode: local         # local (kind) or aws
+
+database:
+  name: hello
+  host: postgres
+
+otel:
+  endpoint: ""        # the collector address comes with PLT-08

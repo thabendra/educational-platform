@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1.7
+# One image recipe for every SPARTA Java service (PLT-01). Build from the repository root:
+#
+#   docker build -f deploy/docker/Dockerfile.service \
+#     --build-arg SERVICE=hello-service --build-arg GIT_COMMIT=$(git rev-parse HEAD) \
+#     -t sparta/hello:$(git rev-parse HEAD) .
+#
+# The tag is always the commit id, never "latest" (NFR-MA-06); the same digest goes to every environment.
+# The Worker adds FFmpeg with --build-arg EXTRA_PACKAGES=ffmpeg (WRK-01, A-16); no other service does.
+
+ARG JAVA_VERSION=25
+
+# ── Stage 1: build the boot jar and split it into layers ──────────────────────
+FROM eclipse-temurin:${JAVA_VERSION}-jdk AS build
+ARG SERVICE
+ARG GIT_COMMIT=unknown
+RUN test -n "$SERVICE" || (echo "Pass --build-arg SERVICE=<name>-service" && exit 1)
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/root/.gradle \
+    GIT_COMMIT="$GIT_COMMIT" ./gradlew --no-daemon --quiet ":${SERVICE}:bootJar" \
+ && java -Djarmode=tools -jar "${SERVICE}/build/libs/app.jar" extract --layers --launcher --destination /extracted \
+ && mkdir -p /otel && cp "${SERVICE}/build/otel/opentelemetry-javaagent.jar" /otel/
+
+# ── Stage 2: the run image ────────────────────────────────────────────────────
+FROM eclipse-temurin:${JAVA_VERSION}-jre
+ARG EXTRA_PACKAGES=""
+ARG GIT_COMMIT=unknown
+ARG SOURCE_URL=""
+# Security updates of the base image (Trivy must find no HIGH or CRITICAL issue, AC-10), then any extra packages.
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && if [ -n "$EXTRA_PACKAGES" ]; then apt-get install -y --no-install-recommends $EXTRA_PACKAGES; fi \
+ && rm -rf /var/lib/apt/lists/*
+
+LABEL org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.source="${SOURCE_URL}"
+
+WORKDIR /app
+# Layers from the least to the most often changed, so a code change rebuilds only the last one.
+COPY --from=build /extracted/dependencies/ ./
+COPY --from=build /extracted/spring-boot-loader/ ./
+COPY --from=build /extracted/snapshot-dependencies/ ./
+COPY --from=build /extracted/application/ ./
+COPY --from=build /otel/opentelemetry-javaagent.jar /otel/opentelemetry-javaagent.jar
+
+ENV JAVA_TOOL_OPTIONS="-javaagent:/otel/opentelemetry-javaagent.jar -XX:MaxRAMPercentage=75"
+
+# Never root; the chart also makes the root file system read-only and mounts /tmp.
+USER 10001:10001
+EXPOSE 8080 9090 8081
+ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

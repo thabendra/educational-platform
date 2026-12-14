@@ -1,0 +1,10 @@
+apiVersion: v2
+name: template
+description: A SPARTA service made from _template-service (PLT-01).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: sparta-service
+    version: 0.1.0
+    repository: file://../../deploy/helm/sparta-service

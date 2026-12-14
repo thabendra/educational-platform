@@ -12,7 +12,9 @@ else
   files=$(git diff --name-only "origin/${base}...HEAD")
 fi
 
-dev_re='^((account|bff|chat|engagement|gateway|notification|video|worker)-service|frontend)/'
+# Developer code: every <name>-service folder (including _template-service and hello-service), the
+# frontend, and the root Gradle build of PLT-01 (build-logic/, libs/, deploy/, gradle/ and its files).
+dev_re='^([a-z_][a-z0-9-]*-service|frontend|build-logic|libs|deploy|gradle)/|^(settings\.gradle\.kts|build\.gradle\.kts|gradle\.properties|gradlew|gradlew\.bat|\.dockerignore)$'
 test_re='^tests/'
 
 dev_files=$(grep -E "$dev_re" <<<"$files" || true)

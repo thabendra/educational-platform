@@ -1,0 +1,42 @@
+// libs/platform-starter (PLT-01): what every SPARTA service gets by adding one dependency.
+// Request id, error replies, health groups, JSON mappers, virtual threads, JPA rules, gRPC server,
+// JSON logs, settings defaults from contracts/config/config-catalogue.yaml.
+plugins {
+    id("sparta.java-library")
+    `java-test-fixtures`
+}
+
+description = "SPARTA platform starter"
+
+dependencies {
+    api(libs.spring.boot.starter.webmvc)
+    api(libs.spring.boot.starter.actuator)
+    api(libs.spring.boot.starter.validation)
+    api(libs.spring.grpc.server.starter)
+    api(libs.grpc.services)
+    api(libs.springdoc.webmvc.api)
+    api(libs.opentelemetry.api)
+
+    // Database and Redis support switches on only in services that add these themselves.
+    compileOnly(libs.spring.boot.starter.data.jpa)
+    compileOnly(libs.spring.boot.starter.flyway)
+    compileOnly(libs.spring.boot.starter.data.redis)
+
+    annotationProcessor(libs.spring.boot.configuration.processor)
+
+    // Test fixtures: ErrorSchema, shared by the tests of every service.
+    testFixturesImplementation(libs.json.schema.validator)
+
+    testImplementation(libs.spring.boot.starter.webmvc.test)
+}
+
+// The shared contracts travel inside the jar, so every service reads the same defaults
+// and the same error messages at run time.
+val contractsDir = rootProject.layout.projectDirectory.dir("contracts")
+tasks.named<ProcessResources>("processResources") {
+    from(contractsDir.file("config/config-catalogue.yaml")) { into("sparta/contracts") }
+    from(contractsDir.file("errors/error-catalogue.yaml")) { into("sparta/contracts") }
+}
+tasks.named<ProcessResources>("processTestFixturesResources") {
+    from(contractsDir.file("openapi/common.yaml")) { into("sparta/contracts") }
+}

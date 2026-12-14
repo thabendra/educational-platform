@@ -1,0 +1,101 @@
+package com.sparta.platform.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.env.OriginTrackedMapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
+
+class SpartaEnvironmentPostProcessorTest {
+
+    private final SpartaEnvironmentPostProcessor processor = new SpartaEnvironmentPostProcessor();
+
+    @Test
+    void defaultsComeFromTheCatalogue() {
+        var env = environment(Map.of());
+        assertThat(env.getProperty("sparta.service.http-port")).isEqualTo("8080");
+        assertThat(env.getProperty("sparta.service.grpc-port")).isEqualTo("9090");
+        assertThat(env.getProperty("sparta.service.management-port")).isEqualTo("8081");
+        assertThat(env.getProperty("sparta.service.max-request-bytes")).isEqualTo("1048576");
+        assertThat(env.getProperty("sparta.service.db-pool-size")).isEqualTo("10");
+        // a service group gets its own prefix
+        assertThat(env.getProperty("sparta.account.secrets.refresh-sec")).isEqualTo("300");
+    }
+
+    @Test
+    void platformSettingsUseTheCatalogueValues() {
+        var env = environment(Map.of());
+        assertThat(env.getProperty("server.port")).isEqualTo("8080");
+        assertThat(env.getProperty("management.server.port")).isEqualTo("8081");
+        assertThat(env.getProperty("spring.grpc.server.port")).isEqualTo("9090");
+        assertThat(env.getProperty("spring.grpc.server.servlet.enabled")).isEqualTo("false");
+        assertThat(env.getProperty("spring.lifecycle.timeout-per-shutdown-phase")).isEqualTo("20s");
+        assertThat(env.getProperty("spring.datasource.hikari.connection-init-sql"))
+                .isEqualTo("SET statement_timeout = 5000");
+        assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
+        assertThat(env.getProperty("spring.jpa.open-in-view")).isEqualTo("false");
+        assertThat(env.getProperty("spring.flyway.enabled")).isEqualTo("false");
+        assertThat(env.getProperty("spring.threads.virtual.enabled")).isEqualTo("true");
+    }
+
+    @Test
+    void environmentVariablesOverride() {
+        // AC-7: SPARTA_SERVICE_DB_POOL_SIZE=4 changes the pool with no rebuild.
+        var env = environment(Map.of("SPARTA_SERVICE_DB_POOL_SIZE", "4", "SPARTA_SERVICE_HTTP_PORT", "9999"));
+        assertThat(env.getProperty("spring.datasource.hikari.maximum-pool-size")).isEqualTo("4");
+        assertThat(env.getProperty("server.port")).isEqualTo("9999");
+    }
+
+    @Test
+    void migrateOnlyModeTurnsOffServersAndRunsFlyway() {
+        var env = environment(Map.of("SPARTA_MIGRATE_ONLY", "true"));
+        assertThat(env.getProperty("spring.main.web-application-type")).isEqualTo("none");
+        assertThat(env.getProperty("spring.grpc.server.enabled")).isEqualTo("false");
+        assertThat(env.getProperty("spring.flyway.enabled")).isEqualTo("true");
+        assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("none");
+    }
+
+    @Test
+    void missingSecretStopsStartUpNamingIt() {
+        var env = new StandardEnvironment();
+        env.getPropertySources().addLast(new OriginTrackedMapPropertySource("Config resource 'application.yml'",
+                Map.of("spring.datasource.password", "${SPRING_DATASOURCE_PASSWORD}",
+                        "spring.datasource.url", "${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost/x}")));
+        assertThatThrownBy(() -> processor.postProcessEnvironment(env, new SpringApplication()))
+                .hasMessageContaining("SPRING_DATASOURCE_PASSWORD (for spring.datasource.password)")
+                .hasMessageNotContaining("SPRING_DATASOURCE_URL");
+    }
+
+    @Test
+    void presentSecretPasses() {
+        var env = new StandardEnvironment();
+        env.getPropertySources().addLast(new OriginTrackedMapPropertySource("Config resource 'application.yml'",
+                Map.of("spring.datasource.password", "${SPRING_DATASOURCE_PASSWORD}")));
+        env.getPropertySources().addFirst(new SystemEnvironmentPropertySource("env",
+                Map.of("SPRING_DATASOURCE_PASSWORD", "s3cret")));
+        processor.postProcessEnvironment(env, new SpringApplication());
+        assertThat(env.getProperty("spring.datasource.password")).isEqualTo("s3cret");
+    }
+
+    @Test
+    void listDefaultsBecomeIndexedProperties() {
+        Map<String, Object> flat = SpartaEnvironmentPostProcessor.catalogueDefaults(Map.of("settings",
+                Map.of("shared", Map.of("x.list", Map.of("default", List.of("a", "b"))))));
+        assertThat(flat).containsEntry("sparta.x.list[0]", "a").containsEntry("sparta.x.list[1]", "b");
+    }
+
+    private StandardEnvironment environment(Map<String, Object> variables) {
+        var env = new StandardEnvironment();
+        env.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                        variables));
+        processor.postProcessEnvironment(env, new SpringApplication());
+        return env;
+    }
+}

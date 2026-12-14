@@ -1,0 +1,11 @@
+# Settings of this service (PLT-01 template).
+# Platform defaults (ports, timeouts, probes, JPA rules) come from libs/platform-starter and
+# contracts/config/config-catalogue.yaml; environment variables override every value.
+# Secrets are never written here: the password comes only from SPRING_DATASOURCE_PASSWORD.
+spring:
+  application:
+    name: template
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/template}
+    username: ${SPRING_DATASOURCE_USERNAME:template_app}
+    password: ${SPRING_DATASOURCE_PASSWORD}

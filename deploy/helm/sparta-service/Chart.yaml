@@ -1,0 +1,7 @@
+apiVersion: v2
+name: sparta-service
+description: >-
+  Library chart every SPARTA Java service includes (PLT-01): Deployment, Services, ConfigMap,
+  ServiceAccount, PodDisruptionBudget, Secret (local) or ExternalSecret (aws), and the Flyway Job.
+type: library
+version: 0.1.0
