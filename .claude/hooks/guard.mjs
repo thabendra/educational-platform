@@ -21,10 +21,9 @@ const repoRoot = norm(path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const testsDir = repoRoot + '/tests';
 
 const CODE_DIRS = [
-  'account-service', 'bff-service', 'chat-service', 'engagement-service', 'gateway-service',
-  'notification-service', 'video-service', 'worker-service', 'frontend', 'tools',
-  // PLT-01 root build: shared libraries, build logic, deployment, sample and template services
-  'hello-service', '_template-service', 'build-logic', 'libs', 'deploy', 'gradle',
+  'services', 'frontend', 'tools',
+  // PLT-01 root build: shared libraries, deployment, and gradle/ (wrapper, catalog, build-logic)
+  'libs', 'deploy', 'gradle',
 ];
 const TESTER_ALLOWED = ['tests', 'sparta-spec', 'contracts', 'status'];
 // status/ is shared: both modes read it, and each writes only its own progress file.

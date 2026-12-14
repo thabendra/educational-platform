@@ -1,4 +1,4 @@
-// <name>-service: copied from _template-service (PLT-01). See README.md.
+// A SPARTA service, copied from the PLT-01 template (services/_template). See README.md.
 plugins {
     id("sparta.java-service")
 }

@@ -1,9 +1,9 @@
-# _template-service
+# _template
 
 The copy-me starting point for every SPARTA Java service (PLT-01). Make a new service with:
 
 ```bash
-deploy/scripts/new-service.sh <name>      # e.g. billing  ->  billing-service/
+deploy/scripts/new-service.sh <name>      # e.g. billing  ->  services/billing/
 ```
 
 The script puts the name everywhere it appears: the folder, the Java package and class,
@@ -25,16 +25,16 @@ One or two sentences: what it owns and why it exists.
 
 ```bash
 # PostgreSQL first (docker compose comes with PLT-02), then, from the repository root:
-SPRING_DATASOURCE_PASSWORD=<local password> ./gradlew :_template-service:bootRun
+SPRING_DATASOURCE_PASSWORD=<local password> ./gradlew :services:_template:bootRun
 curl localhost:8081/actuator/health/readiness
 ```
 
-Tests: `./gradlew :_template-service:test` (needs Docker for Testcontainers).
+Tests: `./gradlew :services:_template:test` (needs Docker for Testcontainers).
 
-Image: `docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=_template-service --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t sparta/template:$(git rev-parse HEAD) .`
+Image: `docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=_template --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t sparta/template:$(git rev-parse HEAD) .`
 
 On kind:
-`helm dependency build _template-service/chart && helm upgrade --install template _template-service/chart --set image.digest=<digest> --set-string secretValues.SPRING_DATASOURCE_PASSWORD=... --set-string secretValues.MIGRATION_DB_USERNAME=... --set-string secretValues.MIGRATION_DB_PASSWORD=...`
+`helm dependency build services/_template/chart && helm upgrade --install template services/_template/chart --set image.digest=<digest> --set-string secretValues.SPRING_DATASOURCE_PASSWORD=... --set-string secretValues.MIGRATION_DB_USERNAME=... --set-string secretValues.MIGRATION_DB_PASSWORD=...`
 
 ## Settings it reads
 
