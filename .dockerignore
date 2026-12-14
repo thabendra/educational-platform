@@ -1,0 +1,12 @@
+# Image builds (deploy/docker/Dockerfile.service) need only the Gradle build and its sources.
+.git
+.claude
+.idea
+**/.gradle
+**/build
+**/node_modules
+frontend
+tests
+sparta-spec
+status
+tools

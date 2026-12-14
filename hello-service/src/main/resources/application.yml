@@ -1,0 +1,11 @@
+# hello service settings (PLT-01).
+# Platform defaults (ports, timeouts, probes, JPA rules) come from libs/platform-starter and
+# contracts/config/config-catalogue.yaml; environment variables override every value.
+# Secrets are never written here: the password comes only from SPRING_DATASOURCE_PASSWORD.
+spring:
+  application:
+    name: hello
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/hello}
+    username: ${SPRING_DATASOURCE_USERNAME:hello_app}
+    password: ${SPRING_DATASOURCE_PASSWORD}

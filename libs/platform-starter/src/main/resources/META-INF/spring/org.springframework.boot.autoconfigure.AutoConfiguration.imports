@@ -1,0 +1,3 @@
+com.sparta.platform.json.SpartaJsonConfiguration
+com.sparta.platform.SpartaPlatformAutoConfiguration
+com.sparta.platform.data.SpartaDataConfiguration

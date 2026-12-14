@@ -5,3 +5,15 @@ tools
 # Claude Code personal settings
 .claude/settings.local.json
 tests/.claude/settings.local.json
+
+# Gradle (root build, PLT-01)
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+.kotlin/
+.idea/
+*.iml
+
+# Helm chart dependencies (fetched by helm dependency build)
+**/chart/charts/
+**/chart/Chart.lock

@@ -1,0 +1,216 @@
+package com.sparta.platform.config;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.springframework.boot.EnvironmentPostProcessor;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.env.OriginTrackedMapPropertySource;
+import org.springframework.core.Ordered;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.util.ClassUtils;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
+/**
+ * Gives every SPARTA service the same settings without writing them in each application.yml (PLT-01).
+ *
+ * <ul>
+ *   <li>Defaults for every {@code sparta.*} setting, read from contracts/config/config-catalogue.yaml
+ *       (shared.&lt;key&gt; becomes sparta.&lt;key&gt;, &lt;service&gt;.&lt;key&gt; becomes
+ *       sparta.&lt;service&gt;.&lt;key&gt;).</li>
+ *   <li>The platform rules: ports, graceful shutdown, health probes, JPA rules, pool and timeouts,
+ *       JSON logs.</li>
+ * </ul>
+ *
+ * Both are added with the lowest precedence, so application.yml and environment variables
+ * override them. In migrate-only mode ({@code SPARTA_MIGRATE_ONLY=true}, used by the Flyway Job of the
+ * Helm chart) a few settings are forced so the process only runs the migrations and exits.
+ */
+public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
+
+    static final String CATALOGUE = "sparta/contracts/config-catalogue.yaml";
+    static final String CATALOGUE_SOURCE = "spartaConfigCatalogue";
+    static final String PLATFORM_SOURCE = "spartaPlatformDefaults";
+    static final String MIGRATE_SOURCE = "spartaMigrateOnly";
+    public static final String MIGRATE_ONLY = "sparta.migrate-only";
+
+    @Override
+    public int getOrder() {
+        return Ordered.LOWEST_PRECEDENCE;
+    }
+
+    @Override
+    public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        var sources = environment.getPropertySources();
+        if (!sources.contains(PLATFORM_SOURCE)) {
+            sources.addLast(new MapPropertySource(PLATFORM_SOURCE, platformDefaults()));
+        }
+        if (!sources.contains(CATALOGUE_SOURCE)) {
+            sources.addLast(new MapPropertySource(CATALOGUE_SOURCE, catalogueDefaults(load(CATALOGUE))));
+        }
+        if (environment.getProperty(MIGRATE_ONLY, Boolean.class, false) && !sources.contains(MIGRATE_SOURCE)) {
+            sources.addFirst(new MapPropertySource(MIGRATE_SOURCE, migrateOnly()));
+        }
+        checkRequiredVariables(environment);
+    }
+
+    /** ${NAME} with no default, NAME in capitals: a value that only an environment variable may give. */
+    private static final Pattern REQUIRED_VARIABLE = Pattern.compile("\\$\\{([A-Z][A-Z0-9_]*)}");
+
+    /**
+     * Stops start-up when application.yml needs an environment variable (a secret, NFR-SE-09) that is
+     * not set. Spring would otherwise keep the text "${NAME}" as the value and fail much later with an
+     * unclear error (for example a refused database password).
+     */
+    static void checkRequiredVariables(ConfigurableEnvironment environment) {
+        Set<String> missing = new TreeSet<>();
+        for (PropertySource<?> source : environment.getPropertySources()) {
+            if (!(source instanceof OriginTrackedMapPropertySource config)) {
+                continue; // only the application's own config files
+            }
+            for (String name : config.getPropertyNames()) {
+                if (config.getProperty(name) instanceof CharSequence value) {
+                    Matcher m = REQUIRED_VARIABLE.matcher(value);
+                    while (m.find()) {
+                        if (!environment.containsProperty(m.group(1))) {
+                            missing.add(m.group(1) + " (for " + name + ")");
+                        }
+                    }
+                }
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException("Missing required setting(s): " + String.join(", ", missing)
+                    + ". Set them as environment variables; secrets come from the Kubernetes Secret.");
+        }
+    }
+
+    /** Turns the catalogue's settings tree into flat sparta.* defaults. */
+    static Map<String, Object> catalogueDefaults(Map<String, Object> catalogue) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (!(catalogue.get("settings") instanceof Map<?, ?> groups)) {
+            throw new IllegalStateException(CATALOGUE + " has no 'settings' section");
+        }
+        groups.forEach((group, entries) -> {
+            String prefix = "shared".equals(group) ? "sparta." : "sparta." + group + ".";
+            if (entries instanceof Map<?, ?> settings) {
+                settings.forEach((key, setting) -> {
+                    if (setting instanceof Map<?, ?> s && s.get("default") != null) {
+                        put(result, prefix + key, s.get("default"));
+                    }
+                });
+            }
+        });
+        return result;
+    }
+
+    private static void put(Map<String, Object> result, String key, Object value) {
+        if (value instanceof List<?> list) {
+            for (int i = 0; i < list.size(); i++) {
+                put(result, key + "[" + i + "]", list.get(i));
+            }
+        } else {
+            result.put(key, String.valueOf(value));
+        }
+    }
+
+    static Map<String, Object> platformDefaults() {
+        Map<String, Object> p = new LinkedHashMap<>();
+        // Ports and shutdown (shared.service.*)
+        p.put("server.port", "${sparta.service.http-port}");
+        p.put("management.server.port", "${sparta.service.management-port}");
+        p.put("spring.grpc.server.port", "${sparta.service.grpc-port}");
+        // gRPC gets its own Netty server on the gRPC port; in a servlet app Spring gRPC would otherwise
+        // expect to share the HTTP port and start no gRPC server at all.
+        p.put("spring.grpc.server.servlet.enabled", "false");
+        p.put("server.shutdown", "graceful");
+        p.put("spring.lifecycle.timeout-per-shutdown-phase", "${sparta.service.shutdown-grace-sec}s");
+        p.put("spring.grpc.server.shutdown-grace-period", "${sparta.service.shutdown-grace-sec}s");
+
+        // Spring MVC on virtual threads (A-28); the gateway is reactive and has no DispatcherServlet.
+        if (ClassUtils.isPresent("org.springframework.web.servlet.DispatcherServlet", null)) {
+            p.put("spring.threads.virtual.enabled", "true");
+        }
+
+        // Management port: only health, info and api-docs, at the paths the probes and PLT-09 use.
+        p.put("management.endpoints.web.base-path", "/");
+        p.put("management.endpoints.web.discovery.enabled", "false");
+        p.put("management.endpoints.web.exposure.include", "health,info,openapi");
+        p.put("management.endpoints.web.path-mapping.health", "actuator/health");
+        p.put("management.endpoints.web.path-mapping.info", "actuator/info");
+        p.put("management.endpoints.web.path-mapping.openapi", "v3/api-docs");
+        p.put("management.endpoint.health.probes.enabled", "true");
+        p.put("management.endpoint.health.show-details", "never");
+        p.put("management.endpoint.health.show-components", "never");
+        p.put("springdoc.use-management-port", "true");
+        // Every service serves grpc.health.v1, even before it has gRPC methods of its own; Spring gRPC
+        // adds it by default only when another gRPC service exists. It follows readiness only
+        // (GrpcHealthBridge), never the database.
+        p.put("spring.grpc.server.health.enabled", "true");
+        p.put("spring.grpc.server.health.actuator.enabled", "false");
+
+        // Errors always in the Error schema (SpartaErrorController, SpartaExceptionHandler).
+        p.put("spring.mvc.problemdetails.enabled", "false");
+        p.put("spring.web.resources.add-mappings", "false");
+        p.put("server.error.whitelabel.enabled", "false");
+        p.put("server.error.include-stacktrace", "never");
+        p.put("server.error.include-message", "never");
+
+        // JSON: unknown fields are ignored by default (lenientMapper); REST bodies use restRequestMapper.
+        p.put("spring.jackson.time-zone", "UTC");
+        p.put("spring.jackson.deserialization.fail-on-unknown-properties", "false");
+
+        // JPA only maps (A-29); Flyway runs in its own Job, never in the app (§8.14).
+        p.put("spring.jpa.hibernate.ddl-auto", "validate");
+        p.put("spring.jpa.open-in-view", "false");
+        p.put("spring.jpa.properties.hibernate.default_batch_fetch_size", "50");
+        p.put("spring.flyway.enabled", "false");
+
+        // Pool and timeouts
+        p.put("spring.datasource.hikari.maximum-pool-size", "${sparta.service.db-pool-size}");
+        p.put("spring.datasource.hikari.connection-timeout", "${sparta.service.db-connect-timeout-ms}");
+        p.put("spring.datasource.hikari.connection-init-sql",
+                "SET statement_timeout = ${sparta.service.db-statement-timeout-ms}");
+        p.put("spring.data.redis.timeout", "${sparta.service.redis-command-timeout-ms}ms");
+
+        // One JSON object per line on stdout (PLT-01 observability; masking comes with PLT-08).
+        p.put("spring.main.banner-mode", "off");
+        p.put("logging.structured.format.console", "com.sparta.platform.logging.SpartaJsonLogFormatter");
+        return p;
+    }
+
+    /** Settings forced in the Flyway Job: no web or gRPC server, Flyway on, no mapping check. */
+    static Map<String, Object> migrateOnly() {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("spring.main.web-application-type", "none");
+        p.put("spring.grpc.server.enabled", "false");
+        p.put("spring.flyway.enabled", "true");
+        p.put("spring.jpa.hibernate.ddl-auto", "none");
+        p.put("spring.datasource.hikari.connection-init-sql", "SET statement_timeout = 0");
+        return p;
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> load(String location) {
+        var resource = new ClassPathResource(location);
+        try (InputStream in = resource.getInputStream()) {
+            Object yaml = new Yaml(new SafeConstructor(new LoaderOptions())).load(in);
+            return (Map<String, Object>) yaml;
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read " + location + " from the platform starter", e);
+        }
+    }
+}

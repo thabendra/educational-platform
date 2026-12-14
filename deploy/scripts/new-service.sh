@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Makes a new service from _template-service (PLT-01): copies the folder and puts the name in
+# every place it appears (folder, Java package and class, application.yml, chart, README).
+#
+#   deploy/scripts/new-service.sh <name>        e.g.  deploy/scripts/new-service.sh billing
+#
+# The new <name>-service folder joins the root Gradle build by itself (settings.gradle.kts).
+set -euo pipefail
+
+name="${1:-}"
+if [[ ! "$name" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]]; then
+  echo "Usage: $0 <name>   (lower case letters, digits and hyphens, e.g. billing or video-index)" >&2
+  exit 1
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+src="$root/_template-service"
+dest="$root/$name-service"
+if [[ -e "$dest" ]]; then
+  echo "$dest already exists" >&2
+  exit 1
+fi
+
+package="${name//-/}"                       # Java package: video-index -> videoindex
+db="${name//-/_}"                           # database and user: video-index -> video_index
+pascal="$(echo "$name" | sed -E 's/(^|-)([a-z0-9])/\U\2/g')"   # VideoIndex
+
+cp -R "$src" "$dest"
+rm -rf "$dest/build" "$dest/chart/charts" "$dest/chart/Chart.lock"
+
+mkdir -p "$dest/src/main/java/com/sparta/$package" "$dest/src/test/java/com/sparta/$package"
+mv "$dest/src/main/java/com/sparta/template/TemplateApplication.java" \
+   "$dest/src/main/java/com/sparta/$package/${pascal}Application.java"
+mv "$dest/src/test/java/com/sparta/template/TemplateApplicationTest.java" \
+   "$dest/src/test/java/com/sparta/$package/${pascal}ApplicationTest.java"
+rmdir "$dest/src/main/java/com/sparta/template" "$dest/src/test/java/com/sparta/template"
+
+find "$dest" -type f \( -name '*.java' -o -name '*.kts' -o -name '*.yml' -o -name '*.yaml' -o -name '*.md' \) -print0 |
+  while IFS= read -r -d '' file; do
+    sed -i \
+      -e "s/com\.sparta\.template/com.sparta.$package/g" \
+      -e "s/TemplateApplication/${pascal}Application/g" \
+      -e "s/_template-service/$name-service/g" \
+      -e "s/template_app/${db}_app/g" \
+      -e "s#sparta/template#sparta/$name#g" \
+      -e "s#localhost:5432/template#localhost:5432/$db#g" \
+      -e "s/^\( *\)name: template$/\1name: $name/" \
+      -e "s/SPARTA template service/SPARTA $name service/g" \
+      -e "s/A SPARTA service made from _template-service (PLT-01)./The SPARTA $name service./" \
+      "$file"
+  done
+sed -i -e "s/^  name: $name$/  name: $db/" "$dest/chart/values.yaml"   # values.database.name uses _ not -
+
+echo "Created $name-service/. Next: fill in its README.md, add its migrations to src/main/resources/db/migration."

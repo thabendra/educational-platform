@@ -1,0 +1,58 @@
+# The one place for every version (PLT-01, §10). Service build files never write a version.
+[versions]
+java = "25"
+spring-boot = "4.0.10"
+spring-dependency-management = "1.1.7"
+spring-grpc = "1.0.3"
+spring-cloud-aws = "4.0.2"
+springdoc = "3.0.3"
+protobuf-plugin = "0.9.5"
+opentelemetry-javaagent = "2.28.1"   # 2.21.0 has CVE-2026-33701 (critical, Trivy)
+json-schema-validator = "1.5.6"
+rest-assured = "6.0.0"                # 5.x does not run on the Groovy 5 of Spring Boot 4
+# Security floor: Guava comes in through gRPC; 33.4.8 has CVE-2026-102554 (Trivy, PLT-01 AC-10).
+guava = "33.7.2-jre"
+
+[libraries]
+# Gradle plugins, used by build-logic
+spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
+spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-management-plugin", version.ref = "spring-dependency-management" }
+
+# BOMs
+spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
+spring-grpc-dependencies = { module = "org.springframework.grpc:spring-grpc-dependencies", version.ref = "spring-grpc" }
+spring-cloud-aws-dependencies = { module = "io.awspring.cloud:spring-cloud-aws-dependencies", version.ref = "spring-cloud-aws" }
+
+# Versions come from the BOMs above
+spring-boot-autoconfigure = { module = "org.springframework.boot:spring-boot-autoconfigure" }
+spring-boot-starter = { module = "org.springframework.boot:spring-boot-starter" }
+spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
+spring-boot-starter-actuator = { module = "org.springframework.boot:spring-boot-starter-actuator" }
+spring-boot-starter-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }
+spring-boot-starter-data-jpa = { module = "org.springframework.boot:spring-boot-starter-data-jpa" }
+spring-boot-starter-data-redis = { module = "org.springframework.boot:spring-boot-starter-data-redis" }
+spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
+spring-boot-configuration-processor = { module = "org.springframework.boot:spring-boot-configuration-processor" }
+spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
+spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }
+spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-testcontainers" }
+spring-grpc-server-starter = { module = "org.springframework.grpc:spring-grpc-server-spring-boot-starter" }
+spring-grpc-test = { module = "org.springframework.grpc:spring-grpc-test" }
+grpc-services = { module = "io.grpc:grpc-services" }
+flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
+postgresql = { module = "org.postgresql:postgresql" }
+opentelemetry-api = { module = "io.opentelemetry:opentelemetry-api" }
+testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
+rest-assured = { module = "io.rest-assured:rest-assured", version.ref = "rest-assured" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+
+# Explicit versions (not in a BOM)
+springdoc-webmvc-api = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api", version.ref = "springdoc" }
+opentelemetry-javaagent = { module = "io.opentelemetry.javaagent:opentelemetry-javaagent", version.ref = "opentelemetry-javaagent" }
+json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+
+[plugins]
+spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
+protobuf = { id = "com.google.protobuf", version.ref = "protobuf-plugin" }
