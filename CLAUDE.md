@@ -41,6 +41,6 @@ At the start of every session, before doing anything else:
 - Never read, search or edit anything under `tests/`. If a tester test seems wrong, stop and
   tell the user; never change it.
 - Never hardcode values just to make a test pass.
-- Write your own unit tests next to the code (`<service>/src/test/`, `frontend/**/*.test.ts(x)`).
+- Write your own unit tests next to the code (`services/<name>/src/test/`, `frontend/**/*.test.ts(x)`).
 - A pull request changes either developer code or `tests/`, never both (CI checks this).
 - Branch per spec: `acc-03-signup-start`, `w06-login-page`. Short-lived, merged into `main`.

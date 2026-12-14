@@ -1,7 +1,7 @@
 // A deployable SPARTA service (PLT-01): Java 25, Spring Boot 4, layered boot jar with build info,
 // and the OpenTelemetry Java agent ready for the image (deploy/docker/Dockerfile.service).
 //
-// Use it in <name>-service/build.gradle.kts:
+// Use it in services/<name>/build.gradle.kts:
 //     plugins { id("sparta.java-service") }
 
 plugins {

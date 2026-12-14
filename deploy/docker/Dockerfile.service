@@ -2,7 +2,7 @@
 # One image recipe for every SPARTA Java service (PLT-01). Build from the repository root:
 #
 #   docker build -f deploy/docker/Dockerfile.service \
-#     --build-arg SERVICE=hello-service --build-arg GIT_COMMIT=$(git rev-parse HEAD) \
+#     --build-arg SERVICE=hello --build-arg GIT_COMMIT=$(git rev-parse HEAD) \
 #     -t sparta/hello:$(git rev-parse HEAD) .
 #
 # The tag is always the commit id, never "latest" (NFR-MA-06); the same digest goes to every environment.
@@ -14,13 +14,13 @@ ARG JAVA_VERSION=25
 FROM eclipse-temurin:${JAVA_VERSION}-jdk AS build
 ARG SERVICE
 ARG GIT_COMMIT=unknown
-RUN test -n "$SERVICE" || (echo "Pass --build-arg SERVICE=<name>-service" && exit 1)
+RUN test -n "$SERVICE" || (echo "Pass --build-arg SERVICE=<name> (a folder under services/)" && exit 1)
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/root/.gradle \
-    GIT_COMMIT="$GIT_COMMIT" ./gradlew --no-daemon --quiet ":${SERVICE}:bootJar" \
- && java -Djarmode=tools -jar "${SERVICE}/build/libs/app.jar" extract --layers --launcher --destination /extracted \
- && mkdir -p /otel && cp "${SERVICE}/build/otel/opentelemetry-javaagent.jar" /otel/
+    GIT_COMMIT="$GIT_COMMIT" ./gradlew --no-daemon --quiet ":services:${SERVICE}:bootJar" \
+ && java -Djarmode=tools -jar "services/${SERVICE}/build/libs/app.jar" extract --layers --launcher --destination /extracted \
+ && mkdir -p /otel && cp "services/${SERVICE}/build/otel/opentelemetry-javaagent.jar" /otel/
 
 # ── Stage 2: the run image ────────────────────────────────────────────────────
 FROM eclipse-temurin:${JAVA_VERSION}-jre

@@ -1,4 +1,4 @@
-# hello-service
+# hello
 
 ## What the service does
 
@@ -25,28 +25,28 @@ acceptance criteria check:
 docker run -d --name hello-pg -e POSTGRES_USER=hello_app -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=hello -p 5432:5432 postgres:17-alpine
 
 # Migrations, as the Flyway Job does it (then the process exits):
-SPARTA_MIGRATE_ONLY=true SPRING_DATASOURCE_PASSWORD=pw ./gradlew :hello-service:bootRun
+SPARTA_MIGRATE_ONLY=true SPRING_DATASOURCE_PASSWORD=pw ./gradlew :services:hello:bootRun
 
 # The service:
-SPRING_DATASOURCE_PASSWORD=pw ./gradlew :hello-service:bootRun
+SPRING_DATASOURCE_PASSWORD=pw ./gradlew :services:hello:bootRun
 curl localhost:8080/hello
 curl localhost:8081/actuator/health/readiness
 ```
 
-Tests: `./gradlew :hello-service:test` (needs Docker for Testcontainers).
+Tests: `./gradlew :services:hello:test` (needs Docker for Testcontainers).
 
 Image (tagged with the commit id, never `latest`):
 
 ```bash
-docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=hello-service \
+docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=hello \
   --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t sparta/hello:$(git rev-parse HEAD) .
 ```
 
 On kind (cluster and PostgreSQL come with PLT-02):
 
 ```bash
-helm dependency build hello-service/chart
-helm upgrade --install hello hello-service/chart --set image.digest=<sha256:...> \
+helm dependency build services/hello/chart
+helm upgrade --install hello services/hello/chart --set image.digest=<sha256:...> \
   --set-string secretValues.SPRING_DATASOURCE_PASSWORD=... \
   --set-string secretValues.MIGRATION_DB_USERNAME=... --set-string secretValues.MIGRATION_DB_PASSWORD=...
 kubectl get pods -o wide        # 2 pods, on 2 nodes

@@ -1,10 +1,10 @@
 // SPARTA root build (PLT-01).
-// Includes the shared libraries under libs/ and every <name>-service folder that has no
+// Includes the shared libraries under libs/ and every services/<name> folder that has no
 // settings file of its own. A service that still has its own settings.gradle.kts is a
 // standalone build from before PLT-01 and joins here when its own spec moves it onto
 // the sparta.java-service plugin.
 pluginManagement {
-    includeBuild("build-logic")
+    includeBuild("gradle/build-logic")
     repositories {
         gradlePluginPortal()
         mavenCentral()
@@ -29,10 +29,9 @@ rootDir.resolve("libs").listFiles()
     ?.sortedBy { it.name }
     ?.forEach { include(":libs:${it.name}") }
 
-rootDir.listFiles()
+rootDir.resolve("services").listFiles()
     ?.filter {
-        it.isDirectory && it.name.endsWith("-service") &&
-            it.resolve("build.gradle.kts").isFile && !it.resolve("settings.gradle.kts").exists()
+        it.isDirectory && it.resolve("build.gradle.kts").isFile && !it.resolve("settings.gradle.kts").exists()
     }
     ?.sortedBy { it.name }
-    ?.forEach { include(":${it.name}") }
+    ?.forEach { include(":services:${it.name}") }

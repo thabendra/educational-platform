@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Makes a new service from _template-service (PLT-01): copies the folder and puts the name in
+# Makes a new service from services/_template (PLT-01): copies the folder and puts the name in
 # every place it appears (folder, Java package and class, application.yml, chart, README).
 #
 #   deploy/scripts/new-service.sh <name>        e.g.  deploy/scripts/new-service.sh billing
 #
-# The new <name>-service folder joins the root Gradle build by itself (settings.gradle.kts).
+# The new services/<name> folder joins the root Gradle build by itself (settings.gradle.kts).
 set -euo pipefail
 
 name="${1:-}"
@@ -14,8 +14,8 @@ if [[ ! "$name" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]]; then
 fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-src="$root/_template-service"
-dest="$root/$name-service"
+src="$root/services/_template"
+dest="$root/services/$name"
 if [[ -e "$dest" ]]; then
   echo "$dest already exists" >&2
   exit 1
@@ -40,15 +40,14 @@ find "$dest" -type f \( -name '*.java' -o -name '*.kts' -o -name '*.yml' -o -nam
     sed -i \
       -e "s/com\.sparta\.template/com.sparta.$package/g" \
       -e "s/TemplateApplication/${pascal}Application/g" \
-      -e "s/_template-service/$name-service/g" \
+      -e "s/_template/$name/g" \
       -e "s/template_app/${db}_app/g" \
       -e "s#sparta/template#sparta/$name#g" \
       -e "s#localhost:5432/template#localhost:5432/$db#g" \
       -e "s/^\( *\)name: template$/\1name: $name/" \
       -e "s/SPARTA template service/SPARTA $name service/g" \
-      -e "s/A SPARTA service made from _template-service (PLT-01)./The SPARTA $name service./" \
       "$file"
   done
 sed -i -e "s/^  name: $name$/  name: $db/" "$dest/chart/values.yaml"   # values.database.name uses _ not -
 
-echo "Created $name-service/. Next: fill in its README.md, add its migrations to src/main/resources/db/migration."
+echo "Created services/$name/. Next: fill in its README.md, add its migrations to src/main/resources/db/migration."
