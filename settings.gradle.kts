@@ -35,3 +35,8 @@ rootDir.resolve("services").listFiles()
     }
     ?.sortedBy { it.name }
     ?.forEach { include(":services:${it.name}") }
+
+// Tests of the local environment's PostgreSQL bootstrap (PLT-02).
+if (rootDir.resolve("deploy/local/postgres/build.gradle.kts").isFile) {
+    include(":deploy:local:postgres")
+}

@@ -1,0 +1,25 @@
+# The local cluster "sparta" (PLT-02 step 3): 1 control plane and 2 workers in two zones (A-21),
+# like the two availability zones on AWS. Created by deploy/local/scripts/up.sh.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: sparta
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true"            # ingress-nginx runs here and receives localhost:8080
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 8080
+        listenAddress: "127.0.0.1"     # reachable from this laptop only
+        protocol: TCP
+  - role: worker
+    labels:
+      topology.kubernetes.io/zone: zone-a
+  - role: worker
+    labels:
+      topology.kubernetes.io/zone: zone-b
+# Registry mirror files (step 9) are read from /etc/containerd/certs.d on every node.
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"

@@ -1,0 +1,9 @@
+# Prometheus for the local cluster: the server only, 2 days of data (PLT-02 --with observability).
+alertmanager: {enabled: false}
+prometheus-pushgateway: {enabled: false}
+prometheus-node-exporter: {enabled: false}
+kube-state-metrics: {enabled: true}
+server:
+  retention: 2d
+  persistentVolume: {enabled: false}
+  resources: {requests: {cpu: 50m, memory: 256Mi}}

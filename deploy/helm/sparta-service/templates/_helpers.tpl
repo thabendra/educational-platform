@@ -40,18 +40,16 @@ graceSec: {{ $s.graceSec | default 20 }}
 terminationGracePeriodSec: {{ $s.terminationGracePeriodSec | default 30 }}
 {{- end -}}
 
-{{- define "sparta-service.secretName" -}}
-{{- printf "%s-secrets" (include "sparta-service.name" .) -}}
-{{- end -}}
-
-{{- define "sparta-service.migrationSecretName" -}}
-{{- printf "%s-migration-secrets" (include "sparta-service.name" .) -}}
-{{- end -}}
-
 {{/* JDBC URL of the service's own database, when it has one. */}}
 {{- define "sparta-service.jdbcUrl" -}}
 {{- $db := .Values.database | default dict -}}
 {{- printf "jdbc:postgresql://%s:%v/%s" ($db.host | default "postgres") ($db.port | default 5432) $db.name -}}
+{{- end -}}
+
+{{/* Host of the service's own Redis: redis.host, else <redis.hostPrefix><name> (sparta-redis-<name> on kind). */}}
+{{- define "sparta-service.redisHost" -}}
+{{- $r := .Values.redis | default dict -}}
+{{- $r.host | default (printf "%s%s" ($r.hostPrefix | default "redis-") (include "sparta-service.name" .)) -}}
 {{- end -}}
 
 {{/* OpenTelemetry: send to the collector when one is set; otherwise keep trace ids in logs only. */}}

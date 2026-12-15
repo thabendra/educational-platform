@@ -1,0 +1,10 @@
+# Tempo as one process, traces kept a day (PLT-02 --with observability).
+tempo:
+  retention: 24h
+  receivers:
+    otlp:
+      protocols:
+        grpc: {endpoint: "0.0.0.0:4317"}
+        http: {endpoint: "0.0.0.0:4318"}
+  resources: {requests: {cpu: 50m, memory: 256Mi}}
+persistence: {enabled: false}

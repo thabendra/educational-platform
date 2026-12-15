@@ -1,0 +1,34 @@
+# Values for every service on the local kind cluster (PLT-02), on top of the service's own values.yaml.
+# deploy/local/scripts/deploy.sh passes this file; the same charts run on EKS with the AWS values (PLT-11).
+# No password here: they are in the Secrets <svc>-db and <svc>-redis that up.sh creates.
+
+replicas: 1                  # one pod locally; pass --set replicas=2 to see the zone spread
+
+# Secrets are plain Kubernetes Secrets locally; External Secrets is off (§9.3).
+secrets:
+  mode: local
+
+# The data stores run next to the cluster on kind's Docker network (deploy/local/compose.yaml).
+database:
+  host: sparta-postgres
+  port: 5432
+
+redis:
+  hostPrefix: sparta-redis-  # sparta-redis-<service>, port 6379
+
+# Locally there is no KEDA (the Worker runs 1 pod) and no CDN (§9.3).
+keda:
+  enabled: false
+
+env:
+  # LocalStack instead of AWS; the fake key test/test never reaches a real account (CR-01).
+  SPRING_CLOUD_AWS_ENDPOINT: http://sparta-localstack:4566
+  SPRING_CLOUD_AWS_REGION_STATIC: eu-west-1
+  AWS_REGION: eu-west-1
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+
+# Smaller requests so all services fit on a laptop; limits stay as on EKS.
+resources:
+  requests: {cpu: 50m, memory: 384Mi}
+  limits: {cpu: "1", memory: 768Mi}

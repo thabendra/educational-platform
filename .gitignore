@@ -17,3 +17,12 @@ build/
 # Helm chart dependencies (fetched by helm dependency build)
 **/chart/charts/
 **/chart/Chart.lock
+
+# Local environment (PLT-02): generated passwords and the local Terraform state
+deploy/local/.secrets.env
+deploy/local/.linkerd/
+deploy/terraform/**/.terraform/
+deploy/terraform/**/*.tfstate
+deploy/terraform/**/*.tfstate.*
+deploy/terraform/**/localstack_providers_override.tf
+deploy/terraform/**/.terraform.lock.hcl

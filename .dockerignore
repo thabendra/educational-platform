@@ -10,3 +10,7 @@ tests
 sparta-spec
 status
 tools
+# Local environment (PLT-02): passwords, certificates and Terraform state never enter an image
+deploy/local/.secrets.env
+deploy/local/.linkerd
+deploy/terraform
