@@ -41,6 +41,7 @@ class SpartaEnvironmentPostProcessorTest {
         assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
         assertThat(env.getProperty("spring.jpa.open-in-view")).isEqualTo("false");
         assertThat(env.getProperty("spring.flyway.enabled")).isEqualTo("false");
+        assertThat(env.getProperty("spring.flyway.locations")).isEqualTo("classpath:db/common,classpath:db/migration");
         assertThat(env.getProperty("spring.threads.virtual.enabled")).isEqualTo("true");
     }
 

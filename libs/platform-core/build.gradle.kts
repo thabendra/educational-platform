@@ -10,4 +10,10 @@ description = "SPARTA platform core"
 
 dependencies {
     implementation(libs.uuid.creator)
+
+    // A real PostgreSQL for the db/common tests (Flyway runs the shared SQL like a service would).
+    testImplementation(libs.flyway.postgresql)
+    testImplementation(libs.testcontainers.junit)
+    testImplementation(libs.testcontainers.postgresql)
+    testRuntimeOnly(libs.postgresql)
 }

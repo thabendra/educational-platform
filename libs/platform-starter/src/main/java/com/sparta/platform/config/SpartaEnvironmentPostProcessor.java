@@ -178,6 +178,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         p.put("spring.jpa.open-in-view", "false");
         p.put("spring.jpa.properties.hibernate.default_batch_fetch_size", "50");
         p.put("spring.flyway.enabled", "false");
+        // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then the service's own migrations.
+        p.put("spring.flyway.locations", "classpath:db/common,classpath:db/migration");
 
         // Pool and timeouts
         p.put("spring.datasource.hikari.maximum-pool-size", "${sparta.service.db-pool-size}");
