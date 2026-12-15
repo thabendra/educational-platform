@@ -4,19 +4,25 @@
 
 The sample service that proves the PLT-01 service template works. It has no business features.
 It keeps one test table, `hello_ping`, and has one endpoint for each platform behaviour the
-acceptance criteria check:
+acceptance criteria check. `hello_ping` also shows the PLT-03 data rules every service copies:
+`HelloPing` extends `BaseEntity`, ids come from `Ids.newId()`, the table has the common columns
+(`created_at`, `updated_at`, `version`) and the `sparta_set_updated_at` trigger (V2 adds them; V1 is
+never edited), and an edit checks the version the client last saw.
 
 | Endpoint | Shows |
 |----------|-------|
 | `GET /hello` | a plain reply with `X-Request-Id` and `Cache-Control: no-store` |
 | `GET /hello/pings` | a database read: `503 SERVICE_UNAVAILABLE` while PostgreSQL is down (AC-2) |
-| `POST /hello/pings` `{"note": "..."}` | a strict REST body: unknown fields give `400 FIELD_INVALID` |
+| `POST /hello/pings` `{"note": "..."}` | a strict REST body: unknown fields give `400 FIELD_INVALID`; the reply has `version` 0 and the database's `createdAt` |
+| `GET /hello/pings/{id}` | one ping; `404 NOT_FOUND` if there is none |
+| `PUT /hello/pings/{id}` `{"note": "...", "version": 0}` | an edit from the version the client last saw: `version` + 1, or `409 EDIT_CONFLICT` if someone saved first |
 | `GET /hello/fail` | a bug: `500 INTERNAL_ERROR` and an ERROR log with the stack trace (AC-4) |
 | `GET /hello/slow?ms=3000` | a slow request that still finishes during a graceful shutdown (AC-8), capped at the shutdown grace time |
 
 ## Its specs
 
 - `sparta-spec/backend/00-platform/PLT-01-service-template.yml`
+- `sparta-spec/backend/00-platform/PLT-03-common-columns-ids-errors.yml` (the `hello_ping` columns and the edit)
 
 ## How to run it locally
 
