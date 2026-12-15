@@ -7,6 +7,7 @@ import com.sparta.platform.error.SpartaErrorController;
 import com.sparta.platform.error.SpartaExceptionHandler;
 import com.sparta.platform.grpc.GrpcHealthBridge;
 import com.sparta.platform.grpc.GrpcRequestIdInterceptor;
+import com.sparta.platform.grpc.SpartaGrpcExceptionHandler;
 import com.sparta.platform.json.SpartaJsonConfiguration;
 import com.sparta.platform.lifecycle.LifecycleEvents;
 import com.sparta.platform.web.InFlightRequests;
@@ -27,6 +28,8 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.grpc.server.GlobalServerInterceptor;
 
@@ -103,10 +106,18 @@ public class SpartaPlatformAutoConfiguration {
     @ConditionalOnClass(HealthStatusManager.class)
     static class Grpc {
 
+        /** Outermost, so everything inside it (also the error handler's logs) has the request id. */
         @Bean
         @GlobalServerInterceptor
+        @Order(Ordered.HIGHEST_PRECEDENCE)
         GrpcRequestIdInterceptor spartaGrpcRequestIdInterceptor() {
             return new GrpcRequestIdInterceptor();
+        }
+
+        /** Every gRPC error leaves through GrpcErrorMapper, so callers get the catalogue code (PLT-03). */
+        @Bean
+        SpartaGrpcExceptionHandler spartaGrpcExceptionHandler() {
+            return new SpartaGrpcExceptionHandler();
         }
 
         @Bean

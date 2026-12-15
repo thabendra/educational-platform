@@ -14,6 +14,8 @@ dependencies {
     implementation(libs.uuid.creator)
     api(libs.grpc.api)                      // ErrorCode.grpcCode() returns io.grpc.Status.Code
     api(libs.jackson.annotations)           // ErrorReply's JSON shape
+    api(libs.grpc.protobuf)                 // google.rpc.Status and ErrorInfo for gRPC errors
+    implementation(libs.jackson.databind)   // gRPC error details travel as one JSON text
     implementation(libs.slf4j.api)
     implementation(libs.micrometer.core)    // sparta_errors_total, counted in the mappers
 
@@ -28,6 +30,8 @@ dependencies {
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.snakeyaml)
+    testImplementation(libs.grpc.stub)          // a real gRPC call, in memory (AC-8, AC-9)
+    testImplementation(libs.grpc.inprocess)
     testRuntimeOnly(libs.postgresql)
 }
 

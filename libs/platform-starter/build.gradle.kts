@@ -35,6 +35,7 @@ dependencies {
     testImplementation(libs.spring.orm)
     testImplementation(libs.jakarta.persistence.api)
     testImplementation(libs.postgresql)
+    testImplementation(libs.grpc.inprocess)
 }
 
 // The shared settings catalogue travels inside the jar, so every service reads the same defaults.
