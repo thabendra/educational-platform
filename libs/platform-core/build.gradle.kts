@@ -2,6 +2,8 @@
 // Ids (UUIDv7), BaseEntity and the common columns, optimistic-update helpers, SpartaException,
 // the ErrorCode enum generated from contracts/errors/error-catalogue.yaml, the REST and gRPC
 // error mappers, and the shared SQL in db/common. platform-starter depends on it.
+import sparta.errors.GenerateErrorCodes
+
 plugins {
     id("sparta.java-library")
 }
@@ -10,6 +12,7 @@ description = "SPARTA platform core"
 
 dependencies {
     implementation(libs.uuid.creator)
+    api(libs.grpc.api)                      // ErrorCode.grpcCode() returns io.grpc.Status.Code
 
     // BaseEntity and Constraints: only services that use JPA load them, and those bring these libraries.
     compileOnly(libs.spring.boot.starter.data.jpa)
@@ -21,5 +24,23 @@ dependencies {
     testImplementation(libs.flyway.postgresql)
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
+    testImplementation(libs.snakeyaml)
     testRuntimeOnly(libs.postgresql)
+}
+
+// ErrorCode is generated from the catalogue on every build; it is never edited or committed (PLT-03).
+val errorCatalogue = rootProject.layout.projectDirectory.file("contracts/errors/error-catalogue.yaml")
+val generateErrorCodes = tasks.register<GenerateErrorCodes>("generateErrorCodes") {
+    catalogue.set(errorCatalogue)
+    packageName.set("com.sparta.platform.core.error")
+    outputDir.set(layout.buildDirectory.dir("generated/sources/errorCodes/java/main"))
+}
+sourceSets.main {
+    java.srcDir(generateErrorCodes)
+}
+
+// The contract test compares the enum with the catalogue itself.
+tasks.test {
+    inputs.file(errorCatalogue)
+    systemProperty("sparta.error-catalogue", errorCatalogue.asFile.absolutePath)
 }
