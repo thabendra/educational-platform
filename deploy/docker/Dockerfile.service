@@ -44,7 +44,8 @@ COPY --from=build /extracted/snapshot-dependencies/ ./
 COPY --from=build /extracted/application/ ./
 COPY --from=build /otel/opentelemetry-javaagent.jar /otel/opentelemetry-javaagent.jar
 
-ENV JAVA_TOOL_OPTIONS="-javaagent:/otel/opentelemetry-javaagent.jar -XX:MaxRAMPercentage=75"
+# UTC everywhere (PLT-03): the JVM never takes the zone of the machine it runs on.
+ENV JAVA_TOOL_OPTIONS="-javaagent:/otel/opentelemetry-javaagent.jar -XX:MaxRAMPercentage=75 -Duser.timezone=UTC"
 
 # Never root; the chart also makes the root file system read-only and mounts /tmp.
 USER 10001:10001

@@ -7,13 +7,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.apache.commons.logging.Log;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.env.OriginTrackedMapPropertySource;
+import org.springframework.boot.logging.DeferredLogFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
@@ -35,7 +38,10 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
  *       JSON logs.</li>
  * </ul>
  *
- * Both are added with the lowest precedence, so application.yml and environment variables
+ * It also makes UTC the JVM's time zone (PLT-03), also when the service was started without
+ * -Duser.timezone=UTC (for example from an IDE).
+ *
+ * The settings are added with the lowest precedence, so application.yml and environment variables
  * override them. In migrate-only mode ({@code SPARTA_MIGRATE_ONLY=true}, used by the Flyway Job of the
  * Helm chart) a few settings are forced so the process only runs the migrations and exits.
  */
@@ -47,6 +53,12 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     static final String MIGRATE_SOURCE = "spartaMigrateOnly";
     public static final String MIGRATE_ONLY = "sparta.migrate-only";
 
+    private final Log log;
+
+    public SpartaEnvironmentPostProcessor(DeferredLogFactory logs) {
+        this.log = logs.getLog(SpartaEnvironmentPostProcessor.class);
+    }
+
     @Override
     public int getOrder() {
         return Ordered.LOWEST_PRECEDENCE;
@@ -54,6 +66,7 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        useUtc();
         var sources = environment.getPropertySources();
         if (!sources.contains(PLATFORM_SOURCE)) {
             sources.addLast(new MapPropertySource(PLATFORM_SOURCE, platformDefaults()));
@@ -65,6 +78,20 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
             sources.addFirst(new MapPropertySource(MIGRATE_SOURCE, migrateOnly()));
         }
         checkRequiredVariables(environment);
+    }
+
+    /**
+     * All times are UTC (PLT-03): Java's default zone decides how the JDBC driver and any code that
+     * forgets a zone read and write times. This runs before the database pool, Hibernate and Jackson
+     * start. The image and bootRun already pass -Duser.timezone=UTC; this covers every other way.
+     */
+    void useUtc() {
+        String before = TimeZone.getDefault().getID();
+        if (!"UTC".equals(before)) {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            System.setProperty("user.timezone", "UTC");
+            log.warn("jvm.timezone_changed: the JVM started in " + before + "; SPARTA runs in UTC");
+        }
     }
 
     /** ${NAME} with no default, NAME in capitals: a value that only an environment variable may give. */
@@ -177,6 +204,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         p.put("spring.jpa.hibernate.ddl-auto", "validate");
         p.put("spring.jpa.open-in-view", "false");
         p.put("spring.jpa.properties.hibernate.default_batch_fetch_size", "50");
+        // Times in UTC between Java and PostgreSQL, whatever the machine's zone (PLT-03).
+        p.put("spring.jpa.properties.hibernate.jdbc.time_zone", "UTC");
         p.put("spring.flyway.enabled", "false");
         // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then the service's own migrations.
         p.put("spring.flyway.locations", "classpath:db/common,classpath:db/migration");

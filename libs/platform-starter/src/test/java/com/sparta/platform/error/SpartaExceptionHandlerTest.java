@@ -50,7 +50,7 @@ class SpartaExceptionHandlerTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("X-Request-Id", ID))
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.at").value("2026-01-02T03:04:05Z"));
+                .andExpect(jsonPath("$.at").value("2026-01-02T03:04:05.000Z"));
     }
 
     @Test
