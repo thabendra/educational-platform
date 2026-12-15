@@ -115,8 +115,10 @@ public final class GrpcErrorMapper {
     }
 
     private static Map<String, Object> details(ErrorInfo info, ErrorCode code) {
-        String json = info.getMetadataOrDefault(DETAILS_KEY, null);
-
+        if (!info.containsMetadata(DETAILS_KEY)) {
+            return null; // most errors have no details
+        }
+        String json = info.getMetadataOrThrow(DETAILS_KEY);
         try {
             return JSON.readValue(json, MAP);
         } catch (JacksonException broken) {
