@@ -9,6 +9,9 @@ plugins {
 description = "SPARTA platform starter"
 
 dependencies {
+    // Ids, common columns, SpartaException and the error mappers (PLT-03).
+    api(project(":libs:platform-core"))
+
     api(libs.spring.boot.starter.webmvc)
     api(libs.spring.boot.starter.actuator)
     api(libs.spring.boot.starter.validation)
