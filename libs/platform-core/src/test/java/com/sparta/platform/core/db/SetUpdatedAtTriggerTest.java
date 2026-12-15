@@ -42,7 +42,7 @@ class SetUpdatedAtTriggerTest {
                 .locations("classpath:db/common", "classpath:db/migration")
                 .load()
                 .migrate();
-        assertThat(result.migrations).extracting(m -> m.version).containsExactly("0.1", "1");
+        assertThat(result.migrations).extracting(m -> m.version).containsExactly("0.1", "1", "2");
 
         // A row-only user, like <svc>_app in deploy/sql/bootstrap-databases.sql.
         try (Connection c = owner(); Statement s = c.createStatement()) {

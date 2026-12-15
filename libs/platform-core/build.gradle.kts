@@ -11,7 +11,13 @@ description = "SPARTA platform core"
 dependencies {
     implementation(libs.uuid.creator)
 
+    // BaseEntity and Constraints: only services that use JPA load them, and those bring these libraries.
+    compileOnly(libs.spring.boot.starter.data.jpa)
+    compileOnly(libs.postgresql)
+
     // A real PostgreSQL for the db/common tests (Flyway runs the shared SQL like a service would).
+    testImplementation(libs.spring.boot.starter.data.jpa)
+    testImplementation(libs.spring.boot.starter.flyway)
     testImplementation(libs.flyway.postgresql)
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
