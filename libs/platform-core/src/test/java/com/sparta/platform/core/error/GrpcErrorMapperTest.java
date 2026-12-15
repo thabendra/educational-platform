@@ -62,7 +62,7 @@ class GrpcErrorMapperTest {
         ServerServiceDefinition service = ServerServiceDefinition.builder("test.Errors")
                 .addMethod(CALL, ServerCalls.asyncUnaryCall((request, reply) -> {
                     if (request.equals("slow")) {
-                        sleep(2_000);
+                        sleep();
                         reply.onNext("late");
                         reply.onCompleted();
                         return;
@@ -133,7 +133,7 @@ class GrpcErrorMapperTest {
     void clientGetsTheServersCodeBack() {                                                       // AC-8
         nextError = () -> new SpartaException(ErrorCode.NOT_FOUND);
 
-        SpartaException e = callAndMap("x");
+        SpartaException e = callAndMap();
 
         assertThat(e.code()).isEqualTo(ErrorCode.NOT_FOUND);
         assertThat(e.field()).isNull();
@@ -144,7 +144,7 @@ class GrpcErrorMapperTest {
     void numbersInDetailsComeBackAsNumbers() {                                                  // AC-8
         nextError = () -> new SpartaException(ErrorCode.RESEND_TOO_SOON, null, Map.of("retryAfterSec", 42));
 
-        SpartaException e = callAndMap("x");
+        SpartaException e = callAndMap();
 
         assertThat(e.code()).isEqualTo(ErrorCode.RESEND_TOO_SOON);
         assertThat(e.details().get("retryAfterSec")).isEqualTo(42).isNotEqualTo("42");
@@ -165,7 +165,7 @@ class GrpcErrorMapperTest {
     void aPlainErrorWithoutErrorInfoBecomesInternalError() {
         nextError = () -> Status.INTERNAL.withDescription("NullPointerException at Foo.java:12").asRuntimeException();
 
-        assertThat(callAndMap("x").code()).isEqualTo(ErrorCode.INTERNAL_ERROR);
+        assertThat(callAndMap().code()).isEqualTo(ErrorCode.INTERNAL_ERROR);
     }
 
     // ── fallbacks ────────────────────────────────────────────────────────────
@@ -206,9 +206,9 @@ class GrpcErrorMapperTest {
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
-    private static SpartaException callAndMap(String request) {
+    private static SpartaException callAndMap() {
         return GrpcErrorMapper.toException(catchCall(
-                () -> ClientCalls.blockingUnaryCall(channel, CALL, io.grpc.CallOptions.DEFAULT, request)));
+                () -> ClientCalls.blockingUnaryCall(channel, CALL, io.grpc.CallOptions.DEFAULT, "x")));
     }
 
     private static StatusRuntimeException catchCall(Runnable call) {
@@ -242,9 +242,9 @@ class GrpcErrorMapperTest {
         return counter == null ? 0 : counter.count();
     }
 
-    private static void sleep(long ms) {
+    private static void sleep() {
         try {
-            Thread.sleep(ms);
+            Thread.sleep((long) 2000);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
