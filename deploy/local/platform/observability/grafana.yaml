@@ -1,0 +1,17 @@
+# Grafana with the three data sources; anonymous viewer locally (PLT-02 --with observability).
+# Open with: kubectl --context kind-sparta -n platform port-forward svc/grafana 3000:80
+adminUser: admin
+admin:
+  existingSecret: ""
+grafana.ini:
+  auth.anonymous: {enabled: true, org_role: Admin}
+  auth: {disable_login_form: true}
+persistence: {enabled: false}
+resources: {requests: {cpu: 50m, memory: 128Mi}}
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - {name: Prometheus, type: prometheus, url: "http://prometheus-server.platform.svc", isDefault: true}
+      - {name: Loki, type: loki, url: "http://loki.platform.svc:3100"}
+      - {name: Tempo, type: tempo, url: "http://tempo.platform.svc:3200"}

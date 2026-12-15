@@ -41,10 +41,10 @@ spec:
               value: {{ include "sparta-service.jdbcUrl" . | quote }}
             - name: SPRING_DATASOURCE_USERNAME
               valueFrom:
-                secretKeyRef: {name: {{ include "sparta-service.migrationSecretName" . }}, key: MIGRATION_DB_USERNAME}
+                secretKeyRef: {name: {{ include "sparta-service.dbSecretName" . }}, key: migrator-username}
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom:
-                secretKeyRef: {name: {{ include "sparta-service.migrationSecretName" . }}, key: MIGRATION_DB_PASSWORD}
+                secretKeyRef: {name: {{ include "sparta-service.dbSecretName" . }}, key: migrator-password}
             {{- include "sparta-service.otelEnv" . | nindent 12 }}
           resources:
             requests: {cpu: 100m, memory: 384Mi}

@@ -13,19 +13,22 @@ resources:
 
 # Settings (environment variables). Defaults come from contracts/config/config-catalogue.yaml;
 # only values that differ from the catalogue go here.
-env:
-  SPRING_DATASOURCE_USERNAME: template_app
+env: {}
 
-# Secret names only; their values come from the Kubernetes Secret (local) or AWS Secrets Manager (aws).
-secretKeys:
-  - SPRING_DATASOURCE_PASSWORD
+# The database user and password come from the Secret <name>-db (PLT-02 creates it on kind,
+# External Secrets on AWS). Other secrets: list their names here; values never go in a file.
+secretKeys: []
 
 secrets:
   mode: local         # local (kind) or aws
 
+# Own database (the Flyway Job runs before each deploy) and own Redis, if any.
 database:
   name: template
   host: postgres
+
+redis:
+  enabled: false
 
 otel:
   endpoint: ""        # the collector address comes with PLT-08

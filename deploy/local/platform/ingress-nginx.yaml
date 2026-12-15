@@ -1,0 +1,23 @@
+# ingress-nginx on kind (PLT-02 step 8): runs on the control-plane node, which kind maps to
+# localhost:8080 (kind-config.yaml). Only the gateway's Ingress uses it once GW-01 exists.
+controller:
+  hostPort:
+    enabled: true
+  service:
+    type: NodePort
+  nodeSelector:
+    ingress-ready: "true"
+    kubernetes.io/os: linux
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+  publishService:
+    enabled: false
+  extraArgs:
+    publish-status-address: localhost
+  ingressClassResource:
+    name: nginx
+    default: true
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}

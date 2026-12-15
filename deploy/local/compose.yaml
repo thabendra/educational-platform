@@ -1,0 +1,136 @@
+# The data stores next to the kind cluster (PLT-02 step 4), on kind's Docker network so pods
+# reach them by name (sparta-postgres, sparta-redis-<svc>, sparta-localstack, sparta-registry).
+# Every port is published on 127.0.0.1 only. Started by deploy/local/scripts/up.sh, which passes
+# versions.env (image tags) and .secrets.env (passwords) as --env-file.
+name: sparta
+
+x-redis: &redis
+  image: ${REDIS_IMAGE:?versions.env not loaded}
+  restart: unless-stopped
+  networks: [kind]
+  # Password from .secrets.env; AOF and snapshots off; 64 MB each locally (§6.1).
+  command:
+    - sh
+    - -c
+    - exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 64mb --maxmemory-policy "$$REDIS_POLICY" --appendonly no --save ""
+  healthcheck:
+    test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  sparta-postgres:
+    container_name: sparta-postgres
+    image: ${POSTGRES_IMAGE:?versions.env not loaded}
+    restart: unless-stopped
+    networks: [kind]
+    # 5433 on this computer, so it never clashes with a PostgreSQL installed there (5432).
+    ports: ["127.0.0.1:5433:5432"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.secrets.env not loaded}
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+      # One database per service; hello is PLT-01's sample service (its deploy is PLT-02 AC-8).
+      SPARTA_DATABASES: account video engagement chat notification hello
+      ACCOUNT_DB_APP_PASSWORD: ${ACCOUNT_DB_APP_PASSWORD:?}
+      ACCOUNT_DB_MIGRATOR_PASSWORD: ${ACCOUNT_DB_MIGRATOR_PASSWORD:?}
+      VIDEO_DB_APP_PASSWORD: ${VIDEO_DB_APP_PASSWORD:?}
+      VIDEO_DB_MIGRATOR_PASSWORD: ${VIDEO_DB_MIGRATOR_PASSWORD:?}
+      ENGAGEMENT_DB_APP_PASSWORD: ${ENGAGEMENT_DB_APP_PASSWORD:?}
+      ENGAGEMENT_DB_MIGRATOR_PASSWORD: ${ENGAGEMENT_DB_MIGRATOR_PASSWORD:?}
+      CHAT_DB_APP_PASSWORD: ${CHAT_DB_APP_PASSWORD:?}
+      CHAT_DB_MIGRATOR_PASSWORD: ${CHAT_DB_MIGRATOR_PASSWORD:?}
+      NOTIFICATION_DB_APP_PASSWORD: ${NOTIFICATION_DB_APP_PASSWORD:?}
+      NOTIFICATION_DB_MIGRATOR_PASSWORD: ${NOTIFICATION_DB_MIGRATOR_PASSWORD:?}
+      HELLO_DB_APP_PASSWORD: ${HELLO_DB_APP_PASSWORD:?}
+      HELLO_DB_MIGRATOR_PASSWORD: ${HELLO_DB_MIGRATOR_PASSWORD:?}
+    volumes:
+      - sparta-pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-sparta.sh:ro
+      - ../sql/bootstrap-databases.sql:/sparta/sql/bootstrap-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  sparta-redis-account:
+    <<: *redis
+    container_name: sparta-redis-account
+    ports: ["127.0.0.1:6379:6379"]
+    environment: {REDIS_PASSWORD: "${REDIS_ACCOUNT_PASSWORD:?}", REDIS_POLICY: noeviction}
+
+  sparta-redis-gateway:
+    <<: *redis
+    container_name: sparta-redis-gateway
+    ports: ["127.0.0.1:6380:6379"]
+    environment: {REDIS_PASSWORD: "${REDIS_GATEWAY_PASSWORD:?}", REDIS_POLICY: volatile-ttl}
+
+  sparta-redis-video:
+    <<: *redis
+    container_name: sparta-redis-video
+    ports: ["127.0.0.1:6381:6379"]
+    environment: {REDIS_PASSWORD: "${REDIS_VIDEO_PASSWORD:?}", REDIS_POLICY: noeviction}
+
+  sparta-redis-chat:
+    <<: *redis
+    container_name: sparta-redis-chat
+    ports: ["127.0.0.1:6382:6379"]
+    environment: {REDIS_PASSWORD: "${REDIS_CHAT_PASSWORD:?}", REDIS_POLICY: noeviction}
+
+  sparta-redis-notification:
+    <<: *redis
+    container_name: sparta-redis-notification
+    ports: ["127.0.0.1:6383:6379"]
+    environment: {REDIS_PASSWORD: "${REDIS_NOTIFICATION_PASSWORD:?}", REDIS_POLICY: noeviction}
+
+  sparta-redis-web:
+    <<: *redis
+    container_name: sparta-redis-web
+    ports: ["127.0.0.1:6384:6379"]
+    environment: {REDIS_PASSWORD: "${REDIS_WEB_PASSWORD:?}", REDIS_POLICY: noeviction}
+
+  sparta-localstack:
+    container_name: sparta-localstack
+    image: ${LOCALSTACK_IMAGE:?versions.env not loaded}
+    restart: unless-stopped
+    networks: [kind]
+    ports: ["127.0.0.1:4566:4566"]
+    environment:
+      PERSISTENCE: "0"
+      AWS_DEFAULT_REGION: eu-west-1
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:4566/_localstack/health >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  sparta-registry:
+    container_name: sparta-registry
+    image: ${REGISTRY_IMAGE:?versions.env not loaded}
+    restart: unless-stopped
+    networks: [kind]
+    ports: ["127.0.0.1:5001:5000"]
+    volumes:
+      - sparta-registry:/var/lib/registry
+
+  # Receives the alert emails of PLT-17; only with --with observability.
+  sparta-mailpit:
+    container_name: sparta-mailpit
+    image: ${MAILPIT_IMAGE:?versions.env not loaded}
+    profiles: [observability]
+    restart: unless-stopped
+    networks: [kind]
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+
+networks:
+  kind:
+    external: true
+
+volumes:
+  sparta-pgdata:
+  sparta-registry:

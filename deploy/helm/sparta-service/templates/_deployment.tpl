@@ -64,11 +64,24 @@ spec:
                 name: {{ $name }}
           env:
             {{- include "sparta-service.otelEnv" . | nindent 12 }}
+            {{- if (.Values.database | default dict).name }}
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef: {name: {{ include "sparta-service.dbSecretName" . }}, key: app-username}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "sparta-service.dbSecretName" . }}, key: app-password}
+            {{- end }}
+            {{- if (.Values.redis | default dict).enabled }}
+            - name: SPRING_DATA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "sparta-service.redisSecretName" . }}, key: password}
+            {{- end }}
             {{- range (.Values.secretKeys | default list) }}
             - name: {{ . }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "sparta-service.secretName" $ }}
+                  name: {{ printf "%s-secrets" (include "sparta-service.name" $) }}
                   key: {{ . }}
             {{- end }}
           resources:

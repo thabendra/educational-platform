@@ -63,6 +63,10 @@ data:
   SPRING_DATASOURCE_URL: {{ include "sparta-service.jdbcUrl" $ | quote }}
   {{- end }}
   {{- end }}
+  {{- if (.Values.redis | default dict).enabled }}
+  SPRING_DATA_REDIS_HOST: {{ include "sparta-service.redisHost" . | quote }}
+  SPRING_DATA_REDIS_PORT: {{ (.Values.redis.port | default 6379) | quote }}
+  {{- end }}
   {{- range $key, $value := (.Values.env | default dict) }}
   {{ $key }}: {{ $value | toString | quote }}
   {{- end }}
