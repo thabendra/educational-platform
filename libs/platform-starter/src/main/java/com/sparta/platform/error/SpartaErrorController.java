@@ -50,7 +50,7 @@ public class SpartaErrorController implements ErrorController {
         ErrorCode code;
         if (exception != null && SpartaExceptionHandler.findCause(exception, PayloadTooLargeException.class) != null) {
             code = ErrorCode.PAYLOAD_TOO_LARGE;
-        } else if (exception != null && Unavailability.isUnavailable(exception)) {
+        } else if (Unavailability.isUnavailable(exception)) {
             code = ErrorCode.SERVICE_UNAVAILABLE;
         } else {
             code = SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(statusCode));
