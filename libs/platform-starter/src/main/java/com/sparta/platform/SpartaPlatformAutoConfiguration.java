@@ -1,9 +1,8 @@
 package com.sparta.platform;
 
 import com.sparta.platform.config.SpartaServiceProperties;
-import com.sparta.platform.error.ErrorCatalogue;
 import com.sparta.platform.error.ErrorReplies;
-import com.sparta.platform.error.PlatformErrorCodes;
+import com.sparta.platform.error.SpartaDataExceptionHandler;
 import com.sparta.platform.error.SpartaErrorController;
 import com.sparta.platform.error.SpartaExceptionHandler;
 import com.sparta.platform.grpc.GrpcHealthBridge;
@@ -42,13 +41,6 @@ import tools.jackson.databind.json.JsonMapper;
 public class SpartaPlatformAutoConfiguration {
 
     @Bean
-    ErrorCatalogue spartaErrorCatalogue() {
-        ErrorCatalogue catalogue = ErrorCatalogue.load();
-        PlatformErrorCodes.ALL.forEach(catalogue::get); // fails start-up if a code is missing
-        return catalogue;
-    }
-
-    @Bean
     LifecycleEvents spartaLifecycleEvents(Environment environment, ObjectProvider<BuildProperties> build,
             ObjectProvider<InFlightRequests> inFlight) {
         return new LifecycleEvents(environment, build, inFlight);
@@ -64,9 +56,8 @@ public class SpartaPlatformAutoConfiguration {
         }
 
         @Bean
-        ErrorReplies spartaErrorReplies(ErrorCatalogue catalogue,
-                @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper) {
-            return new ErrorReplies(catalogue, mapper);
+        ErrorReplies spartaErrorReplies(@Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper) {
+            return new ErrorReplies(mapper);
         }
 
         @Bean
@@ -86,13 +77,25 @@ public class SpartaPlatformAutoConfiguration {
         }
 
         @Bean
-        SpartaExceptionHandler spartaExceptionHandler(ErrorCatalogue catalogue) {
-            return new SpartaExceptionHandler(catalogue);
+        SpartaExceptionHandler spartaExceptionHandler() {
+            return new SpartaExceptionHandler();
         }
 
         @Bean
         SpartaErrorController spartaErrorController(ErrorReplies errors) {
             return new SpartaErrorController(errors);
+        }
+
+        /** Edit conflicts and unhandled constraints, in services that use JPA (PLT-03). */
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = {"org.springframework.orm.ObjectOptimisticLockingFailureException",
+                "jakarta.persistence.OptimisticLockException"})
+        static class Data {
+
+            @Bean
+            SpartaDataExceptionHandler spartaDataExceptionHandler() {
+                return new SpartaDataExceptionHandler();
+            }
         }
     }
 

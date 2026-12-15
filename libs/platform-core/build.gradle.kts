@@ -13,6 +13,9 @@ description = "SPARTA platform core"
 dependencies {
     implementation(libs.uuid.creator)
     api(libs.grpc.api)                      // ErrorCode.grpcCode() returns io.grpc.Status.Code
+    api(libs.jackson.annotations)           // ErrorReply's JSON shape
+    implementation(libs.slf4j.api)
+    implementation(libs.micrometer.core)    // sparta_errors_total, counted in the mappers
 
     // BaseEntity and Constraints: only services that use JPA load them, and those bring these libraries.
     compileOnly(libs.spring.boot.starter.data.jpa)

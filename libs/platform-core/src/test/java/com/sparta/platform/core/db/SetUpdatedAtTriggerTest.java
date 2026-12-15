@@ -19,6 +19,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.sparta.platform.core.data.OptimisticUpdate;
+import com.sparta.platform.core.error.ErrorCode;
+import com.sparta.platform.core.error.SpartaException;
 import com.sparta.platform.core.id.Ids;
 
 /**
@@ -114,6 +117,25 @@ class SetUpdatedAtTriggerTest {
     void anUpdateMatchingNoRowDoesNotFire() throws Exception {
         int changed = update(owner(), "UPDATE example SET name = 'x' WHERE id = ?", Ids.newId());
         assertThat(changed).isZero();
+    }
+
+    @Test
+    void aNativeUpdateWithAStaleVersionChangesNoRowAndRequireOneRowRefuses() throws Exception {   // AC-5
+        UUID id = insert("v0");
+        for (int i = 0; i < 4; i++) {
+            update(owner(), "UPDATE example SET version = version + 1 WHERE id = ?", id);
+        }
+        assertThat(read(id).version).isEqualTo(4);
+
+        int changed = update(owner(),
+                "UPDATE example SET name = 'stale', version = version + 1 WHERE id = ? AND version = 3", id);
+
+        assertThat(changed).isZero();
+        assertThatThrownBy(() -> OptimisticUpdate.requireOneRow(changed))
+                .isInstanceOfSatisfying(SpartaException.class,
+                        e -> assertThat(e.code()).isEqualTo(ErrorCode.EDIT_CONFLICT));
+        assertThat(read(id).name).isEqualTo("v0");
+        assertThat(read(id).version).isEqualTo(4);
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

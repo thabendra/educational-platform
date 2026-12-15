@@ -11,6 +11,7 @@ import org.springframework.dao.DataIntegrityViolationException;
  */
 public final class Constraints {
 
+    private static final String HIBERNATE_EXCEPTION = "org.hibernate.exception.ConstraintViolationException";
     private static final String PG_EXCEPTION = "org.postgresql.util.PSQLException";
 
     private Constraints() {
@@ -27,14 +28,12 @@ public final class Constraints {
      */
     public static Optional<String> name(DataIntegrityViolationException e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof org.hibernate.exception.ConstraintViolationException h && h.getConstraintName() != null) {
-                return Optional.of(h.getConstraintName());
-            }
-            if (PG_EXCEPTION.equals(t.getClass().getName())) {
-                Optional<String> fromDriver = Postgres.constraint(t);
-                if (fromDriver.isPresent()) {
-                    return fromDriver;
-                }
+            String type = t.getClass().getName();
+            Optional<String> found = HIBERNATE_EXCEPTION.equals(type) ? Hibernate.constraint(t)
+                    : PG_EXCEPTION.equals(type) ? Postgres.constraint(t)
+                    : Optional.empty();
+            if (found.isPresent()) {
+                return found;
             }
             if (t.getCause() == t) {
                 break;
@@ -43,7 +42,15 @@ public final class Constraints {
         return Optional.empty();
     }
 
-    /** Loaded only when a PostgreSQL driver exception is seen, so the driver is on the class path then. */
+    // The nested classes are loaded only when such an exception is seen, so the library is on the
+    // class path then; a service without Hibernate or the driver can still call name().
+
+    private static final class Hibernate {
+        static Optional<String> constraint(Throwable t) {
+            return Optional.ofNullable(((org.hibernate.exception.ConstraintViolationException) t).getConstraintName());
+        }
+    }
+
     private static final class Postgres {
         static Optional<String> constraint(Throwable t) {
             var message = ((org.postgresql.util.PSQLException) t).getServerErrorMessage();

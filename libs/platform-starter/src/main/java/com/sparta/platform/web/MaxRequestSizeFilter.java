@@ -11,7 +11,7 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 
 import com.sparta.platform.error.ErrorReplies;
-import com.sparta.platform.error.PlatformErrorCodes;
+import com.sparta.platform.core.error.ErrorCode;
 
 import org.springframework.core.Ordered;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -39,7 +39,7 @@ public class MaxRequestSizeFilter extends OncePerRequestFilter implements Ordere
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         if (request.getContentLengthLong() > maxBytes) {
-            errors.write(request, response, PlatformErrorCodes.PAYLOAD_TOO_LARGE);
+            errors.write(request, response, ErrorCode.PAYLOAD_TOO_LARGE);
             return;
         }
         chain.doFilter(new LimitedRequest(request, maxBytes), response);

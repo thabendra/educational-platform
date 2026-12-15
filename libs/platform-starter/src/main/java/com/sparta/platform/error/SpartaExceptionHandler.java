@@ -1,7 +1,12 @@
 package com.sparta.platform.error;
 
+import java.util.Map;
+
 import jakarta.servlet.http.HttpServletRequest;
 
+import com.sparta.platform.core.error.ErrorCode;
+import com.sparta.platform.core.error.RestErrorMapper;
+import com.sparta.platform.core.error.SpartaException;
 import com.sparta.platform.web.MaxRequestSizeFilter.PayloadTooLargeException;
 import com.sparta.platform.web.RequestIds;
 
@@ -30,8 +35,9 @@ import tools.jackson.databind.DatabindException;
 
 /**
  * Turns every error inside Spring MVC into the Error schema with a catalogue code and message
- * (PLT-01). Stack traces and internal messages never reach the client; a 500 is logged at ERROR
- * with the stack trace and the request id. It has the lowest order, so a feature's own advice wins.
+ * (PLT-01, PLT-03). A feature's SpartaException keeps its code, field and details; anything else is a
+ * framework error or a bug. Stack traces and internal messages never reach the client; a 500 is logged
+ * at ERROR with the stack trace and the request id. It has the lowest order, so a feature's own advice wins.
  */
 @RestControllerAdvice
 @Order(Ordered.LOWEST_PRECEDENCE)
@@ -39,10 +45,22 @@ public class SpartaExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(SpartaExceptionHandler.class);
 
-    private final ErrorCatalogue catalogue;
-
-    public SpartaExceptionHandler(ErrorCatalogue catalogue) {
-        this.catalogue = catalogue;
+    /** A business error a feature threw on purpose (PLT-03). */
+    @ExceptionHandler(SpartaException.class)
+    public ResponseEntity<Object> handleSparta(SpartaException ex, WebRequest request) {
+        ErrorCode code = ex.code();
+        if (code.httpStatus() < 500) {
+            log.atInfo().addKeyValue("event", "request.rejected")
+                    .addKeyValue("errorCode", code.name()).addKeyValue("field", ex.field())
+                    .log("request.rejected");
+        } else if (code == ErrorCode.INTERNAL_ERROR) {
+            logFailure(ex, request);
+        } else {
+            log.atWarn().addKeyValue("event", "request.rejected")
+                    .addKeyValue("errorCode", code.name()).addKeyValue("field", ex.field())
+                    .log("request.rejected");
+        }
+        return reply(code, ex.field(), ex.details(), new HttpHeaders(), request);
     }
 
     /** Everything Spring MVC does not handle itself: a bug (500) or a down dependency (503). */
@@ -53,35 +71,35 @@ public class SpartaExceptionHandler extends ResponseEntityExceptionHandler {
                     .addKeyValue("path", path(request)).addKeyValue("method", method(request))
                     .addKeyValue("exception", ex.getClass().getName())
                     .log("dependency.unavailable");
-            return reply(PlatformErrorCodes.SERVICE_UNAVAILABLE, null, new HttpHeaders(), request);
+            return reply(ErrorCode.SERVICE_UNAVAILABLE, null, null, new HttpHeaders(), request);
         }
         logFailure(ex, request);
-        return reply(PlatformErrorCodes.INTERNAL_ERROR, null, new HttpHeaders(), request);
+        return reply(ErrorCode.INTERNAL_ERROR, null, null, new HttpHeaders(), request);
     }
 
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex, @Nullable Object body, HttpHeaders headers,
             HttpStatusCode statusCode, WebRequest request) {
         if (findCause(ex, PayloadTooLargeException.class) != null) {
-            return reply(PlatformErrorCodes.PAYLOAD_TOO_LARGE, null, headers, request);
+            return reply(ErrorCode.PAYLOAD_TOO_LARGE, null, null, headers, request);
         }
-        String code = codeFor(statusCode);
-        if (PlatformErrorCodes.INTERNAL_ERROR.equals(code)) {
+        ErrorCode code = codeFor(statusCode);
+        if (code == ErrorCode.INTERNAL_ERROR) {
             logFailure(ex, request);
         }
-        String field = PlatformErrorCodes.FIELD_INVALID.equals(code) ? fieldOf(ex) : null;
-        return reply(code, field, headers, request);
+        String field = code == ErrorCode.FIELD_INVALID ? fieldOf(ex) : null;
+        return reply(code, field, null, headers, request);
     }
 
     /** The catalogue code for a status Spring MVC chose. */
-    static String codeFor(HttpStatusCode status) {
+    static ErrorCode codeFor(HttpStatusCode status) {
         return switch (status.value()) {
-            case 404 -> PlatformErrorCodes.NOT_FOUND;
-            case 405 -> PlatformErrorCodes.METHOD_NOT_ALLOWED;
-            case 406, 415 -> PlatformErrorCodes.UNSUPPORTED_MEDIA_TYPE;
-            case 413 -> PlatformErrorCodes.PAYLOAD_TOO_LARGE;
-            case 503 -> PlatformErrorCodes.SERVICE_UNAVAILABLE;
-            default -> status.is4xxClientError() ? PlatformErrorCodes.FIELD_INVALID : PlatformErrorCodes.INTERNAL_ERROR;
+            case 404 -> ErrorCode.NOT_FOUND;
+            case 405 -> ErrorCode.METHOD_NOT_ALLOWED;
+            case 406, 415 -> ErrorCode.UNSUPPORTED_MEDIA_TYPE;
+            case 413 -> ErrorCode.PAYLOAD_TOO_LARGE;
+            case 503 -> ErrorCode.SERVICE_UNAVAILABLE;
+            default -> status.is4xxClientError() ? ErrorCode.FIELD_INVALID : ErrorCode.INTERNAL_ERROR;
         };
     }
 
@@ -119,17 +137,19 @@ public class SpartaExceptionHandler extends ResponseEntityExceptionHandler {
         return path.isEmpty() ? null : path.toString();
     }
 
-    private ResponseEntity<Object> reply(String code, @Nullable String field, HttpHeaders headers, WebRequest request) {
-        ErrorCatalogue.Entry entry = catalogue.get(code);
+    /** The Error reply for a code; also used by SpartaDataExceptionHandler. */
+    static ResponseEntity<Object> reply(ErrorCode code, @Nullable String field, @Nullable Map<String, ?> details,
+            HttpHeaders headers, WebRequest request) {
         HttpServletRequest servletRequest = ((NativeWebRequest) request).getNativeRequest(HttpServletRequest.class);
         String requestId = servletRequest != null ? RequestIds.of(servletRequest) : RequestIds.newId();
         HttpHeaders replyHeaders = new HttpHeaders();
         replyHeaders.putAll(headers);
         replyHeaders.setContentType(MediaType.APPLICATION_JSON);
-        return ResponseEntity.status(entry.http()).headers(replyHeaders).body(ErrorReply.of(entry, field, requestId));
+        return ResponseEntity.status(code.httpStatus()).headers(replyHeaders)
+                .body(RestErrorMapper.toReply(code, field, details, requestId));
     }
 
-    private static void logFailure(Exception ex, WebRequest request) {
+    static void logFailure(Exception ex, WebRequest request) {
         log.atError().setCause(ex)
                 .addKeyValue("event", "request.failed")
                 .addKeyValue("path", path(request))
