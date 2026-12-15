@@ -1,10 +1,10 @@
 package com.sparta.platform.web;
 
-import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
+
+import com.sparta.platform.core.id.Ids;
 
 /**
  * Request ids (NFR-MA-01): a caller's id is kept only when it is a valid UUID, otherwise a new UUIDv7
@@ -33,13 +33,9 @@ public final class RequestIds {
         return id != null && UUID_TEXT.matcher(id).matches();
     }
 
-    /** A new UUIDv7 (RFC 9562): 48-bit Unix milliseconds, version 7, variant 10, 74 random bits. */
+    /** A new UUIDv7, made the same way as every other id ({@link Ids#newId()}). */
     public static String newId() {
-        long millis = System.currentTimeMillis();
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        long msb = (millis << 16) | 0x7000L | (random.nextLong() & 0x0FFFL);
-        long lsb = (random.nextLong() & 0x3FFF_FFFF_FFFF_FFFFL) | 0x8000_0000_0000_0000L;
-        return new UUID(msb, lsb).toString();
+        return Ids.newId().toString();
     }
 
     /** The request id the filter gave this request, or a new one if the filter did not run. */

@@ -7,3 +7,7 @@ plugins {
 }
 
 description = "SPARTA platform core"
+
+dependencies {
+    implementation(libs.uuid.creator)
+}
