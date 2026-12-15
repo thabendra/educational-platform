@@ -9,8 +9,9 @@ import java.util.Set;
  * Decides whether an exception means "a dependency (PostgreSQL, Redis) is down or too slow right now".
  * Such a request gets 503 SERVICE_UNAVAILABLE; readiness and liveness are never affected (PLT-01).
  * Library classes are matched by name so the starter does not need JPA or Redis on its class path.
+ * Used by the REST handlers and by SpartaGrpcExceptionHandler.
  */
-final class Unavailability {
+public final class Unavailability {
 
     private static final Set<String> UNAVAILABLE = Set.of(
             "java.sql.SQLTransientConnectionException",
@@ -32,7 +33,7 @@ final class Unavailability {
      * Looks through causes and suppressed exceptions: when a connection breaks mid-transaction, the
      * thrown exception is often the failed rollback, with the real I/O error attached as suppressed.
      */
-    static boolean isUnavailable(Throwable ex) {
+    public static boolean isUnavailable(Throwable ex) {
         return isUnavailable(ex, Collections.newSetFromMap(new IdentityHashMap<>()));
     }
 

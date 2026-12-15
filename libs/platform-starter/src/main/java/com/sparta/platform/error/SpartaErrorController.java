@@ -6,6 +6,8 @@ import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import com.sparta.platform.core.error.ErrorCode;
+import com.sparta.platform.core.error.SpartaException;
 import com.sparta.platform.web.MaxRequestSizeFilter.PayloadTooLargeException;
 import com.sparta.platform.web.RequestIds;
 
@@ -39,16 +41,22 @@ public class SpartaErrorController implements ErrorController {
         Throwable exception = (Throwable) request.getAttribute(RequestDispatcher.ERROR_EXCEPTION);
         int statusCode = status instanceof Integer i ? i : 500;
 
-        String code;
+        SpartaException sparta = exception != null ? SpartaExceptionHandler.findCause(exception, SpartaException.class) : null;
+        if (sparta != null) {
+            errors.write(request, response, sparta.code(), sparta.field(), sparta.details());
+            return;
+        }
+
+        ErrorCode code;
         if (exception != null && SpartaExceptionHandler.findCause(exception, PayloadTooLargeException.class) != null) {
-            code = PlatformErrorCodes.PAYLOAD_TOO_LARGE;
-        } else if (exception != null && Unavailability.isUnavailable(exception)) {
-            code = PlatformErrorCodes.SERVICE_UNAVAILABLE;
+            code = ErrorCode.PAYLOAD_TOO_LARGE;
+        } else if (Unavailability.isUnavailable(exception)) {
+            code = ErrorCode.SERVICE_UNAVAILABLE;
         } else {
             code = SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(statusCode));
         }
 
-        if (PlatformErrorCodes.INTERNAL_ERROR.equals(code)) {
+        if (code == ErrorCode.INTERNAL_ERROR) {
             MDC.put(RequestIds.MDC_KEY, RequestIds.of(request));
             try {
                 log.atError().setCause(exception)

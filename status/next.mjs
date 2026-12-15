@@ -103,7 +103,7 @@ const doneCount = myItems.filter((i) => mine.has(i.id)).length;
 say(`Mode: ${isTester ? 'Tester' : 'Developer'}   Branch: ${branch}${dirty ? `   (${dirty} uncommitted change${dirty > 1 ? 's' : ''})` : ''}`);
 say(`Progress: ${doneCount} of ${myItems.length} ${isTester ? 'tester' : 'developer'} items done`);
 
-const m = branch.match(/^(feat|test|chore)\/((?:[a-z]+-\d+)|tst-\d+|ci-t\d+)(?:-|$)/i);
+const m = branch.match(/^(feat|test|chore)\/([a-z]+-\d+|tst-\d+|ci-t\d+)(?:-|$)/i);
 const branchItem = m ? byId[m[2].toUpperCase()] : null;
 const wrongSide = (isTester && /^(feat|chore|fix)\//.test(branch)) || (!isTester && /^test\//.test(branch));
 

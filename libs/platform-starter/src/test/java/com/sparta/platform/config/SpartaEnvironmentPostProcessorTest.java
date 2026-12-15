@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
@@ -14,7 +15,7 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 class SpartaEnvironmentPostProcessorTest {
 
-    private final SpartaEnvironmentPostProcessor processor = new SpartaEnvironmentPostProcessor();
+    private final SpartaEnvironmentPostProcessor processor = new SpartaEnvironmentPostProcessor(destination -> destination.get());
 
     @Test
     void defaultsComeFromTheCatalogue() {
@@ -41,7 +42,26 @@ class SpartaEnvironmentPostProcessorTest {
         assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
         assertThat(env.getProperty("spring.jpa.open-in-view")).isEqualTo("false");
         assertThat(env.getProperty("spring.flyway.enabled")).isEqualTo("false");
+        assertThat(env.getProperty("spring.flyway.locations")).isEqualTo("classpath:db/common,classpath:db/migration");
         assertThat(env.getProperty("spring.threads.virtual.enabled")).isEqualTo("true");
+        assertThat(env.getProperty("spring.jpa.properties.hibernate.jdbc.time_zone")).isEqualTo("UTC");
+    }
+
+    @Test
+    void theJvmRunsInUtcWhateverZoneItStartedIn() {                                            // PLT-03
+        TimeZone before = TimeZone.getDefault();
+        String property = System.getProperty("user.timezone");
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Colombo"));
+
+            environment(Map.of());
+
+            assertThat(TimeZone.getDefault().getID()).isEqualTo("UTC");
+            assertThat(System.getProperty("user.timezone")).isEqualTo("UTC");
+        } finally {
+            TimeZone.setDefault(before);
+            System.setProperty("user.timezone", property);
+        }
     }
 
     @Test

@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.servlet.FilterChain;
 
-import com.sparta.platform.error.ErrorCatalogue;
 import com.sparta.platform.error.ErrorReplies;
 import com.sparta.platform.testing.ErrorSchema;
 import com.sparta.platform.web.MaxRequestSizeFilter.PayloadTooLargeException;
@@ -19,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 class MaxRequestSizeFilterTest {
 
     private final MaxRequestSizeFilter filter =
-            new MaxRequestSizeFilter(10, new ErrorReplies(ErrorCatalogue.load(), JsonMapper.builder().build()));
+            new MaxRequestSizeFilter(10, new ErrorReplies(JsonMapper.builder().build()));
 
     @Test
     void refusesByContentLengthWithoutReadingTheBody() throws Exception {

@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sparta.platform.TestApplication;
+import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.testing.ErrorSchema;
 
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -38,13 +41,16 @@ class SpartaExceptionHandlerTest {
     @Autowired
     MockMvc mvc;
 
+    @Autowired
+    MeterRegistry registry;
+
     @Test
     void okReplyCarriesRequestIdAndNoStore() throws Exception {
         mvc.perform(get("/t/ok").header("X-Request-Id", ID))
                 .andExpect(status().isOk())
                 .andExpect(header().string("X-Request-Id", ID))
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.at").value("2026-01-02T03:04:05Z"));
+                .andExpect(jsonPath("$.at").value("2026-01-02T03:04:05.000Z"));
     }
 
     @Test
@@ -140,17 +146,97 @@ class SpartaExceptionHandlerTest {
         expectError(mvc.perform(get("/t/db-down")), 503, "SERVICE_UNAVAILABLE");
     }
 
+    // ── PLT-03: SpartaException and database errors ─────────────────────────
+
+    @Test
+    void businessErrorKeepsCodeFieldAndDetailsAndIsLoggedWithoutDetailValues(CapturedOutput output) throws Exception {
+        expectError(mvc.perform(get("/t/taken").header("X-Request-Id", ID)), 409, "USERNAME_TAKEN")
+                .andExpect(jsonPath("$.error.field").value("username"))
+                .andExpect(jsonPath("$.error.message").value(ErrorCode.USERNAME_TAKEN.message()))
+                .andExpect(jsonPath("$.error.details.secretDetail").value("s3cr3t-value"));
+
+        String log = lineWith(output, "\"event\":\"request.rejected\"");
+        assertThat(log).contains("\"level\":\"INFO\"").contains("\"errorCode\":\"USERNAME_TAKEN\"")
+                .contains("\"field\":\"username\"").contains("\"requestId\":\"" + ID + "\"")
+                .doesNotContain("s3cr3t-value");
+    }
+
+    @Test
+    void placeholdersAreFilledAndNumbersStayNumbers() throws Exception {                          // AC-7
+        String body = expectError(mvc.perform(get("/t/resend")), 429, "RESEND_TOO_SOON")
+                .andExpect(jsonPath("$.error.message").value("You can request a new code in 42 seconds."))
+                .andExpect(jsonPath("$.error.details.retryAfterSec").value(42))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("\"retryAfterSec\":42");
+    }
+
+    @Test
+    void internalErrorThrownOnPurposeIsLoggedAsAFailure(CapturedOutput output) throws Exception {
+        expectError(mvc.perform(get("/t/internal")), 500, "INTERNAL_ERROR");
+        assertThat(lineWith(output, "\"event\":\"request.failed\"")).contains("\"level\":\"ERROR\"");
+    }
+
+    @Test
+    void lostVersionCheckIs409EditConflict(CapturedOutput output) throws Exception {           // AC-4
+        expectError(mvc.perform(get("/t/conflict").header("X-Request-Id", ID)), 409, "EDIT_CONFLICT")
+                .andExpect(jsonPath("$.error.message").value("Someone else changed this just now. Reload and try again."));
+        assertThat(lineWith(output, "\"event\":\"edit.conflict\"")).contains("\"level\":\"INFO\"")
+                .contains("\"table\":\"Example\"").contains("\"id\":\"" + ID + "\"")
+                .contains("\"requestId\":\"" + ID + "\"");
+    }
+
+    @Test
+    void lostVersionCheckFromAPlainEntityManagerIs409Too() throws Exception {
+        expectError(mvc.perform(get("/t/conflict-jpa")), 409, "EDIT_CONFLICT");
+    }
+
+    @Test
+    void nativeUpdateThatChangedNoRowIs409() throws Exception {                                 // AC-5
+        expectError(mvc.perform(get("/t/conflict-native")), 409, "EDIT_CONFLICT");
+    }
+
+    @Test
+    void unhandledUniqueKeyIs500AndOnlyTheLogNamesIt(CapturedOutput output) throws Exception {   // AC-11
+        String body = expectError(mvc.perform(get("/t/unique").header("X-Request-Id", ID)), 500, "INTERNAL_ERROR")
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(body).doesNotContain("users_email_uk").doesNotContain("insert into").doesNotContain("duplicate key")
+                .doesNotContain("anna@example.com").doesNotContain("Exception").doesNotContain("at org.");
+        String log = lineWith(output, "\"event\":\"constraint.unhandled\"");
+        assertThat(log).contains("\"level\":\"ERROR\"").contains("\"constraint\":\"users_email_uk\"")
+                .contains("\"requestId\":\"" + ID + "\"")
+                .doesNotContain("anna@example.com");                 // the duplicate value is personal data
+    }
+
+    @Test
+    void errorsAreCountedByCodeAndChannel() throws Exception {
+        double before = errors("EDIT_CONFLICT");
+        mvc.perform(get("/t/conflict"));
+        mvc.perform(get("/t/conflict-native"));
+        assertThat(errors("EDIT_CONFLICT")).isEqualTo(before + 2);
+    }
+
+    private double errors(String code) {
+        Counter counter = registry.find("sparta.errors").tag("code", code).tag("channel", "rest").counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    private static String lineWith(CapturedOutput output, String text) {
+        return output.getOut().lines().filter(l -> l.contains(text)).findFirst()
+                .orElseThrow(() -> new AssertionError("No log line with " + text + " in:\n" + output.getOut()));
+    }
+
     @Test
     void statusCodesMapToCatalogueCodes() {
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(400))).isEqualTo("FIELD_INVALID");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(422))).isEqualTo("FIELD_INVALID");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(404))).isEqualTo("NOT_FOUND");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(405))).isEqualTo("METHOD_NOT_ALLOWED");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(406))).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(413))).isEqualTo("PAYLOAD_TOO_LARGE");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(415))).isEqualTo("UNSUPPORTED_MEDIA_TYPE");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(500))).isEqualTo("INTERNAL_ERROR");
-        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(503))).isEqualTo("SERVICE_UNAVAILABLE");
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(400))).isEqualTo(ErrorCode.FIELD_INVALID);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(422))).isEqualTo(ErrorCode.FIELD_INVALID);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(404))).isEqualTo(ErrorCode.NOT_FOUND);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(405))).isEqualTo(ErrorCode.METHOD_NOT_ALLOWED);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(406))).isEqualTo(ErrorCode.UNSUPPORTED_MEDIA_TYPE);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(413))).isEqualTo(ErrorCode.PAYLOAD_TOO_LARGE);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(415))).isEqualTo(ErrorCode.UNSUPPORTED_MEDIA_TYPE);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(500))).isEqualTo(ErrorCode.INTERNAL_ERROR);
+        assertThat(SpartaExceptionHandler.codeFor(HttpStatusCode.valueOf(503))).isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
     }
 
     private ResultActions postJson(String json) throws Exception {

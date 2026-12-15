@@ -9,6 +9,9 @@ plugins {
 description = "SPARTA platform starter"
 
 dependencies {
+    // Ids, common columns, SpartaException and the error mappers (PLT-03).
+    api(project(":libs:platform-core"))
+
     api(libs.spring.boot.starter.webmvc)
     api(libs.spring.boot.starter.actuator)
     api(libs.spring.boot.starter.validation)
@@ -28,14 +31,18 @@ dependencies {
     testFixturesImplementation(libs.json.schema.validator)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
+    // Database exceptions to throw in tests, without starting JPA.
+    testImplementation(libs.spring.orm)
+    testImplementation(libs.jakarta.persistence.api)
+    testImplementation(libs.postgresql)
+    testImplementation(libs.grpc.inprocess)
 }
 
-// The shared contracts travel inside the jar, so every service reads the same defaults
-// and the same error messages at run time.
+// The shared settings catalogue travels inside the jar, so every service reads the same defaults.
+// (Error codes and messages are compiled in: platform-core's generated ErrorCode.)
 val contractsDir = rootProject.layout.projectDirectory.dir("contracts")
 tasks.named<ProcessResources>("processResources") {
     from(contractsDir.file("config/config-catalogue.yaml")) { into("sparta/contracts") }
-    from(contractsDir.file("errors/error-catalogue.yaml")) { into("sparta/contracts") }
 }
 tasks.named<ProcessResources>("processTestFixturesResources") {
     from(contractsDir.file("openapi/common.yaml")) { into("sparta/contracts") }

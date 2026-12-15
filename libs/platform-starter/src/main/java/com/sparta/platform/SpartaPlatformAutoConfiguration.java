@@ -1,13 +1,13 @@
 package com.sparta.platform;
 
 import com.sparta.platform.config.SpartaServiceProperties;
-import com.sparta.platform.error.ErrorCatalogue;
 import com.sparta.platform.error.ErrorReplies;
-import com.sparta.platform.error.PlatformErrorCodes;
+import com.sparta.platform.error.SpartaDataExceptionHandler;
 import com.sparta.platform.error.SpartaErrorController;
 import com.sparta.platform.error.SpartaExceptionHandler;
 import com.sparta.platform.grpc.GrpcHealthBridge;
 import com.sparta.platform.grpc.GrpcRequestIdInterceptor;
+import com.sparta.platform.grpc.SpartaGrpcExceptionHandler;
 import com.sparta.platform.json.SpartaJsonConfiguration;
 import com.sparta.platform.lifecycle.LifecycleEvents;
 import com.sparta.platform.web.InFlightRequests;
@@ -28,6 +28,8 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.grpc.server.GlobalServerInterceptor;
 
@@ -40,13 +42,6 @@ import tools.jackson.databind.json.JsonMapper;
 @AutoConfiguration(before = ErrorMvcAutoConfiguration.class, after = SpartaJsonConfiguration.class)
 @EnableConfigurationProperties(SpartaServiceProperties.class)
 public class SpartaPlatformAutoConfiguration {
-
-    @Bean
-    ErrorCatalogue spartaErrorCatalogue() {
-        ErrorCatalogue catalogue = ErrorCatalogue.load();
-        PlatformErrorCodes.ALL.forEach(catalogue::get); // fails start-up if a code is missing
-        return catalogue;
-    }
 
     @Bean
     LifecycleEvents spartaLifecycleEvents(Environment environment, ObjectProvider<BuildProperties> build,
@@ -64,9 +59,8 @@ public class SpartaPlatformAutoConfiguration {
         }
 
         @Bean
-        ErrorReplies spartaErrorReplies(ErrorCatalogue catalogue,
-                @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper) {
-            return new ErrorReplies(catalogue, mapper);
+        ErrorReplies spartaErrorReplies(@Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper) {
+            return new ErrorReplies(mapper);
         }
 
         @Bean
@@ -86,13 +80,25 @@ public class SpartaPlatformAutoConfiguration {
         }
 
         @Bean
-        SpartaExceptionHandler spartaExceptionHandler(ErrorCatalogue catalogue) {
-            return new SpartaExceptionHandler(catalogue);
+        SpartaExceptionHandler spartaExceptionHandler() {
+            return new SpartaExceptionHandler();
         }
 
         @Bean
         SpartaErrorController spartaErrorController(ErrorReplies errors) {
             return new SpartaErrorController(errors);
+        }
+
+        /** Edit conflicts and unhandled constraints, in services that use JPA (PLT-03). */
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = {"org.springframework.orm.ObjectOptimisticLockingFailureException",
+                "jakarta.persistence.OptimisticLockException"})
+        static class Data {
+
+            @Bean
+            SpartaDataExceptionHandler spartaDataExceptionHandler() {
+                return new SpartaDataExceptionHandler();
+            }
         }
     }
 
@@ -100,10 +106,18 @@ public class SpartaPlatformAutoConfiguration {
     @ConditionalOnClass(HealthStatusManager.class)
     static class Grpc {
 
+        /** Outermost, so everything inside it (also the error handler's logs) has the request id. */
         @Bean
         @GlobalServerInterceptor
+        @Order(Ordered.HIGHEST_PRECEDENCE)
         GrpcRequestIdInterceptor spartaGrpcRequestIdInterceptor() {
             return new GrpcRequestIdInterceptor();
+        }
+
+        /** Every gRPC error leaves through GrpcErrorMapper, so callers get the catalogue code (PLT-03). */
+        @Bean
+        SpartaGrpcExceptionHandler spartaGrpcExceptionHandler() {
+            return new SpartaGrpcExceptionHandler();
         }
 
         @Bean

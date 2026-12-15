@@ -29,6 +29,11 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     layered { }
 }
 
+// UTC everywhere (PLT-03), also for ./gradlew bootRun on a laptop in another zone.
+tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    jvmArgs("-Duser.timezone=UTC")
+}
+
 tasks.named<Jar>("jar") {
     enabled = false // only the boot jar is built
 }
