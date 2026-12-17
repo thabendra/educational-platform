@@ -19,10 +19,20 @@ never edited), and an edit checks the version the client last saw.
 | `GET /hello/fail` | a bug: `500 INTERNAL_ERROR` and an ERROR log with the stack trace (AC-4) |
 | `GET /hello/slow?ms=3000` | a slow request that still finishes during a graceful shutdown (AC-8), capped at the shutdown grace time |
 
+It also has the sample scheduled job of PLT-07, `hello.purge-test` (`HelloJobs`): a daily purge of
+`hello_ping` rows older than `sparta.hello.ping-retention-days` (30), in batches, on one pod at a time.
+V3 adds the index on `created_at` it needs.
+
+| Management endpoint (port 8081) | Shows |
+|----------|-------|
+| `GET /actuator/jobs` | `hello.purge-test` with its cron, last success and failure, and the pod running it now |
+| `POST /actuator/jobs/hello.purge-test/run` | runs the purge now: `202`, or `409 JOB_RUNNING` if a pod already runs it |
+
 ## Its specs
 
 - `sparta-spec/backend/00-platform/PLT-01-service-template.yml`
 - `sparta-spec/backend/00-platform/PLT-03-common-columns-ids-errors.yml` (the `hello_ping` columns and the edit)
+- `sparta-spec/backend/00-platform/PLT-07-jobs-leader-lock-purge.yml` (the sample purge `hello.purge-test`)
 
 ## How to run it locally
 
@@ -60,10 +70,12 @@ kubectl get pods -o wide        # 2 pods, on 2 nodes
 
 ## Settings it reads
 
-Only the shared `sparta.service.*` settings of `contracts/config/config-catalogue.yaml`
+The shared `sparta.service.*` settings of `contracts/config/config-catalogue.yaml`
 (ports 8080 / 9090 / 8081, shutdown grace 20 s, pre-stop sleep 5 s, body limit 1 MB,
-pool size 10, connect timeout 2 s, statement timeout 5 s). Each one can be overridden with its
-environment variable, for example `SPARTA_SERVICE_DB_POOL_SIZE=4`.
+pool size 10, connect timeout 2 s, statement timeout 5 s), the job settings `sparta.jobs.*` and
+`sparta.purge.*` (see `libs/platform-jobs/README.md`), and its own `sparta.hello.ping-retention-days` (30).
+Each one can be overridden with its environment variable, for example `SPARTA_SERVICE_DB_POOL_SIZE=4`
+or `SPARTA_HELLO_PING_RETENTION_DAYS=7`.
 
 | Variable | Kind | Default |
 |----------|------|---------|
