@@ -54,6 +54,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     public static final String MIGRATE_ONLY = "sparta.migrate-only";
     /** The job_lock migration of libs/platform-jobs (PLT-07); present only in services with that library. */
     static final String JOBS_MIGRATIONS = "db/jobs";
+    /** The outbox migration of libs/platform-outbox (PLT-04); present only in services that send events. */
+    static final String OUTBOX_MIGRATIONS = "db/outbox";
 
     private final Log log;
 
@@ -156,13 +158,18 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         }
     }
 
+    private static boolean has(ClassLoader classLoader, String folder) {
+        return classLoader != null && classLoader.getResource(folder) != null;
+    }
+
     static Map<String, Object> platformDefaults() {
         return platformDefaults(ClassUtils.getDefaultClassLoader());
     }
 
-    /** {@code classLoader} tells which optional platform libraries (for now: platform-jobs) the service has. */
+    /** {@code classLoader} tells which optional platform libraries (platform-outbox, platform-jobs) the service has. */
     static Map<String, Object> platformDefaults(ClassLoader classLoader) {
-        boolean jobs = classLoader != null && classLoader.getResource(JOBS_MIGRATIONS) != null;
+        boolean outbox = has(classLoader, OUTBOX_MIGRATIONS);
+        boolean jobs = has(classLoader, JOBS_MIGRATIONS);
         Map<String, Object> p = new LinkedHashMap<>();
         // Ports and shutdown (shared.service.*)
         p.put("server.port", "${sparta.service.http-port}");
@@ -217,11 +224,12 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         // Times in UTC between Java and PostgreSQL, whatever the machine's zone (PLT-03).
         p.put("spring.jpa.properties.hibernate.jdbc.time_zone", "UTC");
         p.put("spring.flyway.enabled", "false");
-        // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then platform-jobs' job_lock (PLT-07: V0_5)
-        // in services that have it, then the service's own migrations.
-        p.put("spring.flyway.locations", jobs
-                ? "classpath:db/common,classpath:" + JOBS_MIGRATIONS + ",classpath:db/migration"
-                : "classpath:db/common,classpath:db/migration");
+        // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then platform-outbox's outbox (PLT-04: V0_2)
+        // and platform-jobs' job_lock (PLT-07: V0_5) in services that have them, then the service's own migrations.
+        p.put("spring.flyway.locations", "classpath:db/common"
+                + (outbox ? ",classpath:" + OUTBOX_MIGRATIONS : "")
+                + (jobs ? ",classpath:" + JOBS_MIGRATIONS : "")
+                + ",classpath:db/migration");
 
         // Pool and timeouts
         p.put("spring.datasource.hikari.maximum-pool-size", "${sparta.service.db-pool-size}");

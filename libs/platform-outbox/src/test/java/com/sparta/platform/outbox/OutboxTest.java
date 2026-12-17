@@ -1,0 +1,273 @@
+package com.sparta.platform.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.Map;
+import java.util.UUID;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import com.sparta.platform.web.RequestIds;
+
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The outbox writer on a real PostgreSQL migrated like a sending service (db/common, then db/outbox):
+ * PLT-04 AC-1 (the database half: the row is saved with the change), AC-2, AC-3, AC-8.
+ */
+@Testcontainers
+class OutboxTest {
+
+    private static final String VIDEO_EVENTS = "topic:sparta-video-events";
+
+    @Container
+    static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:17-alpine")
+            .withDatabaseName("outbox").withUsername("outbox").withPassword("test-only-password");
+
+    static JdbcTemplate jdbc;
+    static TransactionTemplate transaction;
+    static Outbox outbox;
+
+    @BeforeAll
+    static void migrate() {
+        Flyway.configure().dataSource(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword())
+                .locations("classpath:db/common", "classpath:db/outbox").load().migrate();
+        var dataSource = new DriverManagerDataSource(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword());
+        jdbc = new JdbcTemplate(dataSource);
+        transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        outbox = new Outbox(new NamedParameterJdbcTemplate(dataSource), JsonMapper.builder().build(), 65536);
+        // A feature's own table, to show the change and its event are saved together.
+        jdbc.execute("CREATE TABLE video_test (id uuid PRIMARY KEY, title text NOT NULL)");
+    }
+
+    @BeforeEach
+    void empty() {
+        jdbc.execute("TRUNCATE outbox, video_test");
+    }
+
+    @AfterEach
+    void clearLogContext() {
+        MDC.clear();
+    }
+
+    private UUID saveVideoAndEvent(UUID videoId, Object payload) {
+        jdbc.update("INSERT INTO video_test (id, title) VALUES (?, 'A video')", videoId);
+        return outbox.add(VIDEO_EVENTS, "video.published", 1, videoId, 3, payload);
+    }
+
+    private long count(String table) {
+        return jdbc.queryForObject("SELECT count(*) FROM " + table, Long.class);
+    }
+
+    @Test
+    void aCommitSavesTheChangeAndItsEventTogether() {                                        // AC-1
+        UUID videoId = UUID.randomUUID();
+        UUID eventId = transaction.execute(status -> saveVideoAndEvent(videoId, Map.of("n", 1)));
+
+        assertThat(count("video_test")).isEqualTo(1);
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM outbox");
+        assertThat(row).containsEntry("id", eventId)
+                .containsEntry("destination", VIDEO_EVENTS)
+                .containsEntry("type", "video.published")
+                .containsEntry("schema_version", 1)
+                .containsEntry("aggregate_id", videoId)
+                .containsEntry("aggregate_version", 3L)
+                .containsEntry("attempts", 0)
+                .containsEntry("published_at", null)
+                .containsEntry("failed_at", null)
+                .containsEntry("last_error", null)
+                .containsEntry("traceparent", null);
+        assertThat(jdbc.queryForObject("SELECT payload = '{\"n\": 1}'::jsonb FROM outbox", Boolean.class)).isTrue();
+        assertThat(eventId.version()).as("eventId is a UUIDv7").isEqualTo(7);
+        // Ready for the relay as soon as it is committed (the database clock decides).
+        assertThat(jdbc.queryForObject("SELECT next_attempt_at <= now() AND occurred_at <= now() FROM outbox",
+                Boolean.class)).isTrue();
+    }
+
+    @Test
+    void aRollbackLeavesNeitherTheChangeNorItsEvent() {                                      // AC-2
+        transaction.executeWithoutResult(status -> {
+            saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1));
+            status.setRollbackOnly();
+        });
+        assertThat(count("video_test")).isZero();
+        assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void withoutATransactionItThrowsAndWritesNothing() {                                     // AC-3
+        assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, Map.of("n", 1)))
+                .isInstanceOf(IllegalTransactionStateException.class)
+                .hasMessageContaining("needs the caller's transaction");
+        assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void aPayloadOver64KbThrowsAndTheWholeTransactionRollsBack() {                           // AC-8
+        String seventyKb = "x".repeat(70 * 1024);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status ->
+                saveVideoAndEvent(UUID.randomUUID(), Map.of("text", seventyKb))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("video.published")
+                .hasMessageContaining("the limit is 65536 (sparta.outbox.max-payload-bytes)")
+                .hasMessageNotContaining("xxxx");                                  // the payload is never shown
+        assertThat(count("video_test")).isZero();
+        assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void aPayloadOfExactlyTheLimitIsAccepted() {
+        var small = new Outbox(new NamedParameterJdbcTemplate(jdbc.getDataSource()), JsonMapper.builder().build(), 20);
+        // A JSON string is its text plus 2 quotes: 18 characters = 20 bytes, 19 = 21 bytes.
+        transaction.executeWithoutResult(status ->
+                small.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, "a".repeat(18)));
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status ->
+                small.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, "a".repeat(19))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("is 21 bytes");
+        assertThat(count("outbox")).isEqualTo(1);
+    }
+
+    @Test
+    void theRequestIdOfTheLogContextIsKept() {                                               // AC-10, request part
+        String requestId = RequestIds.newId();
+        MDC.put(RequestIds.MDC_KEY, requestId);
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1)));
+        assertThat(jdbc.queryForObject("SELECT request_id FROM outbox", UUID.class)).hasToString(requestId);
+    }
+
+    @Test
+    void outsideARequestTheRequestIdIsEmpty() {
+        MDC.put(RequestIds.MDC_KEY, "not-a-uuid");
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1)));
+        MDC.clear();
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 2)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE request_id IS NULL", Long.class)).isEqualTo(2);
+    }
+
+    @Test
+    void theThreeKindsOfDestinationAreAccepted() {
+        transaction.executeWithoutResult(status -> {
+            outbox.add("topic:sparta-video-events", "video.published", 1, UUID.randomUUID(), 0, Map.of());
+            outbox.add("queue:sparta-jobs", "processVideo", 1, UUID.randomUUID(), 0, Map.of());
+            outbox.add("email:password_changed", "email.password_changed", 1, UUID.randomUUID(), 0, Map.of());
+        });
+        assertThat(count("outbox")).isEqualTo(3);
+    }
+
+    @Test
+    void aWrongDestinationIsRefusedNamingItBeforeTheDatabaseSeesIt() {
+        for (String wrong : new String[] {"topic:Video", "sparta-video-events", "queue:other-jobs", "email:Bad-Name",
+                "topic:sparta-" + "a".repeat(80)}) {
+            assertThatThrownBy(() -> transaction.executeWithoutResult(status ->
+                    outbox.add(wrong, "video.published", 1, UUID.randomUUID(), 0, Map.of())))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(wrong);
+        }
+        assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void theDatabaseRefusesAWrongDestinationToo() {
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO outbox (id, destination, type, schema_version, aggregate_id, aggregate_version, payload)
+                VALUES (gen_random_uuid(), 'topic:Video', 't', 1, gen_random_uuid(), 0, '{}')"""))
+                .hasMessageContaining("outbox_destination_ck");
+    }
+
+    @Test
+    void aWrongTypeVersionOrIdIsRefused() {
+        UUID id = UUID.randomUUID();
+        transaction.executeWithoutResult(status -> {
+            assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, " ", 1, id, 0, Map.of()))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("event type");
+            assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, "t".repeat(65), 1, id, 0, Map.of()))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("event type");
+            assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, "video.published", 0, id, 0, Map.of()))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("schemaVersion");
+            assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, "video.published", 1, null, 0, Map.of()))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("aggregateId");
+            assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, "video.published", 1, id, 0, null))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("payload");
+        });
+    }
+
+    @Test
+    void theTableHasThePollAndPurgeIndexesAndEarlyAutovacuum() {
+        assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE tablename = 'outbox'", String.class))
+                .contains("outbox_pk", "outbox_unpublished_idx", "outbox_published_idx");
+        assertThat(jdbc.queryForObject("SELECT array_to_string(reloptions, ',') FROM pg_class WHERE relname = 'outbox'",
+                String.class)).contains("autovacuum_vacuum_scale_factor=0.01", "autovacuum_analyze_scale_factor=0.02");
+    }
+
+    // ── Wired by Spring, as in a service ──────────────────────────────────────────────────────────────
+
+    private static final String[] SETTINGS = {
+            "sparta.outbox.poll-interval-ms=200", "sparta.outbox.batch-size=100",
+            "sparta.outbox.publish-timeout-ms=2000", "sparta.outbox.lease-sec=30",
+            "sparta.outbox.retry-backoff-max-ms=5000", "sparta.outbox.alert-age-sec=60",
+            "sparta.outbox.max-payload-bytes=65536", "sparta.outbox.published-retention-days=7"};
+
+    private ApplicationContextRunner service() {
+        return new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration.class,
+                        org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration.class,
+                        org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration.class,
+                        org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration.class,
+                        org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration.class,
+                        com.sparta.platform.json.SpartaJsonConfiguration.class,
+                        OutboxAutoConfiguration.class))
+                .withPropertyValues(SETTINGS)
+                .withPropertyValues("spring.datasource.url=" + DB.getJdbcUrl(),
+                        "spring.datasource.username=" + DB.getUsername(),
+                        "spring.datasource.password=" + DB.getPassword());
+    }
+
+    @Test
+    void inAServiceTheWriterRefusesOutsideATransactionThroughItsProxyAndWritesInsideOne() {   // AC-1, AC-3
+        service().run(context -> {
+            assertThat(context).hasNotFailed();
+            Outbox bean = context.getBean(Outbox.class);
+            assertThatThrownBy(() -> bean.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, Map.of()))
+                    .isInstanceOf(IllegalTransactionStateException.class)
+                    .hasMessageContaining("propagation 'mandatory'");
+            context.getBean(TransactionTemplate.class).executeWithoutResult(status ->
+                    bean.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, Map.of("n", 1)));
+        });
+        assertThat(count("outbox")).isEqualTo(1);
+    }
+
+    @Test
+    void aMissingSettingStopsStartUpNamingIt() {
+        service().withPropertyValues("sparta.outbox.max-payload-bytes=").run(context ->
+                assertThat(context).hasFailed().getFailure().rootCause()
+                        .hasMessageContaining("sparta.outbox.max-payload-bytes"));
+    }
+
+    @Test
+    void theMigrateOnlyRunAndAServiceWithoutADatabaseGetNoOutbox() {
+        service().withPropertyValues("sparta.migrate-only=true").run(context ->
+                assertThat(context).hasNotFailed().doesNotHaveBean(Outbox.class));
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(OutboxAutoConfiguration.class))
+                .withPropertyValues(SETTINGS)
+                .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(Outbox.class));
+    }
+}

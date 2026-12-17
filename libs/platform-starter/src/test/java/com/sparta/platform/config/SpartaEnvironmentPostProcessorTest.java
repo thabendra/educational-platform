@@ -73,6 +73,20 @@ class SpartaEnvironmentPostProcessorTest {
     }
 
     @Test
+    void flywayReadsTheOutboxMigrationOnlyInServicesWithTheOutboxLibrary(@TempDir Path classes) throws Exception {
+        Files.createDirectories(classes.resolve("db/outbox"));
+        try (var withOutbox = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {    // PLT-04
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(withOutbox).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/outbox,classpath:db/migration");
+        }
+        Files.createDirectories(classes.resolve("db/jobs"));
+        try (var withBoth = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(withBoth).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/outbox,classpath:db/jobs,classpath:db/migration");
+        }
+    }
+
+    @Test
     void theJvmRunsInUtcWhateverZoneItStartedIn() {                                            // PLT-03
         TimeZone before = TimeZone.getDefault();
         String property = System.getProperty("user.timezone");
