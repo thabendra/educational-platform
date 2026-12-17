@@ -3,11 +3,16 @@ package com.sparta.platform.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.env.OriginTrackedMapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
@@ -45,6 +50,26 @@ class SpartaEnvironmentPostProcessorTest {
         assertThat(env.getProperty("spring.flyway.locations")).isEqualTo("classpath:db/common,classpath:db/migration");
         assertThat(env.getProperty("spring.threads.virtual.enabled")).isEqualTo("true");
         assertThat(env.getProperty("spring.jpa.properties.hibernate.jdbc.time_zone")).isEqualTo("UTC");
+    }
+
+    @Test
+    void theJobsEndpointIsExposedOnTheManagementPort() {                                        // PLT-07
+        var env = environment(Map.of());
+        assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,openapi,jobs");
+        assertThat(env.getProperty("management.endpoints.web.path-mapping.jobs")).isEqualTo("actuator/jobs");
+    }
+
+    @Test
+    void flywayReadsTheJobLockMigrationOnlyInServicesWithTheJobsLibrary(@TempDir Path classes) throws Exception {
+        Files.createDirectories(classes.resolve("db/jobs"));
+        try (var withJobs = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(withJobs).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/jobs,classpath:db/migration");
+        }
+        try (var without = new URLClassLoader(new URL[0], null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(without).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/migration");
+        }
     }
 
     @Test

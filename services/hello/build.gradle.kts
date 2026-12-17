@@ -7,6 +7,7 @@ description = "SPARTA hello sample service"
 
 dependencies {
     implementation(project(":libs:platform-starter"))
+    implementation(project(":libs:platform-jobs"))          // scheduled jobs: the sample purge (PLT-07)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
@@ -18,4 +19,5 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
+    testImplementation(testFixtures(project(":libs:platform-jobs")))   // PurgeChecks
 }
