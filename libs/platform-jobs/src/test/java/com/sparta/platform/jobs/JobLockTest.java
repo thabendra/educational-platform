@@ -113,20 +113,26 @@ class JobLockTest {
         JobLock a = pod("pod-a");
         JobLock b = pod("pod-b");
         CountDownLatch running = new CountDownLatch(1);
+        AtomicBoolean aRunning = new AtomicBoolean(true);
         CompletableFuture<Boolean> longJob = CompletableFuture.supplyAsync(() -> a.tryRun(JOB, () -> {
             running.countDown();
             sleep(3_000);                                                       // three leases long
+            aRunning.set(false);                                                // set before the release
         }), THREADS);
         assertThat(running.await(5, TimeUnit.SECONDS)).isTrue();
 
-        int tries = 0;
+        // pod-b keeps trying. It may get the job only after pod-a's job body has ended (pod-a released it).
+        int refused = 0;
         while (!longJob.isDone()) {
-            assertThat(b.tryRun(JOB, () -> { })).as("pod-b must not start the job while pod-a runs it").isFalse();
-            tries++;
+            if (b.tryRun(JOB, () -> { })) {
+                assertThat(aRunning).as("pod-b must not start the job while pod-a runs it").isFalse();
+                break;
+            }
+            refused++;
             sleep(150);
         }
         assertThat(longJob.join()).isTrue();
-        assertThat(tries).isGreaterThan(10);
+        assertThat(refused).as("pod-b was refused all through pod-a's 3 s run").isGreaterThan(10);
         assertThat(b.tryRun(JOB, () -> { })).isTrue();
     }
 
