@@ -12,6 +12,8 @@ description = "SPARTA platform jobs"
 dependencies {
     api(project(":libs:platform-core"))
     api(libs.spring.jdbc)                   // JobLock takes a JdbcTemplate
+    api(libs.spring.boot.autoconfigure)     // @ConfigurationProperties, SmartLifecycle, the cron scheduler
+    api(libs.micrometer.core)               // JobMetrics takes a MeterRegistry
     implementation(libs.slf4j.api)
 
     // Test fixtures (src/testFixtures): PurgeChecks (index exists, newer rows stay) for the tests of every

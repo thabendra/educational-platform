@@ -12,7 +12,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * One pod at a time per job (PLT-07, Â§6.3, Â§8.12): a lease row per job in the service's own
+ * One pod at a time per job (PLT-07, §6.3, §8.12): a lease row per job in the service's own
  * {@code job_lock} table (db/jobs/V0_5).
  * <ul>
  *   <li>The lease is taken with one atomic statement; of several pods trying at once exactly one gets
