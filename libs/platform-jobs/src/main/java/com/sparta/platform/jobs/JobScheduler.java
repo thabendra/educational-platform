@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.random.RandomGenerator;
@@ -66,7 +67,8 @@ public final class JobScheduler implements BeanPostProcessor, EmbeddedValueResol
 
     private final List<Declared> methodJobs = Collections.synchronizedList(new ArrayList<>());
     private final List<PurgeRegistration> purges = Collections.synchronizedList(new ArrayList<>());
-    private final SortedMap<String, Job> jobs = new TreeMap<>();
+    /** Filled at start; read by the jobs endpoint from web threads. */
+    private final SortedMap<String, Job> jobs = new ConcurrentSkipListMap<>();
     private final Set<Thread> running = ConcurrentHashMap.newKeySet();
     private StringValueResolver resolver;
     private ThreadPoolTaskScheduler timer;
@@ -193,18 +195,66 @@ public final class JobScheduler implements BeanPostProcessor, EmbeddedValueResol
     }
 
     private void launch(Job job) {
-        if (!started) {
-            return;
+        if (started) {
+            startThread(job.name(), () -> runOnce(job));
         }
-        Thread thread = Thread.ofVirtual().name("job-" + job.name()).unstarted(() -> {
+    }
+
+    /** Each run gets its own virtual thread; shutdown waits for the threads still in {@link #running}. */
+    private void startThread(String name, Runnable work) {
+        Thread thread = Thread.ofVirtual().name("job-" + name).unstarted(() -> {
             try {
-                runOnce(job);
+                work.run();
             } finally {
                 running.remove(Thread.currentThread());
             }
         });
         running.add(thread);
         thread.start();
+    }
+
+    /** The answer of {@link #runNow}. */
+    public enum ManualRun {
+        /** This pod took the lease; the job runs in the background. */
+        STARTED,
+        /** Another run holds the lease (or this pod is stopping). */
+        ALREADY_RUNNING,
+        /** No job has this name. */
+        UNKNOWN_JOB
+    }
+
+    /**
+     * Runs a job now, without waiting for its time and without a random offset (the manual run of
+     * POST /actuator/jobs/{name}/run). The lease is taken before this returns; the job then runs in the
+     * background and is counted like a scheduled run.
+     *
+     * @throws org.springframework.dao.DataAccessException if the lease could not be read (database down)
+     */
+    public ManualRun runNow(String name) {
+        Job job = jobs.get(name);
+        if (job == null) {
+            return ManualRun.UNKNOWN_JOB;
+        }
+        JobMetrics meters = metrics.getObject();
+        boolean took = lock.getObject().tryStart(name, context -> job.body().accept(new Counting(context, meters)),
+                held -> startThread(name, () -> {
+                    long start = System.nanoTime();
+                    try {
+                        held.run();
+                        meters.ok(name, since(start));
+                    } catch (RuntimeException | Error e) {
+                        meters.failed(name, since(start));     // JobLock logged job.failed
+                        if (e instanceof Error error) {
+                            throw error;
+                        }
+                    }
+                }));
+        if (!took) {
+            meters.skipped(name);
+            return ManualRun.ALREADY_RUNNING;
+        }
+        log.atInfo().addKeyValue("event", "job.manual-run").addKeyValue("job", name).log("job.manual-run");
+        return ManualRun.STARTED;
     }
 
     private void runOnce(Job job) {

@@ -14,12 +14,14 @@ dependencies {
     api(libs.spring.jdbc)                   // JobLock takes a JdbcTemplate
     api(libs.spring.boot.autoconfigure)     // @ConfigurationProperties, SmartLifecycle, the cron scheduler
     api(libs.micrometer.core)               // JobMetrics takes a MeterRegistry
+    api(libs.spring.boot.starter.actuator)  // the jobs management endpoint
     implementation(libs.slf4j.api)
 
     // Test fixtures (src/testFixtures): PurgeChecks (index exists, newer rows stay) for the tests of every
     // service with purges: testImplementation(testFixtures(project(":libs:platform-jobs"))). Needs only the api above.
 
     // A real PostgreSQL: several JobLock instances on one database act as several pods.
+    testImplementation(libs.spring.boot.starter.jdbc)       // the auto-configuration test: a real DataSource
     testImplementation(libs.spring.boot.starter.flyway)
     testImplementation(libs.flyway.postgresql)
     testImplementation(libs.testcontainers.junit)

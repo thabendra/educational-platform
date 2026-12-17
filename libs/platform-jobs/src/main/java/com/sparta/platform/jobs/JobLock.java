@@ -87,17 +87,55 @@ public final class JobLock {
 
     /** {@link #tryRun(String, Runnable)} for a job that checks {@link JobContext#shouldStop()} between batches. */
     public boolean tryRunWithContext(String name, Consumer<JobContext> job) {
-        Objects.requireNonNull(name, "name");
         Objects.requireNonNull(job, "job");
-        if (stopping) {
+        JobRun run = take(name);
+        if (run == null) {
             return false;
+        }
+        runHeld(run, job);
+        return true;
+    }
+
+    /**
+     * Takes the lease now, in the caller's thread, and if it got it, hands the run to {@code starter}
+     * (for example a new thread). The manual run of the jobs endpoint uses this: it answers 202 only when
+     * the lease is really held, and the job runs after the reply (PLT-07 AC-9).
+     *
+     * @param starter starts the given run; it renews and releases the lease like {@link #tryRunWithContext}
+     *                and throws what the job threw
+     * @return true if the lease was taken and the run handed over, false if another run holds it
+     * @throws DataAccessException if the lease could not be read (database down)
+     */
+    public boolean tryStart(String name, Consumer<JobContext> job, Consumer<Runnable> starter) {
+        Objects.requireNonNull(job, "job");
+        Objects.requireNonNull(starter, "starter");
+        JobRun run = take(name);
+        if (run == null) {
+            return false;
+        }
+        try {
+            starter.accept(() -> runHeld(run, job));
+        } catch (RuntimeException e) {
+            release(run, RELEASE_FAILED, truncate("could not start: " + describe(e), ERROR_MAX));
+            throw e;
+        }
+        return true;
+    }
+
+    /** The lease for {@code name}, or null if another run holds it or this pod is stopping. */
+    private JobRun take(String name) {
+        Objects.requireNonNull(name, "name");
+        if (stopping) {
+            return null;
         }
         List<OffsetDateTime> taken = jdbc.query(TAKE, (rs, i) -> rs.getObject(1, OffsetDateTime.class),
                 name, leaseSeconds, holder);
-        if (taken.isEmpty()) {
-            return false;
-        }
-        JobRun run = new JobRun(name, holder, taken.getFirst(), () -> stopping);
+        return taken.isEmpty() ? null : new JobRun(name, holder, taken.getFirst(), () -> stopping);
+    }
+
+    /** Runs the job while holding the lease: renew, then release with the result. */
+    private void runHeld(JobRun run, Consumer<JobContext> job) {
+        String name = run.jobName();
         Thread renewer = Thread.ofVirtual().name("job-renew-" + name).start(() -> renewUntilFinished(run));
         long started = System.nanoTime();
         log.atInfo().addKeyValue("event", "job.started").addKeyValue("job", name).addKeyValue("pod", holder)
@@ -117,7 +155,6 @@ public final class JobLock {
                 .addKeyValue("rowsDeleted", run.rows())
                 .addKeyValue("durationMs", Duration.ofNanos(System.nanoTime() - started).toMillis())
                 .log("job.finished");
-        return true;
     }
 
     /**

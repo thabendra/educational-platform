@@ -254,6 +254,56 @@ class JobLockTest {
     }
 
     @Test
+    void tryStartTakesTheLeaseInTheCallerAndRunsTheJobWhereTheStarterSays() throws Exception {
+        JobLock a = pod("pod-a");
+        CountDownLatch jobMayEnd = new CountDownLatch(1);
+        AtomicReference<String> ranOn = new AtomicReference<>();
+        CompletableFuture<Void> background = new CompletableFuture<>();
+
+        boolean started = a.tryStart(JOB, context -> {
+            ranOn.set(Thread.currentThread().getName());
+            await(jobMayEnd);
+        }, held -> Thread.ofVirtual().name("background").start(() -> {
+            held.run();
+            background.complete(null);
+        }));
+
+        assertThat(started).isTrue();
+        assertThat(lockedUntilIsAhead()).as("the lease is held when tryStart returns").isTrue();
+        assertThat(pod("pod-b").tryRun(JOB, () -> { })).isFalse();
+        jobMayEnd.countDown();
+        background.get(5, TimeUnit.SECONDS);
+        assertThat(ranOn).hasValue("background");
+        assertThat(lockedUntilIsAhead()).isFalse();
+        assertThat(row().get("last_success_at")).isNotNull();
+    }
+
+    @Test
+    void tryStartDoesNotCallTheStarterWhenAnotherRunHoldsTheLease() {
+        JobLock a = pod("pod-a");
+        AtomicBoolean starterCalled = new AtomicBoolean();
+        AtomicReference<Boolean> started = new AtomicReference<>();
+
+        assertThat(pod("pod-b").tryRun(JOB, () -> started.set(a.tryStart(JOB, context -> { },
+                held -> starterCalled.set(true))))).isTrue();
+
+        assertThat(started).hasValue(false);
+        assertThat(starterCalled).isFalse();
+    }
+
+    @Test
+    void whenTheStarterFailsTheLeaseIsReleasedAndTheErrorSaved() {
+        JobLock a = pod("pod-a");
+
+        assertThatThrownBy(() -> a.tryStart(JOB, context -> { }, held -> {
+            throw new IllegalStateException("no thread");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(lockedUntilIsAhead()).isFalse();
+        assertThat(row().get("last_error")).isEqualTo("could not start: java.lang.IllegalStateException: no thread");
+    }
+
+    @Test
     void jobNamesMustBeServiceDotLowercaseWords() {
         JobLock a = pod("pod-a");
         for (String bad : List.of("purge", "Test.purge", "test.purge_things", "test.Purge", "test-x.purge")) {
