@@ -52,6 +52,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     static final String PLATFORM_SOURCE = "spartaPlatformDefaults";
     static final String MIGRATE_SOURCE = "spartaMigrateOnly";
     public static final String MIGRATE_ONLY = "sparta.migrate-only";
+    /** The job_lock migration of libs/platform-jobs (PLT-07); present only in services with that library. */
+    static final String JOBS_MIGRATIONS = "db/jobs";
 
     private final Log log;
 
@@ -155,6 +157,12 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     }
 
     static Map<String, Object> platformDefaults() {
+        return platformDefaults(ClassUtils.getDefaultClassLoader());
+    }
+
+    /** {@code classLoader} tells which optional platform libraries (for now: platform-jobs) the service has. */
+    static Map<String, Object> platformDefaults(ClassLoader classLoader) {
+        boolean jobs = classLoader != null && classLoader.getResource(JOBS_MIGRATIONS) != null;
         Map<String, Object> p = new LinkedHashMap<>();
         // Ports and shutdown (shared.service.*)
         p.put("server.port", "${sparta.service.http-port}");
@@ -172,13 +180,15 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
             p.put("spring.threads.virtual.enabled", "true");
         }
 
-        // Management port: only health, info and api-docs, at the paths the probes and PLT-09 use.
+        // Management port: only health, info, api-docs and jobs, at the paths the probes, PLT-09 and PLT-07
+        // use. The jobs endpoint exists only in services with platform-jobs; elsewhere the name is ignored.
         p.put("management.endpoints.web.base-path", "/");
         p.put("management.endpoints.web.discovery.enabled", "false");
-        p.put("management.endpoints.web.exposure.include", "health,info,openapi");
+        p.put("management.endpoints.web.exposure.include", "health,info,openapi,jobs");
         p.put("management.endpoints.web.path-mapping.health", "actuator/health");
         p.put("management.endpoints.web.path-mapping.info", "actuator/info");
         p.put("management.endpoints.web.path-mapping.openapi", "v3/api-docs");
+        p.put("management.endpoints.web.path-mapping.jobs", "actuator/jobs");
         p.put("management.endpoint.health.probes.enabled", "true");
         p.put("management.endpoint.health.show-details", "never");
         p.put("management.endpoint.health.show-components", "never");
@@ -207,8 +217,11 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         // Times in UTC between Java and PostgreSQL, whatever the machine's zone (PLT-03).
         p.put("spring.jpa.properties.hibernate.jdbc.time_zone", "UTC");
         p.put("spring.flyway.enabled", "false");
-        // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then the service's own migrations.
-        p.put("spring.flyway.locations", "classpath:db/common,classpath:db/migration");
+        // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then platform-jobs' job_lock (PLT-07: V0_5)
+        // in services that have it, then the service's own migrations.
+        p.put("spring.flyway.locations", jobs
+                ? "classpath:db/common,classpath:" + JOBS_MIGRATIONS + ",classpath:db/migration"
+                : "classpath:db/common,classpath:db/migration");
 
         // Pool and timeouts
         p.put("spring.datasource.hikari.maximum-pool-size", "${sparta.service.db-pool-size}");

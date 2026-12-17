@@ -1529,3 +1529,9 @@ settings:
       unit: kbps
       env: SPARTA_WORKER_AUDIO_BITRATE_KBPS
       source: D-14 (one audio quality)
+  hello:
+    ping-retention-days:
+      default: 30
+      unit: days
+      env: SPARTA_HELLO_PING_RETENTION_DAYS
+      source: 'PLT-07: the sample purge hello.purge-test deletes hello_ping rows older than this'
