@@ -49,6 +49,7 @@ class OutboxSenderTest {
 
     private static final String ACCOUNT = "000000000000";
     private static final String VIDEO_EVENTS = "topic:sparta-video-events";
+    private static final OutboxTracing TRACING = new OutboxTracing(io.opentelemetry.api.OpenTelemetry.noop());
     private static final OutboxMetrics METRICS =
             new OutboxMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     private static final String JOBS = "queue:sparta-jobs";
@@ -99,7 +100,7 @@ class OutboxSenderTest {
 
     private static OutboxSender sender(Duration timeout, String from) {
         return new OutboxSender(sns, sqsAsync, new OutboxEmails(ses, MAPPER, from, timeout), new OutboxMessages(MAPPER),
-                AWS.getRegion(), ACCOUNT, timeout, METRICS);
+                AWS.getRegion(), ACCOUNT, timeout, METRICS, TRACING);
     }
 
     @AfterAll
@@ -152,6 +153,44 @@ class OutboxSenderTest {
 
     private static List<String> eventIds(List<software.amazon.awssdk.services.sqs.model.Message> messages) {
         return messages.stream().map(m -> m.messageAttributes().get("eventId").stringValue()).toList();
+    }
+
+    @Test
+    void theMessageContinuesTheRequestsTraceThroughThePublishSpan() {                         // AC-10, sender half
+        var spans = io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter.create();
+        var sdk = io.opentelemetry.sdk.OpenTelemetrySdk.builder().setTracerProvider(
+                io.opentelemetry.sdk.trace.SdkTracerProvider.builder()
+                        .addSpanProcessor(io.opentelemetry.sdk.trace.export.SimpleSpanProcessor.create(spans)).build())
+                .build();
+        var traced = new OutboxSender(sns, sqsAsync, null, new OutboxMessages(MAPPER), AWS.getRegion(), ACCOUNT,
+                Duration.ofSeconds(2), METRICS, new OutboxTracing(sdk));
+        var request = sdk.getTracer("test").spanBuilder("POST /videos").startSpan();
+        String traceId = request.getSpanContext().getTraceId();
+        String requestTraceparent = "00-" + traceId + "-" + request.getSpanContext().getSpanId() + "-01";
+        request.end();
+
+        OutboxRow ok = new OutboxRow(Ids.newId(), VIDEO_EVENTS, "test.ping", 1, UUID.randomUUID(), 0, Ids.newId(),
+                requestTraceparent, "{\"n\": 1}", Instant.now(), 0);
+        OutboxRow bad = new OutboxRow(Ids.newId(), "topic:sparta-missing-events", "test.ping", 1, UUID.randomUUID(), 0,
+                null, requestTraceparent, "{\"n\": 1}", Instant.now(), 0);
+        traced.send(List.of(ok, bad));
+
+        var publishes = spans.getFinishedSpanItems().stream().filter(s -> s.getName().startsWith("publish ")).toList();
+        assertThat(publishes).hasSize(2).allMatch(s -> s.getTraceId().equals(traceId)
+                && s.getParentSpanId().equals(request.getSpanContext().getSpanId()));
+        var okSpan = publishes.stream().filter(s -> s.getName().equals("publish sparta-video-events")).findFirst()
+                .orElseThrow();
+        var badSpan = publishes.stream().filter(s -> s.getName().equals("publish sparta-missing-events")).findFirst()
+                .orElseThrow();
+        assertThat(okSpan.getStatus().getStatusCode()).isNotEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
+        assertThat(badSpan.getStatus().getStatusCode()).isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
+
+        // The listener gets requestId and a traceparent in the request's trace, whose parent is the publish span.
+        var message = receive(listenerQueue, List.of(ok), 1).getFirst();
+        assertThat(MAPPER.readTree(message.body()).get("requestId").asString()).isEqualTo(ok.requestId().toString());
+        assertThat(message.messageAttributes().get("traceparent").stringValue())
+                .isEqualTo("00-" + traceId + "-" + okSpan.getSpanId() + "-01");
+        sdk.close();
     }
 
     @Test
@@ -305,7 +344,7 @@ class OutboxSenderTest {
     void aServiceWithoutSesRefusesItsEmailRows() {
         OutboxRow email = row("email:password_changed", emailPayload("eve@example.test"));
         var noSes = new OutboxSender(sns, sqsAsync, null, new OutboxMessages(MAPPER), AWS.getRegion(), ACCOUNT,
-                Duration.ofSeconds(2), METRICS);
+                Duration.ofSeconds(2), METRICS, TRACING);
         assertThat(noSes.send(List.of(email)).refused().get(email.id())).isEqualTo("no SES client in this service");
     }
 

@@ -153,6 +153,24 @@ class OutboxTest {
     }
 
     @Test
+    void theRequestsTraceIsKeptAndOutsideATraceNothingIs() {                                // AC-10, trace part
+        var sdk = io.opentelemetry.sdk.OpenTelemetrySdk.builder()
+                .setTracerProvider(io.opentelemetry.sdk.trace.SdkTracerProvider.builder().build()).build();
+        var request = sdk.getTracer("test").spanBuilder("POST /videos").startSpan();
+        try (var _ = request.makeCurrent()) {
+            transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1)));
+        } finally {
+            request.end();
+            sdk.close();
+        }
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 2)));   // no trace
+
+        assertThat(jdbc.queryForList("SELECT traceparent FROM outbox ORDER BY id", String.class)).containsExactly(
+                "00-" + request.getSpanContext().getTraceId() + "-" + request.getSpanContext().getSpanId() + "-01",
+                null);
+    }
+
+    @Test
     void outsideARequestTheRequestIdIsEmpty() {
         MDC.put(RequestIds.MDC_KEY, "not-a-uuid");
         transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1)));

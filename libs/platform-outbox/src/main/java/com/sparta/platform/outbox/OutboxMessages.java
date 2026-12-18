@@ -55,12 +55,17 @@ class OutboxMessages {
     }
 
     Message of(OutboxRow row, Destination destination) {
+        return of(row, destination, row.traceparent());
+    }
+
+    /** @param traceparent the trace the listener continues: the relay's publish span (or none) */
+    Message of(OutboxRow row, Destination destination, String traceparent) {
         String body = switch (destination.kind()) {
             case TOPIC -> envelope(row);
             case QUEUE -> row.payload();
             case EMAIL -> throw new IllegalArgumentException("email rows are sent through SES, not SNS or SQS");
         };
-        return new Message(row.id(), body, row.type(), row.schemaVersion(), row.traceparent());
+        return new Message(row.id(), body, row.type(), row.schemaVersion(), traceparent);
     }
 
     private String envelope(OutboxRow row) {

@@ -91,7 +91,7 @@ public class Outbox {
                 .addValue("aggregateId", aggregateId)
                 .addValue("aggregateVersion", aggregateVersion)
                 .addValue("requestId", requestId())
-                .addValue("traceparent", null)          // filled with the trace in sub-problem 7 (AC-10)
+                .addValue("traceparent", OutboxTracing.currentTraceparent())     // the request's trace (AC-10)
                 .addValue("payload", new String(json, StandardCharsets.UTF_8)));
         return eventId;
     }

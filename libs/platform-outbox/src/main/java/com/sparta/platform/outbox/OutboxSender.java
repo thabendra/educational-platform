@@ -2,6 +2,7 @@ package com.sparta.platform.outbox;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 
 import com.sparta.platform.outbox.OutboxMessages.Message;
+
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
 
 import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.sns.model.PublishBatchRequestEntry;
@@ -45,10 +49,11 @@ class OutboxSender {
     private final String accountId;
     private final Duration timeout;
     private final OutboxMetrics metrics;
+    private final OutboxTracing tracing;
 
     /** @param emails sends email rows through SES; null in a service without an SES client */
     OutboxSender(SnsClient sns, SqsAsyncClient sqs, OutboxEmails emails, OutboxMessages messages, String region,
-            String accountId, Duration timeout, OutboxMetrics metrics) {
+            String accountId, Duration timeout, OutboxMetrics metrics, OutboxTracing tracing) {
         this.sns = sns;
         this.sqs = sqs;
         this.emails = emails;
@@ -57,11 +62,13 @@ class OutboxSender {
         this.accountId = accountId;
         this.timeout = timeout;
         this.metrics = metrics;
+        this.tracing = tracing;
     }
 
     Result send(List<OutboxRow> rows) {
         Set<UUID> accepted = ConcurrentHashMap.newKeySet();
         Map<UUID, String> refused = new ConcurrentHashMap<>();
+        Map<UUID, Span> spans = new HashMap<>();                  // the publish span of each traced event row
 
         Map<String, List<Message>> byDestination = new LinkedHashMap<>();
         List<OutboxRow> emailRows = new ArrayList<>();
@@ -69,11 +76,18 @@ class OutboxSender {
             try {
                 Destination destination = Destination.parse(row.destination());
                 if (destination.kind() == Destination.Kind.EMAIL) {
-                    emailRows.add(row);
+                    emailRows.add(row);                           // no listener to continue a trace (L3)
                     continue;
                 }
+                // Continue the request's trace: the listener becomes a child of this publish span (AC-10).
+                Span span = tracing.startPublish(row.traceparent(), destination, row.id());
+                String traceparent = null;
+                if (span != null) {
+                    spans.put(row.id(), span);
+                    traceparent = OutboxTracing.traceparentOf(span);
+                }
                 byDestination.computeIfAbsent(row.destination(), key -> new ArrayList<>())
-                        .add(messages.of(row, destination));
+                        .add(messages.of(row, destination, traceparent));
             } catch (RuntimeException e) {                       // a row that can't become a message
                 refused.put(row.id(), reason(e));
             }
@@ -107,6 +121,13 @@ class OutboxSender {
                 refused.put(row.id(), "the broker gave no answer for this message");
             }
         }
+        spans.forEach((id, span) -> {
+            String reason = refused.get(id);
+            if (reason != null) {
+                span.setStatus(StatusCode.ERROR, reason);
+            }
+            span.end();
+        });
         return new Result(Set.copyOf(accepted), Map.copyOf(refused));
     }
 

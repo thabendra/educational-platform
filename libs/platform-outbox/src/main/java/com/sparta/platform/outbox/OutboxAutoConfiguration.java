@@ -21,6 +21,8 @@ import com.sparta.platform.json.SpartaJsonConfiguration;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.OpenTelemetry;
 
 import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.sns.SnsClient;
@@ -101,7 +103,7 @@ public class OutboxAutoConfiguration {
         @ConditionalOnMissingBean
         OutboxSender spartaOutboxSender(SnsClient sns, SqsAsyncClient sqs, ObjectProvider<SesClient> ses,
                 @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper, OutboxProperties settings,
-                OutboxMetrics metrics, Environment environment) {
+                OutboxMetrics metrics, ObjectProvider<OpenTelemetry> openTelemetry, Environment environment) {
             String accountId = environment.getProperty(ACCOUNT_ID);
             if (accountId == null || accountId.isBlank()) {
                 // An environment fact, not a tunable value: set per environment (Helm values), never defaulted.
@@ -113,7 +115,9 @@ public class OutboxAutoConfiguration {
             OutboxEmails emails = sesClient == null ? null : new OutboxEmails(sesClient, mapper,
                     environment.getProperty(OutboxEmails.FROM), settings.publishTimeout());
             return new OutboxSender(sns, sqs, emails, new OutboxMessages(mapper),
-                    sns.serviceClientConfiguration().region().id(), accountId, settings.publishTimeout(), metrics);
+                    sns.serviceClientConfiguration().region().id(), accountId, settings.publishTimeout(), metrics,
+                    // The Java agent (PLT-08) fills the global OpenTelemetry; without it tracing does nothing.
+                    new OutboxTracing(openTelemetry.getIfAvailable(GlobalOpenTelemetry::get)));
         }
 
         @Bean
