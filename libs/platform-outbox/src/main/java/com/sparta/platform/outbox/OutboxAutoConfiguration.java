@@ -1,5 +1,6 @@
 package com.sparta.platform.outbox;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -14,6 +15,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import com.sparta.platform.json.SpartaJsonConfiguration;
 
+import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,7 +33,8 @@ import tools.jackson.databind.json.JsonMapper;
         "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration",
         "com.sparta.platform.json.SpartaJsonConfiguration",
         "io.awspring.cloud.autoconfigure.sns.SnsAutoConfiguration",
-        "io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration"})
+        "io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration",
+        "io.awspring.cloud.autoconfigure.ses.SesAutoConfiguration"})
 @ConditionalOnBean({NamedParameterJdbcTemplate.class, PlatformTransactionManager.class})
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 @EnableConfigurationProperties(OutboxProperties.class)
@@ -54,7 +57,7 @@ public class OutboxAutoConfiguration {
 
         @Bean
         @ConditionalOnMissingBean
-        OutboxSender spartaOutboxSender(SnsClient sns, SqsAsyncClient sqs,
+        OutboxSender spartaOutboxSender(SnsClient sns, SqsAsyncClient sqs, ObjectProvider<SesClient> ses,
                 @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper, OutboxProperties settings,
                 Environment environment) {
             String accountId = environment.getProperty(ACCOUNT_ID);
@@ -62,7 +65,12 @@ public class OutboxAutoConfiguration {
                 // An environment fact, not a tunable value: set per environment (Helm values), never defaulted.
                 throw new IllegalStateException("missing setting " + ACCOUNT_ID + " (SPARTA_AWS_ACCOUNT_ID)");
             }
-            return new OutboxSender(sns, sqs, new OutboxMessages(mapper),
+            // Email rows only in services that send emails (Account): without a sender address they are refused
+            // with a reason naming the setting, and services without emails don't need it.
+            SesClient sesClient = ses.getIfAvailable();
+            OutboxEmails emails = sesClient == null ? null : new OutboxEmails(sesClient, mapper,
+                    environment.getProperty(OutboxEmails.FROM), settings.publishTimeout());
+            return new OutboxSender(sns, sqs, emails, new OutboxMessages(mapper),
                     sns.serviceClientConfiguration().region().id(), accountId, settings.publishTimeout());
         }
 

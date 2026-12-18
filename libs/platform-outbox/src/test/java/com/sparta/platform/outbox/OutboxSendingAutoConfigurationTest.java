@@ -35,7 +35,8 @@ class OutboxSendingAutoConfigurationTest {
             io.awspring.cloud.autoconfigure.core.CredentialsProviderAutoConfiguration.class,
             io.awspring.cloud.autoconfigure.core.RegionProviderAutoConfiguration.class,
             io.awspring.cloud.autoconfigure.sns.SnsAutoConfiguration.class,
-            io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration.class};
+            io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration.class,
+            io.awspring.cloud.autoconfigure.ses.SesAutoConfiguration.class};
 
     private ApplicationContextRunner service(Class<?>[]... parts) {
         var classes = new java.util.ArrayList<Class<?>>();

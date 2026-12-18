@@ -104,7 +104,7 @@ class OutboxRelayTest {
         volatile CountDownLatch gate = new CountDownLatch(0);
 
         FakeBroker() {
-            super(null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null);
         }
 
         @Override

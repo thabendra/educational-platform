@@ -25,6 +25,7 @@ env:
   SPRING_CLOUD_AWS_ENDPOINT: http://sparta-localstack:4566
   SPRING_CLOUD_AWS_REGION_STATIC: eu-west-1
   SPARTA_AWS_ACCOUNT_ID: "000000000000"      # LocalStack's account: topic ARNs and queue URLs (PLT-04)
+  SPARTA_EMAIL_FROM: no-reply@sparta.test    # the SES sender identity PLT-02 verifies (outbox email rows)
   AWS_REGION: eu-west-1
   AWS_ACCESS_KEY_ID: test
   AWS_SECRET_ACCESS_KEY: test

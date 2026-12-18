@@ -62,6 +62,7 @@ testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgr
 testcontainers-localstack = { module = "org.testcontainers:testcontainers-localstack" }
 spring-cloud-aws-starter-sns = { module = "io.awspring.cloud:spring-cloud-aws-starter-sns" }
 spring-cloud-aws-starter-sqs = { module = "io.awspring.cloud:spring-cloud-aws-starter-sqs" }
+spring-cloud-aws-starter-ses = { module = "io.awspring.cloud:spring-cloud-aws-starter-ses" }
 rest-assured = { module = "io.rest-assured:rest-assured", version.ref = "rest-assured" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 

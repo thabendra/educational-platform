@@ -28,6 +28,7 @@ import com.sparta.platform.outbox.OutboxMessages.Message;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import software.amazon.awssdk.services.sqs.SqsClient;
@@ -51,7 +52,10 @@ class OutboxSenderTest {
     private static final String JOBS = "queue:sparta-jobs";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
+    private static final String FROM = "no-reply@sparta.test";
+
     static SnsClient sns;
+    static SesClient ses;
     static SqsAsyncClient sqsAsync;
     static SqsClient sqs;
     static String listenerQueue;
@@ -78,11 +82,22 @@ class OutboxSenderTest {
                 .attributes(Map.of("RawMessageDelivery", "true")));
         jobsQueue = sqs.createQueue(q -> q.queueName("sparta-jobs")).queueUrl();
 
+        // What PLT-02 and the Account specs set up in SES: the verified sender and one notice template.
+        ses = SesClient.builder().endpointOverride(endpoint).region(region).credentialsProvider(credentials).build();
+        ses.verifyEmailIdentity(v -> v.emailAddress(FROM));
+        ses.createTemplate(t -> t.template(tpl -> tpl.templateName("password_changed")
+                .subjectPart("Your SPARTA password was changed").textPart("Hello {{name}}, your password was changed.")));
+
         sender = sender(Duration.ofSeconds(2));
     }
 
     private static OutboxSender sender(Duration timeout) {
-        return new OutboxSender(sns, sqsAsync, new OutboxMessages(MAPPER), AWS.getRegion(), ACCOUNT, timeout);
+        return sender(timeout, FROM);
+    }
+
+    private static OutboxSender sender(Duration timeout, String from) {
+        return new OutboxSender(sns, sqsAsync, new OutboxEmails(ses, MAPPER, from, timeout), new OutboxMessages(MAPPER),
+                AWS.getRegion(), ACCOUNT, timeout);
     }
 
     @AfterAll
@@ -90,6 +105,7 @@ class OutboxSenderTest {
         sns.close();
         sqs.close();
         sqsAsync.close();
+        ses.close();
     }
 
     @BeforeEach
@@ -218,12 +234,77 @@ class OutboxSenderTest {
         assertThat(result.refused().values()).allMatch(reason -> reason.contains("Timeout"));
     }
 
+    // ── Email rows through SES (sub-problem 5) ──────────────────────────────────────────────────────
+
+    /** What LocalStack's SES has sent to {@code to} (its /_aws/ses endpoint lists every sent email). */
+    private static List<JsonNode> sentTo(String to) throws Exception {
+        try (var http = java.net.http.HttpClient.newHttpClient()) {
+            var reply = http.send(java.net.http.HttpRequest.newBuilder(AWS.getEndpoint().resolve("/_aws/ses")).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            List<JsonNode> sent = new ArrayList<>();
+            for (JsonNode message : MAPPER.readTree(reply.body()).get("messages")) {
+                if (message.toString().contains(to)) {
+                    sent.add(message);
+                }
+            }
+            return sent;
+        }
+    }
+
+    private static String emailPayload(String to) {
+        return "{\"to\": \"" + to + "\", \"templateData\": {\"name\": \"Ana\"}}";
+    }
+
     @Test
-    void emailRowsAreRefusedUntilSesSendingIsBuilt() {
-        OutboxRow email = row("email:password_changed");
+    void anEmailRowIsSentThroughSesWithItsTemplateAndData() throws Exception {
+        OutboxRow email = row("email:password_changed", emailPayload("ana@example.test"));
+        var result = sender.send(List.of(email));
+        assertThat(result.refused()).isEmpty();
+        assertThat(result.accepted()).containsExactly(email.id());
+
+        List<JsonNode> sent = sentTo("ana@example.test");
+        assertThat(sent).hasSize(1);
+        String message = sent.getFirst().toString();
+        assertThat(message).contains("password_changed").contains(FROM).contains("Ana");
+    }
+
+    @Test
+    void emailsAndEventsGoOutInTheSameBatch() throws Exception {
+        OutboxRow email = row("email:password_changed", emailPayload("ben@example.test"));
+        OutboxRow event = row(VIDEO_EVENTS);
+        var result = sender.send(List.of(email, event));
+        assertThat(result.accepted()).containsExactlyInAnyOrder(email.id(), event.id());
+        assertThat(sentTo("ben@example.test")).hasSize(1);
+        assertThat(receive(listenerQueue, List.of(event), 1)).hasSize(1);
+    }
+
+    @Test
+    void aMissingTemplateIsRefusedWithSesCodeAndNeverTheAddress() {
+        OutboxRow email = row("email:account_vanished", emailPayload("cara@example.test"));
         var result = sender.send(List.of(email));
         assertThat(result.accepted()).isEmpty();
-        assertThat(result.refused()).containsOnlyKeys(email.id());
+        assertThat(result.refused().get(email.id())).startsWith("SES ").doesNotContain("cara@example.test");
+    }
+
+    @Test
+    void withoutASenderAddressEmailRowsAreRefusedNamingTheSetting() {
+        OutboxRow email = row("email:password_changed", emailPayload("dan@example.test"));
+        var result = sender(Duration.ofSeconds(2), null).send(List.of(email));
+        assertThat(result.refused().get(email.id())).contains("sparta.email.from").contains("SPARTA_EMAIL_FROM");
+    }
+
+    @Test
+    void anEmailPayloadWithoutAnAddressIsRefused() {
+        OutboxRow email = row("email:password_changed", "{\"templateData\": {}}");
+        assertThat(sender.send(List.of(email)).refused().get(email.id())).contains("no \"to\" address");
+    }
+
+    @Test
+    void aServiceWithoutSesRefusesItsEmailRows() {
+        OutboxRow email = row("email:password_changed", emailPayload("eve@example.test"));
+        var noSes = new OutboxSender(sns, sqsAsync, null, new OutboxMessages(MAPPER), AWS.getRegion(), ACCOUNT,
+                Duration.ofSeconds(2));
+        assertThat(noSes.send(List.of(email)).refused().get(email.id())).isEqualTo("no SES client in this service");
     }
 
     // ── Calls of at most 10 messages and 256 KB (no broker needed) ────────────────────────────────

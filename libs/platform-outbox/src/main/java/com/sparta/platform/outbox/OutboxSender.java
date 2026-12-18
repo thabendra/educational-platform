@@ -19,7 +19,8 @@ import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import software.amazon.awssdk.services.sqs.model.SendMessageBatchRequestEntry;
 
 /**
- * Sends claimed rows to SNS and SQS (PLT-04 main flow step 5), with no transaction and no lock held.
+ * Sends claimed rows to SNS and SQS, and email rows to SES (PLT-04 main flow step 5), with no transaction and no
+ * lock held.
  * Rows are grouped by destination and split into calls of at most 10 messages and 256 KB (the brokers' batch
  * limits); all calls run at the same time on virtual threads, each with the publish timeout. The answer is per
  * row: accepted, or refused with the reason. A call that fails or times out refuses all of its rows (they may
@@ -38,15 +39,18 @@ class OutboxSender {
 
     private final SnsClient sns;
     private final SqsAsyncClient sqs;
+    private final OutboxEmails emails;
     private final OutboxMessages messages;
     private final String region;
     private final String accountId;
     private final Duration timeout;
 
-    OutboxSender(SnsClient sns, SqsAsyncClient sqs, OutboxMessages messages, String region, String accountId,
-            Duration timeout) {
+    /** @param emails sends email rows through SES; null in a service without an SES client */
+    OutboxSender(SnsClient sns, SqsAsyncClient sqs, OutboxEmails emails, OutboxMessages messages, String region,
+            String accountId, Duration timeout) {
         this.sns = sns;
         this.sqs = sqs;
+        this.emails = emails;
         this.messages = messages;
         this.region = region;
         this.accountId = accountId;
@@ -58,11 +62,12 @@ class OutboxSender {
         Map<UUID, String> refused = new ConcurrentHashMap<>();
 
         Map<String, List<Message>> byDestination = new LinkedHashMap<>();
+        List<OutboxRow> emailRows = new ArrayList<>();
         for (OutboxRow row : rows) {
             try {
                 Destination destination = Destination.parse(row.destination());
                 if (destination.kind() == Destination.Kind.EMAIL) {
-                    refused.put(row.id(), "email rows are not sent yet (PLT-04 sub-problem 5)");
+                    emailRows.add(row);
                     continue;
                 }
                 byDestination.computeIfAbsent(row.destination(), key -> new ArrayList<>())
@@ -73,6 +78,18 @@ class OutboxSender {
         }
 
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            // Emails: one SES call each, all at the same time as the SNS / SQS calls.
+            for (OutboxRow row : emailRows) {
+                threads.submit(() -> {
+                    String reason = emails == null ? "no SES client in this service"
+                            : emails.send(row, Destination.parse(row.destination()));
+                    if (reason == null) {
+                        accepted.add(row.id());
+                    } else {
+                        refused.put(row.id(), reason);
+                    }
+                });
+            }
             byDestination.forEach((stored, batch) -> {
                 Destination destination = Destination.parse(stored);
                 for (List<Message> call : calls(batch)) {
