@@ -48,11 +48,15 @@ final class OutboxMetrics {
     OutboxMetrics withGauges(NamedParameterJdbcTemplate jdbc) {
         SqlFiles sql = SqlFiles.load(OutboxMetrics.class, "sql/outbox", "stats");
         for (String kind : new String[] {"event", "email"}) {
+            // strongReference: a gauge keeps only a weak reference by default, and must not go blank if nothing
+            // else holds this object.
             Gauge.builder("outbox.unpublished.rows", this, m -> m.read(jdbc, sql, kind, 0))
+                    .strongReference(true)
                     .description("Outbox rows waiting to be sent (not published, not given up)")
                     .tag("kind", kind)
                     .register(registry);
             Gauge.builder("outbox.oldest.unpublished.age", this, m -> m.read(jdbc, sql, kind, 1))
+                    .strongReference(true)
                     .description("How long the oldest waiting outbox row has waited")
                     .baseUnit("seconds")
                     .tag("kind", kind)

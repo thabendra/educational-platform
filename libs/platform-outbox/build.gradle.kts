@@ -1,5 +1,5 @@
 // libs/platform-outbox (PLT-04): events written in the same transaction as the change (the outbox pattern,
-// A-15, §8.3), and later the relay that sends them to SNS / SQS at least once.
+// A-15, §8.3), and the relay on every pod that sends them to SNS / SQS (and notice emails to SES) at least once.
 // Services that send events add this library; the platform starter then adds classpath:db/outbox to Flyway.
 plugins {
     id("sparta.java-library")
@@ -32,5 +32,28 @@ dependencies {
     testImplementation(libs.micrometer.registry.prometheus)
     // A real OpenTelemetry SDK that keeps spans in memory: the trace from request to message (AC-10).
     testImplementation(libs.opentelemetry.sdk.testing)
+    // The contract check: the sent body against components.schemas.Envelope of contracts/asyncapi/events.yaml.
+    testImplementation(libs.json.schema.validator)
+    testImplementation(libs.snakeyaml)                  // events.yaml uses YAML anchors; SnakeYAML resolves them
     testRuntimeOnly(libs.postgresql)
+}
+
+// The 10,000-row backlog target (performance tag) runs on its own, on a quiet machine:
+//   ./gradlew :libs:platform-outbox:performanceTest
+// In `test` (and so `check`) its timing would depend on everything else the build runs at the same time.
+tasks.named<Test>("test") {
+    useJUnitPlatform { excludeTags("performance") }
+}
+val performanceTest = tasks.register<Test>("performanceTest") {
+    description = "Runs the outbox performance target (a 10,000-row backlog drains in 20 s or less)."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("performance") }
+}
+
+// The event contract travels with the tests, so the end-to-end test checks real messages against it.
+val eventsContract = rootProject.layout.projectDirectory.file("contracts/asyncapi/events.yaml")
+tasks.named<ProcessResources>("processTestResources") {
+    from(eventsContract) { into("sparta/contracts") }
 }

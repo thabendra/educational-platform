@@ -71,9 +71,8 @@ class OutboxStore {
         List<Refusal> emails = refused.stream().filter(no -> no.giveUpAfter() != null).toList();
         return transaction.execute(status -> {
             if (!published.isEmpty()) {
-                jdbc.batchUpdate(sql.get("mark_published"), published.stream()
-                        .map(id -> new MapSqlParameterSource("id", id))
-                        .toArray(SqlParameterSource[]::new));
+                // One statement for all accepted rows: the common case, and the relay's catch-up speed.
+                jdbc.update(sql.get("mark_published"), new MapSqlParameterSource("ids", List.copyOf(published)));
             }
             if (!events.isEmpty()) {
                 jdbc.batchUpdate(sql.get("mark_refused"), events.stream()

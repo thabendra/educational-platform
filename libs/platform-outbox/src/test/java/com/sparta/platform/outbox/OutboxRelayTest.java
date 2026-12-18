@@ -207,18 +207,20 @@ class OutboxRelayTest {
     void aRowThatKeepsFailingWaitsLongerEachTime() throws Exception {
         UUID bad = write(1, MISSING).getFirst();
         var relay = relay(new FakeBroker(), 100, 30);
-        double[] waits = new double[4];
-        for (int i = 0; i < waits.length; i++) {
-            await("the row is due", Duration.ofSeconds(3), () -> count("next_attempt_at <= now()") == 1);
-            relay.pollOnce();
-            waits[i] = jdbc.queryForObject("SELECT EXTRACT(EPOCH FROM next_attempt_at - now()) FROM outbox "
-                    + "WHERE id = ?", Double.class, bad);
-        }
         // 50 ms, 100 ms, 200 ms, 400 ms (poll interval doubling; the cap here is 1 s).
-        assertThat(waits[0]).isBetween(0.0, 0.05);
-        assertThat(waits[1]).isBetween(0.05, 0.1);
-        assertThat(waits[2]).isBetween(0.15, 0.2);
-        assertThat(waits[3]).isBetween(0.35, 0.4);
+        long[] expectedMillis = {50, 100, 200, 400};
+        for (long expected : expectedMillis) {
+            await("the row is due", Duration.ofSeconds(3), () -> count("next_attempt_at <= now()") == 1);
+            // The mark sets next_attempt_at = its now() + wait, and its now() lies between these two clock reads,
+            // so the check holds however slow the machine is.
+            var before = jdbc.queryForObject("SELECT clock_timestamp()", java.time.OffsetDateTime.class);
+            relay.pollOnce();
+            var after = jdbc.queryForObject("SELECT clock_timestamp()", java.time.OffsetDateTime.class);
+            var next = jdbc.queryForObject("SELECT next_attempt_at FROM outbox WHERE id = ?",
+                    java.time.OffsetDateTime.class, bad);
+            assertThat(next).as("wait %d ms", expected)
+                    .isBetween(before.plus(Duration.ofMillis(expected)), after.plus(Duration.ofMillis(expected)));
+        }
         assertThat(jdbc.queryForObject("SELECT attempts FROM outbox", Integer.class)).isEqualTo(4);
     }
 
