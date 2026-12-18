@@ -49,6 +49,8 @@ class OutboxSenderTest {
 
     private static final String ACCOUNT = "000000000000";
     private static final String VIDEO_EVENTS = "topic:sparta-video-events";
+    private static final OutboxMetrics METRICS =
+            new OutboxMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     private static final String JOBS = "queue:sparta-jobs";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
@@ -97,7 +99,7 @@ class OutboxSenderTest {
 
     private static OutboxSender sender(Duration timeout, String from) {
         return new OutboxSender(sns, sqsAsync, new OutboxEmails(ses, MAPPER, from, timeout), new OutboxMessages(MAPPER),
-                AWS.getRegion(), ACCOUNT, timeout);
+                AWS.getRegion(), ACCOUNT, timeout, METRICS);
     }
 
     @AfterAll
@@ -303,7 +305,7 @@ class OutboxSenderTest {
     void aServiceWithoutSesRefusesItsEmailRows() {
         OutboxRow email = row("email:password_changed", emailPayload("eve@example.test"));
         var noSes = new OutboxSender(sns, sqsAsync, null, new OutboxMessages(MAPPER), AWS.getRegion(), ACCOUNT,
-                Duration.ofSeconds(2));
+                Duration.ofSeconds(2), METRICS);
         assertThat(noSes.send(List.of(email)).refused().get(email.id())).isEqualTo("no SES client in this service");
     }
 

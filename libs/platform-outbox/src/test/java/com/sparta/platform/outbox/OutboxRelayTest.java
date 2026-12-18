@@ -42,6 +42,8 @@ import tools.jackson.databind.json.JsonMapper;
 class OutboxRelayTest {
 
     private static final String VIDEO_EVENTS = "topic:sparta-video-events";
+    private static final OutboxMetrics METRICS =
+            new OutboxMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     private static final String MISSING = "topic:sparta-missing-events";
 
     @Container
@@ -88,13 +90,13 @@ class OutboxRelayTest {
     }
 
     private OutboxRelay relay(FakeBroker broker, int batchSize, int leaseSec) {
-        var relay = new OutboxRelay(store, broker, settings(batchSize, leaseSec));
+        var relay = new OutboxRelay(store, broker, settings(batchSize, leaseSec), METRICS);
         relays.add(relay);
         return relay;
     }
 
     /** A broker that records what it got and refuses everything while it is "down" (and missing topics always). */
-    static final class FakeBroker extends OutboxSender {
+    static class FakeBroker extends OutboxSender {
 
         final List<UUID> received = new CopyOnWriteArrayList<>();
         final Map<UUID, Long> receivedAtNanos = new ConcurrentHashMap<>();
@@ -104,7 +106,7 @@ class OutboxRelayTest {
         volatile CountDownLatch gate = new CountDownLatch(0);
 
         FakeBroker() {
-            super(null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, METRICS);
         }
 
         @Override
@@ -403,7 +405,7 @@ class OutboxRelayTest {
             }
         };
         var broker = new FakeBroker();
-        var relay = new OutboxRelay(failingOnce, broker, settings(100, 30));
+        var relay = new OutboxRelay(failingOnce, broker, settings(100, 30), METRICS);
         relays.add(relay);
         UUID id = write(1, VIDEO_EVENTS).getFirst();
         relay.start();

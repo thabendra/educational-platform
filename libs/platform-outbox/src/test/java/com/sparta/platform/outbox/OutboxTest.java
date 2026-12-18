@@ -223,7 +223,8 @@ class OutboxTest {
             "sparta.outbox.publish-timeout-ms=2000", "sparta.outbox.lease-sec=30",
             "sparta.outbox.retry-backoff-max-ms=5000", "sparta.outbox.alert-age-sec=60",
             "sparta.outbox.max-payload-bytes=65536", "sparta.outbox.published-retention-days=7",
-            "sparta.outbox.email-retry-minutes=1,5,30,60", "sparta.outbox.email-give-up-hours=24"};
+            "sparta.outbox.email-retry-minutes=1,5,30,60", "sparta.outbox.email-give-up-hours=24",
+            "spring.application.name=test"};
 
     private ApplicationContextRunner service() {
         return new ApplicationContextRunner()

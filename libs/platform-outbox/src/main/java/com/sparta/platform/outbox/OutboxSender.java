@@ -44,10 +44,11 @@ class OutboxSender {
     private final String region;
     private final String accountId;
     private final Duration timeout;
+    private final OutboxMetrics metrics;
 
     /** @param emails sends email rows through SES; null in a service without an SES client */
     OutboxSender(SnsClient sns, SqsAsyncClient sqs, OutboxEmails emails, OutboxMessages messages, String region,
-            String accountId, Duration timeout) {
+            String accountId, Duration timeout, OutboxMetrics metrics) {
         this.sns = sns;
         this.sqs = sqs;
         this.emails = emails;
@@ -55,6 +56,7 @@ class OutboxSender {
         this.region = region;
         this.accountId = accountId;
         this.timeout = timeout;
+        this.metrics = metrics;
     }
 
     Result send(List<OutboxRow> rows) {
@@ -81,8 +83,10 @@ class OutboxSender {
             // Emails: one SES call each, all at the same time as the SNS / SQS calls.
             for (OutboxRow row : emailRows) {
                 threads.submit(() -> {
+                    long start = System.nanoTime();
                     String reason = emails == null ? "no SES client in this service"
                             : emails.send(row, Destination.parse(row.destination()));
+                    metrics.call(row.destination(), Duration.ofNanos(System.nanoTime() - start));
                     if (reason == null) {
                         accepted.add(row.id());
                     } else {
@@ -130,6 +134,7 @@ class OutboxSender {
 
     private void sendCall(Destination destination, List<Message> call, Set<UUID> accepted,
             Map<UUID, String> refused) {
+        long start = System.nanoTime();
         try {
             if (destination.kind() == Destination.Kind.TOPIC) {
                 publishToTopic(destination, call, accepted, refused);
@@ -141,6 +146,9 @@ class OutboxSender {
             for (Message message : call) {
                 refused.put(message.eventId(), reason);
             }
+        } finally {
+            metrics.call(destination.kind().name().toLowerCase(java.util.Locale.ROOT) + ":" + destination.name(),
+                    Duration.ofNanos(System.nanoTime() - start));
         }
     }
 

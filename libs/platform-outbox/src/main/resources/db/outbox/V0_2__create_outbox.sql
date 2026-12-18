@@ -35,5 +35,10 @@ CREATE INDEX outbox_unpublished_idx ON outbox (next_attempt_at, id)
 CREATE INDEX outbox_published_idx ON outbox (published_at)
     WHERE published_at IS NOT NULL;
 
+-- The purge of given-up email rows after the same retention (PLT-04 decision K2): they are never published, and
+-- their payload holds an email address, which must not be kept forever (NFR-PR-02).
+CREATE INDEX outbox_failed_idx ON outbox (failed_at)
+    WHERE failed_at IS NOT NULL;
+
 -- Rows are inserted, updated and deleted all day: clean dead rows early so the poll index stays small.
 ALTER TABLE outbox SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);

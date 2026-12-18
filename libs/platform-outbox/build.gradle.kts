@@ -10,6 +10,9 @@ description = "SPARTA platform outbox"
 dependencies {
     api(project(":libs:platform-starter"))  // Ids, the lenient JSON mapper, the request id of the log context
     api(libs.spring.jdbc)                   // the writer runs its SQL through a NamedParameterJdbcTemplate
+    // The nightly purges of published and given-up rows (PLT-07's PurgeJob); brings db/jobs (job_lock) along.
+    implementation(project(":libs:platform-jobs"))
+    implementation(libs.micrometer.core)    // outbox_* metrics
     // The SNS, SQS and SES clients, set up from spring.cloud.aws.* (region, endpoint: LocalStack locally).
     implementation(libs.spring.cloud.aws.starter.sns)
     implementation(libs.spring.cloud.aws.starter.sqs)
@@ -24,5 +27,8 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     // LocalStack: a real SNS topic with a test SQS queue subscribed, and the sparta-jobs queue.
     testImplementation(libs.testcontainers.localstack)
+    // PurgeChecks (index exists, newer rows stay) for the outbox purges; a Prometheus scrape for the metric names.
+    testImplementation(testFixtures(project(":libs:platform-jobs")))
+    testImplementation(libs.micrometer.registry.prometheus)
     testRuntimeOnly(libs.postgresql)
 }

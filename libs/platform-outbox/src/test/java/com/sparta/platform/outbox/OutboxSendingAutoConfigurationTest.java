@@ -18,6 +18,7 @@ class OutboxSendingAutoConfigurationTest {
             "sparta.outbox.retry-backoff-max-ms=5000", "sparta.outbox.alert-age-sec=60",
             "sparta.outbox.max-payload-bytes=65536", "sparta.outbox.published-retention-days=7",
             "sparta.outbox.email-retry-minutes=1,5,30,60", "sparta.outbox.email-give-up-hours=24",
+            "spring.application.name=test",
             "spring.datasource.url=jdbc:postgresql://localhost:1/none",
             // The relay starts with the context and polls a database that isn't there: fail fast, stop fast.
             "spring.datasource.hikari.connection-timeout=250",
@@ -57,6 +58,11 @@ class OutboxSendingAutoConfigurationTest {
             assertThat(context).hasSingleBean(Outbox.class).hasSingleBean(OutboxSender.class)
                     .hasSingleBean(OutboxStore.class).hasSingleBean(OutboxRelay.class);
             assertThat(context.getBean(OutboxRelay.class).isRunning()).isTrue();
+            assertThat(context).hasSingleBean(OutboxMetrics.class);
+            // The two nightly purges, named after the service (spring.application.name=test here).
+            assertThat(context.getBeansOfType(com.sparta.platform.jobs.PurgeRegistration.class).values())
+                    .extracting(com.sparta.platform.jobs.PurgeRegistration::name)
+                    .containsExactlyInAnyOrder("test.purge-outbox", "test.purge-failed-emails");
         });
     }
 

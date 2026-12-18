@@ -36,6 +36,7 @@ public final class OutboxRelay implements SmartLifecycle {
     private final OutboxStore store;
     private final OutboxSender sender;
     private final OutboxProperties settings;
+    private final OutboxMetrics metrics;
     private final Backoff backoff;
     private final int batchSize;
     private final Duration lease;
@@ -49,10 +50,11 @@ public final class OutboxRelay implements SmartLifecycle {
     private volatile CountDownLatch stopSignal = new CountDownLatch(0);
     private volatile Thread thread;
 
-    OutboxRelay(OutboxStore store, OutboxSender sender, OutboxProperties settings) {
+    OutboxRelay(OutboxStore store, OutboxSender sender, OutboxProperties settings, OutboxMetrics metrics) {
         this.store = store;
         this.sender = sender;
         this.settings = settings;
+        this.metrics = metrics;
         this.batchSize = settings.batchSize();
         this.lease = settings.lease();
         this.pollInterval = settings.pollInterval();
@@ -121,7 +123,11 @@ public final class OutboxRelay implements SmartLifecycle {
             return pollInterval;
         }
         warnRefused(rows, result);
-        givenUp.forEach(OutboxRelay::warnEmailFailed);
+        count(rows, result);
+        givenUp.forEach(row -> {
+            warnEmailFailed(row);
+            metrics.emailFailed();
+        });
 
         if (result.accepted().isEmpty()) {
             return retryBackoffMax;                          // everything failed: give the broker a rest
@@ -139,6 +145,23 @@ public final class OutboxRelay implements SmartLifecycle {
                     settings.emailGiveUp());
         }
         return new OutboxStore.Refusal(row.id(), error, backoff.after(row.attempts()));
+    }
+
+    /** outbox_publish_total{destination, result}: the broker's answer, counted per destination. */
+    private void count(List<OutboxRow> rows, OutboxSender.Result result) {
+        Map<String, int[]> byDestination = new HashMap<>();             // destination → {ok, failed}
+        for (OutboxRow row : rows) {
+            int[] counts = byDestination.computeIfAbsent(row.destination(), key -> new int[2]);
+            counts[result.accepted().contains(row.id()) ? 0 : 1]++;
+        }
+        byDestination.forEach((destination, counts) -> {
+            if (counts[0] > 0) {
+                metrics.published(destination, counts[0]);
+            }
+            if (counts[1] > 0) {
+                metrics.refused(destination, counts[1]);
+            }
+        });
     }
 
     /** outbox.email_failed: the row is given up for good (PLT-17's email-failed alert). Never the address. */
