@@ -1,6 +1,7 @@
 package com.sparta.platform.outbox;
 
 import java.time.Duration;
+import java.util.List;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -18,9 +19,19 @@ public record OutboxProperties(
         Integer retryBackoffMaxMs,
         Integer alertAgeSec,
         Integer maxPayloadBytes,
-        Integer publishedRetentionDays) {
+        Integer publishedRetentionDays,
+        List<Integer> emailRetryMinutes,
+        Integer emailGiveUpHours) {
 
     public OutboxProperties {
+        if (emailRetryMinutes == null || emailRetryMinutes.isEmpty()) {
+            throw new IllegalArgumentException("missing setting sparta.outbox.email-retry-minutes");
+        }
+        for (Integer minutes : emailRetryMinutes) {
+            positive(minutes, "sparta.outbox.email-retry-minutes");
+        }
+        emailRetryMinutes = List.copyOf(emailRetryMinutes);
+        positive(emailGiveUpHours, "sparta.outbox.email-give-up-hours");
         positive(pollIntervalMs, "sparta.outbox.poll-interval-ms");
         positive(batchSize, "sparta.outbox.batch-size");
         positive(publishTimeoutMs, "sparta.outbox.publish-timeout-ms");
@@ -58,6 +69,22 @@ public record OutboxProperties(
 
     public Duration publishedRetention() {
         return Duration.ofDays(publishedRetentionDays);
+    }
+
+    /**
+     * How long a refused email row waits (§5.6): the n-th value of email-retry-minutes after its n-th failure,
+     * the last value for every failure after that. With the defaults: 1 min, 5 min, 30 min, then every hour.
+     *
+     * @param failedBefore the row's attempts before this failure (0 for its first failure)
+     */
+    public Duration emailRetryAfter(int failedBefore) {
+        int step = Math.clamp(failedBefore, 0, emailRetryMinutes.size() - 1);
+        return Duration.ofMinutes(emailRetryMinutes.get(step));
+    }
+
+    /** An email row still refused this long after it was written is marked failed (§5.6: 24 h). */
+    public Duration emailGiveUp() {
+        return Duration.ofHours(emailGiveUpHours);
     }
 
     private static void positive(Integer value, String setting) {

@@ -133,6 +133,20 @@ settings:
       unit: days
       env: SPARTA_OUTBOX_PUBLISHED_RETENTION_DAYS
       source: §8.12
+    outbox.email-retry-minutes:
+      default:
+      - 1
+      - 5
+      - 30
+      - 60
+      unit: list
+      env: SPARTA_OUTBOX_EMAIL_RETRY_MINUTES
+      source: '§5.6, PLT-04: a refused email row waits these minutes after its 1st, 2nd, 3rd failure; the last value repeats (hourly)'
+    outbox.email-give-up-hours:
+      default: 24
+      unit: h
+      env: SPARTA_OUTBOX_EMAIL_GIVE_UP_HOURS
+      source: '§5.6, PLT-04: an email row still refused this long after it was written is marked failed and no longer tried'
     processed-events.retention-days:
       default: 15
       unit: days

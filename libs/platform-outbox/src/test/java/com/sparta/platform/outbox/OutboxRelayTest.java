@@ -84,7 +84,7 @@ class OutboxRelayTest {
 
     /** Fast settings: poll 50 ms, batch 100, lease 30 s, backoff up to 1 s. */
     private static OutboxProperties settings(int batchSize, int leaseSec) {
-        return new OutboxProperties(50, batchSize, 2000, leaseSec, 1000, 60, 65536, 7);
+        return new OutboxProperties(50, batchSize, 2000, leaseSec, 1000, 60, 65536, 7, List.of(1, 5, 30, 60), 24);
     }
 
     private OutboxRelay relay(FakeBroker broker, int batchSize, int leaseSec) {
@@ -218,6 +218,81 @@ class OutboxRelayTest {
         assertThat(waits[2]).isBetween(0.15, 0.2);
         assertThat(waits[3]).isBetween(0.35, 0.4);
         assertThat(jdbc.queryForObject("SELECT attempts FROM outbox", Integer.class)).isEqualTo(4);
+    }
+
+    // ── Email rows (sub-problem 5b, §5.6) ────────────────────────────────────────────────────────────
+
+    private static final String EMAIL = "email:password_changed";
+
+    /** Seconds until the row's next try, on the database clock. */
+    private static double waitOf(UUID id) {
+        return jdbc.queryForObject("SELECT EXTRACT(EPOCH FROM next_attempt_at - now()) FROM outbox WHERE id = ?",
+                Double.class, id);
+    }
+
+    /** "Moves the clock": the row's wait is over now. */
+    private static void due(UUID id) {
+        jdbc.update("UPDATE outbox SET next_attempt_at = now() WHERE id = ?", id);
+    }
+
+    @Test
+    void aRefusedEmailWaitsOneFiveThirtyMinutesThenHourlyAndIsGivenUpAfter24Hours() {        // AC-12
+        var ses = new FakeBroker();
+        ses.down = true;                                                 // SES refuses
+        UUID id = write(1, EMAIL).getFirst();
+        var relay = relay(ses, 100, 30);
+
+        double[] expectedMinutes = {1, 5, 30, 60, 60};
+        for (double minutes : expectedMinutes) {
+            relay.pollOnce();
+            assertThat(waitOf(id)).isCloseTo(minutes * 60, org.assertj.core.data.Offset.offset(2.0));
+            due(id);
+        }
+        assertThat(jdbc.queryForObject("SELECT attempts FROM outbox WHERE id = ?", Integer.class, id)).isEqualTo(5);
+        assertThat(count("failed_at IS NOT NULL")).isZero();
+
+        // 24 hours later (the row was written a day ago), SES still refuses: the row is given up.
+        jdbc.update("UPDATE outbox SET occurred_at = now() - interval '24 hours' WHERE id = ?", id);
+        relay.pollOnce();
+        var row = jdbc.queryForMap("SELECT failed_at, published_at, attempts FROM outbox WHERE id = ?", id);
+        assertThat(row.get("failed_at")).isNotNull();
+        assertThat(row).containsEntry("published_at", null).containsEntry("attempts", 6);
+
+        // It is no longer polled, even when "due" and even when SES is back.
+        ses.down = false;
+        due(id);
+        int calls = ses.calls.get();
+        relay.pollOnce();
+        assertThat(ses.calls.get()).isEqualTo(calls);
+        assertThat(ses.received).doesNotContain(id);
+    }
+
+    @Test
+    void anEmailThatSucceedsBeforeTheGiveUpIsPublished() {
+        var ses = new FakeBroker();
+        ses.down = true;
+        UUID id = write(1, EMAIL).getFirst();
+        var relay = relay(ses, 100, 30);
+        relay.pollOnce();
+        jdbc.update("UPDATE outbox SET occurred_at = now() - interval '23 hours', next_attempt_at = now() WHERE id = ?",
+                id);
+        ses.down = false;                                                // SES is back within the 24 hours
+        relay.pollOnce();
+        var row = jdbc.queryForMap("SELECT failed_at, published_at FROM outbox WHERE id = ?", id);
+        assertThat(row.get("published_at")).isNotNull();
+        assertThat(row).containsEntry("failed_at", null);
+    }
+
+    @Test
+    void eventRowsAreNeverGivenUpHoweverOldTheyAre() {
+        var broker = new FakeBroker();
+        broker.down = true;
+        UUID id = write(1, VIDEO_EVENTS).getFirst();
+        jdbc.update("UPDATE outbox SET occurred_at = now() - interval '30 days' WHERE id = ?", id);
+        relay(broker, 100, 30).pollOnce();
+        var row = jdbc.queryForMap("SELECT failed_at, attempts FROM outbox WHERE id = ?", id);
+        assertThat(row).containsEntry("failed_at", null).containsEntry("attempts", 1);
+        assertThat(waitOf(id)).isLessThan(1.0);                          // the event backoff, not the email plan
     }
 
     // ── The loop ─────────────────────────────────────────────────────────────────────────────────────

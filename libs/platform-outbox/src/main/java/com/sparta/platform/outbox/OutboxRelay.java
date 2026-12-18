@@ -24,7 +24,8 @@ import org.springframework.context.SmartLifecycle;
  *   <li>a full batch with rows accepted: poll again at once (catch up after an outage);</li>
  *   <li>otherwise: wait the poll interval.</li>
  * </ul>
- * A database error is logged at most once a minute and the relay keeps trying. On shutdown it stops first: the
+ * Refused rows wait per row: events doubling up to retry-backoff-max, emails 1, 5, 30 minutes then hourly until
+ * they are given up after 24 h (§5.6). A database error is logged at most once a minute and the relay keeps trying. On shutdown it stops first: the
  * running batch is sent and marked, and no new batch is taken.
  */
 public final class OutboxRelay implements SmartLifecycle {
@@ -34,6 +35,7 @@ public final class OutboxRelay implements SmartLifecycle {
 
     private final OutboxStore store;
     private final OutboxSender sender;
+    private final OutboxProperties settings;
     private final Backoff backoff;
     private final int batchSize;
     private final Duration lease;
@@ -50,6 +52,7 @@ public final class OutboxRelay implements SmartLifecycle {
     OutboxRelay(OutboxStore store, OutboxSender sender, OutboxProperties settings) {
         this.store = store;
         this.sender = sender;
+        this.settings = settings;
         this.batchSize = settings.batchSize();
         this.lease = settings.lease();
         this.pollInterval = settings.pollInterval();
@@ -106,22 +109,43 @@ public final class OutboxRelay implements SmartLifecycle {
         for (OutboxRow row : rows) {
             String error = result.refused().get(row.id());
             if (error != null) {
-                refusals.add(new OutboxStore.Refusal(row.id(), error, backoff.after(row.attempts())));
+                refusals.add(refusal(row, error));
             }
         }
+        List<OutboxStore.GivenUp> givenUp;
         try {
-            store.mark(result.accepted(), refusals);
+            givenUp = store.mark(result.accepted(), refusals);
         } catch (RuntimeException e) {
             // Not marked: the rows' lease runs out and they are sent again (at least once).
             warnPollFailed("mark", e);
             return pollInterval;
         }
         warnRefused(rows, result);
+        givenUp.forEach(OutboxRelay::warnEmailFailed);
 
         if (result.accepted().isEmpty()) {
             return retryBackoffMax;                          // everything failed: give the broker a rest
         }
         return rows.size() == batchSize ? Duration.ZERO : pollInterval;
+    }
+
+    /**
+     * Events: doubling from the poll interval up to retry-backoff-max, forever. Emails (§5.6): 1, 5, 30 minutes,
+     * then hourly, and given up email-give-up-hours after they were written.
+     */
+    private OutboxStore.Refusal refusal(OutboxRow row, String error) {
+        if (row.destination().startsWith("email:")) {
+            return new OutboxStore.Refusal(row.id(), error, settings.emailRetryAfter(row.attempts()),
+                    settings.emailGiveUp());
+        }
+        return new OutboxStore.Refusal(row.id(), error, backoff.after(row.attempts()));
+    }
+
+    /** outbox.email_failed: the row is given up for good (PLT-17's email-failed alert). Never the address. */
+    private static void warnEmailFailed(OutboxStore.GivenUp row) {
+        log.atWarn().addKeyValue("event", "outbox.email_failed").addKeyValue("eventId", row.id())
+                .addKeyValue("template", row.destination().substring("email:".length()))
+                .addKeyValue("attempts", row.attempts()).log("outbox.email_failed");
     }
 
     private static Map<UUID, String> refuseAll(List<OutboxRow> rows, RuntimeException e) {

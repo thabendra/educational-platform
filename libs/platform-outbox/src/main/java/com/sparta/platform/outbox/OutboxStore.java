@@ -4,6 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -25,8 +26,22 @@ import com.sparta.platform.core.sql.SqlFiles;
  */
 class OutboxStore {
 
-    /** A row the broker refused: why, and how long it waits before its next try. */
-    record Refusal(UUID id, String error, Duration retryAfter) {
+    /**
+     * A row the broker refused: why, and how long it waits before its next try.
+     *
+     * @param giveUpAfter for email rows: how long after it was written the row is given up (§5.6: 24 h);
+     *                    null for event rows, which are never given up
+     */
+    record Refusal(UUID id, String error, Duration retryAfter, Duration giveUpAfter) {
+
+        /** An event row's refusal: retried forever. */
+        Refusal(UUID id, String error, Duration retryAfter) {
+            this(id, error, retryAfter, null);
+        }
+    }
+
+    /** An email row given up by this mark: failed_at is set and it is never tried again. */
+    record GivenUp(UUID id, int attempts, String destination) {
     }
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -36,32 +51,54 @@ class OutboxStore {
     OutboxStore(NamedParameterJdbcTemplate jdbc, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactions);
-        this.sql = SqlFiles.load(OutboxStore.class, "sql/outbox", "claim", "mark_published", "mark_refused");
+        this.sql = SqlFiles.load(OutboxStore.class, "sql/outbox", "claim", "mark_published", "mark_refused",
+                "mark_refused_email");
     }
 
     /**
      * Writes the broker's answer back in one short transaction (main flow step 6): accepted rows become published,
      * refused rows get one more attempt, their reason and their next try. Rows another pod already published are
-     * left alone, so each row is marked once.
+     * left alone, so each row is marked once. A refused email row still refused after its give-up time is marked
+     * failed (§5.6).
+     *
+     * @return the email rows given up by this mark (empty almost always)
      */
-    void mark(Set<UUID> published, List<Refusal> refused) {
+    List<GivenUp> mark(Set<UUID> published, List<Refusal> refused) {
         if (published.isEmpty() && refused.isEmpty()) {
-            return;
+            return List.of();
         }
-        transaction.executeWithoutResult(status -> {
+        List<Refusal> events = refused.stream().filter(no -> no.giveUpAfter() == null).toList();
+        List<Refusal> emails = refused.stream().filter(no -> no.giveUpAfter() != null).toList();
+        return transaction.execute(status -> {
             if (!published.isEmpty()) {
                 jdbc.batchUpdate(sql.get("mark_published"), published.stream()
                         .map(id -> new MapSqlParameterSource("id", id))
                         .toArray(SqlParameterSource[]::new));
             }
-            if (!refused.isEmpty()) {
-                jdbc.batchUpdate(sql.get("mark_refused"), refused.stream()
-                        .map(no -> new MapSqlParameterSource("id", no.id())
-                                .addValue("error", no.error() == null ? "unknown error" : no.error())
-                                .addValue("retryAfterSeconds", no.retryAfter().toMillis() / 1000.0))
+            if (!events.isEmpty()) {
+                jdbc.batchUpdate(sql.get("mark_refused"), events.stream()
+                        .map(OutboxStore::refusal)
                         .toArray(SqlParameterSource[]::new));
             }
+            List<GivenUp> givenUp = new ArrayList<>();
+            for (Refusal email : emails) {                   // few: Account's notice emails only
+                jdbc.query(sql.get("mark_refused_email"),
+                        refusal(email).addValue("giveUpSeconds", email.giveUpAfter().toMillis() / 1000.0),
+                        rs -> {
+                            if (rs.getBoolean("given_up")) {
+                                givenUp.add(new GivenUp(rs.getObject("id", UUID.class), rs.getInt("attempts"),
+                                        rs.getString("destination")));
+                            }
+                        });
+            }
+            return givenUp;
         });
+    }
+
+    private static MapSqlParameterSource refusal(Refusal no) {
+        return new MapSqlParameterSource("id", no.id())
+                .addValue("error", no.error() == null ? "unknown error" : no.error())
+                .addValue("retryAfterSeconds", no.retryAfter().toMillis() / 1000.0);
     }
 
     /**
