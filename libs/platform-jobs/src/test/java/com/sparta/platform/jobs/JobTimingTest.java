@@ -3,9 +3,11 @@ package com.sparta.platform.jobs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Random;
 import java.util.TimeZone;
@@ -72,7 +74,8 @@ class JobTimingTest {
         TimeZone before = TimeZone.getDefault();
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("Asia/Colombo"));       // UTC+05:30
-            var context = new SimpleTriggerContext(Instant.parse("2026-12-17T10:00:00Z"), null, null);
+            // A fixed "now": without a last completion, CronTrigger counts from the context's clock.
+            var context = new SimpleTriggerContext(Clock.fixed(Instant.parse("2026-12-17T10:00:00Z"), ZoneOffset.UTC));
 
             Instant next = JobTiming.trigger("0 0 2 * * *").nextExecution(context);
 
