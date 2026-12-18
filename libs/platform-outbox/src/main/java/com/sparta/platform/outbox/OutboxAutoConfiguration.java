@@ -7,11 +7,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import com.sparta.platform.json.SpartaJsonConfiguration;
 
+import software.amazon.awssdk.services.sns.SnsClient;
+import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -25,16 +29,41 @@ import tools.jackson.databind.json.JsonMapper;
         "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
         "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration",
         "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration",
-        "com.sparta.platform.json.SpartaJsonConfiguration"})
+        "com.sparta.platform.json.SpartaJsonConfiguration",
+        "io.awspring.cloud.autoconfigure.sns.SnsAutoConfiguration",
+        "io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration"})
 @ConditionalOnBean({NamedParameterJdbcTemplate.class, PlatformTransactionManager.class})
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 @EnableConfigurationProperties(OutboxProperties.class)
 public class OutboxAutoConfiguration {
+
+    /** The AWS account of the service's topics and queues: 000000000000 on LocalStack. */
+    static final String ACCOUNT_ID = "sparta.aws.account-id";
 
     @Bean
     @ConditionalOnMissingBean
     Outbox spartaOutbox(NamedParameterJdbcTemplate jdbc, @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper,
             OutboxProperties settings) {
         return new Outbox(jdbc, mapper, settings.maxPayloadBytes());
+    }
+
+    /** The sender, when the SNS and SQS clients exist (Spring Cloud AWS makes them from spring.cloud.aws.*). */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnBean({SnsClient.class, SqsAsyncClient.class})
+    static class Sending {
+
+        @Bean
+        @ConditionalOnMissingBean
+        OutboxSender spartaOutboxSender(SnsClient sns, SqsAsyncClient sqs,
+                @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper, OutboxProperties settings,
+                Environment environment) {
+            String accountId = environment.getProperty(ACCOUNT_ID);
+            if (accountId == null || accountId.isBlank()) {
+                // An environment fact, not a tunable value: set per environment (Helm values), never defaulted.
+                throw new IllegalStateException("missing setting " + ACCOUNT_ID + " (SPARTA_AWS_ACCOUNT_ID)");
+            }
+            return new OutboxSender(sns, sqs, new OutboxMessages(mapper),
+                    sns.serviceClientConfiguration().region().id(), accountId, settings.publishTimeout());
+        }
     }
 }

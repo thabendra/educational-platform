@@ -1,0 +1,70 @@
+package com.sparta.platform.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+/**
+ * When the sender is made (PLT-04 sub-problem 3). No database or AWS call happens here: the beans are only
+ * made. The account id is an environment fact (SPARTA_AWS_ACCOUNT_ID), so a missing one stops start-up.
+ */
+class OutboxSendingAutoConfigurationTest {
+
+    private static final String[] SETTINGS = {
+            "sparta.outbox.poll-interval-ms=200", "sparta.outbox.batch-size=100",
+            "sparta.outbox.publish-timeout-ms=2000", "sparta.outbox.lease-sec=30",
+            "sparta.outbox.retry-backoff-max-ms=5000", "sparta.outbox.alert-age-sec=60",
+            "sparta.outbox.max-payload-bytes=65536", "sparta.outbox.published-retention-days=7",
+            "spring.datasource.url=jdbc:postgresql://localhost:1/none",
+            "spring.cloud.aws.region.static=eu-west-1", "spring.cloud.aws.endpoint=http://localhost:4566",
+            "spring.cloud.aws.credentials.access-key=test", "spring.cloud.aws.credentials.secret-key=test"};
+
+    private static final Class<?>[] DATABASE = {
+            org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration.class,
+            org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration.class,
+            org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration.class,
+            org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration.class,
+            com.sparta.platform.json.SpartaJsonConfiguration.class};
+
+    private static final Class<?>[] AWS = {
+            io.awspring.cloud.autoconfigure.core.AwsAutoConfiguration.class,
+            io.awspring.cloud.autoconfigure.core.CredentialsProviderAutoConfiguration.class,
+            io.awspring.cloud.autoconfigure.core.RegionProviderAutoConfiguration.class,
+            io.awspring.cloud.autoconfigure.sns.SnsAutoConfiguration.class,
+            io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration.class};
+
+    private ApplicationContextRunner service(Class<?>[]... parts) {
+        var classes = new java.util.ArrayList<Class<?>>();
+        for (Class<?>[] part : parts) {
+            classes.addAll(java.util.List.of(part));
+        }
+        classes.add(OutboxAutoConfiguration.class);
+        return new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(classes.toArray(Class<?>[]::new)))
+                .withPropertyValues(SETTINGS);
+    }
+
+    @Test
+    void aServiceWithAwsAndItsAccountIdGetsTheSender() {
+        service(DATABASE, AWS).withPropertyValues("sparta.aws.account-id=000000000000").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(Outbox.class).hasSingleBean(OutboxSender.class);
+        });
+    }
+
+    @Test
+    void aMissingAccountIdStopsStartUpNamingIt() {
+        service(DATABASE, AWS).run(context -> assertThat(context).hasFailed().getFailure().rootCause()
+                .hasMessage("missing setting sparta.aws.account-id (SPARTA_AWS_ACCOUNT_ID)"));
+    }
+
+    @Test
+    void withoutTheAwsClientsThereIsAWriterButNoSender() {
+        service(DATABASE).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(Outbox.class).doesNotHaveBean(OutboxSender.class);
+        });
+    }
+}

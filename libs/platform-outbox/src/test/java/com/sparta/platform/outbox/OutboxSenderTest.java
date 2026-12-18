@@ -1,0 +1,243 @@
+package com.sparta.platform.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.localstack.LocalStackContainer;
+import org.testcontainers.utility.DockerImageName;
+
+import com.sparta.platform.core.id.Ids;
+import com.sparta.platform.outbox.OutboxMessages.Message;
+
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.sns.SnsClient;
+import software.amazon.awssdk.services.sqs.SqsAsyncClient;
+import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The sender on LocalStack (PLT-04 sub-problem 3): a real SNS topic with a test queue subscribed to it (raw
+ * delivery, as PLT-12 sets it up), and the sparta-jobs queue. AC-1 (broker half) and AC-7.
+ */
+@Testcontainers
+class OutboxSenderTest {
+
+    /** The same image as deploy/local/versions.env. */
+    @Container
+    static final LocalStackContainer AWS = new LocalStackContainer(DockerImageName.parse("localstack/localstack:4.14.0"));
+
+    private static final String ACCOUNT = "000000000000";
+    private static final String VIDEO_EVENTS = "topic:sparta-video-events";
+    private static final String JOBS = "queue:sparta-jobs";
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+
+    static SnsClient sns;
+    static SqsAsyncClient sqsAsync;
+    static SqsClient sqs;
+    static String listenerQueue;
+    static String jobsQueue;
+    static OutboxSender sender;
+
+    @BeforeAll
+    static void createTopicAndQueues() {
+        var credentials = StaticCredentialsProvider.create(
+                AwsBasicCredentials.create(AWS.getAccessKey(), AWS.getSecretKey()));
+        URI endpoint = AWS.getEndpoint();
+        Region region = Region.of(AWS.getRegion());
+        sns = SnsClient.builder().endpointOverride(endpoint).region(region).credentialsProvider(credentials).build();
+        sqs = SqsClient.builder().endpointOverride(endpoint).region(region).credentialsProvider(credentials).build();
+        sqsAsync = SqsAsyncClient.builder().endpointOverride(endpoint).region(region).credentialsProvider(credentials)
+                .build();
+
+        // What PLT-12 creates: the sender's topic, a listening service's queue subscribed to it, the jobs queue.
+        String topicArn = sns.createTopic(t -> t.name("sparta-video-events")).topicArn();
+        listenerQueue = sqs.createQueue(q -> q.queueName("test-video-listener")).queueUrl();
+        String listenerArn = sqs.getQueueAttributes(a -> a.queueUrl(listenerQueue)
+                .attributeNames(QueueAttributeName.QUEUE_ARN)).attributes().get(QueueAttributeName.QUEUE_ARN);
+        sns.subscribe(s -> s.topicArn(topicArn).protocol("sqs").endpoint(listenerArn)
+                .attributes(Map.of("RawMessageDelivery", "true")));
+        jobsQueue = sqs.createQueue(q -> q.queueName("sparta-jobs")).queueUrl();
+
+        sender = sender(Duration.ofSeconds(2));
+    }
+
+    private static OutboxSender sender(Duration timeout) {
+        return new OutboxSender(sns, sqsAsync, new OutboxMessages(MAPPER), AWS.getRegion(), ACCOUNT, timeout);
+    }
+
+    @AfterAll
+    static void close() {
+        sns.close();
+        sqs.close();
+        sqsAsync.close();
+    }
+
+    @BeforeEach
+    void emptyQueues() {
+        sqs.purgeQueue(p -> p.queueUrl(listenerQueue));
+        sqs.purgeQueue(p -> p.queueUrl(jobsQueue));
+    }
+
+    private static OutboxRow row(String destination, String payload) {
+        return new OutboxRow(Ids.newId(), destination, "test.ping", 1, UUID.randomUUID(), 4, Ids.newId(), null,
+                payload, Instant.now(), 0);
+    }
+
+    private static OutboxRow row(String destination) {
+        return row(destination, "{\"n\": 1}");
+    }
+
+    /** Reads messages from a queue until {@code expected} arrived (or 10 s passed), deleting them. */
+    private static List<software.amazon.awssdk.services.sqs.model.Message> receive(String queueUrl, int expected) {
+        List<software.amazon.awssdk.services.sqs.model.Message> received = new ArrayList<>();
+        long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (received.size() < expected && System.nanoTime() < end) {
+            var batch = sqs.receiveMessage(r -> r.queueUrl(queueUrl).maxNumberOfMessages(10).waitTimeSeconds(1)
+                    .messageAttributeNames("All")).messages();
+            for (var message : batch) {
+                received.add(message);
+                sqs.deleteMessage(d -> d.queueUrl(queueUrl).receiptHandle(message.receiptHandle()));
+            }
+        }
+        return received;
+    }
+
+    private static List<String> eventIds(List<software.amazon.awssdk.services.sqs.model.Message> messages) {
+        return messages.stream().map(m -> m.messageAttributes().get("eventId").stringValue()).toList();
+    }
+
+    @Test
+    void aTopicMessageReachesTheListenerAsTheEnvelopeWithItsAttributes() {                   // AC-1, broker half
+        OutboxRow row = row(VIDEO_EVENTS);
+        var result = sender.send(List.of(row));
+        assertThat(result.accepted()).containsExactly(row.id());
+        assertThat(result.refused()).isEmpty();
+
+        var message = receive(listenerQueue, 1).getFirst();
+        JsonNode body = MAPPER.readTree(message.body());
+        assertThat(body.get("eventId").asString()).isEqualTo(row.id().toString());
+        assertThat(body.get("type").asString()).isEqualTo("test.ping");
+        assertThat(body.get("aggregateId").asString()).isEqualTo(row.aggregateId().toString());
+        assertThat(body.get("aggregateVersion").asLong()).isEqualTo(4);
+        assertThat(body.get("requestId").asString()).isEqualTo(row.requestId().toString());
+        assertThat(body.get("payload")).isEqualTo(MAPPER.readTree("{\"n\": 1}"));
+
+        var attributes = message.messageAttributes();
+        assertThat(attributes.get("type").stringValue()).isEqualTo("test.ping");
+        assertThat(attributes.get("schemaVersion").dataType()).isEqualTo("Number");
+        assertThat(attributes.get("schemaVersion").stringValue()).isEqualTo("1");
+        assertThat(attributes.get("eventId").stringValue()).isEqualTo(row.id().toString());
+    }
+
+    @Test
+    void aQueueMessageIsThePayloadOnly() {
+        OutboxRow row = row(JOBS, "{\"jobId\": \"j1\", \"attempt\": 1}");
+        assertThat(sender.send(List.of(row)).accepted()).containsExactly(row.id());
+
+        var message = receive(jobsQueue, 1).getFirst();
+        assertThat(MAPPER.readTree(message.body())).isEqualTo(MAPPER.readTree("{\"jobId\": \"j1\", \"attempt\": 1}"));
+        assertThat(message.messageAttributes().get("eventId").stringValue()).isEqualTo(row.id().toString());
+        assertThat(message.messageAttributes().get("type").stringValue()).isEqualTo("test.ping");
+    }
+
+    @Test
+    void aBatchOfTwentyFiveForTwoDestinationsIsAllSent() {
+        List<OutboxRow> rows = new ArrayList<>();
+        IntStream.range(0, 20).forEach(i -> rows.add(row(VIDEO_EVENTS)));         // calls of 10 + 10
+        IntStream.range(0, 5).forEach(i -> rows.add(row(JOBS)));                  // one call of 5
+
+        var result = sender.send(rows);
+        assertThat(result.accepted()).hasSize(25);
+        assertThat(result.refused()).isEmpty();
+        assertThat(eventIds(receive(listenerQueue, 20))).hasSize(20).doesNotHaveDuplicates();
+        assertThat(eventIds(receive(jobsQueue, 5))).hasSize(5).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void aMissingTopicFailsOnlyItsOwnRow() {                                                  // AC-7, sender half
+        List<OutboxRow> rows = new ArrayList<>();
+        IntStream.range(0, 9).forEach(i -> rows.add(row(VIDEO_EVENTS)));
+        OutboxRow bad = row("topic:sparta-missing-events");
+        rows.add(4, bad);
+
+        var result = sender.send(rows);
+        assertThat(result.accepted()).hasSize(9).doesNotContain(bad.id());
+        assertThat(result.refused()).containsOnlyKeys(bad.id());
+        assertThat(result.refused().get(bad.id())).isNotBlank();
+        assertThat(receive(listenerQueue, 9)).hasSize(9);
+    }
+
+    @Test
+    void bigMessagesAreSplitIntoCallsUnderTheBatchSizeLimit() {
+        // 10 × 60 KB = 600 KB: more than one call may carry, so the sender makes several calls.
+        String sixtyKb = "{\"text\": \"" + "x".repeat(60 * 1024) + "\"}";
+        List<OutboxRow> rows = IntStream.range(0, 10).mapToObj(i -> row(VIDEO_EVENTS, sixtyKb)).toList();
+
+        var result = sender.send(rows);
+        assertThat(result.refused()).isEmpty();
+        assertThat(result.accepted()).hasSize(10);
+        assertThat(receive(listenerQueue, 10)).hasSize(10);
+    }
+
+    @Test
+    void aCallThatTimesOutRefusesAllItsRows() {
+        List<OutboxRow> rows = List.of(row(VIDEO_EVENTS), row(VIDEO_EVENTS));
+        var result = sender(Duration.ofMillis(1)).send(rows);
+        assertThat(result.accepted()).isEmpty();
+        assertThat(result.refused()).containsOnlyKeys(rows.get(0).id(), rows.get(1).id());
+        assertThat(result.refused().values()).allMatch(reason -> reason.contains("Timeout"));
+    }
+
+    @Test
+    void emailRowsAreRefusedUntilSesSendingIsBuilt() {
+        OutboxRow email = row("email:password_changed");
+        var result = sender.send(List.of(email));
+        assertThat(result.accepted()).isEmpty();
+        assertThat(result.refused()).containsOnlyKeys(email.id());
+    }
+
+    // ── Calls of at most 10 messages and 256 KB (no broker needed) ────────────────────────────────
+
+    private static Message message(int bodyBytes) {
+        return new Message(Ids.newId(), "x".repeat(bodyBytes), "t", 1, null);
+    }
+
+    @Test
+    void callsHoldAtMostTenMessages() {
+        List<Message> batch = IntStream.range(0, 25).mapToObj(i -> message(10)).toList();
+        assertThat(OutboxSender.calls(batch)).extracting(List::size).containsExactly(10, 10, 5);
+    }
+
+    @Test
+    void callsHoldAtMost256KbAndKeepTheOrder() {
+        List<Message> batch = IntStream.range(0, 5).mapToObj(i -> message(100 * 1024)).toList();
+        var calls = OutboxSender.calls(batch);
+        assertThat(calls).extracting(List::size).containsExactly(2, 2, 1);
+        assertThat(calls.stream().flatMap(List::stream).toList()).containsExactlyElementsOf(batch);
+        assertThat(calls).allMatch(call -> call.stream().mapToInt(Message::size).sum()
+                <= OutboxSender.MAX_BYTES_PER_CALL);
+    }
+
+    @Test
+    void anEmptyBatchMakesNoCall() {
+        assertThat(OutboxSender.calls(List.of())).isEmpty();
+    }
+}

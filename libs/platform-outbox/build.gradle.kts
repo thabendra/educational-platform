@@ -10,6 +10,9 @@ description = "SPARTA platform outbox"
 dependencies {
     api(project(":libs:platform-starter"))  // Ids, the lenient JSON mapper, the request id of the log context
     api(libs.spring.jdbc)                   // the writer runs its SQL through a NamedParameterJdbcTemplate
+    // The SNS and SQS clients, set up from spring.cloud.aws.* (region, endpoint: LocalStack locally).
+    implementation(libs.spring.cloud.aws.starter.sns)
+    implementation(libs.spring.cloud.aws.starter.sqs)
     implementation(libs.slf4j.api)
 
     // A real PostgreSQL migrated by Flyway with db/common and db/outbox, like a sending service.
@@ -18,5 +21,7 @@ dependencies {
     testImplementation(libs.flyway.postgresql)
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
+    // LocalStack: a real SNS topic with a test SQS queue subscribed, and the sparta-jobs queue.
+    testImplementation(libs.testcontainers.localstack)
     testRuntimeOnly(libs.postgresql)
 }
