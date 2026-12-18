@@ -6,8 +6,10 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
@@ -105,16 +107,26 @@ class OutboxSenderTest {
         return row(destination, "{\"n\": 1}");
     }
 
-    /** Reads messages from a queue until {@code expected} arrived (or 10 s passed), deleting them. */
-    private static List<software.amazon.awssdk.services.sqs.model.Message> receive(String queueUrl, int expected) {
+    /**
+     * Reads messages from a queue until {@code expected} of this test's rows arrived (or 10 s passed), deleting
+     * everything read. Messages of other tests are ignored: a call that "timed out" may still arrive later (at least
+     * once), so the queue can hold strangers.
+     */
+    private static List<software.amazon.awssdk.services.sqs.model.Message> receive(String queueUrl,
+            List<OutboxRow> sent, int expected) {
+        Set<String> mine = new HashSet<>();
+        sent.forEach(row -> mine.add(row.id().toString()));
         List<software.amazon.awssdk.services.sqs.model.Message> received = new ArrayList<>();
         long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
         while (received.size() < expected && System.nanoTime() < end) {
             var batch = sqs.receiveMessage(r -> r.queueUrl(queueUrl).maxNumberOfMessages(10).waitTimeSeconds(1)
                     .messageAttributeNames("All")).messages();
             for (var message : batch) {
-                received.add(message);
                 sqs.deleteMessage(d -> d.queueUrl(queueUrl).receiptHandle(message.receiptHandle()));
+                var eventId = message.messageAttributes().get("eventId");
+                if (eventId != null && mine.contains(eventId.stringValue())) {
+                    received.add(message);
+                }
             }
         }
         return received;
@@ -131,7 +143,7 @@ class OutboxSenderTest {
         assertThat(result.accepted()).containsExactly(row.id());
         assertThat(result.refused()).isEmpty();
 
-        var message = receive(listenerQueue, 1).getFirst();
+        var message = receive(listenerQueue, List.of(row), 1).getFirst();
         JsonNode body = MAPPER.readTree(message.body());
         assertThat(body.get("eventId").asString()).isEqualTo(row.id().toString());
         assertThat(body.get("type").asString()).isEqualTo("test.ping");
@@ -152,7 +164,7 @@ class OutboxSenderTest {
         OutboxRow row = row(JOBS, "{\"jobId\": \"j1\", \"attempt\": 1}");
         assertThat(sender.send(List.of(row)).accepted()).containsExactly(row.id());
 
-        var message = receive(jobsQueue, 1).getFirst();
+        var message = receive(jobsQueue, List.of(row), 1).getFirst();
         assertThat(MAPPER.readTree(message.body())).isEqualTo(MAPPER.readTree("{\"jobId\": \"j1\", \"attempt\": 1}"));
         assertThat(message.messageAttributes().get("eventId").stringValue()).isEqualTo(row.id().toString());
         assertThat(message.messageAttributes().get("type").stringValue()).isEqualTo("test.ping");
@@ -167,8 +179,8 @@ class OutboxSenderTest {
         var result = sender.send(rows);
         assertThat(result.accepted()).hasSize(25);
         assertThat(result.refused()).isEmpty();
-        assertThat(eventIds(receive(listenerQueue, 20))).hasSize(20).doesNotHaveDuplicates();
-        assertThat(eventIds(receive(jobsQueue, 5))).hasSize(5).doesNotHaveDuplicates();
+        assertThat(eventIds(receive(listenerQueue, rows, 20))).hasSize(20).doesNotHaveDuplicates();
+        assertThat(eventIds(receive(jobsQueue, rows, 5))).hasSize(5).doesNotHaveDuplicates();
     }
 
     @Test
@@ -182,7 +194,7 @@ class OutboxSenderTest {
         assertThat(result.accepted()).hasSize(9).doesNotContain(bad.id());
         assertThat(result.refused()).containsOnlyKeys(bad.id());
         assertThat(result.refused().get(bad.id())).isNotBlank();
-        assertThat(receive(listenerQueue, 9)).hasSize(9);
+        assertThat(eventIds(receive(listenerQueue, rows, 9))).hasSize(9).doesNotContain(bad.id().toString());
     }
 
     @Test
@@ -194,7 +206,7 @@ class OutboxSenderTest {
         var result = sender.send(rows);
         assertThat(result.refused()).isEmpty();
         assertThat(result.accepted()).hasSize(10);
-        assertThat(receive(listenerQueue, 10)).hasSize(10);
+        assertThat(receive(listenerQueue, rows, 10)).hasSize(10);
     }
 
     @Test

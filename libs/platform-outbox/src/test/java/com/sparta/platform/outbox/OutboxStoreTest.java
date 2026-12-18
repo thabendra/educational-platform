@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -50,7 +51,7 @@ class OutboxStoreTest {
                 .locations("classpath:db/common", "classpath:db/outbox").load().migrate();
         dataSource = new DriverManagerDataSource(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword());
         jdbc = new JdbcTemplate(dataSource);
-        store = new OutboxStore(new NamedParameterJdbcTemplate(dataSource));
+        store = new OutboxStore(new NamedParameterJdbcTemplate(dataSource), new DataSourceTransactionManager(dataSource));
     }
 
     @BeforeEach
@@ -195,6 +196,56 @@ class OutboxStoreTest {
         assertThat(twice).as("rows taken by two pods").isEmpty();
         assertThat(taken).hasSize(1_000);
         assertThat(store.claim(100, LEASE)).isEmpty();
+    }
+
+    // ── Mark (sub-problem 4) ──────────────────────────────────────────────────────────────────────────
+
+    @Test
+    void acceptedRowsArePublishedAndRefusedRowsBackOffInOneMark() {
+        List<UUID> ids = rows(2);
+        store.claim(10, LEASE);
+        store.mark(Set.of(ids.get(0)), List.of(new OutboxStore.Refusal(ids.get(1), "NotFound: no such topic",
+                Duration.ofMillis(400))));
+
+        assertThat(jdbc.queryForObject("SELECT published_at IS NOT NULL FROM outbox WHERE id = ?", Boolean.class,
+                ids.get(0))).isTrue();
+        var refused = jdbc.queryForMap("SELECT attempts, last_error, published_at, "
+                + "EXTRACT(EPOCH FROM next_attempt_at - now()) AS wait FROM outbox WHERE id = ?", ids.get(1));
+        assertThat(refused).containsEntry("attempts", 1).containsEntry("last_error", "NotFound: no such topic")
+                .containsEntry("published_at", null);
+        assertThat(((Number) refused.get("wait")).doubleValue()).isBetween(0.2, 0.4);   // the backoff, not the lease
+        // Published rows are never claimed again; the refused one is, once its wait is over.
+        assertThat(store.claim(10, LEASE)).isEmpty();
+    }
+
+    @Test
+    void aLongReasonIsCutTo500Characters() {
+        UUID id = rows(1).getFirst();
+        store.mark(Set.of(), List.of(new OutboxStore.Refusal(id, "e".repeat(2_000), Duration.ofSeconds(1))));
+        assertThat(jdbc.queryForObject("SELECT length(last_error) FROM outbox", Integer.class)).isEqualTo(500);
+    }
+
+    @Test
+    void aRowIsMarkedOnceEvenWhenTwoPodsMarkIt() {                                           // AC-5
+        UUID id = rows(1).getFirst();
+        store.mark(Set.of(id), List.of());
+        var first = jdbc.queryForObject("SELECT published_at FROM outbox", java.time.OffsetDateTime.class);
+
+        // A second pod (whose lease ran out) marks the same row: published or refused, nothing changes.
+        store.mark(Set.of(id), List.of());
+        store.mark(Set.of(), List.of(new OutboxStore.Refusal(id, "late", Duration.ofSeconds(1))));
+        assertThat(jdbc.queryForObject("SELECT published_at FROM outbox", java.time.OffsetDateTime.class))
+                .isEqualTo(first);
+        var row = jdbc.queryForMap("SELECT attempts, last_error FROM outbox");
+        assertThat(row).containsEntry("attempts", 0).containsEntry("last_error", null);
+    }
+
+    @Test
+    void anEmptyMarkTouchesNothing() {
+        rows(1);
+        store.mark(Set.of(), List.of());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE published_at IS NULL", Long.class))
+                .isEqualTo(1);
     }
 
     @Test

@@ -18,6 +18,8 @@ class OutboxSendingAutoConfigurationTest {
             "sparta.outbox.retry-backoff-max-ms=5000", "sparta.outbox.alert-age-sec=60",
             "sparta.outbox.max-payload-bytes=65536", "sparta.outbox.published-retention-days=7",
             "spring.datasource.url=jdbc:postgresql://localhost:1/none",
+            // The relay starts with the context and polls a database that isn't there: fail fast, stop fast.
+            "spring.datasource.hikari.connection-timeout=250",
             "spring.cloud.aws.region.static=eu-west-1", "spring.cloud.aws.endpoint=http://localhost:4566",
             "spring.cloud.aws.credentials.access-key=test", "spring.cloud.aws.credentials.secret-key=test"};
 
@@ -50,8 +52,19 @@ class OutboxSendingAutoConfigurationTest {
     void aServiceWithAwsAndItsAccountIdGetsTheSender() {
         service(DATABASE, AWS).withPropertyValues("sparta.aws.account-id=000000000000").run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context).hasSingleBean(Outbox.class).hasSingleBean(OutboxSender.class);
+            assertThat(context).hasSingleBean(Outbox.class).hasSingleBean(OutboxSender.class)
+                    .hasSingleBean(OutboxStore.class).hasSingleBean(OutboxRelay.class);
+            assertThat(context.getBean(OutboxRelay.class).isRunning()).isTrue();
         });
+    }
+
+    @Test
+    void theRelayCanBeSwitchedOff() {
+        service(DATABASE, AWS).withPropertyValues("sparta.aws.account-id=000000000000", "sparta.outbox.enabled=false")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(OutboxSender.class).doesNotHaveBean(OutboxRelay.class);
+                });
     }
 
     @Test
@@ -64,7 +77,8 @@ class OutboxSendingAutoConfigurationTest {
     void withoutTheAwsClientsThereIsAWriterButNoSender() {
         service(DATABASE).run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context).hasSingleBean(Outbox.class).doesNotHaveBean(OutboxSender.class);
+            assertThat(context).hasSingleBean(Outbox.class).doesNotHaveBean(OutboxSender.class)
+                    .doesNotHaveBean(OutboxRelay.class);
         });
     }
 }

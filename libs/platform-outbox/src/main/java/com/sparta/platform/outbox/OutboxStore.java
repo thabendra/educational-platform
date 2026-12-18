@@ -5,10 +5,14 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.sparta.platform.core.sql.SqlFiles;
 
@@ -16,17 +20,48 @@ import com.sparta.platform.core.sql.SqlFiles;
  * Every database step of the relay (PLT-04), one statement each, so every step is its own short transaction
  * and no lock is held while the relay talks to the broker. The SQL is in {@code sql/outbox/*.sql}.
  *
- * <p>Call it outside any transaction: each statement then commits at once, which is what makes a claim's
- * lease visible to the other pods straight away.
+ * <p>Call it outside any transaction: the claim then commits at once, which is what makes its lease visible to
+ * the other pods straight away; the mark is its own short transaction.
  */
 class OutboxStore {
 
+    /** A row the broker refused: why, and how long it waits before its next try. */
+    record Refusal(UUID id, String error, Duration retryAfter) {
+    }
+
     private final NamedParameterJdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
     private final SqlFiles sql;
 
-    OutboxStore(NamedParameterJdbcTemplate jdbc) {
+    OutboxStore(NamedParameterJdbcTemplate jdbc, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
-        this.sql = SqlFiles.load(OutboxStore.class, "sql/outbox", "claim");
+        this.transaction = new TransactionTemplate(transactions);
+        this.sql = SqlFiles.load(OutboxStore.class, "sql/outbox", "claim", "mark_published", "mark_refused");
+    }
+
+    /**
+     * Writes the broker's answer back in one short transaction (main flow step 6): accepted rows become published,
+     * refused rows get one more attempt, their reason and their next try. Rows another pod already published are
+     * left alone, so each row is marked once.
+     */
+    void mark(Set<UUID> published, List<Refusal> refused) {
+        if (published.isEmpty() && refused.isEmpty()) {
+            return;
+        }
+        transaction.executeWithoutResult(status -> {
+            if (!published.isEmpty()) {
+                jdbc.batchUpdate(sql.get("mark_published"), published.stream()
+                        .map(id -> new MapSqlParameterSource("id", id))
+                        .toArray(SqlParameterSource[]::new));
+            }
+            if (!refused.isEmpty()) {
+                jdbc.batchUpdate(sql.get("mark_refused"), refused.stream()
+                        .map(no -> new MapSqlParameterSource("id", no.id())
+                                .addValue("error", no.error() == null ? "unknown error" : no.error())
+                                .addValue("retryAfterSeconds", no.retryAfter().toMillis() / 1000.0))
+                        .toArray(SqlParameterSource[]::new));
+            }
+        });
     }
 
     /**

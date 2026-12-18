@@ -65,5 +65,19 @@ public class OutboxAutoConfiguration {
             return new OutboxSender(sns, sqs, new OutboxMessages(mapper),
                     sns.serviceClientConfiguration().region().id(), accountId, settings.publishTimeout());
         }
+
+        @Bean
+        @ConditionalOnMissingBean
+        OutboxStore spartaOutboxStore(NamedParameterJdbcTemplate jdbc, PlatformTransactionManager transactions) {
+            return new OutboxStore(jdbc, transactions);
+        }
+
+        /** Runs on every pod; sparta.outbox.enabled=false switches it off (default on in sending services). */
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnProperty(name = "sparta.outbox.enabled", havingValue = "true", matchIfMissing = true)
+        OutboxRelay spartaOutboxRelay(OutboxStore store, OutboxSender sender, OutboxProperties settings) {
+            return new OutboxRelay(store, sender, settings);
+        }
     }
 }
