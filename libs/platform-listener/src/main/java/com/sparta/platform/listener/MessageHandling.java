@@ -22,7 +22,12 @@ import org.slf4j.LoggerFactory;
 final class MessageHandling {
 
     /** What to do with the SQS message. */
-    enum Decision { DELETE, KEEP }
+    enum Decision {
+        DELETE,
+        KEEP,
+        /** Kept because the database can't be reached: the poller counts these and pauses (S3). */
+        KEEP_DATABASE_DOWN
+    }
 
     static final int MAX_ERROR = 500;
 
@@ -61,8 +66,24 @@ final class MessageHandling {
                     .addKeyValue("eventId", eventId).addKeyValue("receiveCount", receiveCount)
                     .addKeyValue("error", error(e)).log("listener.failed");
             lastTry(queue, type, eventId, receiveCount);
-            return Decision.KEEP;
+            return databaseDown(e) ? Decision.KEEP_DATABASE_DOWN : Decision.KEEP;
         }
+    }
+
+    /** The database can't be reached (no connection, no transaction): not the handler's fault. */
+    static boolean databaseDown(Throwable e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.springframework.transaction.CannotCreateTransactionException
+                    || cause instanceof org.springframework.dao.DataAccessResourceFailureException
+                    || cause instanceof java.sql.SQLTransientConnectionException
+                    || cause instanceof java.sql.SQLNonTransientConnectionException) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     /** On its last try the message goes to the DLQ next: say so (the DLQ alert of PLT-17 follows). */

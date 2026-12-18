@@ -171,6 +171,15 @@ class MessageHandlingTest {
     }
 
     @Test
+    void aDatabaseThatCanNotBeReachedIsToldApartFromAHandlerBug() {
+        assertThat(MessageHandling.databaseDown(new org.springframework.transaction.CannotCreateTransactionException(
+                "no connection"))).isTrue();
+        assertThat(MessageHandling.databaseDown(new IllegalStateException("wrapped",
+                new java.sql.SQLTransientConnectionException("timeout")))).isTrue();
+        assertThat(MessageHandling.databaseDown(new IllegalStateException("a bug"))).isFalse();
+    }
+
+    @Test
     void anErrorTextIsCutTo500Characters() {
         assertThat(MessageHandling.error(new IllegalStateException("e".repeat(2_000)))).hasSize(500);
     }

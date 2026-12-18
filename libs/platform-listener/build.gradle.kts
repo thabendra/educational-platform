@@ -13,6 +13,8 @@ dependencies {
     api(libs.spring.jdbc)                   // the processed_events insert and the handler's transaction
     implementation(libs.slf4j.api)
     implementation(libs.snakeyaml)          // reads the bundled events.yaml (it uses YAML anchors)
+    // The SQS client, set up from spring.cloud.aws.* (region, endpoint: LocalStack locally).
+    implementation(libs.spring.cloud.aws.starter.sqs)
 
     // A real PostgreSQL migrated by Flyway with db/common and db/listener, like a listening service.
     testImplementation(libs.spring.boot.starter.jdbc)
@@ -20,6 +22,8 @@ dependencies {
     testImplementation(libs.flyway.postgresql)
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
+    // LocalStack: real SQS queues with a DLQ and a redrive policy.
+    testImplementation(libs.testcontainers.localstack)
     testRuntimeOnly(libs.postgresql)
 }
 

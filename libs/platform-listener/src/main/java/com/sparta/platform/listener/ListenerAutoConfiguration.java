@@ -1,0 +1,73 @@
+package com.sparta.platform.listener;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import com.sparta.platform.json.SpartaJsonConfiguration;
+
+import software.amazon.awssdk.services.sqs.SqsAsyncClient;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Switches the listener base on in every service that has this library and a database (PLT-05): every
+ * {@link SpartaListener} is found at start-up, and one poller per queue receives its messages, each handled at most
+ * once per eventId in its own transaction. Settings come from {@link ListenerProperties} and events.yaml.
+ *
+ * <p>Off in migrate-only mode (the Flyway Job of PLT-01). The processed_events table comes from classpath:db/listener,
+ * which the platform starter adds to Flyway's locations when this library is present.
+ */
+@AutoConfiguration(afterName = {
+        "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
+        "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration",
+        "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration",
+        "com.sparta.platform.json.SpartaJsonConfiguration",
+        "io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration"})
+@ConditionalOnBean({NamedParameterJdbcTemplate.class, PlatformTransactionManager.class})
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
+@EnableConfigurationProperties(ListenerProperties.class)
+public class ListenerAutoConfiguration {
+
+    /** Static: a BeanPostProcessor is made before the other beans; it collects every handler as beans are made. */
+    @Bean
+    static ListenerRegistry spartaListenerRegistry() {
+        return new ListenerRegistry();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    QueueContract spartaQueueContract() {
+        return QueueContract.load();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    MessageHandling spartaMessageHandling(ListenerRegistry registry, QueueContract contract,
+            NamedParameterJdbcTemplate jdbc, PlatformTransactionManager transactions, ListenerProperties settings,
+            @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper) {
+        var runner = new HandlerRunner(transactions, new ProcessedEvents(jdbc), settings.handlerTimeout());
+        return new MessageHandling(new ListenerDispatcher(registry, runner, mapper), contract);
+    }
+
+    /** The pollers, when the SQS client exists (Spring Cloud AWS makes it from spring.cloud.aws.*). */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnBean(SqsAsyncClient.class)
+    static class Receiving {
+
+        @Bean
+        @ConditionalOnMissingBean
+        ListenerContainers spartaListenerContainers(ListenerRegistry registry, QueueContract contract,
+                MessageHandling handling, SqsAsyncClient sqs, ListenerProperties settings, Environment environment) {
+            return new ListenerContainers(registry, contract, handling, sqs, settings,
+                    sqs.serviceClientConfiguration().region().id(), environment.getProperty("sparta.aws.account-id"));
+        }
+    }
+}
