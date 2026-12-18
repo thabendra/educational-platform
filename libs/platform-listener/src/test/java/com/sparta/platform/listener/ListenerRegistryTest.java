@@ -124,6 +124,66 @@ class ListenerRegistryTest {
                 .hasMessageContaining("onPublished").hasMessageContaining("alsoOnPublished");
     }
 
+    // ── Checked against events.yaml (AC-11) ────────────────────────────────────────────────────────
+
+    static class ChatHandlers {
+        @SpartaListener(queue = "sparta-chat--video-events", type = "video.published")
+        void onPublished(Envelope envelope, JsonNode payload) {
+        }
+
+        @SpartaListener(queue = "sparta-chat--account-events", type = "account.renamed")
+        void onRenamed(Envelope envelope, JsonNode payload) {
+        }
+    }
+
+    static class QueueTypo {
+        @SpartaListener(queue = "sparta-chat--video-event", type = "video.published")
+        void onPublished(Envelope envelope, JsonNode payload) {
+        }
+    }
+
+    static class TypeTypo {
+        @SpartaListener(queue = "sparta-chat--video-events", type = "video.publised")
+        void onPublished(Envelope envelope, JsonNode payload) {
+        }
+    }
+
+    private static ListenerRegistry checked(String service) {
+        return new ListenerRegistry(QueueContract.load(), service);
+    }
+
+    @Test
+    void realQueuesAndTypesOfThisServicePass() {
+        var registry = checked("chat");
+        registry.register(new ChatHandlers());
+        assertThat(registry.all()).hasSize(2);
+    }
+
+    @Test
+    void anUnknownQueueStopsStartUpNamingItAndTheMethod() {
+        assertThatThrownBy(() -> checked("chat").register(new QueueTypo()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unknown queue sparta-chat--video-event")
+                .hasMessageContaining("QueueTypo.onPublished");
+    }
+
+    @Test
+    void aTypeTheQueueDoesNotCarryStopsStartUp() {
+        assertThatThrownBy(() -> checked("chat").register(new TypeTypo()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("has no message type video.publised")
+                .hasMessageContaining("video.published");                  // the types it does carry
+    }
+
+    @Test
+    void anotherServicesQueueStopsStartUp() {
+        assertThatThrownBy(() -> checked("notification").register(new ChatHandlers()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("is chat's queue, not notification's");
+        assertThatThrownBy(() -> checked(null).register(new ChatHandlers()))
+                .hasMessageContaining("spring.application.name is missing");
+    }
+
     static class BlankQueue {
         @SpartaListener(queue = " ", type = "test.ping")
         void handle(JsonNode message) {

@@ -32,6 +32,24 @@ final class ListenerRegistry implements BeanPostProcessor {
     }
 
     private final Map<Key, Handler> handlers = new ConcurrentHashMap<>();
+    private final QueueContract contract;
+    private final String service;
+
+    /** No contract check: for tests with their own queues. */
+    ListenerRegistry() {
+        this(null, null);
+    }
+
+    /**
+     * Checks every handler against events.yaml as it is registered (AC-11): its queue exists, its type is one of that
+     * queue's messages, and the queue is read by this service (x-consumer.service, §8.5).
+     *
+     * @param service this service's spring.application.name, e.g. chat
+     */
+    ListenerRegistry(QueueContract contract, String service) {
+        this.contract = contract;
+        this.service = service;
+    }
 
     @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
@@ -58,6 +76,7 @@ final class ListenerRegistry implements BeanPostProcessor {
             throw new IllegalStateException("@SpartaListener " + where + ": type must be 1 to "
                     + ProcessedEvents.MAX_TYPE + " characters: " + listener.type());
         }
+        checkAgainstContract(where, listener);
         Class<?>[] parameters = method.getParameterTypes();
         boolean withEnvelope;
         Type payloadType;
@@ -79,6 +98,32 @@ final class ListenerRegistry implements BeanPostProcessor {
         if (before != null && !before.method().equals(invocable)) {
             throw new IllegalStateException("two @SpartaListener handlers for queue " + listener.queue() + " and type "
                     + listener.type() + ": " + before.describe() + " and " + where);
+        }
+    }
+
+    /** A typo in a queue or type must stop start-up, never leave a handler that silently never runs. */
+    private void checkAgainstContract(String where, SpartaListener listener) {
+        if (contract == null) {
+            return;
+        }
+        QueueContract.Queue queue = contract.queue(listener.queue());
+        if (queue == null) {
+            throw new IllegalStateException("@SpartaListener " + where + ": unknown queue " + listener.queue()
+                    + " (not in contracts/asyncapi/events.yaml)");
+        }
+        if (!queue.types().contains(listener.type())) {
+            throw new IllegalStateException("@SpartaListener " + where + ": queue " + listener.queue()
+                    + " has no message type " + listener.type() + " in contracts/asyncapi/events.yaml " + queue.types());
+        }
+        if (queue.service() != null) {
+            if (service == null || service.isBlank()) {
+                throw new IllegalStateException("@SpartaListener " + where
+                        + ": spring.application.name is missing, so the queue's owner can't be checked");
+            }
+            if (!queue.service().equals(service)) {
+                throw new IllegalStateException("@SpartaListener " + where + ": queue " + listener.queue() + " is "
+                        + queue.service() + "'s queue, not " + service + "'s (each service reads only its own, §8.5)");
+            }
         }
     }
 

@@ -23,10 +23,12 @@ final class QueueContract {
     /**
      * One queue.
      *
+     * @param service     x-consumer.service: the only service that reads this queue (e.g. chat), or null
      * @param batchSize   x-consumer.batchSize, or null when the contract gives none
      * @param concurrency x-consumer.concurrency, or null when the contract gives none
      */
-    record Queue(String address, Set<String> types, int maxReceiveCount, Integer batchSize, Integer concurrency) {
+    record Queue(String address, Set<String> types, int maxReceiveCount, String service, Integer batchSize,
+            Integer concurrency) {
     }
 
     private final Map<String, Queue> queues;
@@ -77,8 +79,10 @@ final class QueueContract {
             }
             int maxReceiveCount = number(map(sqsQueue.get("redrivePolicy")).get("maxReceiveCount"), defaultMax);
             Map<String, Object> consumer = map(channel.get("x-consumer"));
+            Object service = consumer.get("service");
             queues.put(address.toString(), new Queue(address.toString(), Set.copyOf(types), maxReceiveCount,
-                    (Integer) consumer.get("batchSize"), (Integer) consumer.get("concurrency")));
+                    service == null ? null : service.toString(), (Integer) consumer.get("batchSize"),
+                    (Integer) consumer.get("concurrency")));
         }
         return new QueueContract(queues, defaultMax);
     }

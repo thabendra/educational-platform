@@ -17,6 +17,7 @@ import tools.jackson.databind.JsonNode;
 class ListenerAutoConfigurationTest {
 
     private static final String[] SETTINGS = {
+            "spring.application.name=chat",
             "sparta.listener.wait-time-sec=1", "sparta.listener.batch-size=10", "sparta.listener.concurrency=5",
             "sparta.listener.handler-timeout-sec=45", "sparta.listener.stop-timeout-sec=1",
             "sparta.listener.pause-on-failure-sec=10",
@@ -90,6 +91,35 @@ class ListenerAutoConfigurationTest {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(ListenerContainers.class).pollers()).isEmpty();
                 });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class Typo {
+        @Bean
+        Object typo() {
+            return new Object() {
+                @SpartaListener(queue = "sparta-chat--video-event", type = "video.published")
+                void onPublished(Envelope envelope, JsonNode payload) {
+                }
+            };
+        }
+    }
+
+    @Test
+    void aHandlerForAQueueThatIsNotInEventsYamlStopsStartUpNamingTheQueue() {                // AC-11
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SERVICE))
+                .withUserConfiguration(Typo.class).withPropertyValues(SETTINGS)
+                .withPropertyValues("sparta.aws.account-id=000000000000")
+                .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .hasMessageContaining("unknown queue sparta-chat--video-event")
+                        .hasMessageContaining("onPublished"));
+    }
+
+    @Test
+    void anotherServicesQueueStopsStartUp() {
+        service().withPropertyValues("sparta.aws.account-id=000000000000", "spring.application.name=notification")
+                .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .hasMessageContaining("is chat's queue, not notification's"));
     }
 
     @Test

@@ -150,6 +150,19 @@ class ListenerDispatcherTest {
     }
 
     @Test
+    void aHigherSchemaVersionOfTheSameTypeIsHandled() {                // fields are only ever added (§7.1)
+        UUID eventId = UUID.randomUUID();
+        UUID videoId = UUID.randomUUID();
+        String body = envelope(eventId, "video.published", "{\"videoId\":\"" + videoId + "\",\"title\":\"Intro\","
+                + "\"addedInVersion3\":{\"nested\":[1,2]}}").replace("\"schemaVersion\":1", "\"schemaVersion\":3");
+        Map<String, String> attributes = Map.of("type", "video.published", "schemaVersion", "3",
+                "eventId", eventId.toString());
+        assertThat(dispatcher.dispatch(EVENTS, attributes, body)).isEqualTo(Result.OK);
+        assertThat(((Envelope) notices.calls.getFirst()[0]).schemaVersion()).isEqualTo(3);
+        assertThat(notices.calls.getFirst()[1]).isEqualTo(new VideoPublished(videoId, "Intro"));
+    }
+
+    @Test
     void theSameEventTwiceIsADuplicate() {
         UUID eventId = UUID.randomUUID();
         String body = envelope(eventId, "video.published", "{\"videoId\":\"" + UUID.randomUUID() + "\"}");

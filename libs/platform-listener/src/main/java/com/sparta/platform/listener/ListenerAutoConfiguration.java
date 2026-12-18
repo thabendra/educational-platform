@@ -36,10 +36,13 @@ import tools.jackson.databind.json.JsonMapper;
 @EnableConfigurationProperties(ListenerProperties.class)
 public class ListenerAutoConfiguration {
 
-    /** Static: a BeanPostProcessor is made before the other beans; it collects every handler as beans are made. */
+    /**
+     * Static: a BeanPostProcessor is made before the other beans; it collects every handler as beans are made and checks
+     * it against events.yaml (AC-11).
+     */
     @Bean
-    static ListenerRegistry spartaListenerRegistry() {
-        return new ListenerRegistry();
+    static ListenerRegistry spartaListenerRegistry(Environment environment) {
+        return new ListenerRegistry(QueueContract.load(), environment.getProperty("spring.application.name"));
     }
 
     @Bean
