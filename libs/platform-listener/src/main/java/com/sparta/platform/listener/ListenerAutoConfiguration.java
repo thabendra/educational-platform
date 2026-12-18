@@ -21,6 +21,8 @@ import com.sparta.platform.json.SpartaJsonConfiguration;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.OpenTelemetry;
 import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -63,11 +65,22 @@ public class ListenerAutoConfiguration {
     @ConditionalOnMissingBean
     MessageHandling spartaMessageHandling(ListenerRegistry registry, QueueContract contract,
             NamedParameterJdbcTemplate jdbc, PlatformTransactionManager transactions, ListenerProperties settings,
-            @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper, ObjectProvider<MeterRegistry> meters) {
+            @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper, ObjectProvider<MeterRegistry> meters,
+            ObjectProvider<OpenTelemetry> openTelemetry, Environment environment) {
         var runner = new HandlerRunner(transactions, new ProcessedEvents(jdbc), settings.handlerTimeout());
-        return new MessageHandling(new ListenerDispatcher(registry, runner, mapper), contract,
+        Integer linkAfter = environment.getProperty(TRACE_LINK_AFTER, Integer.class);
+        if (linkAfter == null || linkAfter <= 0) {
+            throw new IllegalStateException("missing or wrong setting " + TRACE_LINK_AFTER + ": " + linkAfter);
+        }
+        // The Java agent (PLT-08) fills the global OpenTelemetry; without it there are no spans.
+        var tracing = new ListenerTracing(openTelemetry.getIfAvailable(GlobalOpenTelemetry::get),
+                Duration.ofSeconds(linkAfter));
+        return new MessageHandling(new ListenerDispatcher(registry, runner, mapper, tracing), contract,
                 new ListenerMetrics(meters.getIfAvailable(SimpleMeterRegistry::new)));
     }
+
+    /** Events older than this start a new trace with a link instead of a child span (PLT-08). */
+    static final String TRACE_LINK_AFTER = "sparta.observability.trace-link-after-sec";
 
     /**
      * AC-10: processed_events rows are deleted after shared.processed-events.retention-days (15, longer than SQS keeps

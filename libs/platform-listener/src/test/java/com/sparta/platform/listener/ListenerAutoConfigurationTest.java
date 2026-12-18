@@ -18,6 +18,7 @@ class ListenerAutoConfigurationTest {
 
     private static final String[] SETTINGS = {
             "spring.application.name=chat", "sparta.processed-events.retention-days=15",
+            "sparta.observability.trace-link-after-sec=300",
             "sparta.listener.wait-time-sec=1", "sparta.listener.batch-size=10", "sparta.listener.concurrency=5",
             "sparta.listener.handler-timeout-sec=45", "sparta.listener.stop-timeout-sec=1",
             "sparta.listener.pause-on-failure-sec=10",

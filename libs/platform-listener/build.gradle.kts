@@ -30,6 +30,8 @@ dependencies {
     // PurgeChecks (index exists, newer rows stay) for the processed_events purge; a Prometheus scrape for the names.
     testImplementation(testFixtures(project(":libs:platform-jobs")))
     testImplementation(libs.micrometer.registry.prometheus)
+    // A real OpenTelemetry SDK that keeps spans in memory: the trace from the sender to the handler (AC-12).
+    testImplementation(libs.opentelemetry.sdk.testing)
     testRuntimeOnly(libs.postgresql)
 }
 

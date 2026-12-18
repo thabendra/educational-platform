@@ -46,12 +46,19 @@ final class ListenerDispatcher {
     private final ListenerRegistry registry;
     private final HandlerRunner runner;
     private final JsonMapper mapper;
+    private final ListenerTracing tracing;
+
+    /** Without spans (log context only): for tests that don't look at traces. */
+    ListenerDispatcher(ListenerRegistry registry, HandlerRunner runner, JsonMapper mapper) {
+        this(registry, runner, mapper, ListenerTracing.NONE);
+    }
 
     /** @param mapper the lenient mapper: unknown fields are ignored (NFR-CO-08) */
-    ListenerDispatcher(ListenerRegistry registry, HandlerRunner runner, JsonMapper mapper) {
+    ListenerDispatcher(ListenerRegistry registry, HandlerRunner runner, JsonMapper mapper, ListenerTracing tracing) {
         this.registry = registry;
         this.runner = runner;
         this.mapper = mapper;
+        this.tracing = tracing;
     }
 
     Result dispatch(String queue, Map<String, String> attributes, String body) {
@@ -67,16 +74,26 @@ final class ListenerDispatcher {
 
         JavaType payloadType = mapper.getTypeFactory().constructType(handler.payloadType());
         Object[] arguments;
+        Envelope envelope = null;
         if (handler.withEnvelope()) {
-            Envelope envelope = envelope(body, type, eventId);
-            arguments = new Object[] {envelope, read(() -> mapper.convertValue(envelope.payload(), payloadType))};
+            Envelope read = envelope(body, type, eventId);
+            envelope = read;
+            arguments = new Object[] {read, read(() -> mapper.convertValue(read.payload(), payloadType))};
         } else {
             arguments = new Object[] {read(() -> mapper.readValue(body, payloadType))};
         }
 
-        HandlerRunner.Outcome outcome = runner.run(queue, eventId, type, handler.dedupe(),
-                () -> invoke(handler, arguments));
-        return outcome == HandlerRunner.Outcome.DUPLICATE ? Result.DUPLICATE : Result.OK;
+        // The request's trace and requestId follow the handler, its after-commit work and its logs (AC-12).
+        try (var handling = tracing.open(queue, attributes, envelope, eventId)) {
+            try {
+                HandlerRunner.Outcome outcome = runner.run(queue, eventId, type, handler.dedupe(),
+                        () -> invoke(handler, arguments));
+                return outcome == HandlerRunner.Outcome.DUPLICATE ? Result.DUPLICATE : Result.OK;
+            } catch (RuntimeException | Error e) {
+                handling.failed(e);
+                throw e;
+            }
+        }
     }
 
     private static UUID eventId(String attribute) {
