@@ -87,6 +87,24 @@ class SpartaEnvironmentPostProcessorTest {
     }
 
     @Test
+    void flywayReadsTheProcessedEventsMigrationOnlyInServicesWithTheListenerLibrary(@TempDir Path classes)
+            throws Exception {                                                                  // PLT-05
+        Files.createDirectories(classes.resolve("db/listener"));
+        try (var withListener = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(withListener).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/listener,classpath:db/migration");
+        }
+        // A service that sends and listens and has jobs (Video): every shared migration, in version order.
+        Files.createDirectories(classes.resolve("db/outbox"));
+        Files.createDirectories(classes.resolve("db/jobs"));
+        try (var all = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(all).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/outbox,classpath:db/listener,classpath:db/jobs,"
+                            + "classpath:db/migration");
+        }
+    }
+
+    @Test
     void theJvmRunsInUtcWhateverZoneItStartedIn() {                                            // PLT-03
         TimeZone before = TimeZone.getDefault();
         String property = System.getProperty("user.timezone");
