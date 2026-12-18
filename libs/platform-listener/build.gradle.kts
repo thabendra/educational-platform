@@ -12,6 +12,9 @@ dependencies {
     api(project(":libs:platform-starter"))  // Ids, the lenient JSON mapper, the request id of the log context
     api(libs.spring.jdbc)                   // the processed_events insert and the handler's transaction
     implementation(libs.slf4j.api)
+    // The nightly purge of processed_events (PLT-07's PurgeJob); brings db/jobs (job_lock) along.
+    implementation(project(":libs:platform-jobs"))
+    implementation(libs.micrometer.core)    // listener_* metrics
     implementation(libs.snakeyaml)          // reads the bundled events.yaml (it uses YAML anchors)
     // The SQS client, set up from spring.cloud.aws.* (region, endpoint: LocalStack locally).
     implementation(libs.spring.cloud.aws.starter.sqs)
@@ -24,6 +27,9 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     // LocalStack: real SQS queues with a DLQ and a redrive policy.
     testImplementation(libs.testcontainers.localstack)
+    // PurgeChecks (index exists, newer rows stay) for the processed_events purge; a Prometheus scrape for the names.
+    testImplementation(testFixtures(project(":libs:platform-jobs")))
+    testImplementation(libs.micrometer.registry.prometheus)
     testRuntimeOnly(libs.postgresql)
 }
 

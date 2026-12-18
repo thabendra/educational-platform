@@ -177,7 +177,8 @@ class QueuePollerTest {
         var runner = new HandlerRunner(database == PlatformTransactionManagerChoice.DOWN ? new DatabaseDown()
                 : transactions, new ProcessedEvents(named), Duration.ofSeconds(45));
         var handling = new MessageHandling(new ListenerDispatcher(registry(handlers), runner,
-                JsonMapper.builder().build()), QueueContract.load());
+                JsonMapper.builder().build()), QueueContract.load(),
+                new ListenerMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
         poller = new QueuePoller(sqs, queue, queueUrl, batchSize, concurrency, Duration.ofSeconds(1),
                 Duration.ofSeconds(5), handling);
         poller.start();

@@ -77,7 +77,8 @@ class MessageHandlingTest {
         registry.register(new Handlers());
         var runner = new HandlerRunner(new NoDatabase(), null, Duration.ofSeconds(45));
         var dispatcher = new ListenerDispatcher(registry, runner, JsonMapper.builder().build());
-        handling = new MessageHandling(dispatcher, QueueContract.load());
+        handling = new MessageHandling(dispatcher, QueueContract.load(),
+                new ListenerMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
     @AfterEach

@@ -35,24 +35,34 @@ final class MessageHandling {
 
     private final ListenerDispatcher dispatcher;
     private final QueueContract contract;
+    private final ListenerMetrics metrics;
 
-    MessageHandling(ListenerDispatcher dispatcher, QueueContract contract) {
+    MessageHandling(ListenerDispatcher dispatcher, QueueContract contract, ListenerMetrics metrics) {
         this.dispatcher = dispatcher;
         this.contract = contract;
+        this.metrics = metrics;
     }
 
     /** @param receiveCount SQS's ApproximateReceiveCount of this message: 1 on its first try */
     Decision handle(String queue, Map<String, String> attributes, String body, int receiveCount) {
         String type = attributes.get("type");
         String eventId = attributes.get("eventId");
+        long start = System.nanoTime();
+        ListenerMetrics.Result counted = ListenerMetrics.Result.FAILED;
         try {
             ListenerDispatcher.Result result = dispatcher.dispatch(queue, attributes, body);
             switch (result) {
-                case DUPLICATE -> log.atDebug().addKeyValue("event", "listener.duplicate").addKeyValue("queue", queue)
-                        .addKeyValue("type", type).addKeyValue("eventId", eventId).log("listener.duplicate");
-                case NO_HANDLER -> log.atWarn().addKeyValue("event", "listener.no_handler").addKeyValue("queue", queue)
-                        .addKeyValue("type", type).addKeyValue("eventId", eventId).log("listener.no_handler");
-                case OK -> { }
+                case DUPLICATE -> {
+                    counted = ListenerMetrics.Result.DUPLICATE;
+                    log.atDebug().addKeyValue("event", "listener.duplicate").addKeyValue("queue", queue)
+                            .addKeyValue("type", type).addKeyValue("eventId", eventId).log("listener.duplicate");
+                }
+                case NO_HANDLER -> {
+                    counted = ListenerMetrics.Result.NO_HANDLER;
+                    log.atWarn().addKeyValue("event", "listener.no_handler").addKeyValue("queue", queue)
+                            .addKeyValue("type", type).addKeyValue("eventId", eventId).log("listener.no_handler");
+                }
+                case OK -> counted = ListenerMetrics.Result.OK;
             }
             return Decision.DELETE;
         } catch (ListenerDispatcher.BrokenMessage e) {
@@ -67,6 +77,8 @@ final class MessageHandling {
                     .addKeyValue("error", error(e)).log("listener.failed");
             lastTry(queue, type, eventId, receiveCount);
             return databaseDown(e) ? Decision.KEEP_DATABASE_DOWN : Decision.KEEP;
+        } finally {
+            metrics.counted(queue, type, counted, java.time.Duration.ofNanos(System.nanoTime() - start));
         }
     }
 

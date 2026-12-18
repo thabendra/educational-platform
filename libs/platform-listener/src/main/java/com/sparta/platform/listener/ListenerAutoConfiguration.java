@@ -1,5 +1,8 @@
 package com.sparta.platform.listener;
 
+import java.time.Duration;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -12,8 +15,12 @@ import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import com.sparta.platform.jobs.PurgeJob;
+import com.sparta.platform.jobs.PurgeRegistration;
 import com.sparta.platform.json.SpartaJsonConfiguration;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -30,7 +37,8 @@ import tools.jackson.databind.json.JsonMapper;
         "org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration",
         "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration",
         "com.sparta.platform.json.SpartaJsonConfiguration",
-        "io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration"})
+        "io.awspring.cloud.autoconfigure.sqs.SqsAutoConfiguration",
+        "org.springframework.boot.micrometer.metrics.autoconfigure.CompositeMeterRegistryAutoConfiguration"})
 @ConditionalOnBean({NamedParameterJdbcTemplate.class, PlatformTransactionManager.class})
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 @EnableConfigurationProperties(ListenerProperties.class)
@@ -55,9 +63,31 @@ public class ListenerAutoConfiguration {
     @ConditionalOnMissingBean
     MessageHandling spartaMessageHandling(ListenerRegistry registry, QueueContract contract,
             NamedParameterJdbcTemplate jdbc, PlatformTransactionManager transactions, ListenerProperties settings,
-            @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper) {
+            @Qualifier(SpartaJsonConfiguration.LENIENT) JsonMapper mapper, ObjectProvider<MeterRegistry> meters) {
         var runner = new HandlerRunner(transactions, new ProcessedEvents(jdbc), settings.handlerTimeout());
-        return new MessageHandling(new ListenerDispatcher(registry, runner, mapper), contract);
+        return new MessageHandling(new ListenerDispatcher(registry, runner, mapper), contract,
+                new ListenerMetrics(meters.getIfAvailable(SimpleMeterRegistry::new)));
+    }
+
+    /**
+     * AC-10: processed_events rows are deleted after shared.processed-events.retention-days (15, longer than SQS keeps
+     * any message), nightly, in batches (PLT-07).
+     */
+    @Bean
+    PurgeRegistration spartaProcessedEventsPurge(Environment environment) {
+        Integer days = environment.getProperty(RETENTION, Integer.class);
+        if (days == null || days <= 0) {
+            throw new IllegalStateException("missing or wrong setting " + RETENTION + ": " + days);
+        }
+        return processedEventsPurge(environment.getRequiredProperty("spring.application.name"), Duration.ofDays(days));
+    }
+
+    static final String RETENTION = "sparta.processed-events.retention-days";
+
+    /** Job names start with the service (PLT-07), e.g. chat.purge-processed-events. */
+    static PurgeRegistration processedEventsPurge(String service, Duration retention) {
+        return PurgeJob.register(service + ".purge-processed-events", "processed_events", "processed_at", retention,
+                "");
     }
 
     /** The pollers, when the SQS client exists (Spring Cloud AWS makes it from spring.cloud.aws.*). */
