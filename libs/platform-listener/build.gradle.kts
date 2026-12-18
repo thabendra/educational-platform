@@ -12,6 +12,7 @@ dependencies {
     api(project(":libs:platform-starter"))  // Ids, the lenient JSON mapper, the request id of the log context
     api(libs.spring.jdbc)                   // the processed_events insert and the handler's transaction
     implementation(libs.slf4j.api)
+    implementation(libs.snakeyaml)          // reads the bundled events.yaml (it uses YAML anchors)
 
     // A real PostgreSQL migrated by Flyway with db/common and db/listener, like a listening service.
     testImplementation(libs.spring.boot.starter.jdbc)
@@ -20,4 +21,11 @@ dependencies {
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
     testRuntimeOnly(libs.postgresql)
+}
+
+// The event contract travels inside the jar, so every service reads the same queues, types, maxReceiveCount,
+// batch size and concurrency (QueueContract).
+val eventsContract = rootProject.layout.projectDirectory.file("contracts/asyncapi/events.yaml")
+tasks.named<ProcessResources>("processResources") {
+    from(eventsContract) { into("sparta/contracts") }
 }
