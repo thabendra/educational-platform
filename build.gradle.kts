@@ -14,8 +14,10 @@ tasks.register("platformCheck") {
     description = "Runs check for build-logic, libs/* and deploy/*, not for services."
     group = "verification"
     dependsOn(gradle.includedBuild("build-logic").task(":check"))
-    dependsOn(subprojects.filter { it.path.startsWith(":libs:") || it.path.startsWith(":deploy:") }
-        .map { "${it.path}:check" })
+    // Only real modules: :deploy and :deploy:local are just folders on the way to :deploy:local:postgres.
+    dependsOn(subprojects.filter {
+        (it.path.startsWith(":libs:") || it.path.startsWith(":deploy:")) && it.buildFile.isFile
+    }.map { "${it.path}:check" })
 }
 
 // Log inspection (PLT-08, NFR-SE-10, NFR-PR-07): no secret or personal data in any test's log output.
