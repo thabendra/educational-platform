@@ -51,3 +51,8 @@ find "$dest" -type f \( -name '*.java' -o -name '*.kts' -o -name '*.yml' -o -nam
 sed -i -e "s/^  name: $name$/  name: $db/" "$dest/chart/values.yaml"   # values.database.name uses _ not -
 
 echo "Created services/$name/. Next: fill in its README.md, add its migrations to src/main/resources/db/migration."
+echo
+echo "Add its pipeline: in .github/workflows/ci.yml, job 'changes', under filters (PLT-09):"
+echo "            $name:"
+echo "              - *shared"
+echo "              - 'services/$name/**'"

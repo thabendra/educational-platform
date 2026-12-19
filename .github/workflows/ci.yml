@@ -1,0 +1,155 @@
+# The one workflow that always runs (PLT-09). GitHub never reports a required check for a workflow its path filter
+# skipped, so per-service pipelines can't be required directly: "changes" decides which pipelines a change needs,
+# ci.yml calls them, and "ci-gate" passes only when every called job passed or was not needed.
+# ci-gate is the only required check on main.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same pull request cancels the older run; runs on main wait for each other.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      services: ${{ steps.services.outputs.list }}
+      platform: ${{ steps.filter.outputs.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d   # v4.0.3
+        with:
+          # A service's pipeline runs when its folder changes or anything it uses (A-25).
+          # A new service on the template adds its own entry here (deploy/scripts/new-service.sh prints it).
+          filters: |
+            shared: &shared
+              - 'libs/**'
+              - 'contracts/**'
+              - 'gradle/**'
+              - 'deploy/helm/sparta-service/**'
+              - 'deploy/docker/**'
+              - 'deploy/ci/**'
+              - 'settings.gradle.kts'
+              - 'build.gradle.kts'
+              - 'gradle.properties'
+              - 'gradlew'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/_service.yml'
+            platform:
+              - *shared
+              - 'deploy/local/postgres/**'
+              - 'deploy/sql/**'
+            hello:
+              - *shared
+              - 'services/hello/**'
+            _template:
+              - *shared
+              - 'services/_template/**'
+      - id: services
+        env:
+          CHANGES: ${{ steps.filter.outputs.changes }}
+        # Only the service filters: drop "shared" and "platform".
+        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
+
+  # A pull request changes developer code or tests/, never both.
+  pr-side:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Developer code or tests, not both
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash .github/scripts/check-pr-side.sh "$BASE_REF"
+
+  # Shared code: build-logic, every library and the local-environment tests (each service has its own pipeline).
+  platform:
+    needs: changes
+    if: needs.changes.outputs.platform == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: check
+        run: ./gradlew --no-daemon --continue platformCheck logInspection
+      - name: Test summary
+        if: always()
+        run: python3 deploy/ci/test-summary.py libs deploy >> "$GITHUB_STEP_SUMMARY"
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-platform
+          path: |
+            libs/*/build/reports/tests/
+            deploy/local/postgres/build/reports/tests/
+          retention-days: 7
+
+  service:
+    needs: changes
+    if: needs.changes.outputs.services != '[]' && needs.changes.outputs.services != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    uses: ./.github/workflows/_service.yml
+    with:
+      service: ${{ matrix.service }}
+
+  # The tester tests of every spec in status/specs-done.txt. Not wired yet: the tester side owns how they start
+  # (one entry command); until it exists this job only lists the IDs.
+  tester-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Specs whose tester tests should run
+        run: |
+          {
+            echo "### Tester tests"
+            echo
+            echo "Not wired yet: waiting for the tester side's entry command. Specs done:"
+            echo
+            grep -v '^\s*#' status/specs-done.txt | grep -v '^\s*$' | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ci-gate:
+    if: always()
+    needs: [changes, pr-side, platform, service, tester-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every needed job passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped")] | length')
+          if [ "$bad" != "0" ]; then
+            echo "::error::ci-gate: $bad job(s) failed or were cancelled"
+            exit 1
+          fi
