@@ -47,6 +47,7 @@ jobs:
               - 'build.gradle.kts'
               - 'gradle.properties'
               - 'settings-gradle.lockfile'
+              - '.trivyignore'
               - 'gradlew'
               - '.github/workflows/ci.yml'
               - '.github/workflows/_service.yml'
@@ -80,6 +81,31 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bash .github/scripts/check-pr-side.sh "$BASE_REF"
 
+  # NFR-SE-09: gitleaks over the commits of this change (a pull request's own commits, or what a push to main
+  # added). A secret stays in the git history even when a later commit removes the file, so commits are scanned.
+  # The whole history is scanned weekly (security-weekly.yml).
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Secrets in this change's commits
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) range="$PR_BASE..$PR_HEAD" ;;
+            push) if [ -z "${BEFORE//0/}" ]; then range="$AFTER~1..$AFTER"; else range="$BEFORE..$AFTER"; fi ;;
+            *) range="$AFTER~1..$AFTER" ;;
+          esac
+          bash deploy/ci/security-scan.sh secrets "$range"
+
   # Shared code: build-logic, every library and the local-environment tests (each service has its own pipeline).
   platform:
     needs: changes
@@ -99,6 +125,22 @@ jobs:
         run: ./gradlew --no-daemon --continue platformCheck logInspection
       - name: SonarQube (libraries as sparta-libs)
         run: bash deploy/ci/sonar-gate.sh scan :libs:sonar sparta-libs
+      # Trivy's database, kept for a day (the scan refreshes it when it is older than its own update interval).
+      - name: Trivy database cache key
+        if: ${{ !cancelled() }}
+        id: trivy-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ steps.trivy-day.outputs.day }}
+          restore-keys: trivy-db-
+      - name: Dependencies of the libraries (Trivy)
+        if: ${{ !cancelled() }}
+        run: >-
+          bash deploy/ci/security-scan.sh deps libs libs/*/gradle.lockfile settings-gradle.lockfile
+          deploy/local/postgres/gradle.lockfile
       - name: CI scripts' own tests
         run: |
           python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
@@ -147,7 +189,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [changes, pr-side, platform, service, tester-tests]
+    needs: [changes, pr-side, secrets, platform, service, tester-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

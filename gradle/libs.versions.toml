@@ -12,6 +12,9 @@ json-schema-validator = "1.5.6"
 rest-assured = "6.0.0"                # 5.x does not run on the Groovy 5 of Spring Boot 4
 # Security floor: Guava comes in through gRPC; 33.4.8 has CVE-2026-102554 (Trivy, PLT-01 AC-10).
 guava = "33.7.2-jre"
+# Security floor: the Apache HTTP client comes in through the AWS SDK (platform-outbox); Trivy, PLT-09.
+httpclient5 = "5.6.1"                 # CVE-2026-40542 in 5.6
+httpcore5 = "5.4.3"                   # CVE-2026-54399, CVE-2026-54428 in 5.4 and 5.4.2
 uuid-creator = "6.1.1"                # UUIDv7 ids (PLT-03, §8.2)
 snakeyaml = "2.5"                     # build-logic reads the error catalogue; same as Spring Boot's
 junit = "6.0.3"                       # build-logic tests; same as Spring Boot's
@@ -76,6 +79,9 @@ springdoc-webmvc-api = { module = "org.springdoc:springdoc-openapi-starter-webmv
 opentelemetry-javaagent = { module = "io.opentelemetry.javaagent:opentelemetry-javaagent", version.ref = "opentelemetry-javaagent" }
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
+httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5", version.ref = "httpclient5" }
+httpcore5 = { module = "org.apache.httpcomponents.core5:httpcore5", version.ref = "httpcore5" }
+httpcore5-h2 = { module = "org.apache.httpcomponents.core5:httpcore5-h2", version.ref = "httpcore5" }
 uuid-creator = { module = "com.github.f4b6a3:uuid-creator", version.ref = "uuid-creator" }
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
