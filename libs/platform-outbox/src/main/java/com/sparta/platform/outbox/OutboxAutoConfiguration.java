@@ -113,7 +113,7 @@ public class OutboxAutoConfiguration {
             // with a reason naming the setting, and services without emails don't need it.
             SesClient sesClient = ses.getIfAvailable();
             OutboxEmails emails = sesClient == null ? null : new OutboxEmails(sesClient, mapper,
-                    environment.getProperty(OutboxEmails.FROM), settings.publishTimeout());
+                    environment.getProperty(OutboxEmails.FROM_SETTING), settings.publishTimeout());
             return new OutboxSender(sns, sqs, emails, new OutboxMessages(mapper),
                     sns.serviceClientConfiguration().region().id(), accountId, settings.publishTimeout(), metrics,
                     // The Java agent (PLT-08) fills the global OpenTelemetry; without it tracing does nothing.

@@ -4,9 +4,12 @@
 // Use it in services/<name>/build.gradle.kts:
 //     plugins { id("sparta.java-service") }
 
+import java.util.zip.ZipFile
+
 plugins {
     id("sparta.java-conventions")
     id("org.springframework.boot")
+    id("sparta.sonar")
 }
 
 val libs = the<VersionCatalogsExtension>().named("libs")
@@ -57,3 +60,68 @@ val copyOtelAgent by tasks.registering(Copy::class) {
 }
 
 tasks.named("bootJar") { finalizedBy(copyOtelAgent) }
+
+// ── Migration upgrade check (PLT-09, database.migration_checks) ───────────────────────────────────────────────
+// Before the tests, main's migrations (every libs/*/src/main/resources/db and this service's) are extracted from
+// git into build/upgrade/main; MigrationUpgradeTest runs them on an empty PostgreSQL, then this branch's.
+// The base is origin/main (-Psparta.upgrade.base=<ref> for another). Without that ref the test is skipped, unless
+// -Psparta.upgrade.required=true (CI), which fails the build instead.
+val upgradeBase = providers.gradleProperty("sparta.upgrade.base").orElse("origin/main")
+val upgradeRequired = providers.gradleProperty("sparta.upgrade.required").map { it.toBoolean() }.orElse(false)
+val mainMigrations = layout.buildDirectory.dir("upgrade/main")
+val repoRoot = rootProject.projectDir
+val serviceDir = project.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath
+
+val extractMainMigrations = tasks.register("extractMainMigrations") {
+    description = "Extracts main's migrations from git for the migration upgrade test."
+    group = "verification"
+    outputs.dir(mainMigrations)
+    outputs.upToDateWhen { false }   // main moves; always read it again (it is small)
+    val base = upgradeBase
+    val required = upgradeRequired
+    val target = mainMigrations
+    doLast {
+        val dir = target.get().asFile
+        dir.deleteRecursively()
+        val zip = File(dir.parentFile, "main.zip")
+        dir.parentFile.mkdirs()
+        val process = ProcessBuilder("git", "archive", "--format=zip", "-o", zip.absolutePath, base.get(), "--",
+            ":(glob)libs/*/src/main/resources/db/**", ":(glob)$serviceDir/src/main/resources/db/**")
+            .directory(repoRoot).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (process.waitFor() != 0) {
+            val message = "No migrations of ${base.get()} to upgrade from: ${output.trim()}"
+            if (required.get()) throw GradleException(message)
+            logger.warn("$message. The migration upgrade test is skipped.")
+            return@doLast
+        }
+        ZipFile(zip).use { archive ->
+            archive.entries().asSequence().filter { !it.isDirectory }.forEach { entry ->
+                val out = File(dir, entry.name)
+                require(out.canonicalPath.startsWith(dir.canonicalPath)) { "Bad path in archive: ${entry.name}" }
+                out.parentFile.mkdirs()
+                archive.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+            }
+        }
+        zip.delete()
+    }
+}
+
+tasks.named("test", Test::class.java) {
+    dependsOn(extractMainMigrations)
+    systemProperty("sparta.upgrade.main-dir", mainMigrations.get().asFile.absolutePath)
+}
+
+// ── API and access-test coverage (PLT-09, NFR-MA-10) ──────────────────────────────────────────────────────────
+// deploy/ci/test-coverage.py: every operation the service's done specs list has an @ApiTest, and protected ones
+// their @AccessTest. Needs Python 3 with PyYAML. In GitHub Actions the report also goes to the job summary.
+val testCoverage = tasks.register("testCoverage", Exec::class.java) {
+    description = "Checks @ApiTest / @AccessTest against the operations of the service's done specs."
+    group = "verification"
+    val python = if (System.getProperty("os.name").lowercase().startsWith("windows")) "python" else "python3"
+    workingDir = repoRoot
+    commandLine(python, "deploy/ci/test-coverage.py", project.name)
+    providers.environmentVariable("GITHUB_STEP_SUMMARY").orNull?.let { args("--summary", it) }
+}
+
+tasks.named("check") { dependsOn(testCoverage) }

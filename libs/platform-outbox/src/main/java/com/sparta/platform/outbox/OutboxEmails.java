@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 class OutboxEmails {
 
     /** The setting with the sender address (SPARTA_EMAIL_FROM); only services that send emails need it. */
-    static final String FROM = "sparta.email.from";
+    static final String FROM_SETTING = "sparta.email.from";
 
     private final SesClient ses;
     private final JsonMapper mapper;
@@ -39,7 +39,7 @@ class OutboxEmails {
     /** Sends one email row. Returns null when SES accepted it, otherwise the reason (never the address). */
     String send(OutboxRow row, Destination destination) {
         if (from == null) {
-            return "no sender address: set " + FROM + " (SPARTA_EMAIL_FROM)";
+            return "no sender address: set " + FROM_SETTING + " (SPARTA_EMAIL_FROM)";
         }
         JsonNode payload;
         try {
