@@ -126,6 +126,21 @@ In CI only (pull requests and main), after `check`:
   Fix it with a version floor (`gradle/libs.versions.toml` and the `constraints` in `sparta.java-conventions`, then
   `./gradlew resolveAndLockAll --write-locks`), or accept it in `.trivyignore` with a reason and an `exp:` date.
   Locally: `deploy/ci/security-scan.sh deps hello services/hello/gradle.lockfile libs/*/gradle.lockfile`.
+- **Chart** (`deploy/ci/chart-check.sh services/<service>/chart`): each service's job `chart` runs `helm lint
+  --strict` and `helm template` with the local values and in aws mode, then checks the manifests with kubeconform
+  against the kind cluster's Kubernetes version (a misspelled field fails here, not at deploy time).
+- **Contracts** (`deploy/ci/contract-checks.sh origin/main`, `contracts.yml`), when `contracts/**` changes: nothing may
+  break a caller compared with main: buf (proto), oasdiff (OpenAPI), graphql-inspector (GraphQL),
+  `asyncapi-breaking.py` (events, WebSocket, SSE), `error-catalogue-breaking.py`. There is no override: a breaking
+  change is a new version instead (a `.v2` message or package, a new field next to the deprecated one).
+- **Infrastructure and workflows** (`infra.yml`), when charts, `deploy/terraform/**` or `.github/**` change:
+  every service chart (so a change of the library chart is checked on all of them), `deploy/ci/terraform-check.sh`
+  (`fmt -check`, `validate`), actionlint, and `deploy/ci/actions-pinned.py`: every third-party action is pinned to
+  a full commit with its version as a comment (`uses: owner/repo@<40 hex> # v1.2.3`).
+- **Dependabot** (`.github/dependabot.yml`): one pull request a week for the actions and one for the Gradle versions
+  (a major version comes alone). Its lockfile changes are checked like any other; if one is missing, run
+  `./gradlew resolveAndLockAll --write-locks` on its branch. The tool images inside `deploy/ci/*.sh` are updated by
+  hand.
 
 ## Log inspection
 

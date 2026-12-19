@@ -1,5 +1,5 @@
 # One service's pipeline (PLT-09, A-25), called by ci.yml for every affected service.
-# Pull request stage: build-test. Later steps of PLT-09 add sonar, security, chart, and on main image and smoke.
+# Pull request stage: build-test, sonar, security, chart. Later steps of PLT-09 add image and smoke on main.
 name: service
 
 on:
@@ -73,6 +73,24 @@ jobs:
 
   # SonarQube Community as a temporary server in this job (NFR-MA-11, A-33): fails on any open BLOCKER or HIGH issue
   # or HIGH-probability security hotspot in the whole service; the list goes to the job summary.
+  # Step 4: the service chart lints and renders, with local values and in aws mode, into manifests the Kubernetes
+  # API accepts (kubeconform). Runs beside build-test: it needs no build.
+  chart:
+    name: chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kubeconform
+          key: kubeconform-${{ hashFiles('deploy/ci/chart-check.sh') }}
+          restore-keys: kubeconform-
+      - name: helm lint, helm template, kubeconform
+        env:
+          SERVICE: ${{ inputs.service }}
+        run: bash deploy/ci/chart-check.sh "services/${SERVICE}/chart"
+
   sonar:
     name: sonar
     needs: build-test
