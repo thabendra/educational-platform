@@ -1,5 +1,7 @@
 # Grafana with the three data sources; anonymous viewer locally (PLT-02 --with observability).
 # Open with: kubectl --context kind-sparta -n platform port-forward svc/grafana 3000:80
+# Links (PLT-08): a Loki line's trace_id opens the trace in Tempo; a Tempo span opens its service's log lines
+# with the same trace id. Find a request: Explore → Tempo → TraceQL { span.sparta.request_id = "<id>" }.
 adminUser: admin
 admin:
   existingSecret: ""
@@ -12,6 +14,34 @@ datasources:
   datasources.yaml:
     apiVersion: 1
     datasources:
-      - {name: Prometheus, type: prometheus, url: "http://prometheus-server.platform.svc", isDefault: true}
-      - {name: Loki, type: loki, url: "http://loki.platform.svc:3100"}
-      - {name: Tempo, type: tempo, url: "http://tempo.platform.svc:3200"}
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        url: http://prometheus-server.platform.svc
+        isDefault: true
+      - name: Loki
+        uid: loki
+        type: loki
+        url: http://loki.platform.svc:3100
+        jsonData:
+          derivedFields:
+            - name: TraceID
+              matcherType: label            # trace_id is structured metadata of the OTLP record
+              matcherRegex: trace_id
+              datasourceUid: tempo
+              url: "$${__value.raw}"
+              urlDisplayLabel: Open trace
+      - name: Tempo
+        uid: tempo
+        type: tempo
+        url: http://tempo.platform.svc:3200
+        jsonData:
+          tracesToLogsV2:
+            datasourceUid: loki
+            filterByTraceID: true
+            spanStartTimeShift: "-5m"
+            spanEndTimeShift: "5m"
+            tags:
+              - {key: service.name, value: service_name}
+          serviceMap:
+            datasourceUid: prometheus

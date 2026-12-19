@@ -1,0 +1,48 @@
+# AWS (EKS, PLT-11): traces to X-Ray, metrics to CloudWatch (EMF), logs to CloudWatch Logs with one log group
+# per service, /sparta/<service>. Used on top of values.yaml.
+#
+# The collector's IAM role (PLT-10, §8.5) may only write to X-Ray, the /sparta/* log groups and CloudWatch
+# metrics. Pass its ARN at install time:
+#   --set serviceAccount.annotations.eks\.amazonaws\.com/role-arn=<arn>
+# The region comes from the AWS_REGION variable that EKS sets with the role.
+
+replicaCount: 2
+
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 1Gi}
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+config:
+  processors:
+    # One log group per service: the awscloudwatchlogs exporter reads the group from this resource attribute.
+    transform/log-group:
+      error_mode: ignore
+      log_statements:
+        - 'set(resource.attributes["aws.log.group.names"], Concat(["/sparta/", resource.attributes["service.name"]], ""))'
+
+  exporters:
+    awsxray:
+      indexed_attributes: [sparta.request_id]     # search a trace by request id (NFR-MA-01)
+    awsemf:
+      namespace: SPARTA
+      log_group_name: /sparta/metrics
+      dimension_rollup_option: NoDimensionRollup
+      resource_to_telemetry_conversion: {enabled: false}
+    awscloudwatchlogs:
+      log_group_name: /sparta/unknown             # used only when a record has no service.name
+      log_stream_name: otel
+      log_retention: 30                           # days, NFR-PR-02 (shared.observability.log-retention-days)
+
+  service:
+    pipelines:
+      traces:
+        exporters: [awsxray]
+      metrics:
+        exporters: [awsemf]
+      logs:
+        processors: [memory_limiter, transform/mask, transform/log-group, batch]
+        exporters: [awscloudwatchlogs]

@@ -1,0 +1,18 @@
+# Log inspection (PLT-08, NFR-SE-10, NFR-PR-07): `./gradlew logInspection` reads the stdout and stderr of every test
+# (build/test-results/**/*.xml of all modules) and fails on a JWT, a bearer token, an email address, or one of the
+# values below. CI runs it after the tests (PLT-09); the tester side can run the same check on the API tests' logs.
+#
+# secret: <text>    a test password or code; fixed strings, so a leak can be found (seed data, PLT-13, adds its own)
+# allow:  <text>    text that looks like an email but is configuration, never personal data
+# skip:   <class>   a test class that logs secrets on purpose to check the masking; its output is not inspected
+
+secret: Secret123
+secret: Secret456
+secret: test-only-password
+secret: secret-token-value
+secret: cookie-value
+
+allow: no-reply@sparta.test
+
+skip: com.sparta.hello.ObservabilityAgentTest
+skip: com.sparta.platform.logging.SpartaJsonLogFormatterTest

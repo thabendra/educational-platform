@@ -43,9 +43,11 @@ COPY --from=build /extracted/spring-boot-loader/ ./
 COPY --from=build /extracted/snapshot-dependencies/ ./
 COPY --from=build /extracted/application/ ./
 COPY --from=build /otel/opentelemetry-javaagent.jar /otel/opentelemetry-javaagent.jar
+# The agent's fixed rules (PLT-08); the chart's OTEL_* variables override them per environment.
+COPY deploy/docker/otel-agent.properties /otel/otel-agent.properties
 
 # UTC everywhere (PLT-03): the JVM never takes the zone of the machine it runs on.
-ENV JAVA_TOOL_OPTIONS="-javaagent:/otel/opentelemetry-javaagent.jar -XX:MaxRAMPercentage=75 -Duser.timezone=UTC"
+ENV JAVA_TOOL_OPTIONS="-javaagent:/otel/opentelemetry-javaagent.jar -Dotel.javaagent.configuration-file=/otel/otel-agent.properties -XX:MaxRAMPercentage=75 -Duser.timezone=UTC"
 
 # Never root; the chart also makes the root file system read-only and mounts /tmp.
 USER 10001:10001

@@ -136,7 +136,7 @@ class SpartaExceptionHandlerTest {
 
         assertThat(body).doesNotContain("secret internal detail").doesNotContain("IllegalStateException")
                 .doesNotContain("at com.sparta");
-        assertThat(output.getOut()).contains("\"level\":\"ERROR\"").contains("\"requestId\":\"" + ID + "\"")
+        assertThat(output.getOut()).contains("\"level\":\"ERROR\"").contains("\"request_id\":\"" + ID + "\"")
                 .contains("\"event\":\"request.failed\"").contains("\"path\":\"/t/boom\"")
                 .contains("java.lang.IllegalStateException: secret internal detail");
     }
@@ -157,7 +157,7 @@ class SpartaExceptionHandlerTest {
 
         String log = lineWith(output, "\"event\":\"request.rejected\"");
         assertThat(log).contains("\"level\":\"INFO\"").contains("\"errorCode\":\"USERNAME_TAKEN\"")
-                .contains("\"field\":\"username\"").contains("\"requestId\":\"" + ID + "\"")
+                .contains("\"field\":\"username\"").contains("\"request_id\":\"" + ID + "\"")
                 .doesNotContain("s3cr3t-value");
     }
 
@@ -182,7 +182,7 @@ class SpartaExceptionHandlerTest {
                 .andExpect(jsonPath("$.error.message").value("Someone else changed this just now. Reload and try again."));
         assertThat(lineWith(output, "\"event\":\"edit.conflict\"")).contains("\"level\":\"INFO\"")
                 .contains("\"table\":\"Example\"").contains("\"id\":\"" + ID + "\"")
-                .contains("\"requestId\":\"" + ID + "\"");
+                .contains("\"request_id\":\"" + ID + "\"");
     }
 
     @Test
@@ -204,7 +204,7 @@ class SpartaExceptionHandlerTest {
                 .doesNotContain("anna@example.com").doesNotContain("Exception").doesNotContain("at org.");
         String log = lineWith(output, "\"event\":\"constraint.unhandled\"");
         assertThat(log).contains("\"level\":\"ERROR\"").contains("\"constraint\":\"users_email_uk\"")
-                .contains("\"requestId\":\"" + ID + "\"")
+                .contains("\"request_id\":\"" + ID + "\"")
                 .doesNotContain("anna@example.com");                 // the duplicate value is personal data
     }
 

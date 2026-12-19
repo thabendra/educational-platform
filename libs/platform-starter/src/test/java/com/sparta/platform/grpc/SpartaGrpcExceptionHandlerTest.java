@@ -86,7 +86,7 @@ class SpartaGrpcExceptionHandlerTest {
         assertThat(back.field()).isEqualTo("username");
         assertThat(back.details()).containsEntry("retryAfterSec", 42);
         assertThat(lineWith(output, "\"event\":\"request.rejected\"")).contains("\"level\":\"INFO\"")
-                .contains("\"errorCode\":\"USERNAME_TAKEN\"").contains("\"requestId\":\"" + ID + "\"");
+                .contains("\"errorCode\":\"USERNAME_TAKEN\"").contains("\"request_id\":\"" + ID + "\"");
     }
 
     @Test

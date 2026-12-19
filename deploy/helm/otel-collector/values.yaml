@@ -1,0 +1,139 @@
+# OpenTelemetry collector, one per cluster in the platform namespace (PLT-08, A-24).
+# Chart: open-telemetry/opentelemetry-collector (version in deploy/local/versions.env). Install with this file
+# first, then the environment's file:
+#   helm upgrade --install otel-collector opentelemetry-collector --repo https://open-telemetry.github.io/opentelemetry-helm-charts \
+#     -n platform -f values.yaml [-f values-local.yaml | -f values-aws.yaml]
+# This file alone sends everything to the debug exporter at low verbosity: the local cluster without
+# --with observability (services start the same way, nothing is stored).
+#
+# Every pipeline: otlp → memory_limiter → k8s_attributes (preset) → filter/actuator → transform/mask → batch.
+# transform/mask is layer 2 of log masking (NFR-SE-10, NFR-PR-07); layer 1 is LogMasking in libs/platform-starter.
+# The layer-1 key list below must equal LogMasking.KEYS (a unit test in platform-starter checks it).
+
+mode: deployment
+fullnameOverride: otel-collector          # Service otel-collector.platform:4317, as the services' OTEL_EXPORTER_OTLP_ENDPOINT
+replicaCount: 1
+
+image:
+  repository: otel/opentelemetry-collector-contrib
+  tag: "0.167.0"
+
+presets:
+  kubernetesAttributes:
+    enabled: true                         # k8s.deployment.name etc. on every record, with the RBAC it needs
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {cpu: 500m, memory: 512Mi}      # memory_limiter keeps the collector under 80 % of this
+
+# Only OTLP: no Jaeger or Zipkin ports. The collector's own metrics (otelcol_*) on 8888 for Prometheus.
+ports:
+  jaeger-compact: {enabled: false}
+  jaeger-thrift: {enabled: false}
+  jaeger-grpc: {enabled: false}
+  zipkin: {enabled: false}
+  metrics: {enabled: true}
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8888"
+
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+
+  processors:
+    # Health probes make no spans worth keeping (AC-9). The agent cannot skip them, so they are dropped here.
+    filter/actuator:
+      error_mode: ignore
+      traces:
+        span:
+          - 'IsMatch(attributes["url.path"], "^/actuator(/.*)?$")'
+
+    # Layer 2 of masking. Logs: first the layer-1 keys in any case (the agent sends the raw key-value pairs,
+    # not the masked stdout line), each renamed to its spec name and set to ***. Then anything that looks like a
+    # JWT, a bearer token or an email address, in the body and every attribute, becomes [REDACTED].
+    # Spans: the same patterns on attributes.
+    transform/mask:
+      error_mode: ignore
+      log_statements:
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^password$", "password")'
+        - 'set(log.attributes["password"], "***") where log.attributes["password"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^passwordConfirm$", "passwordConfirm")'
+        - 'set(log.attributes["passwordConfirm"], "***") where log.attributes["passwordConfirm"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^currentPassword$", "currentPassword")'
+        - 'set(log.attributes["currentPassword"], "***") where log.attributes["currentPassword"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^newPassword$", "newPassword")'
+        - 'set(log.attributes["newPassword"], "***") where log.attributes["newPassword"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^newPasswordConfirm$", "newPasswordConfirm")'
+        - 'set(log.attributes["newPasswordConfirm"], "***") where log.attributes["newPasswordConfirm"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^otp$", "otp")'
+        - 'set(log.attributes["otp"], "***") where log.attributes["otp"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^verificationCode$", "verificationCode")'
+        - 'set(log.attributes["verificationCode"], "***") where log.attributes["verificationCode"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^resetCode$", "resetCode")'
+        - 'set(log.attributes["resetCode"], "***") where log.attributes["resetCode"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^inviteCode$", "inviteCode")'
+        - 'set(log.attributes["inviteCode"], "***") where log.attributes["inviteCode"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^token$", "token")'
+        - 'set(log.attributes["token"], "***") where log.attributes["token"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^accessToken$", "accessToken")'
+        - 'set(log.attributes["accessToken"], "***") where log.attributes["accessToken"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^refreshToken$", "refreshToken")'
+        - 'set(log.attributes["refreshToken"], "***") where log.attributes["refreshToken"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^resetToken$", "resetToken")'
+        - 'set(log.attributes["resetToken"], "***") where log.attributes["resetToken"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^uploadToken$", "uploadToken")'
+        - 'set(log.attributes["uploadToken"], "***") where log.attributes["uploadToken"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^authorization$", "authorization")'
+        - 'set(log.attributes["authorization"], "***") where log.attributes["authorization"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^cookie$", "cookie")'
+        - 'set(log.attributes["cookie"], "***") where log.attributes["cookie"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^x-upload-token$", "x-upload-token")'
+        - 'set(log.attributes["x-upload-token"], "***") where log.attributes["x-upload-token"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^email$", "email")'
+        - 'set(log.attributes["email"], "***") where log.attributes["email"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^firstName$", "firstName")'
+        - 'set(log.attributes["firstName"], "***") where log.attributes["firstName"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^lastName$", "lastName")'
+        - 'set(log.attributes["lastName"], "***") where log.attributes["lastName"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^body$", "body")'
+        - 'set(log.attributes["body"], "***") where log.attributes["body"] != nil'
+        - 'replace_all_patterns(log.attributes, "key", "(?i)^text$", "text")'
+        - 'set(log.attributes["text"], "***") where log.attributes["text"] != nil'
+        - 'replace_pattern(log.body, "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", "[REDACTED]")'
+        - 'replace_pattern(log.body, "(?i)bearer\\s+\\S+", "[REDACTED]")'
+        - 'replace_pattern(log.body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED]")'
+        - 'replace_all_patterns(log.attributes, "value", "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", "[REDACTED]")'
+        - 'replace_all_patterns(log.attributes, "value", "(?i)bearer\\s+\\S+", "[REDACTED]")'
+        - 'replace_all_patterns(log.attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED]")'
+      trace_statements:
+        - 'replace_all_patterns(span.attributes, "value", "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+", "[REDACTED]")'
+        - 'replace_all_patterns(span.attributes, "value", "(?i)bearer\\s+\\S+", "[REDACTED]")'
+        - 'replace_all_patterns(span.attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED]")'
+
+    # The commit id as a label on every metric point (AC-6: service and version labels; the service is the job).
+    transform/version:
+      error_mode: ignore
+      metric_statements:
+        - 'set(datapoint.attributes["service.version"], resource.attributes["service.version"]) where resource.attributes["service.version"] != nil'
+
+  exporters:
+    debug:
+      verbosity: basic
+
+  service:
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, filter/actuator, transform/mask, batch]
+        exporters: [debug]
+      metrics:
+        receivers: [otlp]
+        processors: [memory_limiter, transform/version, batch]
+        exporters: [debug]
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, transform/mask, batch]
+        exporters: [debug]

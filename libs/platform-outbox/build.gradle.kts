@@ -3,6 +3,7 @@
 // Services that send events add this library; the platform starter then adds classpath:db/outbox to Flyway.
 plugins {
     id("sparta.java-library")
+    id("sparta.agent-test")   // OutboxAgentTest: one traceparent with the OpenTelemetry agent attached (PLT-08 AC-10)
 }
 
 description = "SPARTA platform outbox"
@@ -32,6 +33,7 @@ dependencies {
     testImplementation(libs.micrometer.registry.prometheus)
     // A real OpenTelemetry SDK that keeps spans in memory: the trace from request to message (AC-10).
     testImplementation(libs.opentelemetry.sdk.testing)
+    testImplementation(testFixtures(project(":libs:platform-starter")))   // OtelCollector (PLT-08)
     // The contract check: the sent body against components.schemas.Envelope of contracts/asyncapi/events.yaml.
     testImplementation(libs.json.schema.validator)
     testImplementation(libs.snakeyaml)                  // events.yaml uses YAML anchors; SnakeYAML resolves them

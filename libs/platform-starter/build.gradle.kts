@@ -27,8 +27,11 @@ dependencies {
 
     annotationProcessor(libs.spring.boot.configuration.processor)
 
-    // Test fixtures: ErrorSchema, shared by the tests of every service.
+    // Test fixtures: ErrorSchema, shared by the tests of every service; OtelCollector and CollectorConfig (PLT-08)
+    // for tests with the OpenTelemetry agent (sparta.agent-test).
     testFixturesImplementation(libs.json.schema.validator)
+    testFixturesApi(libs.testcontainers.junit)
+    testFixturesImplementation(libs.snakeyaml)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
     // Database exceptions to throw in tests, without starting JPA.

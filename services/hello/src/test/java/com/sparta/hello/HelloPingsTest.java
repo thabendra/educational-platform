@@ -135,7 +135,7 @@ class HelloPingsTest {
         String log = output.getOut().lines().filter(l -> l.contains("\"event\":\"constraint.unhandled\""))
                 .findFirst().orElseThrow(() -> new AssertionError("no constraint.unhandled log:\n" + output.getOut()));
         assertThat(log).contains("\"level\":\"ERROR\"").contains("\"constraint\":\"hello_ping_pk\"")
-                .contains("\"requestId\":\"" + REQUEST_ID + "\"");
+                .contains("\"request_id\":\"" + REQUEST_ID + "\"");
     }
 
     @Test

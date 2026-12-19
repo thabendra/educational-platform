@@ -16,6 +16,14 @@ database:
 redis:
   hostPrefix: sparta-redis-  # sparta-redis-<service>, port 6379
 
+# OpenTelemetry (PLT-08): up.sh always runs the collector in the platform namespace; it sends to the Grafana
+# stack with --with observability, otherwise only to its debug output.
+otel:
+  endpoint: http://otel-collector.platform:4317
+  environment: local
+  sampleRatio: "1.0"            # shared.observability.trace-sample-ratio
+  metricExportIntervalSec: 30   # shared.observability.metric-export-interval-sec
+
 # Locally there is no KEDA (the Worker runs 1 pod) and no CDN (§9.3).
 keda:
   enabled: false

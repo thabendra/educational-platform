@@ -268,15 +268,17 @@ EOF
 }
 step "container names from pods" check_container_dns
 
-# ── 10. Optional: Linkerd (mesh TLS) and the Grafana stack. ──────────────────────────────────
+# ── 10. Optional: Linkerd (mesh TLS) and the Grafana stack; always the OpenTelemetry collector. ──
 if $WITH_LINKERD; then
   . "$LOCAL_DIR/scripts/linkerd.sh"
   step "linkerd" install_linkerd
 fi
+. "$LOCAL_DIR/scripts/observability.sh"
 if $WITH_OBSERVABILITY; then
-  . "$LOCAL_DIR/scripts/observability.sh"
   step "observability" install_observability
 fi
+# After the stack, so its exporters have somewhere to send (PLT-08). Without the stack: debug exporter only.
+step "otel collector" install_collector "$WITH_OBSERVABILITY"
 
 # ── 11. Summary. ──────────────────────────────────────────────────────────────────────────────
 echo

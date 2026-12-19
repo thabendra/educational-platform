@@ -94,7 +94,7 @@ public class JobsEndpoint {
     }
 
     private static WebEndpointResponse<Object> error(ErrorCode code) {
-        String requestId = MDC.get("requestId");
+        String requestId = MDC.get("request_id");   // RequestIds.MDC_KEY of platform-starter (PLT-08)
         return new WebEndpointResponse<>(
                 RestErrorMapper.toReply(code, null, null, requestId != null ? requestId : Ids.newId().toString()),
                 code.httpStatus());

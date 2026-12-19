@@ -157,7 +157,7 @@ class HelloApiTest {
         Response reply = given().header("X-Request-Id", ID).get("/hello/fail");
         expectError(reply, 500, "INTERNAL_ERROR");
         assertThat(reply.asString()).doesNotContain("on purpose").doesNotContain("Exception").doesNotContain("at com.");
-        assertThat(output.getOut()).contains("\"level\":\"ERROR\"").contains("\"requestId\":\"" + ID + "\"")
+        assertThat(output.getOut()).contains("\"level\":\"ERROR\"").contains("\"request_id\":\"" + ID + "\"")
                 .contains("\"event\":\"request.failed\"").contains("hello/fail was called on purpose")
                 .contains("at com.sparta.hello.HelloController.fail");
     }

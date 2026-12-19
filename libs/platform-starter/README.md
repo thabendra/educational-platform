@@ -19,7 +19,79 @@ dependencies { implementation(project(":libs:platform-starter")) }
 | Database | JPA only maps (`ddl-auto=validate`, `open-in-view=false`, batch fetch 50); Flyway off in the app. Flyway reads `db/common`, then `db/outbox` when the service has `libs/platform-outbox` (PLT-04), `db/listener` when it has `libs/platform-listener` (PLT-05), `db/jobs` when it has `libs/platform-jobs`, then `db/migration`. Pool size, connect timeout and `statement_timeout` from the catalogue. |
 | Migrate-only | `SPARTA_MIGRATE_ONLY=true`: no servers, Flyway runs, the process exits. Used by the chart's Flyway Job. |
 | Shutdown | Graceful: running requests finish within `sparta.service.shutdown-grace-sec`. |
-| Logs | One JSON object per line: time, level, service, requestId, traceId, message, then the event's fields. |
+| Logs | One JSON object per line on stdout, secret fields masked; the OpenTelemetry agent sends the same records to the collector (PLT-08). See **Logging rules** below. |
 
-Shared test helper (test fixtures): `com.sparta.platform.testing.ErrorSchema.assertValid(json)` checks a
-reply against the `Error` schema. Use it with `testImplementation(testFixtures(project(":libs:platform-starter")))`.
+## Logging rules (PLT-08)
+
+Every service logs the same way, so one request can be followed across all services and no log ever holds a secret
+or personal data (NFR-MA-01, NFR-SE-10, NFR-PR-07).
+
+### Format
+
+One JSON object per line on stdout (`SpartaJsonLogFormatter`), and the same record over OTLP to the collector
+(the agent's logback appender), with the log context and the key-value pairs as attributes:
+
+| Field | What |
+|-------|------|
+| `@timestamp` | UTC, milliseconds |
+| `level`, `service`, `logger`, `message` | |
+| `request_id`, `trace_id`, `span_id` | from the log context: the request-id filter, gRPC interceptor or listener sets `request_id`; the agent sets `trace_id` and `span_id` |
+| `user_id`, `event_id` | when known (`event_id` while a listener handles an event) |
+| `event` and the event's own fields | as the spec lists them under `observability.logs`, e.g. `event=signup.started` |
+| `error.stack` | the stack trace, on the one ERROR line of an exception |
+
+Rules:
+
+- `message` is a short fixed sentence; the variable parts are **fields**, never glued into the text:
+  `log.atInfo().addKeyValue("event", "signup.started").addKeyValue("userId", id).log("signup.started")`.
+- At INFO only the events and fields each spec lists under `observability.logs`; nothing else.
+- Levels: **ERROR** a person must look; **WARN** a handled problem worth counting; **INFO** one line per important
+  business step; **DEBUG** off on AWS.
+- An exception is logged once, at ERROR, with its stack trace. Never log and re-throw the same exception.
+- Log user ids, never passwords, codes, tokens, cookies, email addresses, names, chat or doubt text, or request and
+  response bodies. Choose each field on purpose; never log a whole object or body.
+- An error code is the field `errorCode` (never `code`). One-time codes are never put in any field.
+- An email address may be logged as `emailDomain` only.
+
+### Masking: two layers
+
+1. **In the service** (`LogMasking`): a field named `password`, `passwordConfirm`, `currentPassword`, `newPassword`,
+   `newPasswordConfirm`, `otp`, `verificationCode`, `resetCode`, `inviteCode`, `token`, `accessToken`,
+   `refreshToken`, `resetToken`, `uploadToken`, `authorization`, `cookie`, `x-upload-token`, `email`, `firstName`,
+   `lastName`, `body` or `text`, in any case, is written as `***`.
+2. **In the collector** (`transform/mask` in `deploy/helm/otel-collector/values.yaml`): the same keys in any case
+   become `***` in the OTLP records, and text that looks like a JWT, a bearer token or an email address becomes
+   `[REDACTED]` in log bodies and in log and span attributes. Layer 2 does not apply to stdout (`kubectl logs`).
+
+`CollectorMaskingConfigTest` keeps the two key lists equal: add a key to both, or the build fails. The masking is a
+safety net; the rules above are what keep secrets out.
+
+### What the agent never records
+
+HTTP headers, request bodies, and SQL parameter values (SQL shows `?`). Spans for `/actuator/**` are dropped by the
+collector. The agent's own AWS SDK messaging propagation is off, so a message carries exactly one `traceparent`
+(the outbox's); note that the AWS SDK instrumentation still sends `X-Amzn-Trace-Id`, which SQS keeps as the system
+attribute `AWSTraceHeader`. Agent settings: `deploy/docker/otel-agent.properties` (the same everywhere) and the chart's
+`_otel-env.tpl` (per environment).
+
+## Test helpers (test fixtures)
+
+Use them with `testImplementation(testFixtures(project(":libs:platform-starter")))`.
+
+- `ErrorSchema.assertValid(json)` checks a reply against the `Error` schema.
+- `OtelCollector` (PLT-08): a collector in Testcontainers with the processors of the real `values.yaml`, writing to
+  files the test reads back (`spans()`, `logs()`, `metrics()`, `await(...)`). For tests tagged `@Tag("agent")`, which
+  the `sparta.agent-test` Gradle plugin runs in `agentTest` with the OpenTelemetry agent attached:
+  `./gradlew :services:hello:agentTest`. Examples: `ObservabilityAgentTest` (hello), `OutboxAgentTest`.
+
+## Log inspection
+
+`./gradlew test agentTest logInspection` fails when any test's output holds a JWT, a bearer token, an email address or a
+known test secret. Secrets, allowed text and tests that log secrets on purpose: `deploy/ci/log-inspection.txt`.
+
+## Seeing it locally
+
+`deploy/local/scripts/up.sh --with observability`, deploy a service, then
+`kubectl --context kind-sparta -n platform port-forward svc/grafana 3000:80` and open http://localhost:3000:
+Explore → Tempo → `{ span.sparta.request_id = "<X-Request-Id>" }`; a Loki line's `trace_id` opens its trace.
+`deploy/local/scripts/check-observability.sh` checks it all end to end.

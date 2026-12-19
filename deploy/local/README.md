@@ -19,6 +19,7 @@ All from the repository root, in bash (Git Bash on Windows).
 | `deploy/local/scripts/up.sh` | Starts everything. Safe to run again: steps that are done say `SKIPPED`. |
 | `deploy/local/scripts/up.sh --with linkerd` | Also installs Linkerd (mutual TLS between pods). |
 | `deploy/local/scripts/up.sh --with observability` | Also installs Prometheus, Loki, Tempo, Grafana and Mailpit. |
+| `deploy/local/scripts/check-observability.sh` | Checks traces, logs, masking and a stopped collector end to end (PLT-08); needs `--with observability` and hello. |
 | `deploy/local/scripts/deploy.sh <service>` | Builds the image, pushes it to `localhost:5001`, installs the chart by digest; the Flyway Job runs first. Extra Helm arguments go after the name, e.g. `deploy.sh hello --set replicas=2`. |
 | `deploy/local/scripts/status.sh` | Containers, nodes with their zones, pods. |
 | `deploy/local/scripts/down.sh` | Stops for the day. Data and cluster are kept; `up.sh` is back in about a minute. |

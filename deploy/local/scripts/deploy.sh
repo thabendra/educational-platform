@@ -50,7 +50,7 @@ install_chart() {
   [ -f "$chart/values-local.yaml" ] && local_values="-f $chart/values-local.yaml"
   h upgrade --install "$service" "$chart" -n sparta \
     -f "$ROOT/deploy/helm/values/local.yaml" $local_values \
-    --set image.repository="$image" --set image.digest="$digest" \
+    --set image.repository="$image" --set image.digest="$digest" --set-string version="$commit" \
     "$@" --wait --timeout 10m >/dev/null
 }
 step "helm upgrade $service" install_chart "$@"

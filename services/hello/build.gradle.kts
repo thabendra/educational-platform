@@ -1,6 +1,7 @@
 // hello: the sample service that proves the PLT-01 template works.
 plugins {
     id("sparta.java-service")
+    id("sparta.agent-test")   // ObservabilityAgentTest runs with the OpenTelemetry agent (PLT-08)
 }
 
 description = "SPARTA hello sample service"
