@@ -1,5 +1,5 @@
 # One service's pipeline (PLT-09, A-25), called by ci.yml for every affected service.
-# Pull request stage: build-test, sonar, security, chart. Later steps of PLT-09 add image and smoke on main.
+# Pull request stage: build-test, sonar, security, chart. On main also image (NFR-MA-06); smoke comes later.
 name: service
 
 on:
@@ -71,8 +71,6 @@ jobs:
             services/${{ inputs.service }}/build/reports/jacoco/test/jacocoTestReport.xml
           retention-days: 1
 
-  # SonarQube Community as a temporary server in this job (NFR-MA-11, A-33): fails on any open BLOCKER or HIGH issue
-  # or HIGH-probability security hotspot in the whole service; the list goes to the job summary.
   # Step 4: the service chart lints and renders, with local values and in aws mode, into manifests the Kubernetes
   # API accepts (kubeconform). Runs beside build-test: it needs no build.
   chart:
@@ -91,6 +89,8 @@ jobs:
           SERVICE: ${{ inputs.service }}
         run: bash deploy/ci/chart-check.sh "services/${SERVICE}/chart"
 
+  # SonarQube Community as a temporary server in this job (NFR-MA-11, A-33): fails on any open BLOCKER or HIGH issue
+  # or HIGH-probability security hotspot in the whole service; the list goes to the job summary.
   sonar:
     name: sonar
     needs: build-test
@@ -139,3 +139,141 @@ jobs:
         run: >-
           bash deploy/ci/security-scan.sh deps "$SERVICE" "services/${SERVICE}/gradle.lockfile"
           libs/*/gradle.lockfile settings-gradle.lockfile
+
+  # Step 6, main only (NFR-MA-06): the one image of this commit, built once and referenced by digest from then on.
+  # Scanned before it is pushed, so a vulnerable image is never pullable. A rerun of the same commit finds the tag
+  # on GHCR and reuses that digest; it never makes a second one. Provenance and SBOM attestations (Sigstore, no keys
+  # to keep) are stored in GitHub and on the image: gh attestation verify oci://<image>@<digest> --owner <owner>.
+  # The template is not a service: it gets no image.
+  image:
+    name: image
+    needs: [build-test, sonar, security, chart]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(inputs.service, '_')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write       # push to ghcr.io with the job's own token
+      id-token: write       # Sigstore signing certificate for the attestations
+      attestations: write   # store the attestations in GitHub
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Image name
+        id: name
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SERVICE: ${{ inputs.service }}
+        run: echo "image=ghcr.io/${OWNER,,}/sparta-${SERVICE}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Already pushed?
+        id: existing
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          TAG: ${{ github.sha }}
+        run: |
+          if digest="$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' 2>/dev/null \
+              | jq -r .digest)" && [ -n "$digest" ]; then
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$TAG is already on GHCR ($digest): reused, not built again." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.existing.outputs.digest == ''
+      - name: Build
+        if: steps.existing.outputs.digest == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.service
+          build-args: |
+            SERVICE=${{ inputs.service }}
+            GIT_COMMIT=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+          tags: ${{ steps.name.outputs.image }}:${{ github.sha }}
+          load: true                 # into the runner's Docker, for the scan; pushed only after it
+          push: false
+          provenance: false          # our own attestation below, signed and stored by GitHub
+          cache-from: type=gha,scope=image-${{ inputs.service }}
+          cache-to: type=gha,scope=image-${{ inputs.service }},mode=max
+      # Its own cache key: the image scan also needs Trivy's Java database, which the lockfile scans don't.
+      - name: Trivy database cache key
+        if: steps.existing.outputs.digest == ''
+        id: trivy-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.existing.outputs.digest == ''
+        with:
+          path: ~/.cache/trivy
+          key: trivy-image-db-${{ steps.trivy-day.outputs.day }}
+          restore-keys: trivy-image-db-
+      - name: Scan the image (Trivy)
+        if: steps.existing.outputs.digest == ''
+        env:
+          SERVICE: ${{ inputs.service }}
+          IMAGE: ${{ steps.name.outputs.image }}
+          TAG: ${{ github.sha }}
+        run: bash deploy/ci/security-scan.sh image "$SERVICE" "$IMAGE:$TAG"
+      - name: Push
+        id: push
+        if: steps.existing.outputs.digest == ''
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          TAG: ${{ github.sha }}
+        run: |
+          docker push --quiet "$IMAGE:$TAG"
+          echo "digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)" \
+            >> "$GITHUB_OUTPUT"
+      - name: Digest
+        id: digest
+        env:
+          PUSHED: ${{ steps.push.outputs.digest }}
+          EXISTING: ${{ steps.existing.outputs.digest }}
+        run: |
+          digest="${PUSHED:-$EXISTING}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for the image"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: SBOM (Syft)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.name.outputs.image }}@${{ steps.digest.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Provenance attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+      - name: SBOM attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          TAG: ${{ github.sha }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          {
+            echo "### Image"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Tag | \`$IMAGE:$TAG\` |"
+            echo "| Digest (deploy this) | \`$IMAGE@$DIGEST\` |"
+            echo "| Attestations | build provenance, SBOM (SPDX) |"
+            echo "| Check | \`gh attestation verify oci://$IMAGE@$DIGEST --owner $OWNER\` |"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"

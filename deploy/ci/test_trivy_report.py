@@ -71,6 +71,18 @@ class TrivyReportTest(unittest.TestCase):
                       f"`{OUTBOX}` |", written)
         self.assertIn("No HIGH or CRITICAL vulnerability.", written)
 
+    def test_an_image_report(self):  # AC-10: the image is scanned before it is pushed
+        image = {"Results": [
+            {"Target": "ghcr.io/o/sparta-hello:abc (ubuntu 24.04)", "Type": "ubuntu",
+             "Vulnerabilities": [vuln("CVE-2026-1", "libssl3t64", "3.0.13-0ubuntu3.5", "3.0.13-0ubuntu3.6")]},
+            {"Target": "app/BOOT-INF/lib/netty-codec-4.2.1.jar", "Type": "jar"},
+        ]}
+        fixable, unfixed, scanned = tr.evaluate(image)
+        self.assertEqual((1, 0, 2), (len(fixable), len(unfixed), scanned))
+        text = tr.report("hello", fixable, unfixed, scanned, image=True)
+        self.assertIn("### Image (Trivy): hello", text)
+        self.assertIn("| HIGH | CVE-2026-1 | `libssl3t64` | 3.0.13-0ubuntu3.5 | 3.0.13-0ubuntu3.6 |", text)
+
 
 if __name__ == "__main__":
     unittest.main()

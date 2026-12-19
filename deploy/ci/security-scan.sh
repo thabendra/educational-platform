@@ -6,6 +6,8 @@
 #   deploy/ci/security-scan.sh deps <name> <lockfile>...  Trivy over exactly these gradle.lockfile(s); fails on a
 #                                                         HIGH or CRITICAL vulnerability that has a fixed version
 #                                                         (deploy/ci/trivy-report.py); accepted findings: .trivyignore
+#   deploy/ci/security-scan.sh image <name> <image>       Trivy over an image of the local Docker (operating system
+#                                                         packages and jars), same rules; main's image job, before push
 #
 # e.g.  deploy/ci/security-scan.sh secrets origin/main..HEAD
 #       deploy/ci/security-scan.sh deps hello services/hello/gradle.lockfile libs/*/gradle.lockfile settings-gradle.lockfile
@@ -92,8 +94,34 @@ deps() {
   exit "$status"
 }
 
+image() {
+  # The image from the local Docker (built, not pushed yet): saved to a file, so Trivy needs no Docker socket.
+  # The jars need Trivy's Java database (about 1 GB, cached). On a slow line, check only the operating system:
+  # TRIVY_IMAGE_ARGS="--pkg-types os" deploy/ci/security-scan.sh image hello sparta-hello:local
+  local name="$1" ref="$2" out cache="${TRIVY_CACHE_DIR:-$HOME/.cache/trivy}" extra=()
+  read -r -a extra <<<"${TRIVY_IMAGE_ARGS:-}"
+  out="$(mktemp -d)"
+  mkdir -p "$cache"
+  if [ -f "$ROOT/.trivyignore" ]; then cp "$ROOT/.trivyignore" "$out/.trivyignore"; else : >"$out/.trivyignore"; fi
+  docker save "$ref" -o "$out/image.tar"
+
+  MSYS_NO_PATHCONV=1 docker run --rm -v "$(host_path "$out"):/out" -v "$(host_path "$cache"):/cache" \
+    "$TRIVY" image --quiet --timeout 15m --cache-dir /cache --input /out/image.tar "${extra[@]}" \
+    --db-repository ghcr.io/aquasecurity/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2 \
+    --java-db-repository ghcr.io/aquasecurity/trivy-java-db:1,public.ecr.aws/aquasecurity/trivy-java-db:1 \
+    --scanners vuln --severity HIGH,CRITICAL --ignorefile /out/.trivyignore \
+    --format json --output /out/trivy.json
+
+  local status=0
+  python3 "$ROOT/deploy/ci/trivy-report.py" --image --name "$name" ${SUMMARY:+--summary "$SUMMARY"} \
+    "$out/trivy.json" || status=$?
+  rm -rf "$out"
+  exit "$status"
+}
+
 case "${1:-}" in
   secrets) shift; secrets "$@" ;;
   deps) shift; [ $# -ge 2 ] || { echo "usage: $0 deps <name> <lockfile>..." >&2; exit 2; }; deps "$@" ;;
-  *) echo "usage: $0 secrets [<git log range>] | deps <name> <lockfile>..." >&2; exit 2 ;;
+  image) shift; [ $# -eq 2 ] || { echo "usage: $0 image <name> <image>" >&2; exit 2; }; image "$@" ;;
+  *) echo "usage: $0 secrets [<git log range>] | deps <name> <lockfile>... | image <name> <image>" >&2; exit 2 ;;
 esac

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Which Trivy findings fail the build, and the job-summary report (PLT-09, NFR-SE-11). Called by security-scan.sh.
 
-    python3 deploy/ci/trivy-report.py --name hello [--summary FILE] trivy.json
+    python3 deploy/ci/trivy-report.py --name hello [--image] [--summary FILE] trivy.json
+
+--image: the report of an image scan (operating-system packages and the jars inside), not of lockfiles.
 
 Exit code 1 when a HIGH or CRITICAL vulnerability has a fixed version: upgrade it (a version floor in
 gradle/libs.versions.toml, then ./gradlew resolveAndLockAll --write-locks), or accept it in .trivyignore with a reason
@@ -36,9 +38,13 @@ def _row(target, vuln):
             f"{vuln.get('InstalledVersion')} | {vuln.get('FixedVersion') or 'none yet'} | `{target}` |")
 
 
-def report(name, fixable, unfixed, scanned):
-    lines = [f"### Dependencies (Trivy): {name}", "", f"{scanned} lockfile(s) scanned.", ""]
-    header = ["| Severity | Vulnerability | Package | Locked | Fixed in | Lockfile |", "|---|---|---|---|---|---|"]
+def report(name, fixable, unfixed, scanned, image=False):
+    if image:
+        lines = [f"### Image (Trivy): {name}", "", f"{scanned} part(s) scanned (operating system, jars).", ""]
+        header = ["| Severity | Vulnerability | Package | Installed | Fixed in | Where |", "|---|---|---|---|---|---|"]
+    else:
+        lines = [f"### Dependencies (Trivy): {name}", "", f"{scanned} lockfile(s) scanned.", ""]
+        header = ["| Severity | Vulnerability | Package | Locked | Fixed in | Lockfile |", "|---|---|---|---|---|---|"]
     if fixable:
         lines += [f"**{len(fixable)} HIGH or CRITICAL with a fix: upgrade, or accept in .trivyignore with a reason "
                   "and an expiry date.**", ""] + header + [_row(t, v) for t, v in fixable] + [""]
@@ -54,12 +60,13 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--name", required=True)
     parser.add_argument("--expected", type=int, default=0, help="lockfiles handed to Trivy; fewer scanned fails")
+    parser.add_argument("--image", action="store_true", help="an image scan, not lockfiles")
     parser.add_argument("--summary", help="append the Markdown report here (default: stdout)")
     parser.add_argument("report", help="trivy --format json output")
     args = parser.parse_args(argv)
     with open(args.report, encoding="utf-8") as file:
         fixable, unfixed, scanned = evaluate(json.load(file))
-    text = report(args.name, fixable, unfixed, scanned)
+    text = report(args.name, fixable, unfixed, scanned, args.image)
     if scanned < args.expected:
         text += f"\n**Only {scanned} of {args.expected} lockfiles were scanned.**\n"
     if args.summary:
