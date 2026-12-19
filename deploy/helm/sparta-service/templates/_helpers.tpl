@@ -52,23 +52,7 @@ terminationGracePeriodSec: {{ $s.terminationGracePeriodSec | default 30 }}
 {{- $r.host | default (printf "%s%s" ($r.hostPrefix | default "redis-") (include "sparta-service.name" .)) -}}
 {{- end -}}
 
-{{/* OpenTelemetry: send to the collector when one is set; otherwise keep trace ids in logs only. */}}
-{{- define "sparta-service.otelEnv" -}}
-- name: OTEL_SERVICE_NAME
-  value: {{ include "sparta-service.name" . | quote }}
-{{- $otel := .Values.otel | default dict }}
-{{- if $otel.endpoint }}
-- name: OTEL_EXPORTER_OTLP_ENDPOINT
-  value: {{ $otel.endpoint | quote }}
-{{- else }}
-- name: OTEL_TRACES_EXPORTER
-  value: none
-- name: OTEL_METRICS_EXPORTER
-  value: none
-- name: OTEL_LOGS_EXPORTER
-  value: none
-{{- end }}
-{{- end -}}
+{{/* OpenTelemetry settings: sparta-service.otelEnv in _otel-env.tpl (PLT-08). */}}
 
 {{- define "sparta-service.podSecurityContext" -}}
 runAsNonRoot: true

@@ -16,6 +16,12 @@ database:
 redis:
   hostPrefix: sparta-redis-  # sparta-redis-<service>, port 6379
 
+# OpenTelemetry (PLT-08): the endpoint is set once the collector runs in the platform namespace.
+otel:
+  environment: local
+  sampleRatio: "1.0"            # shared.observability.trace-sample-ratio
+  metricExportIntervalSec: 30   # shared.observability.metric-export-interval-sec
+
 # Locally there is no KEDA (the Worker runs 1 pod) and no CDN (§9.3).
 keda:
   enabled: false
