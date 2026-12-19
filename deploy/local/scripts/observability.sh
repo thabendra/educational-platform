@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
-# The Grafana stack on kind (up.sh --with observability): Prometheus, Loki, Tempo and Grafana in
-# the platform namespace, small enough for a laptop. Dashboards and alerts are PLT-17; how the
-# services send traces and logs is PLT-08. Sourced by up.sh.
+# Telemetry on kind. Sourced by up.sh.
+#   install_observability  (--with observability): Prometheus, Loki, Tempo and Grafana in the platform
+#                          namespace, small enough for a laptop. Dashboards and alerts are PLT-17.
+#   install_collector      (always, PLT-08): the OpenTelemetry collector every service sends to. Without the
+#                          stack it only prints to its debug exporter, so services start the same way.
 
 OBS_VALUES="$LOCAL_DIR/platform/observability"
+COLLECTOR_VALUES="$ROOT/deploy/helm/otel-collector"
 
-install_chart_once() {   # install_chart_once <release> <chart> <repo> <version> <values file>
-  local installed
-  installed="$(h list -n platform -f "^$1\$" -o json 2>/dev/null | sed -n "s/.*\"chart\":\"$2-\([^\"]*\)\".*/\1/p")"
-  [ "$installed" = "$4" ] && return $SKIP
-  h upgrade --install "$1" "$2" --repo "$3" --version "$4" -n platform -f "$5" --wait --timeout 10m >/dev/null
+# install_chart_once <release> <chart> <repo> <version> <values file>...
+# Skips when the release already runs this chart version with the same values files (their checksum is kept
+# as a release label), so a changed values file is applied by the next up.sh.
+install_chart_once() {
+  local release="$1" chart="$2" repo="$3" version="$4"; shift 4
+  local sum installed_version installed_sum file values=()
+  sum="$(cat "$@" | sha256sum | cut -c1-16)"
+  for file in "$@"; do values+=(-f "$file"); done
+  installed_version="$(h list -n platform -f "^$release\$" -o json 2>/dev/null | sed -n "s/.*\"chart\":\"$chart-\([^\"]*\)\".*/\1/p")"
+  installed_sum="$(h get metadata "$release" -n platform -o json 2>/dev/null | sed -n 's/.*"values-sum":"\([^"]*\)".*/\1/p')"
+  [ "$installed_version" = "$version" ] && [ "$installed_sum" = "$sum" ] && return $SKIP
+  h upgrade --install "$release" "$chart" --repo "$repo" --version "$version" -n platform "${values[@]}" \
+    --labels "values-sum=$sum" --wait --timeout 10m >/dev/null
 }
 
 install_observability() {
@@ -26,4 +37,12 @@ install_observability() {
   done
   say "Grafana: run 'kubectl --context $CONTEXT -n platform port-forward svc/grafana 3000:80', then open http://localhost:3000"
   $changed || return $SKIP
+}
+
+# install_collector <with stack: true|false>
+install_collector() {
+  local files=("$COLLECTOR_VALUES/values.yaml")
+  [ "$1" = true ] && files+=("$COLLECTOR_VALUES/values-local.yaml")
+  install_chart_once otel-collector opentelemetry-collector https://open-telemetry.github.io/opentelemetry-helm-charts \
+    "$OTEL_COLLECTOR_CHART_VERSION" "${files[@]}"
 }

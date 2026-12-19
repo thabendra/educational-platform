@@ -79,5 +79,7 @@ val dockerTests = gradle.sharedServices.registerIfAbsent<DockerTestsLock, BuildS
 tasks.withType(Test::class.java).configureEach {
     useJUnitPlatform()
     systemProperty("user.timezone", "UTC")
+    // Tests that read files outside their module (for example deploy/helm/otel-collector, PLT-08) find the repo here.
+    systemProperty("sparta.repo-root", rootProject.projectDir.absolutePath)
     usesService(dockerTests)
 }

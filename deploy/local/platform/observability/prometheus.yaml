@@ -1,9 +1,15 @@
-# Prometheus for the local cluster: the server only, 2 days of data (PLT-02 --with observability).
+# Prometheus for the local cluster: the server only (PLT-02 --with observability).
+# Metrics arrive from the OpenTelemetry collector by remote write (PLT-08); Prometheus itself scrapes only the
+# pods annotated prometheus.io/scrape (the collector's own otelcol_* metrics) and kube-state-metrics.
+# Data is on an emptyDir: a pod restart starts empty, so the retention is an upper bound.
 alertmanager: {enabled: false}
 prometheus-pushgateway: {enabled: false}
 prometheus-node-exporter: {enabled: false}
 kube-state-metrics: {enabled: true}
 server:
-  retention: 2d
+  retention: 15d                       # shared.observability.metric-retention-days
+  extraFlags:
+    - web.enable-lifecycle
+    - web.enable-remote-write-receiver # the collector's prometheusremotewrite exporter
   persistentVolume: {enabled: false}
   resources: {requests: {cpu: 50m, memory: 256Mi}}

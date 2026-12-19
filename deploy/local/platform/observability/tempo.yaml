@@ -1,6 +1,7 @@
-# Tempo as one process, traces kept a day (PLT-02 --with observability).
+# Tempo as one process (PLT-02 --with observability). Traces arrive from the OpenTelemetry collector over
+# OTLP gRPC (PLT-08); search by attribute sparta.request_id.
 tempo:
-  retention: 24h
+  retention: 168h                     # 7 days, shared.observability.trace-retention-days
   receivers:
     otlp:
       protocols:

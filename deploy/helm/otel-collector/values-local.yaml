@@ -1,0 +1,21 @@
+# Local cluster with --with observability (PLT-02): traces to Tempo, metrics to Prometheus, logs to Loki,
+# all in the platform namespace (deploy/local/platform/observability). Used on top of values.yaml.
+
+config:
+  exporters:
+    otlp/tempo:
+      endpoint: tempo.platform.svc:4317
+      tls: {insecure: true}               # inside the cluster; the mesh adds mTLS when Linkerd is on (A-17)
+    prometheusremotewrite:
+      endpoint: http://prometheus-server.platform.svc/api/v1/write
+    otlphttp/loki:
+      endpoint: http://loki.platform.svc:3100/otlp
+
+  service:
+    pipelines:
+      traces:
+        exporters: [otlp/tempo]
+      metrics:
+        exporters: [prometheusremotewrite]
+      logs:
+        exporters: [otlphttp/loki]
