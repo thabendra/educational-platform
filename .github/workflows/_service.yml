@@ -97,3 +97,27 @@ jobs:
         env:
           SERVICE: ${{ inputs.service }}
         run: bash deploy/ci/sonar-gate.sh scan ":services:${SERVICE}:sonar" "sparta-${SERVICE#_}"
+
+  # NFR-SE-11: Trivy over exactly the lockfiles this service builds with (its own, the libraries', the settings').
+  # HIGH or CRITICAL with a fixed version fails; without a fix it is listed; accepted ones: .trivyignore.
+  # Secrets (gitleaks) are scanned once per change in ci.yml, not per service.
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Trivy database cache key
+        id: trivy-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ steps.trivy-day.outputs.day }}
+          restore-keys: trivy-db-
+      - name: Dependencies (Trivy)
+        env:
+          SERVICE: ${{ inputs.service }}
+        run: >-
+          bash deploy/ci/security-scan.sh deps "$SERVICE" "services/${SERVICE}/gradle.lockfile"
+          libs/*/gradle.lockfile settings-gradle.lockfile

@@ -18,7 +18,7 @@ set -euo pipefail
 IMAGE="sonarqube:26.12.0.136340-community@sha256:823d10b1fb7b1524c9abd339f13caefbe52a5d1e26f5b3d436099b0aa7e941dc"
 NAME="sparta-sonar"
 URL="http://127.0.0.1:9000"
-SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+SUMMARY="${GITHUB_STEP_SUMMARY:-}"   # empty: reports go to the console
 
 start() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -85,13 +85,21 @@ scan() {
   # The answers go to files (SONAR_RAW_DIR keeps them for debugging); sonar-report.py decides what fails.
   local raw="${SONAR_RAW_DIR:-$(mktemp -d)}"
   mkdir -p "$raw"
-  api GET api/issues/search -u "admin:$password" -G --data-urlencode "components=$key"     --data-urlencode "impactSeverities=BLOCKER,HIGH" --data-urlencode "issueStatuses=OPEN,CONFIRMED"     --data-urlencode "ps=500" >"$raw/issues-high.json"
-  api GET api/issues/search -u "admin:$password" -G --data-urlencode "components=$key"     --data-urlencode "impactSoftwareQualities=SECURITY" --data-urlencode "impactSeverities=MEDIUM"     --data-urlencode "issueStatuses=OPEN,CONFIRMED" --data-urlencode "ps=500" >"$raw/issues-security.json"
-  api GET api/hotspots/search -u "admin:$password" -G --data-urlencode "project=$key"     --data-urlencode "status=TO_REVIEW" --data-urlencode "ps=500" >"$raw/hotspots.json"
-  api GET api/measures/component -u "admin:$password" -G --data-urlencode "component=$key"     --data-urlencode "metricKeys=files,ncloc,coverage" >"$raw/measures.json"
+  api GET api/issues/search -u "admin:$password" -G --data-urlencode "components=$key" \
+    --data-urlencode "impactSeverities=BLOCKER,HIGH" --data-urlencode "issueStatuses=OPEN,CONFIRMED" \
+    --data-urlencode "ps=500" >"$raw/issues-high.json"
+  api GET api/issues/search -u "admin:$password" -G --data-urlencode "components=$key" \
+    --data-urlencode "impactSoftwareQualities=SECURITY" --data-urlencode "impactSeverities=MEDIUM" \
+    --data-urlencode "issueStatuses=OPEN,CONFIRMED" --data-urlencode "ps=500" >"$raw/issues-security.json"
+  api GET api/hotspots/search -u "admin:$password" -G --data-urlencode "project=$key" \
+    --data-urlencode "status=TO_REVIEW" --data-urlencode "ps=500" >"$raw/hotspots.json"
+  api GET api/measures/component -u "admin:$password" -G --data-urlencode "component=$key" \
+    --data-urlencode "metricKeys=files,ncloc,coverage" >"$raw/measures.json"
 
   local found=0
-  python3 deploy/ci/sonar-report.py --key "$key" --gate "$gate" --hotspots "$raw/hotspots.json"     --measures "$raw/measures.json" --summary "$SUMMARY" "$raw/issues-high.json" "$raw/issues-security.json"     || found=1
+  python3 deploy/ci/sonar-report.py --key "$key" --gate "$gate" --hotspots "$raw/hotspots.json" \
+    --measures "$raw/measures.json" ${SUMMARY:+--summary "$SUMMARY"} \
+    "$raw/issues-high.json" "$raw/issues-security.json" || found=1
   [ -z "${SONAR_RAW_DIR:-}" ] && rm -rf "$raw"
   if [ "$gate" != 0 ] || [ "$found" != 0 ]; then
     exit 1

@@ -50,6 +50,9 @@ dependencies {
     // Security floors for libraries that come in through other libraries (Trivy, PLT-01 AC-10).
     constraints {
         add("implementation", lib("guava")) { because("CVE-2026-102554 in 33.4.8") }
+        add("implementation", lib("httpclient5")) { because("CVE-2026-40542 in 5.6") }
+        add("implementation", lib("httpcore5")) { because("CVE-2026-54399 in 5.4 and 5.4.2") }
+        add("implementation", lib("httpcore5-h2")) { because("CVE-2026-54428 in 5.4") }
     }
 }
 

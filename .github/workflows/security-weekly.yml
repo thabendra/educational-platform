@@ -1,0 +1,34 @@
+# Weekly security rescan (PLT-09, NFR-SE-09, NFR-SE-11). New CVEs are published every day, so a dependency that
+# passed its pull request can become vulnerable later; and a secret could have been pushed before gitleaks ran.
+# Also reviews .trivyignore: an entry past its expiry date fails here. The rescan of the main images comes with the
+# image stage (PLT-09, later step).
+name: security-weekly
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"     # Mondays 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Secrets in the whole history
+        run: bash deploy/ci/security-scan.sh secrets
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Every lockfile of the build (Trivy, fresh database)
+        run: >-
+          bash deploy/ci/security-scan.sh deps everything services/*/gradle.lockfile libs/*/gradle.lockfile
+          settings-gradle.lockfile deploy/local/postgres/gradle.lockfile

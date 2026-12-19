@@ -117,6 +117,15 @@ In CI only (pull requests and main), after `check`:
   hotspot; the list is in the job summary. Rules: `deploy/ci/sonar-report.py`. Locally (optional, the server takes
   several minutes to start the first time): `deploy/ci/sonar-gate.sh scan :services:hello:sonar sparta-hello`, then
   `deploy/ci/sonar-gate.sh stop`. Each scan needs a fresh server (it sets a one-time random admin password).
+- **Secrets** (`deploy/ci/security-scan.sh secrets <range>`, gitleaks): the commits of each pull request or push
+  (job `secrets` in `ci.yml`); the whole history weekly (`security-weekly.yml`). Values are redacted in the report. A
+  fake credential in a test must not look like a real key.
+- **Vulnerable dependencies** (`deploy/ci/security-scan.sh deps <name> <lockfile>...`, Trivy): each service's job
+  `security` scans its own lockfile plus the libraries' and the settings'; the `platform` job scans the libraries.
+  HIGH or CRITICAL with a fixed version fails; without a fix it is only listed (rules: `deploy/ci/trivy-report.py`).
+  Fix it with a version floor (`gradle/libs.versions.toml` and the `constraints` in `sparta.java-conventions`, then
+  `./gradlew resolveAndLockAll --write-locks`), or accept it in `.trivyignore` with a reason and an `exp:` date.
+  Locally: `deploy/ci/security-scan.sh deps hello services/hello/gradle.lockfile libs/*/gradle.lockfile`.
 
 ## Log inspection
 

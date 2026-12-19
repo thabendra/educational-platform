@@ -32,6 +32,9 @@ tasks.register("logInspection") {
     group = "verification"
     inputs.file(logRules)
     inputs.files(testResults)
+    // After every test task in the build, so it reads this run's results (a fresh CI runner has no others).
+    // Live collections: the subprojects' Test tasks are registered after this root script runs.
+    mustRunAfter(subprojects.map { it.tasks.withType(Test::class.java) })
     val rules = logRules
     val results = testResults
     doLast {
@@ -68,6 +71,11 @@ tasks.register("logInspection") {
         if (problems.isNotEmpty()) {
             throw GradleException("Log inspection found ${problems.size} line(s) with secrets or personal data " +
                 "(NFR-SE-10, NFR-PR-07):\n" + problems.take(50).joinToString("\n"))
+        }
+        // Nothing to read means the tests didn't run before it: never report that as clean (PLT-09).
+        if (inspected == 0) {
+            throw GradleException("Log inspection found no test results to read: run it with the tests, " +
+                "e.g. ./gradlew check logInspection")
         }
         logger.lifecycle("Log inspection: $inspected test result files, no secrets or personal data.")
     }

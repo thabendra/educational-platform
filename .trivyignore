@@ -1,0 +1,7 @@
+# Accepted Trivy findings (PLT-09, NFR-SE-11). Each line: the vulnerability id and an expiry date, with the reason in
+# a comment above it. After the date Trivy reports it again, so every acceptance is looked at once more.
+# Reviewed weekly (security-weekly.yml). Prefer a fix: a version floor in gradle/libs.versions.toml.
+#
+# Example:
+#   # Reason: no fixed version yet; only reachable through the admin import, which is off (owner, 2026-12-19).
+#   CVE-2026-00000 exp:2027-01-31
