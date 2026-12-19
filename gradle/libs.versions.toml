@@ -8,7 +8,7 @@ spring-cloud-aws = "4.0.2"
 springdoc = "3.0.3"
 protobuf-plugin = "0.9.5"
 opentelemetry-javaagent = "2.28.1"   # 2.21.0 has CVE-2026-33701 (critical, Trivy)
-json-schema-validator = "1.5.6"
+json-schema-validator = "3.0.9"
 rest-assured = "6.0.0"                # 5.x does not run on the Groovy 5 of Spring Boot 4
 # Security floor: Guava comes in through gRPC; 33.4.8 has CVE-2026-102554 (Trivy, PLT-01 AC-10).
 guava = "33.7.2-jre"
