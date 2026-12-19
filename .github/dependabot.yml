@@ -1,0 +1,40 @@
+# Dependabot (PLT-09): weekly pull requests for the pinned GitHub Actions (it keeps the commit and its "# vX"
+# comment together) and for the Gradle versions in gradle/libs.versions.toml. It rewrites the gradle.lockfile files
+# as well; when one is missed, the lock check of that pull request's CI fails, and ./gradlew resolveAndLockAll
+# --write-locks on the branch fixes it. One pull request per ecosystem and week, so CI runs once for the lot.
+# Not covered: the tool images pinned by digest inside deploy/ci/*.sh (buf, trivy, helm, ...): updated by hand;
+# the weekly Trivy rescan (security-weekly.yml) still covers the libraries.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Etc/UTC
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps(actions)"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: gradle
+    # The root build (libs.versions.toml, every module's lockfile) and the convention plugins.
+    directories:
+      - /
+      - /gradle/build-logic
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Etc/UTC
+    groups:
+      gradle:
+        patterns: ["*"]
+        # A major version may need code changes: each comes alone.
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(gradle)"
+    open-pull-requests-limit: 5

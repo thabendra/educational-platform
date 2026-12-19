@@ -29,6 +29,7 @@ jobs:
       services: ${{ steps.services.outputs.list }}
       platform: ${{ steps.filter.outputs.platform }}
       contracts: ${{ steps.filter.outputs.contracts }}
+      infra: ${{ steps.filter.outputs.infra }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - id: filter
@@ -58,6 +59,14 @@ jobs:
               - 'deploy/ci/error-catalogue-breaking.py'
               - 'deploy/ci/asyncapi-breaking.py'
               - '.github/workflows/contracts.yml'
+            infra:
+              - 'deploy/helm/**'
+              - 'deploy/terraform/**'
+              - 'services/*/chart/**'
+              - '.github/**'
+              - 'deploy/ci/chart-check.sh'
+              - 'deploy/ci/terraform-check.sh'
+              - 'deploy/ci/actions-pinned.py'
             platform:
               - *shared
               - 'deploy/local/postgres/**'
@@ -71,8 +80,8 @@ jobs:
       - id: services
         env:
           CHANGES: ${{ steps.filter.outputs.changes }}
-        # Only the service filters: drop "shared", "platform" and "contracts".
-        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform" and . != "contracts")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
+        # Only the service filters: drop "shared", "platform", "contracts" and "infra".
+        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform" and . != "contracts" and . != "infra")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
 
   # A pull request changes developer code or tests/, never both.
   pr-side:
@@ -175,6 +184,12 @@ jobs:
       # The pull request's base; for a push to main, what main was before it.
       base: ${{ github.event.pull_request.base.sha || github.event.before }}
 
+  # Charts, Terraform, and the workflows themselves (actionlint, actions pinned: AC-13) (infra.yml).
+  infra:
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    uses: ./.github/workflows/infra.yml
+
   service:
     needs: changes
     if: needs.changes.outputs.services != '[]' && needs.changes.outputs.services != ''
@@ -205,7 +220,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [changes, pr-side, secrets, contracts, platform, service, tester-tests]
+    needs: [changes, pr-side, secrets, contracts, infra, platform, service, tester-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

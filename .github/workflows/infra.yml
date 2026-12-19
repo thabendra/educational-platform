@@ -1,0 +1,56 @@
+# Infrastructure and workflow checks (PLT-09), called by ci.yml when charts, Terraform or the workflows change. Not
+# a workflow of its own with a path filter: GitHub never reports a required check for a skipped workflow, so ci.yml
+# calls it and ci-gate waits for it.
+#   workflows: actionlint (with shellcheck on every run: block) and every third-party action pinned to a commit (AC-13)
+#   charts:    every service chart, so a change of the library chart deploy/helm/sparta-service is checked on all
+#   terraform: fmt -check and validate of every environment; the plan comes with PLT-10
+name: infra
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  workflows:
+    name: workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: actionlint
+        run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: Every action pinned to a commit
+        if: ${{ !cancelled() }}
+        run: python3 deploy/ci/actions-pinned.py --summary "$GITHUB_STEP_SUMMARY"
+
+  charts:
+    name: charts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kubeconform
+          key: kubeconform-${{ hashFiles('deploy/ci/chart-check.sh') }}
+          restore-keys: kubeconform-
+      - name: Every service chart
+        run: bash deploy/ci/chart-check.sh services/*/chart
+
+  terraform:
+    name: terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/terraform-plugins
+          key: terraform-plugins-${{ hashFiles('deploy/terraform/**/*.tf') }}
+          restore-keys: terraform-plugins-
+      - name: fmt and validate
+        run: bash deploy/ci/terraform-check.sh
