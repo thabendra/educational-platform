@@ -1,0 +1,33 @@
+# Contract checks (PLT-09, NFR-CO-08, §7.1), called by ci.yml when contracts/** or these checks change. Not a
+# workflow of its own with a path filter: GitHub never reports a required check for a skipped workflow, so ci.yml
+# calls it and ci-gate waits for it. Every contract must still parse and break no caller compared with the base:
+# buf (proto), oasdiff (OpenAPI), graphql-inspector (GraphQL), asyncapi-breaking.py, the error-catalogue check. CON-02 and CON-03 add
+# their lint and generation steps here. There is no override switch: a breaking change is a new version instead.
+name: contracts
+
+on:
+  workflow_call:
+    inputs:
+      base:
+        description: "Commit to compare with (the pull request's base, or what main was before the push)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
+      - name: Contracts against the base
+        env:
+          BASE: ${{ inputs.base }}
+        run: bash deploy/ci/contract-checks.sh "$BASE"

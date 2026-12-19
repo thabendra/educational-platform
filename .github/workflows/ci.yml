@@ -28,6 +28,7 @@ jobs:
     outputs:
       services: ${{ steps.services.outputs.list }}
       platform: ${{ steps.filter.outputs.platform }}
+      contracts: ${{ steps.filter.outputs.contracts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - id: filter
@@ -51,6 +52,12 @@ jobs:
               - 'gradlew'
               - '.github/workflows/ci.yml'
               - '.github/workflows/_service.yml'
+            contracts:
+              - 'contracts/**'
+              - 'deploy/ci/contract-checks.sh'
+              - 'deploy/ci/error-catalogue-breaking.py'
+              - 'deploy/ci/asyncapi-breaking.py'
+              - '.github/workflows/contracts.yml'
             platform:
               - *shared
               - 'deploy/local/postgres/**'
@@ -64,8 +71,8 @@ jobs:
       - id: services
         env:
           CHANGES: ${{ steps.filter.outputs.changes }}
-        # Only the service filters: drop "shared" and "platform".
-        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
+        # Only the service filters: drop "shared", "platform" and "contracts".
+        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform" and . != "contracts")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
 
   # A pull request changes developer code or tests/, never both.
   pr-side:
@@ -159,6 +166,15 @@ jobs:
             deploy/local/postgres/build/reports/tests/
           retention-days: 7
 
+  # NFR-CO-08: a contract change must break no caller (contracts.yml).
+  contracts:
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    uses: ./.github/workflows/contracts.yml
+    with:
+      # The pull request's base; for a push to main, what main was before it.
+      base: ${{ github.event.pull_request.base.sha || github.event.before }}
+
   service:
     needs: changes
     if: needs.changes.outputs.services != '[]' && needs.changes.outputs.services != ''
@@ -189,7 +205,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [changes, pr-side, secrets, platform, service, tester-tests]
+    needs: [changes, pr-side, secrets, contracts, platform, service, tester-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
