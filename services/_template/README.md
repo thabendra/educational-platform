@@ -29,7 +29,8 @@ SPRING_DATASOURCE_PASSWORD=<local password> ./gradlew :services:_template:bootRu
 curl localhost:8081/actuator/health/readiness
 ```
 
-Tests: `./gradlew :services:_template:test` (needs Docker for Testcontainers).
+Tests: `./gradlew :services:_template:check` (needs Docker for Testcontainers): tests, coverage ≥ 70 %, the migration
+upgrade test and locked versions (see `libs/platform-starter/README.md`, Build gates).
 
 Image: `docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=_template --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t sparta/template:$(git rev-parse HEAD) .`
 

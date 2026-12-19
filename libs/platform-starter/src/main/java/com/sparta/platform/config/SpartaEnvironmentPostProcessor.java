@@ -3,6 +3,7 @@ package com.sparta.platform.config;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -164,6 +165,22 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         return classLoader != null && classLoader.getResource(folder) != null;
     }
 
+    /**
+     * The Flyway locations of a service, in order: the shared SQL of platform-core, then the migrations of the optional
+     * platform libraries the service has, then its own. Public for the migration upgrade test (PLT-09).
+     */
+    public static List<String> flywayLocations(ClassLoader classLoader) {
+        List<String> locations = new ArrayList<>();
+        locations.add("classpath:db/common");
+        for (String folder : List.of(OUTBOX_MIGRATIONS, LISTENER_MIGRATIONS, JOBS_MIGRATIONS)) {
+            if (has(classLoader, folder)) {
+                locations.add("classpath:" + folder);
+            }
+        }
+        locations.add("classpath:db/migration");
+        return locations;
+    }
+
     static Map<String, Object> platformDefaults() {
         return platformDefaults(ClassUtils.getDefaultClassLoader());
     }
@@ -173,9 +190,6 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
      * the service has.
      */
     static Map<String, Object> platformDefaults(ClassLoader classLoader) {
-        boolean outbox = has(classLoader, OUTBOX_MIGRATIONS);
-        boolean listener = has(classLoader, LISTENER_MIGRATIONS);
-        boolean jobs = has(classLoader, JOBS_MIGRATIONS);
         Map<String, Object> p = new LinkedHashMap<>();
         // Ports and shutdown (shared.service.*)
         p.put("server.port", "${sparta.service.http-port}");
@@ -233,11 +247,7 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then platform-outbox's outbox (PLT-04: V0_2),
         // platform-listener's processed_events (PLT-05: V0_3) and platform-jobs' job_lock (PLT-07: V0_5) in services
         // that have them, then the service's own migrations.
-        p.put("spring.flyway.locations", "classpath:db/common"
-                + (outbox ? ",classpath:" + OUTBOX_MIGRATIONS : "")
-                + (listener ? ",classpath:" + LISTENER_MIGRATIONS : "")
-                + (jobs ? ",classpath:" + JOBS_MIGRATIONS : "")
-                + ",classpath:db/migration");
+        p.put("spring.flyway.locations", String.join(",", flywayLocations(classLoader)));
 
         // Pool and timeouts
         p.put("spring.datasource.hikari.maximum-pool-size", "${sparta.service.db-pool-size}");

@@ -26,3 +26,6 @@ deploy/terraform/**/*.tfstate
 deploy/terraform/**/*.tfstate.*
 deploy/terraform/**/localstack_providers_override.tf
 deploy/terraform/**/.terraform.lock.hcl
+
+# SonarQube scanner cache (PLT-09)
+.sonar/

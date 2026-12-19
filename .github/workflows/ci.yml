@@ -46,6 +46,7 @@ jobs:
               - 'settings.gradle.kts'
               - 'build.gradle.kts'
               - 'gradle.properties'
+              - 'settings-gradle.lockfile'
               - 'gradlew'
               - '.github/workflows/ci.yml'
               - '.github/workflows/_service.yml'
@@ -84,7 +85,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.platform == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -96,6 +97,12 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: check
         run: ./gradlew --no-daemon --continue platformCheck logInspection
+      - name: SonarQube (libraries as sparta-libs)
+        run: bash deploy/ci/sonar-gate.sh scan :libs:sonar sparta-libs
+      - name: CI scripts' own tests
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
+          python3 -m unittest discover -s deploy/ci -p "test_*.py" -v
       - name: Test summary
         if: always()
         run: python3 deploy/ci/test-summary.py libs deploy >> "$GITHUB_STEP_SUMMARY"
@@ -106,6 +113,7 @@ jobs:
           name: test-reports-platform
           path: |
             libs/*/build/reports/tests/
+            libs/*/build/reports/jacoco/
             deploy/local/postgres/build/reports/tests/
           retention-days: 7
 

@@ -15,9 +15,13 @@ import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
+import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
+import org.gradle.testing.jacoco.tasks.JacocoReport
 
 plugins {
     java
+    jacoco
 }
 
 val catalog = extensions.getByType(VersionCatalogsExtension::class.java).named("libs")
@@ -82,4 +86,81 @@ tasks.withType(Test::class.java).configureEach {
     // Tests that read files outside their module (for example deploy/helm/otel-collector, PLT-08) find the repo here.
     systemProperty("sparta.repo-root", rootProject.projectDir.absolutePath)
     usesService(dockerTests)
+}
+
+// ── Coverage (PLT-09, NFR-MA-10): at least 70 % of the lines of business logic ────────────────────────────────
+// Every Test task (test, agentTest) records coverage; `check` fails below 70 %. Not business logic, so not counted:
+// the application class, Spring configuration and settings classes, DTOs, and any code generated into
+// build/generated/sources (error codes, gRPC stubs ...).
+extensions.configure(JacocoPluginExtension::class.java) {
+    toolVersion = catalog.findVersion("jacoco").get().requiredVersion
+}
+
+val coverageExclusions = listOf(
+    "**/*Application.class", "**/*Configuration.class", "**/*Configuration$*.class",
+    "**/*Properties.class", "**/*Properties$*.class", "**/config/**", "**/dto/**",
+)
+val generatedSources = layout.buildDirectory.dir("generated/sources")
+val coverageTests = tasks.matching { it.name == "test" || it.name == "agentTest" }
+
+/** Classes to measure: main classes minus the exclusions and minus everything compiled from generated sources. */
+val measuredClasses = files(provider {
+    val generated = generatedSources.get().asFile
+    val generatedClasses = if (!generated.isDirectory) emptyList() else generated.walkTopDown()
+        .filter { it.isFile && it.extension == "java" && !it.path.contains("annotationProcessor") }
+        .flatMap { source ->
+            val relative = source.relativeTo(generated).invariantSeparatorsPath   // <task>/java/main/com/...
+            val className = relative.split("/").drop(3).joinToString("/").removeSuffix(".java")
+            listOf("$className.class", "$className$*.class")
+        }.toList()
+    extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class.java).getByName("main").output.classesDirs
+        .map { dir -> fileTree(dir) { exclude(coverageExclusions + generatedClasses) } }
+})
+
+tasks.named("jacocoTestReport", JacocoReport::class.java) {
+    dependsOn(coverageTests)
+    executionData.setFrom(fileTree(layout.buildDirectory.dir("jacoco")) { include("*.exec") })
+    classDirectories.setFrom(measuredClasses)
+    reports {
+        xml.required.set(true)       // for SonarQube (PLT-09 sonar job)
+        html.required.set(true)
+    }
+}
+
+tasks.named("jacocoTestCoverageVerification", JacocoCoverageVerification::class.java) {
+    dependsOn(coverageTests)
+    executionData.setFrom(fileTree(layout.buildDirectory.dir("jacoco")) { include("*.exec") })
+    classDirectories.setFrom(measuredClasses)
+    onlyIf("has coverage data") { executionData.files.any { it.isFile } }
+    violationRules {
+        rule {
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = "0.70".toBigDecimal()
+            }
+        }
+    }
+    finalizedBy("jacocoTestReport")
+}
+
+tasks.named("check") { dependsOn("jacocoTestCoverageVerification") }
+
+// ── Dependency locking (PLT-09, NFR-SE-11): exact versions in gradle.lockfile ─────────────────────────────────
+// Builds and the Trivy scan see the same versions. A version that differs from the lockfile fails the build.
+// Update after changing a version:   ./gradlew resolveAndLockAll --write-locks
+dependencyLocking {
+    lockAllConfigurations()
+}
+
+tasks.register("resolveAndLockAll") {
+    description = "Resolves every configuration; with --write-locks it writes gradle.lockfile."
+    group = "help"
+    notCompatibleWithConfigurationCache("resolves configurations at execution time")
+    doFirst {
+        require(gradle.startParameter.isWriteDependencyLocks) { "Run with --write-locks" }
+    }
+    doLast {
+        configurations.filter { it.isCanBeResolved }.forEach { it.resolve() }
+    }
 }

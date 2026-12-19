@@ -15,9 +15,12 @@ guava = "33.7.2-jre"
 uuid-creator = "6.1.1"                # UUIDv7 ids (PLT-03, §8.2)
 snakeyaml = "2.5"                     # build-logic reads the error catalogue; same as Spring Boot's
 junit = "6.0.3"                       # build-logic tests; same as Spring Boot's
+sonarqube-plugin = "7.6.0.18749"           # SonarQube scan (PLT-09, NFR-MA-11, A-33)
+jacoco = "0.8.16"                     # coverage gate (PLT-09, NFR-MA-10); 0.8.14+ reads Java 25 classes
 
 [libraries]
 # Gradle plugins, used by build-logic
+sonarqube-gradle-plugin = { module = "org.sonarsource.scanner.gradle:sonarqube-gradle-plugin", version.ref = "sonarqube-plugin" }
 spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
 spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-management-plugin", version.ref = "spring-dependency-management" }
 

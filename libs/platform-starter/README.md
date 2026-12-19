@@ -83,6 +83,40 @@ Use them with `testImplementation(testFixtures(project(":libs:platform-starter")
   files the test reads back (`spans()`, `logs()`, `metrics()`, `await(...)`). For tests tagged `@Tag("agent")`, which
   the `sparta.agent-test` Gradle plugin runs in `agentTest` with the OpenTelemetry agent attached:
   `./gradlew :services:hello:agentTest`. Examples: `ObservabilityAgentTest` (hello), `OutboxAgentTest`.
+- `@ApiTest("<operation>")` and `@AccessTest(value = "<operation>", role = "<ROLE>" | AccessTest.NO_TOKEN)` (PLT-09):
+  mark the test of a contract operation. Ids are the specs' own strings: `startSignup`, `Mutation.startUpload`,
+  `VideoService/GetWatchVideo`, `account.created`, `messageSend`. See "API and access-test coverage" below.
+- `MigrationUpgrade.check(url, user, password)` (PLT-09): on an empty PostgreSQL, main's migrations first, then this
+  branch's, as a real deploy does. Every service has a `MigrationUpgradeTest`; Gradle extracts main's migrations from
+  `origin/main` before the tests (task `extractMainMigrations`). Without `origin/main` the test is skipped locally; CI
+  passes `-Psparta.upgrade.required=true`, which makes that a failure.
+
+## Build gates (PLT-09)
+
+Part of every module's `check`, from the build-logic conventions:
+
+- **Coverage**: at least 70 % of the lines of business logic (`jacocoTestCoverageVerification`). Not counted:
+  `*Application`, `*Configuration`, `*Properties`, `config/` and `dto/` packages, generated code. Report:
+  `build/reports/jacoco/test/html/index.html`.
+- **Locked dependency versions**: `gradle.lockfile` in each module. After changing a version:
+  `./gradlew resolveAndLockAll --write-locks`, and commit the changed lockfiles.
+- **Migration upgrade**: `MigrationUpgradeTest` (above).
+- **API and access-test coverage** (`testCoverage`, `deploy/ci/test-coverage.py`, needs Python 3 with PyYAML): every
+  operation listed by the service's specs in `status/specs-done.txt` (`api.external`, `api.grpc_serves`,
+  `api.realtime`, `messaging.produces/consumes`) has an `@ApiTest`. A GraphQL field with `@auth(roles: [...])` also
+  needs an `@AccessTest` for every allowed role, one for a role that isn't allowed and one with `NO_TOKEN`; a REST
+  operation with a security requirement one with a role and one with `NO_TOKEN` (its roles aren't in the contract).
+  A spec that names an operation its contract doesn't have fails too. Check a spec before it is done:
+  `python3 deploy/ci/test-coverage.py <service> --all-specs`.
+
+In CI only (pull requests and main), after `check`:
+
+- **SonarQube** (`deploy/ci/sonar-gate.sh`): a temporary SonarQube Community server in the job scans the service
+  (`sparta-<service>`) or all libraries (`sparta-libs`). It fails on any open BLOCKER or HIGH issue, any security issue
+  of MEDIUM or higher (Community rates string-built SQL, `java:S2077`, MEDIUM) and any HIGH-probability security
+  hotspot; the list is in the job summary. Rules: `deploy/ci/sonar-report.py`. Locally (optional, the server takes
+  several minutes to start the first time): `deploy/ci/sonar-gate.sh scan :services:hello:sonar sparta-hello`, then
+  `deploy/ci/sonar-gate.sh stop`. Each scan needs a fresh server (it sets a one-time random admin password).
 
 ## Log inspection
 

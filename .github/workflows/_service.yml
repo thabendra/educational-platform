@@ -28,12 +28,21 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      # Compile, unit and integration tests (Testcontainers), agentTest (PLT-08), then the log inspection over
-      # every test's output. The same as ./gradlew :services:<svc>:check logInspection on a laptop.
+      # deploy/ci/test-coverage.py (Gradle task testCoverage) reads YAML.
+      - name: PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
+
+      # The migration upgrade test starts from main's migrations (the checkout above has only this commit).
+      - name: Fetch main
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+
+      # Compile, unit and integration tests (Testcontainers), agentTest (PLT-08), coverage ≥ 70 %, the migration
+      # upgrade test, locked dependency versions, then the log inspection over every test's output.
+      # The same as ./gradlew :services:<svc>:check logInspection on a laptop.
       - name: check
         env:
           SERVICE: ${{ inputs.service }}
-        run: ./gradlew --no-daemon --continue ":services:${SERVICE}:check" logInspection
+        run: ./gradlew --no-daemon --continue -Psparta.upgrade.required=true ":services:${SERVICE}:check" logInspection
 
       - name: Test summary
         if: always()
@@ -49,4 +58,42 @@ jobs:
           path: |
             services/${{ inputs.service }}/build/reports/tests/
             services/${{ inputs.service }}/build/test-results/
+            services/${{ inputs.service }}/build/reports/jacoco/
           retention-days: 7
+
+      # For the sonar job: compiled classes and the JaCoCo XML, so it doesn't build again.
+      - name: Sonar input
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-input-${{ inputs.service }}
+          path: |
+            services/${{ inputs.service }}/build/classes/
+            services/${{ inputs.service }}/build/reports/jacoco/test/jacocoTestReport.xml
+          retention-days: 1
+
+  # SonarQube Community as a temporary server in this job (NFR-MA-11, A-33): fails on any open BLOCKER or HIGH issue
+  # or HIGH-probability security hotspot in the whole service; the list goes to the job summary.
+  sonar:
+    name: sonar
+    needs: build-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Start SonarQube
+        run: bash deploy/ci/sonar-gate.sh start
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-input-${{ inputs.service }}
+          path: services/${{ inputs.service }}/build
+      - name: Scan and check
+        env:
+          SERVICE: ${{ inputs.service }}
+        run: bash deploy/ci/sonar-gate.sh scan ":services:${SERVICE}:sonar" "sparta-${SERVICE#_}"

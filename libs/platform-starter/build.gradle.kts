@@ -32,6 +32,9 @@ dependencies {
     testFixturesImplementation(libs.json.schema.validator)
     testFixturesApi(libs.testcontainers.junit)
     testFixturesImplementation(libs.snakeyaml)
+    // MigrationUpgrade (PLT-09): Flyway, AssertJ and JUnit come from the service's own test classpath.
+    testFixturesCompileOnly(libs.spring.boot.starter.flyway)
+    testFixturesCompileOnly(libs.spring.boot.starter.test)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
     // Database exceptions to throw in tests, without starting JPA.
