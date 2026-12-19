@@ -14,8 +14,8 @@ public final class RequestIds {
 
     public static final String HEADER = "X-Request-Id";
     public static final String GRPC_METADATA_KEY = "x-request-id";
-    /** MDC key and request attribute name. */
-    public static final String MDC_KEY = "requestId";
+    /** Log context (MDC) key; the agent copies it into every OTLP log record under this name (PLT-08). */
+    public static final String MDC_KEY = "request_id";
     public static final String ATTRIBUTE = RequestIds.class.getName() + ".requestId";
 
     private static final Pattern UUID_TEXT =

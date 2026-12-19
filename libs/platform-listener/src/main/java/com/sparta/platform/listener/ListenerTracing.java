@@ -34,7 +34,8 @@ import io.opentelemetry.context.propagation.TextMapGetter;
  */
 final class ListenerTracing {
 
-    static final String EVENT_ID = "eventId";
+    /** Log context (MDC) key of the event being handled; same name in stdout JSON and OTLP records (PLT-08). */
+    static final String EVENT_ID = "event_id";
 
     /** No spans, log context only. */
     static final ListenerTracing NONE = new ListenerTracing(OpenTelemetry.noop(), Duration.ofSeconds(300));

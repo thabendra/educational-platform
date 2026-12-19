@@ -141,7 +141,7 @@ class ListenerTracingTest {
         assertThat(SEEN).extracting(Seen::where).containsExactly("handler", "after-commit");
         assertThat(SEEN).allSatisfy(seen -> {
             assertThat(seen.mdc()).containsEntry(RequestIds.MDC_KEY, requestId.toString())
-                    .containsEntry("eventId", eventId.toString());
+                    .containsEntry(ListenerTracing.EVENT_ID, eventId.toString());
             assertThat(seen.spanId()).isEqualTo(process.getSpanId());
         });
     }
@@ -175,7 +175,7 @@ class ListenerTracingTest {
         assertThat(processSpan().getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
         assertThat(processSpan().getStatus().getDescription()).contains("a bug");
         assertThat(MDC.get(RequestIds.MDC_KEY)).isEqualTo("the-poller's-own");
-        assertThat(MDC.get("eventId")).isNull();
+        assertThat(MDC.get(ListenerTracing.EVENT_ID)).isNull();
     }
 
     @Test
@@ -184,7 +184,7 @@ class ListenerTracingTest {
         dispatcher.dispatch(QUEUE, Map.of("type", "video.published", "eventId", eventId.toString()),
                 envelope(eventId, "video.published", null, Instant.now()));
         assertThat(processSpan().getParentSpanContext().isValid()).isFalse();
-        assertThat(SEEN.getFirst().mdc()).containsEntry("eventId", eventId.toString())
+        assertThat(SEEN.getFirst().mdc()).containsEntry(ListenerTracing.EVENT_ID, eventId.toString())
                 .doesNotContainKey(RequestIds.MDC_KEY);
     }
 
@@ -195,6 +195,6 @@ class ListenerTracingTest {
         dispatcher.dispatch("sparta-results", Map.of("type", "video.processed", "eventId", eventId.toString(),
                 "traceparent", traceparent(sender)), "{\"status\":\"READY\"}");
         assertThat(processSpan().getParentSpanId()).isEqualTo(sender.getSpanContext().getSpanId());
-        assertThat(SEEN.getFirst().mdc()).containsEntry("eventId", eventId.toString());
+        assertThat(SEEN.getFirst().mdc()).containsEntry(ListenerTracing.EVENT_ID, eventId.toString());
     }
 }
