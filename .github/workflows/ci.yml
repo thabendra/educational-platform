@@ -14,8 +14,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push to the same pull request cancels the older run; runs on main wait for each other.
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to the same pull request cancels the older run. Every other run (main, a manual run) has a group
+  # of its own: GitHub keeps only one waiting run per group and cancels the one before, so a shared group on main
+  # would drop the image of a commit. Images are per commit, so main runs side by side safely.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -198,6 +200,12 @@ jobs:
       matrix:
         service: ${{ fromJSON(needs.changes.outputs.services) }}
     uses: ./.github/workflows/_service.yml
+    # The most any job of a service pipeline may have; only its image job (main) asks for more than contents: read.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     with:
       service: ${{ matrix.service }}
 

@@ -126,6 +126,13 @@ In CI only (pull requests and main), after `check`:
   Fix it with a version floor (`gradle/libs.versions.toml` and the `constraints` in `sparta.java-conventions`, then
   `./gradlew resolveAndLockAll --write-locks`), or accept it in `.trivyignore` with a reason and an `exp:` date.
   Locally: `deploy/ci/security-scan.sh deps hello services/hello/gradle.lockfile libs/*/gradle.lockfile`.
+- **Image** (main only, job `image` in `_service.yml`, NFR-MA-06): `deploy/docker/Dockerfile.service` is built once
+  per commit as `ghcr.io/<owner>/sparta-<service>:<commit id>`, scanned with Trivy before it is pushed
+  (`deploy/ci/security-scan.sh image <service> <image>`, same rules as the lockfiles), pushed, and from then on used
+  by its digest only (in the job summary and the job's `digest` output). A rerun finds the tag and reuses its digest.
+  It carries a build-provenance and an SBOM (SPDX, Syft) attestation; check one with
+  `gh attestation verify oci://ghcr.io/<owner>/sparta-<service>@<digest> --owner <owner>`. Locally, on a slow line
+  (the jar scan needs Trivy's 1 GB Java database): `TRIVY_IMAGE_ARGS="--pkg-types os"`.
 - **Chart** (`deploy/ci/chart-check.sh services/<service>/chart`): each service's job `chart` runs `helm lint
   --strict` and `helm template` with the local values and in aws mode, then checks the manifests with kubeconform
   against the kind cluster's Kubernetes version (a misspelled field fails here, not at deploy time).
