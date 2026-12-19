@@ -8,6 +8,18 @@ tasks.named("check") {
     dependsOn(gradle.includedBuild("build-logic").task(":check"))
 }
 
+// What CI's "platform" job runs when shared code changes (PLT-09): the checks of build-logic, every library and
+// the local-environment tests, but not the services (each service has its own pipeline).
+tasks.register("platformCheck") {
+    description = "Runs check for build-logic, libs/* and deploy/*, not for services."
+    group = "verification"
+    dependsOn(gradle.includedBuild("build-logic").task(":check"))
+    // Only real modules: :deploy and :deploy:local are just folders on the way to :deploy:local:postgres.
+    dependsOn(subprojects.filter {
+        (it.path.startsWith(":libs:") || it.path.startsWith(":deploy:")) && it.buildFile.isFile
+    }.map { "${it.path}:check" })
+}
+
 // Log inspection (PLT-08, NFR-SE-10, NFR-PR-07): no secret or personal data in any test's log output.
 // Run after the tests: ./gradlew test agentTest logInspection. Rules and exceptions: deploy/ci/log-inspection.txt.
 val logRules = layout.projectDirectory.file("deploy/ci/log-inspection.txt").asFile
