@@ -28,10 +28,13 @@ ARG EXTRA_PACKAGES=""
 ARG GIT_COMMIT=unknown
 ARG SOURCE_URL=""
 # Security updates of the base image (Trivy must find no HIGH or CRITICAL issue, AC-10), then any extra packages.
+# /usr/bin/pebble (Canonical's service manager, a Go program copied in by the base image, not an Ubuntu package)
+# is never run here (the entrypoint is java) and carried Go standard-library CVEs: removed.
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && if [ -n "$EXTRA_PACKAGES" ]; then apt-get install -y --no-install-recommends $EXTRA_PACKAGES; fi \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -f /usr/bin/pebble
 
 LABEL org.opencontainers.image.revision="${GIT_COMMIT}" \
       org.opencontainers.image.source="${SOURCE_URL}"
