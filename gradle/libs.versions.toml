@@ -1,7 +1,7 @@
 # The one place for every version (PLT-01, §10). Service build files never write a version.
 [versions]
 java = "25"
-spring-boot = "4.0.10"
+spring-boot = "4.0.11"               # Tomcat 11.0.30: 11.0.27 has CVE-2026-118028 (critical, Trivy)
 spring-dependency-management = "1.1.7"
 spring-grpc = "1.0.3"
 spring-cloud-aws = "4.0.2"
