@@ -25,7 +25,11 @@ deploy/terraform/**/.terraform/
 deploy/terraform/**/*.tfstate
 deploy/terraform/**/*.tfstate.*
 deploy/terraform/**/localstack_providers_override.tf
-deploy/terraform/**/.terraform.lock.hcl
+# PLT-10: .terraform.lock.hcl IS committed (it pins provider checksums). Real values never go in a tfvars file: only
+# the fake envs/<env>/ci.tfvars are committed (deploy/ci/terraform-rules.py checks it too).
+deploy/terraform/**/*.tfvars
+!deploy/terraform/envs/*/ci.tfvars
+plan.bin
 
 # SonarQube scanner cache (PLT-09)
 .sonar/
