@@ -17,7 +17,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>each batch runs with the job statement timeout (PLT-01), set with SET LOCAL so it ends with the
  *       transaction;</li>
  *   <li>a short pause between batches lets normal writes through;</li>
- *   <li>it stops when a batch deletes fewer than {@code batchSize} rows (nothing left), after
+ *   <li>it stops when a batch deletes fewer than {@code batchSize} rows and no old rows are left (a row
+ *       updated while its batch ran moved to a new ctid and was missed; the next batch takes it), when a
+ *       batch deletes nothing at all, after
  *       {@code maxRun} (the rest waits for the next run), or when the job is told to stop: after the current
  *       batch has committed (AC-12).</li>
  * </ul>
@@ -61,6 +63,7 @@ public final class PurgeRunner {
      */
     public long run(PurgeRegistration purge, JobContext context) {
         String sql = PurgeJob.deleteBatchSql(purge);
+        String leftSql = PurgeJob.oldRowsLeftSql(purge);
         double retentionSeconds = purge.retention().toSeconds();
         long deadline = System.nanoTime() + maxRun.toNanos();
         long total = 0;
@@ -68,7 +71,9 @@ public final class PurgeRunner {
             int deleted = deleteOneBatch(sql, retentionSeconds);
             total += deleted;
             context.reportProgress(deleted);
-            if (deleted < batchSize || context.shouldStop()) {
+            // A batch of 0 ends the run even if old rows are left (ones it can't delete now): no busy loop.
+            if (context.shouldStop() || deleted == 0
+                    || (deleted < batchSize && !oldRowsLeft(leftSql, retentionSeconds))) {
                 return total;
             }
             if (System.nanoTime() >= deadline) {
@@ -89,6 +94,10 @@ public final class PurgeRunner {
             return jdbc.update(sql, retentionSeconds, batchSize);
         });
         return deleted == null ? 0 : deleted;
+    }
+
+    private boolean oldRowsLeft(String sql, double retentionSeconds) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(sql, Boolean.class, retentionSeconds));
     }
 
     /** False if the thread was interrupted: stop after the batch that is already committed. */

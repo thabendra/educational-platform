@@ -65,12 +65,24 @@ class PurgeRunnerTest {
                     IF OLD.note = 'slow' THEN PERFORM pg_sleep(0.5); END IF;
                     RETURN OLD;
                 END $$;
+                CREATE TABLE skipped (id uuid PRIMARY KEY);
+                -- A row its batch misses: 'skip-once' the first time only (as a row updated during the batch,
+                -- which moved to a new ctid), 'never' every time (a row the purge can't delete now).
+                CREATE FUNCTION purge_test_skip() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF OLD.note = 'never' THEN RETURN NULL; END IF;
+                    IF OLD.note = 'skip-once' AND NOT EXISTS (SELECT 1 FROM skipped WHERE id = OLD.id) THEN
+                        INSERT INTO skipped VALUES (OLD.id);
+                        RETURN NULL;
+                    END IF;
+                    RETURN OLD;
+                END $$;
                 """);
     }
 
     @BeforeEach
     void empty() {
-        jdbc.execute("TRUNCATE purge_test, outbox_test");
+        jdbc.execute("TRUNCATE purge_test, outbox_test, skipped");
     }
 
     @AfterEach
@@ -121,6 +133,36 @@ class PurgeRunnerTest {
         assertThat(context.batches).containsExactly(1_000L, 1_000L, 500L);
         assertThat(count("true")).isEqualTo(100);
         assertThat(count("created_at < now() - interval '90 days'")).isZero();
+    }
+
+    @Test
+    void aRowMissedByItsBatchDoesNotEndTheRunEarly() {
+        insertOld(1_500, 10, "skip-once");                  // the 10th oldest row is in batch 1, and is missed
+        insertNew(100);
+        jdbc.execute("CREATE TRIGGER purge_test_fail BEFORE DELETE ON purge_test "
+                + "FOR EACH ROW EXECUTE FUNCTION purge_test_skip()");
+        Recording context = new Recording();
+
+        long deleted = runner().run(PURGE, context);
+
+        // 999 is short, but old rows are left: the next batch takes the missed row with the last 500.
+        assertThat(context.batches).containsExactly(999L, 501L);
+        assertThat(deleted).isEqualTo(1_500);
+        assertThat(count("created_at < now() - interval '90 days'")).isZero();
+        assertThat(count("true")).isEqualTo(100);
+    }
+
+    @Test
+    void aBatchThatDeletesNothingEndsTheRunEvenWithOldRowsLeft() {
+        insertOld(5, 1, "never");                           // can't be deleted now: no busy loop until maxRun
+        jdbc.execute("CREATE TRIGGER purge_test_fail BEFORE DELETE ON purge_test "
+                + "FOR EACH ROW EXECUTE FUNCTION purge_test_skip()");
+        Recording context = new Recording();
+
+        assertThat(runner().run(PURGE, context)).isEqualTo(4);
+
+        assertThat(context.batches).containsExactly(4L, 0L);
+        assertThat(count("true")).isEqualTo(1);
     }
 
     @Test

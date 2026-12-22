@@ -76,7 +76,7 @@ behaviour:
     - "6. End: UPDATE job_lock SET locked_until = now(), last_success_at = now() (or last_failure_at and last_error on failure) WHERE name = ? AND locked_by = ?."
   purge_flow:
     - "a. Loop: DELETE FROM <table> WHERE ctid IN (SELECT ctid FROM <table> WHERE <time column> < now() - <retention> [AND <extra condition>] ORDER BY <time column> LIMIT batch-size); one transaction per loop."
-    - "b. Stop when a batch deletes fewer than batch-size rows, or after shared.purge.max-run-minutes (the rest waits for tomorrow), or on shutdown."
+    - "b. Stop when a batch deletes fewer than batch-size rows and no old rows are left (a row updated while its batch ran moves to a new ctid and is missed; the next batch takes it), when a batch deletes nothing, after shared.purge.max-run-minutes (the rest waits for tomorrow), or on shutdown."
     - "c. Wait shared.purge.pause-ms between batches."
     - "d. Record rows deleted (metric and log)."
   alternative_flows:
