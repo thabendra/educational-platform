@@ -8,7 +8,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.75.0" # exact: the lock file is not committed (see .gitignore)
+      version = "6.75.0" # exact; .terraform.lock.hcl (committed, PLT-10) pins the checksums
     }
   }
   # Local state next to this file; git ignores it. LocalStack keeps no data (PERSISTENCE=0), so the

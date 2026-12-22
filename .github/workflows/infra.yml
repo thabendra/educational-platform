@@ -3,7 +3,7 @@
 # calls it and ci-gate waits for it.
 #   workflows: actionlint (with shellcheck on every run: block) and every third-party action pinned to a commit (AC-13)
 #   charts:    every service chart, so a change of the library chart deploy/helm/sparta-service is checked on all
-#   terraform: fmt -check and validate of every environment; the plan comes with PLT-10
+#   terraform: fmt, rules, validate, tflint and the offline plan (PLT-10)
 name: infra
 
 on:
@@ -41,6 +41,8 @@ jobs:
       - name: Every service chart
         run: bash deploy/ci/chart-check.sh services/*/chart
 
+  # fmt, the rules (no AWS data source outside envs/local, no tfvars besides ci.tfvars), validate of every env,
+  # tflint and an offline plan with fake credentials for envs/aws and envs/bootstrap (PLT-10). Nothing is applied.
   terraform:
     name: terraform
     runs-on: ubuntu-latest
@@ -49,8 +51,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/terraform-plugins
-          key: terraform-plugins-${{ hashFiles('deploy/terraform/**/*.tf') }}
+          path: |
+            ~/.cache/terraform-plugins
+            ~/.cache/tflint-plugins
+          key: terraform-plugins-${{ hashFiles('deploy/terraform/**/.terraform.lock.hcl', 'deploy/terraform/.tflint.hcl') }}
           restore-keys: terraform-plugins-
-      - name: fmt and validate
+      - name: fmt, rules, validate, tflint, offline plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # tflint --init downloads its AWS ruleset from GitHub
         run: bash deploy/ci/terraform-check.sh
+      # For the review of a change: the offline plans as JSON (terraform show -json).
+      - name: Plans
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terraform-plans
+          path: build/terraform-plans/
+          if-no-files-found: ignore
+          retention-days: 14
