@@ -47,12 +47,19 @@ dependencies {
     add("testImplementation", lib("spring-boot-starter-test"))
     add("testRuntimeOnly", lib("junit-platform-launcher"))
 
-    // Security floors for libraries that come in through other libraries (Trivy, PLT-01 AC-10).
-    constraints {
-        add("implementation", lib("guava")) { because("CVE-2026-102554 in 33.4.8") }
-        add("implementation", lib("httpclient5")) { because("CVE-2026-40542 in 5.6") }
-        add("implementation", lib("httpcore5")) { because("CVE-2026-54399 in 5.4 and 5.4.2") }
-        add("implementation", lib("httpcore5-h2")) { because("CVE-2026-54428 in 5.4") }
+    securityFloors("implementation")
+}
+
+/**
+ * Security floors for libraries that come in through other libraries (Trivy, PLT-01 AC-10), on a configuration
+ * and everything that extends it. Test fixtures have their own (see below): Trivy scans every locked configuration.
+ */
+fun securityFloors(configuration: String) {
+    dependencies.constraints {
+        add(configuration, lib("guava")) { because("CVE-2026-102554 in 33.4.8") }
+        add(configuration, lib("httpclient5")) { because("CVE-2026-40542 in 5.6") }
+        add(configuration, lib("httpcore5")) { because("CVE-2026-54399 in 5.4 and 5.4.2") }
+        add(configuration, lib("httpcore5-h2")) { because("CVE-2026-54428 in 5.4") }
     }
 }
 
@@ -62,6 +69,8 @@ plugins.withId("java-test-fixtures") {
             add("testFixturesImplementation", platform(lib(bom)))
         }
     }
+    // testFixturesCompileOnly libraries (Flyway, the starter-test) brought Guava's android build 33.4.8.
+    securityFloors("testFixturesImplementation")
 }
 
 tasks.withType(JavaCompile::class.java).configureEach {
