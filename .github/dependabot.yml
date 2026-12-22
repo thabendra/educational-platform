@@ -31,10 +31,35 @@ updates:
       time: "05:00"
       timezone: Etc/UTC
     groups:
+      # Spring Boot and what is made for one Spring Boot version (or pinned to Spring Boot's: JUnit, snakeyaml)
+      # move together, in a pull request of their own. The first group that matches takes a dependency.
+      spring-boot:
+        patterns:
+          - "org.springframework.boot*"
+          - "org.springframework.grpc*"
+          - "io.awspring.cloud*"
+          - "org.springdoc*"
+          - "org.yaml:snakeyaml"
+          - "org.junit*"
       gradle:
         patterns: ["*"]
         # A major version may need code changes: each comes alone.
         update-types: [minor, patch]
+    # Spring Boot 4.2 moved the gRPC starters into Spring Boot (a migration of its own, not a weekly bump): until
+    # that is done, only patch versions of the Spring Boot family are proposed. Remove these after the migration.
+    ignore:
+      - dependency-name: "org.springframework.boot*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "org.springframework.grpc*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "io.awspring.cloud*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "org.springdoc*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "org.yaml:snakeyaml"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "org.junit*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     commit-message:
       prefix: "deps(gradle)"
     open-pull-requests-limit: 5
