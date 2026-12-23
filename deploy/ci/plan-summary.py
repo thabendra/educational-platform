@@ -70,6 +70,7 @@ ALLOWED_WILDCARDS = {
     ("cluster-autoscaler", "autoscaling:TerminateInstanceInAutoScalingGroup"): "limited by the condition on the "
                                                                                 "cluster's tag",
     ("external-dns", "route53:ListHostedZones"): "listing zones takes no resource",
+    ("keda", "cloudwatch:GetMetricData"): "no resource-level permission and no namespace condition key",
 }
 DELETE_ACTIONS = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
 RAW_BUCKET = re.compile(r"^arn:[^:]+:s3:::sparta-raw-")

@@ -104,7 +104,13 @@ locals {
       condition = []
     }]
 
-    keda = [] # sqs:GetQueueAttributes on the jobs queue comes with PLT-12 (messaging_policies)
+    # sqs:GetQueueAttributes on the jobs queue comes with PLT-12 (messaging_policies).
+    keda = [{
+      sid       = "ReadMetrics" # the aws-cloudwatch triggers (chat's open sockets, PLT-11)
+      actions   = ["cloudwatch:GetMetricData"]
+      resources = ["*"] # GetMetricData has no resource-level permissions and no namespace condition key
+      condition = []
+    }]
 
     otel-collector = [{
       sid       = "Traces"
@@ -119,8 +125,9 @@ locals {
       }, {
       sid       = "Metrics"
       actions   = ["cloudwatch:PutMetricData"]
-      resources = ["*"] # PutMetricData has no resources; the namespace condition limits it to Sparta
-      condition = [{ test = "StringEquals", variable = "cloudwatch:namespace", values = ["Sparta"] }]
+      resources = ["*"] # PutMetricData has no resources; the namespace condition limits it to SPARTA, the namespace
+      # of the collector's EMF metrics (PLT-08). EMF itself writes log events; this is for a direct PutMetricData.
+      condition = [{ test = "StringEquals", variable = "cloudwatch:namespace", values = ["SPARTA"] }]
     }]
 
     cluster-autoscaler = [{

@@ -98,3 +98,39 @@ resource "aws_secretsmanager_secret_version" "web_origin_header" {
   secret_id     = aws_secretsmanager_secret.web_origin_header.id
   secret_string = jsonencode(var.web_origin_header)
 }
+
+# The Linkerd trust anchor (PLT-11, A-17): the root every mesh identity chains to. External Secrets copies it into
+# linkerd/linkerd-trust-anchor; cert-manager issues Linkerd's identity issuer from it (1 year, renewed). 10 years and
+# never renewed by Terraform: a new anchor is a planned rotation (deploy/platform README), not a plan side effect.
+resource "tls_private_key" "linkerd_trust_anchor" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_self_signed_cert" "linkerd_trust_anchor" {
+  private_key_pem       = tls_private_key.linkerd_trust_anchor.private_key_pem
+  is_ca_certificate     = true
+  validity_period_hours = 87600
+  allowed_uses          = ["cert_signing", "crl_signing"]
+  subject {
+    common_name = "root.linkerd.cluster.local"
+  }
+  lifecycle {
+    ignore_changes = [validity_period_hours, allowed_uses, subject]
+  }
+}
+
+resource "aws_secretsmanager_secret" "linkerd_trust_anchor" {
+  name                    = "sparta/platform/linkerd-trust-anchor"
+  description             = "Linkerd trust anchor: certificate and private key (PLT-11)"
+  kms_key_id              = var.data_key_arn
+  recovery_window_in_days = var.recovery_window_days
+}
+
+resource "aws_secretsmanager_secret_version" "linkerd_trust_anchor" {
+  secret_id = aws_secretsmanager_secret.linkerd_trust_anchor.id
+  secret_string = jsonencode({
+    "tls.crt" = tls_self_signed_cert.linkerd_trust_anchor.cert_pem
+    "tls.key" = tls_private_key.linkerd_trust_anchor.private_key_pem
+  })
+}
