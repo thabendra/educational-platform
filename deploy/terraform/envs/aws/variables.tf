@@ -77,7 +77,6 @@ variable "github_repository" {
   default     = "thabendra/educational-platform"
 }
 
-# tflint-ignore: terraform_unused_declarations # used by budget (sub-problem 5); remove this line then
 variable "budget_email" {
   description = "Who gets the monthly budget alarm"
   type        = string
