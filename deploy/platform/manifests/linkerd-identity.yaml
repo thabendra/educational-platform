@@ -1,0 +1,35 @@
+# Linkerd's identity certificates (A-17), with cert-manager. install.sh applies this after cert-manager and before the
+# Linkerd control plane.
+#   trust anchor     the Secret linkerd-trust-anchor (tls.crt, tls.key; 10 years). install.sh creates it: locally from
+#                    deploy/local/.secrets.env, on AWS from Secrets Manager. Rotating it is a manual procedure (README).
+#   identity issuer  signed by the trust anchor; 1 year, renewed by cert-manager 30 days before it expires. Linkerd reads
+#                    it from the Secret linkerd-identity-issuer (issuer scheme kubernetes.io/tls) and proxies pick up a renewed
+#                    issuer without a restart.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: linkerd-trust-anchor
+  namespace: linkerd
+spec:
+  ca:
+    secretName: linkerd-trust-anchor
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: linkerd-identity-issuer
+  namespace: linkerd
+spec:
+  secretName: linkerd-identity-issuer
+  duration: 8760h       # 1 year
+  renewBefore: 720h     # 30 days
+  issuerRef:
+    name: linkerd-trust-anchor
+    kind: Issuer
+  commonName: identity.linkerd.cluster.local
+  dnsNames: [identity.linkerd.cluster.local]
+  isCA: true
+  privateKey:
+    algorithm: ECDSA
+    rotationPolicy: Always
+  usages: [cert sign, crl sign, server auth, client auth]

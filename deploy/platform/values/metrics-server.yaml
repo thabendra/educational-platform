@@ -1,0 +1,3 @@
+# metrics-server, both environments: CPU and memory of pods for the HorizontalPodAutoscalers (§9.2) and kubectl top.
+resources:
+  requests: {cpu: 20m, memory: 64Mi}

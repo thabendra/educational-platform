@@ -1,0 +1,4 @@
+# Linkerd's CRDs, both environments, always (also locally without --with linkerd): the mesh policies (Server,
+# AuthorizationPolicy) are applied everywhere, and need these. The Gateway API CRDs come with them (Linkerd's
+# policies use HTTPRoute).
+installGatewayAPI: true

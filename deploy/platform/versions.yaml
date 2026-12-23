@@ -1,0 +1,16 @@
+# Pinned charts of the cluster tools (PLT-11), in install order. deploy/platform/install.sh reads this file; a tool's
+# values are deploy/platform/values/<tool>-<local|aws>.yaml. Upgrade a tool: change its version here in a pull
+# request; infra.yml renders both environments and the kind smoke installs it.
+#
+# One tool per line (install.sh reads the lines without a YAML parser):
+#   <tool>: {env: both|local|aws, namespace: <ns>, repo: <helm repository>, chart: <chart>, version: <version>}
+# The Linkerd charts share one version; linkerd-* tools are installed only with Linkerd on (always on AWS; locally
+# with --with linkerd), except linkerd-crds, which the mesh policies need everywhere.
+cert-manager: {env: both, namespace: platform, repo: https://charts.jetstack.io, chart: cert-manager, version: v1.22.0}
+linkerd-crds: {env: both, namespace: linkerd, repo: https://helm.linkerd.io/edge, chart: linkerd-crds, version: 2026.12.3}
+linkerd-cni: {env: both, namespace: linkerd-cni, repo: https://helm.linkerd.io/edge, chart: linkerd2-cni, version: 2026.12.3}
+linkerd-control-plane: {env: both, namespace: linkerd, repo: https://helm.linkerd.io/edge, chart: linkerd-control-plane, version: 2026.12.3}
+metrics-server: {env: both, namespace: platform, repo: https://kubernetes-sigs.github.io/metrics-server, chart: metrics-server, version: 3.14.0}
+kube-state-metrics: {env: both, namespace: platform, repo: https://prometheus-community.github.io/helm-charts, chart: kube-state-metrics, version: 9.2.0}
+ingress-nginx: {env: local, namespace: platform, repo: https://kubernetes.github.io/ingress-nginx, chart: ingress-nginx, version: 4.15.1}
+otel-collector: {env: both, namespace: platform, repo: https://open-telemetry.github.io/opentelemetry-helm-charts, chart: opentelemetry-collector, version: 0.185.0}
