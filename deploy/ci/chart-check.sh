@@ -98,6 +98,24 @@ scaling_check() {
   say "### Scaling (library chart through $name) ❌" "" "$(printf -- '- %s\n' "${scaling_failed[@]}")" ""
   return 1
 }
+# ── --platform: deploy/platform/manifests (namespaces, PriorityClasses, quotas, the generated allowed calls), each
+#    file through kubeconform; Linkerd's CRDs come from the catalogue. The generator's own check is AC-10. ─────────
+if [ "${1:-}" = --platform ]; then
+  bad=0
+  while IFS= read -r f; do
+    rel="${f#"$ROOT"/}"
+    if out="$(MSYS_NO_PATHCONV=1 docker run --rm -v "$R:/r" -v "$(host_path "$CACHE"):/cache" "$KUBECONFORM" -strict \
+        -summary -cache /cache -kubernetes-version "$KUBERNETES_VERSION" -schema-location default \
+        -schema-location "$CRDS" "/r/$rel" 2>&1)"; then
+      say "- ✅ $rel: $(printf '%s' "$out" | tail -1)"
+    else
+      say "- ❌ $rel" '```' "$out" '```'; bad=1
+    fi
+  done < <(find "$ROOT/deploy/platform/manifests" -name '*.yaml' | sort)
+  [ $bad -eq 0 ] || { echo "Platform manifests check failed" >&2; exit 1; }
+  echo "Platform manifests check passed."
+  exit 0
+fi
 if [ "${1:-}" = --scaling ]; then
   shift
   scaling_check "$@" || { echo "Scaling check failed" >&2; exit 1; }

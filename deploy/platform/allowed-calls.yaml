@@ -1,0 +1,52 @@
+# The allowed calls between SPARTA's services (PLT-11, NFR-SE-04, §4.3). The only place a call is allowed.
+# deploy/platform/generate-policies.py turns this table into both layers, per environment:
+#   Linkerd       a Server per target port, an AuthorizationPolicy naming the callers' mesh identities (their service
+#                 accounts); anyone else gets 403 (HTTP) or PERMISSION_DENIED (gRPC)
+#   NetworkPolicy default deny ingress in namespace sparta, then the same callers by pod label
+# into deploy/platform/manifests/<env>/allowed-calls.generated.yaml (install.sh applies them). Never edit those files:
+# change this table, run  python deploy/platform/generate-policies.py  and commit both (CI checks they match, AC-10).
+#
+# Add a call: a row (or a caller in a row), regenerate, commit. A new gRPC call the table doesn't have is refused by
+# the mesh; the caller's contract test doesn't see that, the kind smoke does.
+
+# The services and their mesh identity: the service account, which is the chart's name. The graphql service's code
+# lives in services/bff; its chart is named graphql (PLT-10's IAM role sparta-graphql).
+services: [gateway, graphql, account, video, engagement, chat, notification, worker, hello]
+
+# Callers from outside the mesh: the load balancer in front of the cluster (unauthenticated at mesh level).
+outside:
+  local:
+    networks: [10.244.0.0/16]                      # kind's pod network: ingress-nginx's pods are not meshed
+    pods: {namespace: platform, labels: {app.kubernetes.io/name: ingress-nginx}}
+  aws:
+    networks: [10.20.0.0/24, 10.20.1.0/24]         # the VPC's public subnets (PLT-10): the ALB's IP targets
+
+# Ports no row names (the management port, the proxy's admin port): Linkerd's default policy, and the NetworkPolicy
+# lets only namespace platform in (kubelet probes, Prometheus locally, the collector).
+platform_ports: [management, 4191]
+
+# One row per target port. port: the container port's name (http 8080, grpc 9090) or a number for external targets.
+# protocol: HTTP/1 (REST, WebSocket, SSE) or gRPC. routes: path rules on that port; a request matching no route is
+# refused, so the generator adds a catch-all route for the row's callers.
+calls:
+  - {target: gateway, port: http, protocol: HTTP/1, callers: [outside]}
+  - {target: graphql, port: http, protocol: HTTP/1, callers: [gateway]}
+  - target: account
+    port: http
+    protocol: HTTP/1
+    callers: [gateway]
+    routes:
+      # contracts/openapi/account-api.yaml
+      - {path: /.well-known/jwks.json, callers: [gateway, chat], note: "Chat checks the JWT in the WebSocket's first message itself (§5.4)"}
+  - {target: video, port: http, protocol: HTTP/1, callers: [gateway]}
+  - {target: chat, port: http, protocol: HTTP/1, callers: [gateway], note: WebSocket}
+  - {target: notification, port: http, protocol: HTTP/1, callers: [gateway], note: SSE}
+  - {target: account, port: grpc, protocol: gRPC, callers: [graphql, video, engagement, chat]}
+  - {target: video, port: grpc, protocol: gRPC, callers: [graphql, chat, engagement, account]}
+  - {target: engagement, port: grpc, protocol: gRPC, callers: [graphql, video, chat, notification]}
+  - {target: chat, port: grpc, protocol: gRPC, callers: [graphql]}
+  - {target: notification, port: grpc, protocol: gRPC, callers: [graphql]}
+  - {target: hello, port: http, protocol: HTTP/1, callers: [outside], note: "the sample service; /hello through ingress-nginx locally"}
+  # Outside the cluster: no policy is generated; the Secret (only these callers get gateway-redis) and the data
+  # security group enforce it. Listed so the table stays the whole design.
+  - {target: gateway-redis, port: 6379, external: true, callers: [gateway, graphql], note: "graphql only for @rateLimit counters under gql:rl: (A-36, BFF-01)"}
