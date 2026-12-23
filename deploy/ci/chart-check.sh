@@ -4,6 +4,7 @@
 # here, not at deploy time.
 #
 #   deploy/ci/chart-check.sh <chart folder>...        e.g. services/hello/chart
+#   deploy/ci/chart-check.sh --scaling [<chart>]      the scaling templates (PLT-11 AC-11), see below
 #
 # Per chart: helm dependency build (the library chart deploy/helm/sparta-service), then for local values and for
 # aws mode: helm lint --strict, helm template, kubeconform -strict against the Kubernetes version of the kind
@@ -34,6 +35,76 @@ docker_in() {  # docker_in <folder relative to the repository> <image> <args>...
 }
 
 failed=()
+
+# ── --scaling: the library chart's scaling (PLT-11 AC-11, §9.2), rendered through a real chart (default hello). ──
+#   aws default        a HorizontalPodAutoscaler 2–4 at CPU 70 %, and no replicas in the Deployment
+#   local values       (deploy/helm/values/local.yaml) no autoscaler, replicas 1
+#   examples/chat-aws  a ScaledObject 2–6 with the aws-cloudwatch trigger on chat_open_sockets, no HPA
+#   examples/worker-aws  a ScaledObject 0–10 with the aws-sqs-queue trigger, priority sparta-batch
+# Each rendering also passes kubeconform (KEDA's CRD from the catalogue).
+doc() {  # doc <rendered> <kind>: that kind's document
+  printf '%s\n' "$1" | awk -v k="kind: $2" '/^---/ {if (hit) exit; buf=""; next} {buf = buf $0 "\n"} $0 == k {hit=1} END {if (hit) printf "%s", buf}'
+}
+expect() {  # expect <case> <text> <line pattern>... : every pattern must match a line of text
+  local name="$1" text="$2" p; shift 2
+  for p in "$@"; do
+    printf '%s\n' "$text" | grep -qE "^ *$p\$" || { scaling_failed+=("$name: no line '$p'"); }
+  done
+}
+absent() {  # absent <case> <text> <line pattern>
+  ! printf '%s\n' "$2" | grep -qE "^ *$3\$" || scaling_failed+=("$1: unexpected line '$3'")
+}
+scaling_check() {
+  local chart="${1:-services/hello/chart}" name r out d s
+  scaling_failed=()
+  name="$(sed -n 's/^name: *//p' "$ROOT/$chart/Chart.yaml" | head -1 | tr -d '"\r ')"
+  out="$(docker_in "$chart" "$HELM" dependency build . 2>&1)" || { say "### Scaling ❌" '```' "$out" '```'; return 1; }
+  render() {  # render <case> <helm args>...
+    local case="$1"; shift
+    r="$(docker_in "$chart" "$HELM" template "$name" . --namespace sparta --set "image.digest=$DIGEST" "$@" 2>&1)" \
+      || { scaling_failed+=("$case: helm template failed: $(printf '%s' "$r" | tail -3)"); r=""; return 1; }
+    printf '%s\n' "$r" | MSYS_NO_PATHCONV=1 docker run --rm -i -v "$(host_path "$CACHE"):/cache" "$KUBECONFORM" \
+      -strict -cache /cache -kubernetes-version "$KUBERNETES_VERSION" -schema-location default \
+      -schema-location "$CRDS" - >/dev/null 2>&1 || scaling_failed+=("$case: kubeconform refused it")
+  }
+  local lib=/r/deploy/helm/sparta-service/examples
+  if render "aws default" --set secrets.mode=aws; then
+    d="$(doc "$r" HorizontalPodAutoscaler)"
+    expect "aws default" "$d" "minReplicas: 2" "maxReplicas: 4" "averageUtilization: 70"
+    absent "aws default" "$(doc "$r" Deployment)" "replicas: [0-9]+"
+    expect "aws default" "$(doc "$r" Deployment)" "priorityClassName: sparta-standard" \
+      "whenUnsatisfiable: DoNotSchedule" "nodeTaintsPolicy: Honor"
+  fi
+  if render "local" -f /r/deploy/helm/values/local.yaml; then
+    [ -z "$(doc "$r" HorizontalPodAutoscaler)$(doc "$r" ScaledObject)" ] || scaling_failed+=("local: an autoscaler")
+    expect "local" "$(doc "$r" Deployment)" "replicas: 1"
+  fi
+  if render "chat example" --set secrets.mode=aws -f "$lib/chat-aws.yaml"; then
+    s="$(doc "$r" ScaledObject)"
+    expect "chat example" "$s" "minReplicaCount: 2" "maxReplicaCount: 6" "- type: aws-cloudwatch" \
+      "metricName: chat_open_sockets" "targetMetricValue: \"400\"" "kind: ClusterTriggerAuthentication"
+    [ -z "$(doc "$r" HorizontalPodAutoscaler)" ] || scaling_failed+=("chat example: an HPA next to KEDA")
+    absent "chat example" "$(doc "$r" Deployment)" "replicas: [0-9]+"
+  fi
+  if render "worker example" --set secrets.mode=aws -f "$lib/worker-aws.yaml"; then
+    s="$(doc "$r" ScaledObject)"
+    expect "worker example" "$s" "minReplicaCount: 0" "maxReplicaCount: 10" "- type: aws-sqs-queue" "queueLength: \"1\""
+    expect "worker example" "$(doc "$r" Deployment)" "priorityClassName: sparta-batch"
+  fi
+  if [ ${#scaling_failed[@]} -eq 0 ]; then
+    say "### Scaling (library chart through $name) ✅" "" "aws default (HPA 2–4, CPU 70 %), local (no autoscaler), chat (KEDA 2–6, chat_open_sockets), worker (KEDA 0–10, aws-sqs-queue)" ""
+    return 0
+  fi
+  say "### Scaling (library chart through $name) ❌" "" "$(printf -- '- %s\n' "${scaling_failed[@]}")" ""
+  return 1
+}
+if [ "${1:-}" = --scaling ]; then
+  shift
+  scaling_check "$@" || { echo "Scaling check failed" >&2; exit 1; }
+  echo "Scaling check passed."
+  exit 0
+fi
+
 for chart in "$@"; do
   chart="${chart%/}"
   [ -f "$ROOT/$chart/Chart.yaml" ] || { echo "no Chart.yaml in $chart" >&2; failed+=("$chart"); continue; }

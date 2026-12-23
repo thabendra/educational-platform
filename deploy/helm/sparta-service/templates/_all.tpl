@@ -13,6 +13,8 @@ Everything a service deploys. A service chart's only template is:
       (include "sparta-service.service" .)
       (include "sparta-service.managementService" .)
       (include "sparta-service.podDisruptionBudget" .)
+      (include "sparta-service.hpa" .)
+      (include "sparta-service.scaledObject" .)
       (include "sparta-service.ingress" .) -}}
 {{- range $parts }}
 {{- if trim . }}

@@ -1,0 +1,26 @@
+# Namespace sparta on EKS (PLT-11): a guard against runaway requests, not a capacity plan. Sized from the node groups'
+# maximums (PLT-10: general 6 × m6i.large, worker 10 × c6i.2xlarge, about 92 vCPU and 208 GiB in all).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sparta
+  namespace: sparta
+spec:
+  hard:
+    requests.cpu: "64"
+    requests.memory: 160Gi
+    pods: "150"
+---
+# Defaults for a container that sets no resources (the library chart always sets them; the Linkerd proxy has its own),
+# and the most one container may ask: one worker node.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: sparta
+  namespace: sparta
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {cpu: 250m, memory: 512Mi}
+      default: {cpu: "1", memory: 768Mi}
+      max: {cpu: "8", memory: 16Gi}

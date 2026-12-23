@@ -5,7 +5,15 @@ image:
   repository: sparta/template
   digest: ""          # set at deploy time: --set image.digest=sha256:...
 
-replicas: 2
+replicas: 2           # only without an autoscaler (locally: deploy/helm/values/local.yaml turns them off)
+
+# §9.2 (PLT-11). By default a HorizontalPodAutoscaler: 2 to 4 pods at 70 % CPU. Change max here, or scale on a
+# metric with KEDA instead (examples: deploy/helm/sparta-service/examples/).
+#   scaling:
+#     hpa: {min: 2, max: 6, cpu: 70}
+#     keda: {enabled: true, min: 2, max: 6, triggers: [{type: aws-cloudwatch, metadata: {...}}]}
+# sparta-critical (gateway, account), sparta-standard (default) or sparta-batch (worker).
+priorityClassName: sparta-standard
 
 resources:
   requests: {cpu: 250m, memory: 512Mi}

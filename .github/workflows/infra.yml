@@ -2,7 +2,8 @@
 # a workflow of its own with a path filter: GitHub never reports a required check for a skipped workflow, so ci.yml
 # calls it and ci-gate waits for it.
 #   workflows: actionlint (with shellcheck on every run: block) and every third-party action pinned to a commit (AC-13)
-#   charts:    every service chart, so a change of the library chart deploy/helm/sparta-service is checked on all
+#   charts:    every service chart, so a change of the library chart deploy/helm/sparta-service is checked on all;
+#              and its scaling (HPA default, KEDA examples; PLT-11 AC-11)
 #   terraform: fmt, rules, validate, tflint, the offline plan and its checks, trivy config (PLT-10)
 #   terraform-local: envs/local applied on LocalStack, then planned again with no changes (PLT-10 AC-5)
 name: infra
@@ -41,6 +42,10 @@ jobs:
           restore-keys: kubeconform-
       - name: Every service chart
         run: bash deploy/ci/chart-check.sh services/*/chart
+      # PLT-11 AC-11: the library chart's HPA default and the KEDA examples (chat, worker), rendered and checked.
+      - name: Scaling
+        if: ${{ !cancelled() }}
+        run: bash deploy/ci/chart-check.sh --scaling
 
   # fmt, the rules (no AWS data source outside envs/local, no tfvars besides ci.tfvars), validate of every env,
   # tflint and an offline plan with fake credentials for envs/aws and envs/bootstrap, then plan-summary.py checks the

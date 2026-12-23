@@ -10,7 +10,8 @@
 #   3. the tools of versions.yaml in order, each with helm upgrade --install --rollback-on-failure --wait --timeout 5m
 #      and values/<tool>.yaml + values/<tool>-<env>.yaml (where they exist); Linkerd's identity certificates
 #      (manifests/linkerd-identity.yaml) between cert-manager and the Linkerd control plane
-#   4. the installed versions, and every Deployment of the tools' namespaces Available
+#   4. the platform manifests: manifests/common (PriorityClasses, ...) and manifests/<env> (quota, LimitRange, ...)
+#   5. the installed versions, and every Deployment of the tools' namespaces Available
 #
 # Linkerd: always on AWS; locally only with --with linkerd (its CRDs always, the mesh policies need them).
 # A failing chart is rolled back; the script stops and names it. Running it again continues from there.
@@ -187,6 +188,16 @@ while IFS= read -r line <&3; do   # fd 3: helm and kubectl inside the loop can't
     "$(field "$line" version)" ${extra[@]+"${extra[@]}"}
 done 3<"$VERSIONS"
 
+# ── 4. The platform manifests: manifests/common/*.yaml in both environments, then manifests/<env>/*.yaml. ────
+manifests() {
+  local files=() f out
+  for f in "$MANIFESTS"/common/*.yaml "$MANIFESTS/$ENV"/*.yaml; do [ -f "$f" ] && files+=(-f "$f"); done
+  [ ${#files[@]} -gt 0 ] || return $SKIP
+  out="$(kc apply "${files[@]}")" || return 1
+  printf '%s\n' "$out" | grep -qv unchanged || return $SKIP
+}
+step "manifests" manifests
+
 # Pods that started before the mesh, or with the old linkerd-init container (before linkerd-cni; Pod Security
 # restricted refuses it), get their proxy at a restart. Also after any new control plane.
 restart_meshed() {
@@ -200,7 +211,7 @@ restart_meshed() {
 }
 step "restart meshed pods" restart_meshed
 
-# ── 4. Versions and health. ───────────────────────────────────────────────────────────────────────────────────
+# ── 5. Versions and health. ───────────────────────────────────────────────────────────────────────────────────
 health() {
   local ns bad=""
   for ns in platform linkerd linkerd-cni; do

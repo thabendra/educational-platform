@@ -1,0 +1,20 @@
+# Example (PLT-11 AC-11): chat's scaling on AWS (§9.2), for the chat chart's values-aws.yaml when the chat service is
+# built. deploy/ci/chart-examples-check.sh renders it through a real chart and checks the ScaledObject.
+# 2 to 6 pods on open WebSockets: the collector sends chat_open_sockets to CloudWatch (namespace SPARTA, PLT-08); KEDA
+# divides the sum by 400 per pod.
+priorityClassName: sparta-standard
+scaling:
+  keda:
+    enabled: true
+    min: 2
+    max: 6
+    triggers:
+      - type: aws-cloudwatch
+        metadata:
+          namespace: SPARTA
+          metricName: chat_open_sockets
+          metricStat: Sum
+          metricStatPeriod: "60"
+          targetMetricValue: "400"
+          minMetricValue: "0"
+          awsRegion: eu-west-1

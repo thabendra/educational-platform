@@ -9,7 +9,9 @@ metadata:
   labels:
     {{- include "sparta-service.labels" . | nindent 4 }}
 spec:
+  {{- if ne (include "sparta-service.autoscaled" .) "true" }}
   replicas: {{ .Values.replicas | default 2 }}
+  {{- end }}
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
@@ -32,19 +34,25 @@ spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: {{ (.Values.serviceAccount | default dict).automountToken | default false }}
       terminationGracePeriodSeconds: {{ $shutdown.terminationGracePeriodSec }}
+      # sparta-critical (gateway, account), sparta-standard, sparta-batch (worker); deploy/platform/manifests.
+      priorityClassName: {{ .Values.priorityClassName | default "sparta-standard" }}
       securityContext:
         {{- include "sparta-service.podSecurityContext" . | nindent 8 }}
-      # Prefer one pod per zone, then per node (A-21); still schedule when a zone has no other node.
+      # A-21: spread over zones (preferred, so a lost zone's pods still find room in the other) and strictly over
+      # nodes. nodeTaintsPolicy Honor leaves out nodes the pod can't use (cordoned for a drain, tainted for the
+      # worker group, the control plane), so a drain moves the pod to the other node instead of leaving it Pending.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: ScheduleAnyway
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
               {{- include "sparta-service.selectorLabels" . | nindent 14 }}
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
               {{- include "sparta-service.selectorLabels" . | nindent 14 }}
