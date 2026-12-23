@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "6.75.0" # exact, as in envs/local; .terraform.lock.hcl pins the checksums
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "3.9.1" # passwords and AUTH tokens (stored in Secrets Manager)
+    }
   }
 
   backend "s3" {
