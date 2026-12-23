@@ -107,6 +107,13 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(np["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"],
                          ["chat", "graphql"])
         self.assertEqual(np["spec"]["ingress"][0]["ports"], [{"protocol": "TCP", "port": "grpc"}])
+        # Meshed callers arrive on the target's inbound proxy port (found by the kind smoke, AC-3).
+        self.assertEqual(np["spec"]["ingress"][1]["from"], np["spec"]["ingress"][0]["from"])
+        self.assertEqual(np["spec"]["ingress"][1]["ports"], [{"protocol": "TCP", "port": 4143}])
+
+    def test_outside_only_rows_get_no_proxy_port(self):
+        np = by(self.docs("local"), "NetworkPolicy", "allow-gateway-http")
+        self.assertEqual(len(np["spec"]["ingress"]), 1, "outside callers are not meshed: the app port only")
 
     def test_routes_get_one_policy_each_and_a_catch_all(self):
         docs = self.docs("local")

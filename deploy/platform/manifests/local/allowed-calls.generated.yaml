@@ -142,6 +142,16 @@ spec:
     ports:
     - protocol: TCP
       port: http
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - gateway
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -224,6 +234,17 @@ spec:
     ports:
     - protocol: TCP
       port: http
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - chat
+          - gateway
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -387,6 +408,16 @@ spec:
     ports:
     - protocol: TCP
       port: http
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - gateway
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -468,6 +499,16 @@ spec:
     ports:
     - protocol: TCP
       port: http
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - gateway
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -549,6 +590,16 @@ spec:
     ports:
     - protocol: TCP
       port: http
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - gateway
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -633,6 +684,19 @@ spec:
     ports:
     - protocol: TCP
       port: grpc
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - chat
+          - engagement
+          - graphql
+          - video
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -723,6 +787,19 @@ spec:
     ports:
     - protocol: TCP
       port: grpc
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - account
+          - chat
+          - engagement
+          - graphql
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -813,6 +890,19 @@ spec:
     ports:
     - protocol: TCP
       port: grpc
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - chat
+          - graphql
+          - notification
+          - video
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -900,6 +990,16 @@ spec:
     ports:
     - protocol: TCP
       port: grpc
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - graphql
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
@@ -981,6 +1081,16 @@ spec:
     ports:
     - protocol: TCP
       port: grpc
+  - from:
+    - podSelector:
+        matchExpressions:
+        - key: app.kubernetes.io/name
+          operator: In
+          values:
+          - graphql
+    ports:
+    - protocol: TCP
+      port: 4143
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
