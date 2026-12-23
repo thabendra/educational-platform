@@ -44,7 +44,6 @@ variable "account_id" {
   }
 }
 
-# tflint-ignore: terraform_unused_declarations # used by cdn, edge, ses (sub-problem 4); remove this line then
 variable "domain" {
   description = "The domain: app.<domain>, api.<domain>, media.<domain>"
   type        = string
