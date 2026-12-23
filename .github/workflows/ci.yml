@@ -32,6 +32,7 @@ jobs:
       platform: ${{ steps.filter.outputs.platform }}
       contracts: ${{ steps.filter.outputs.contracts }}
       infra: ${{ steps.filter.outputs.infra }}
+      smoke: ${{ steps.filter.outputs.smoke }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - id: filter
@@ -81,6 +82,20 @@ jobs:
               - 'deploy/local/postgres/**'
               - 'deploy/platform/jobs/**'            # the db-bootstrap Job and its Testcontainers test (PLT-11 AC-9)
               - 'deploy/sql/**'
+            # The platform smoke on kind (PLT-11, platform-smoke.yml): what the cluster and its sample service are made of.
+            smoke:
+              - 'deploy/platform/**'
+              - 'deploy/local/**'
+              - 'deploy/sql/**'
+              - 'deploy/helm/sparta-service/**'
+              - 'deploy/helm/values/**'
+              - 'deploy/helm/otel-collector/**'
+              - 'deploy/docker/**'
+              - 'deploy/ci/platform-smoke.sh'
+              - 'deploy/ci/install-kind-tools.sh'
+              - 'deploy/ci/smoke/**'
+              - 'services/hello/**'
+              - '.github/workflows/platform-smoke.yml'
             hello:
               - *shared
               - 'services/hello/**'
@@ -90,8 +105,8 @@ jobs:
       - id: services
         env:
           CHANGES: ${{ steps.filter.outputs.changes }}
-        # Only the service filters: drop "shared", "platform", "contracts" and "infra".
-        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform" and . != "contracts" and . != "infra")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
+        # Only the service filters: drop "shared", "platform", "contracts", "infra" and "smoke".
+        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform" and . != "contracts" and . != "infra" and . != "smoke")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
 
   # A pull request changes developer code or tests/, never both.
   pr-side:
@@ -201,6 +216,12 @@ jobs:
     if: needs.changes.outputs.infra == 'true'
     uses: ./.github/workflows/infra.yml
 
+  # PLT-11: the cluster platform on a fresh kind cluster with Linkerd (platform-smoke.yml).
+  platform-smoke:
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
+    uses: ./.github/workflows/platform-smoke.yml
+
   service:
     needs: changes
     if: needs.changes.outputs.services != '[]' && needs.changes.outputs.services != ''
@@ -237,7 +258,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [changes, pr-side, secrets, contracts, infra, platform, service, tester-tests]
+    needs: [changes, pr-side, secrets, contracts, infra, platform, platform-smoke, service, tester-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

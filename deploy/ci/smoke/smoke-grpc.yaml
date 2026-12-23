@@ -1,0 +1,65 @@
+# The kind smoke's gRPC target in namespace sparta (PLT-11 AC-2, AC-3): Kubernetes' e2e test image agnhost serving
+# grpc.health.v1 on its port grpc, meshed like every sparta pod, under Pod Security restricted. Its callers are the
+# probe pods platform-smoke.sh starts. ${AGNHOST_IMAGE} comes from deploy/local/versions.env.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: smoke-grpc
+  namespace: sparta
+  labels: {sparta.io/smoke: "true"}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: smoke-caller
+  namespace: sparta
+  labels: {sparta.io/smoke: "true"}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smoke-grpc
+  namespace: sparta
+  labels: {app.kubernetes.io/name: smoke-grpc, sparta.io/smoke: "true"}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: smoke-grpc}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: smoke-grpc, sparta.io/smoke: "true"}
+    spec:
+      serviceAccountName: smoke-grpc
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: grpc
+          image: ${AGNHOST_IMAGE}
+          args: [grpc-health-checking, --port=9090, --http-port=8090]
+          ports:
+            - {name: grpc, containerPort: 9090}
+          # No gRPC readiness probe: the kubelet is no listed caller of port grpc, so the mesh would refuse it too.
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smoke-grpc
+  namespace: sparta
+  labels: {sparta.io/smoke: "true"}
+spec:
+  selector: {app.kubernetes.io/name: smoke-grpc}
+  ports:
+    - {name: grpc, port: 9090, targetPort: grpc, appProtocol: kubernetes.io/h2c}

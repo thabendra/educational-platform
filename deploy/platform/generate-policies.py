@@ -7,7 +7,8 @@
 Per environment (the keys of outside: local, aws), into namespace sparta:
   NetworkPolicy  default-deny-ingress; platform-ports (namespace platform to the ports no row names: management,
                  the proxy's admin port); one allow-<target>-<port> per row, its callers by pod label (outside: the
-                 ingress-nginx pods locally, the public subnets on AWS)
+                 ingress-nginx pods locally, the public subnets on AWS) on that port, and its mesh callers also on
+                 4143, the inbound proxy port mesh-to-mesh connections arrive on
   Linkerd        a Server per row (accessPolicy deny), an AuthorizationPolicy with the callers' MeshTLSAuthentication
                  (their service accounts) and, for outside, the NetworkAuthentication outside. A row with routes gets
                  an HTTPRoute per path plus a catch-all, each with its own AuthorizationPolicy: once a Server has
@@ -35,6 +36,7 @@ PORTS = {"http", "grpc"}                       # the chart's container port name
 PROTOCOLS = {"HTTP/1", "gRPC"}
 OUTSIDE = "outside"
 LINKERD = "policy.linkerd.io"
+PROXY_INBOUND_PORT = 4143                      # Linkerd's inbound proxy port: where mesh-to-mesh connections arrive
 DNS_NAME = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 
 HEADER = """\
@@ -182,10 +184,16 @@ def generate(table, env):
         base = f"{r['target']}-{r['port']}"
         note = f"{r['target']} :{r['port']} ({r['protocol']})" + (f", {r['note']}" if r.get("note") else "")
         everyone = set(r["callers"]).union(*(set(rt["callers"]) for rt in r.get("routes") or []))
+        ingress = [{"from": network_peers(everyone, outside_env), "ports": [{"protocol": "TCP", "port": r["port"]}]}]
+        mesh_callers = sorted(c for c in everyone if c != OUTSIDE)
+        if mesh_callers:
+            # A meshed caller's proxy connects to the target's inbound proxy port, not to the app's port (the real
+            # port travels in Linkerd's transport header); the Server and AuthorizationPolicy above still decide.
+            ingress.append({"from": network_peers(mesh_callers, outside_env),
+                            "ports": [{"protocol": "TCP", "port": PROXY_INBOUND_PORT}]})
         docs.append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": meta(f"allow-{base}", note),
                      "spec": {"podSelector": {"matchLabels": {NAME_LABEL: r["target"]}}, "policyTypes": ["Ingress"],
-                              "ingress": [{"from": network_peers(everyone, outside_env),
-                                           "ports": [{"protocol": "TCP", "port": r["port"]}]}]}})
+                              "ingress": ingress}})
         docs.append({"apiVersion": f"{LINKERD}/v1beta3", "kind": "Server", "metadata": meta(base, note),
                      "spec": {"podSelector": {"matchLabels": {NAME_LABEL: r["target"]}}, "port": r["port"],
                               "proxyProtocol": r["protocol"], "accessPolicy": "deny"}})

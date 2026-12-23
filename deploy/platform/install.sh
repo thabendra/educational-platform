@@ -424,6 +424,7 @@ health() {
 }
 step "every Deployment Available" health
 echo
+say "Platform installed in ${SECONDS}s"   # the kind smoke checks this against 8 minutes (AC-1)
 say "Installed (release, namespace, chart):"
 hc list -A -o json | tr '{' '\n' \
   | sed -n 's/.*"name":"\([^"]*\)","namespace":"\([^"]*\)".*"chart":"\([^"]*\)".*/  \1 \2 \3/p' \

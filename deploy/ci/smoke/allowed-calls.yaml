@@ -1,0 +1,18 @@
+# Smoke-only allowed calls (PLT-11 AC-2, AC-3), in the format of deploy/platform/allowed-calls.yaml. The kind smoke
+# turns this table into policies with the same generator and applies only the rows' own objects; the production
+# table and its generated files don't change. Nothing here reaches AWS.
+#
+#   smoke-grpc     a gRPC health server (agnhost) on its port grpc (9090)
+#   smoke-caller   the only listed caller; a pod with the label smoke-caller but the service account hello passes
+#                  the NetworkPolicy (labels) and is refused by the mesh (identity): PERMISSION_DENIED
+services: [smoke-grpc, smoke-caller]
+
+outside:
+  local:
+    networks: [10.244.0.0/16]
+    pods: {namespace: platform, labels: {app.kubernetes.io/name: ingress-nginx}}
+
+platform_ports: [management, 4191]
+
+calls:
+  - {target: smoke-grpc, port: grpc, protocol: gRPC, callers: [smoke-caller], note: "kind smoke only (AC-2, AC-3)"}
