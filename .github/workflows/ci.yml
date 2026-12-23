@@ -69,6 +69,7 @@ jobs:
               - 'deploy/ci/chart-check.sh'
               - 'deploy/ci/terraform-check.sh'
               - 'deploy/ci/terraform-rules.py'
+              - 'deploy/ci/plan-summary.py'
               - 'deploy/ci/actions-pinned.py'
             platform:
               - *shared

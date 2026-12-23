@@ -49,6 +49,7 @@ module "s3" {
   kms_key_arn  = module.kms.data_key_arn
   cors_origins = ["https://app.${var.domain}"]
 
+  cloudfront_reads       = true
   media_distribution_arn = module.cdn.media_distribution_arn
 }
 
