@@ -6,11 +6,18 @@
 #   <tool>: {env: both|local|aws, namespace: <ns>, repo: <helm repository>, chart: <chart>, version: <version>}
 # The Linkerd charts share one version; linkerd-* tools are installed only with Linkerd on (always on AWS; locally
 # with --with linkerd), except linkerd-crds, which the mesh policies need everywhere.
+# On AWS External Secrets comes right after cert-manager (earlier than §9 lists it): the Linkerd trust anchor reaches
+# the cluster through it, before the control plane.
 cert-manager: {env: both, namespace: platform, repo: https://charts.jetstack.io, chart: cert-manager, version: v1.22.0}
+external-secrets: {env: aws, namespace: platform, repo: https://charts.external-secrets.io, chart: external-secrets, version: 3.0.0}
 linkerd-crds: {env: both, namespace: linkerd, repo: https://helm.linkerd.io/edge, chart: linkerd-crds, version: 2026.12.3}
 linkerd-cni: {env: both, namespace: linkerd-cni, repo: https://helm.linkerd.io/edge, chart: linkerd2-cni, version: 2026.12.3}
 linkerd-control-plane: {env: both, namespace: linkerd, repo: https://helm.linkerd.io/edge, chart: linkerd-control-plane, version: 2026.12.3}
 metrics-server: {env: both, namespace: platform, repo: https://kubernetes-sigs.github.io/metrics-server, chart: metrics-server, version: 3.14.0}
 kube-state-metrics: {env: both, namespace: platform, repo: https://prometheus-community.github.io/helm-charts, chart: kube-state-metrics, version: 9.2.0}
 ingress-nginx: {env: local, namespace: platform, repo: https://kubernetes.github.io/ingress-nginx, chart: ingress-nginx, version: 4.15.1}
+aws-load-balancer-controller: {env: aws, namespace: platform, repo: https://aws.github.io/eks-charts, chart: aws-load-balancer-controller, version: 3.8.0}
+external-dns: {env: aws, namespace: platform, repo: https://kubernetes-sigs.github.io/external-dns, chart: external-dns, version: 1.24.0}
+cluster-autoscaler: {env: aws, namespace: platform, repo: https://kubernetes.github.io/autoscaler, chart: cluster-autoscaler, version: 9.61.0}
+keda: {env: aws, namespace: platform, repo: https://kedacore.github.io/charts, chart: keda, version: 2.21.2}
 otel-collector: {env: both, namespace: platform, repo: https://open-telemetry.github.io/opentelemetry-helm-charts, chart: opentelemetry-collector, version: 0.185.0}

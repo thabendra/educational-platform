@@ -4,18 +4,22 @@
 #
 #   deploy/platform/install.sh local [--with linkerd] [--with observability]   (deploy/local/scripts/up.sh calls it)
 #   deploy/platform/install.sh aws                                             (never run now: CR-01)
+#   deploy/platform/install.sh <env> --template <dir> [--with linkerd]         render only, no cluster (CI, AC-8)
 #
-#   1. the kubectl context must be the environment's cluster (kind-sparta, or the EKS cluster sparta), else it stops
+#   1. the kubectl context must be the environment's cluster (kind-sparta, or the EKS cluster sparta), else it stops;
+#      on AWS the cluster's ids come from terraform output of deploy/terraform/envs/aws
 #   2. namespaces with their labels (manifests/namespaces.yaml)
 #   3. the tools of versions.yaml in order, each with helm upgrade --install --rollback-on-failure --wait --timeout 5m
 #      and values/<tool>.yaml + values/<tool>-<env>.yaml (where they exist); Linkerd's identity certificates
 #      (manifests/linkerd-identity.yaml) between cert-manager and the Linkerd control plane
-#   4. the platform manifests: manifests/common (PriorityClasses) and manifests/<env> (quota, LimitRange, and the
-#      allowed calls generated from allowed-calls.yaml: default-deny NetworkPolicy, Linkerd Servers and policies)
+#   4. the platform manifests: manifests/common (PriorityClasses) and manifests/<env> (quota, LimitRange, the allowed
+#      calls generated from allowed-calls.yaml; on AWS the secret store and KEDA's trigger authentication)
 #   5. the installed versions, and every Deployment of the tools' namespaces Available
 #
 # Linkerd: always on AWS; locally only with --with linkerd (its CRDs always, the mesh policies need them).
 # A failing chart is rolled back; the script stops and names it. Running it again continues from there.
+# --template <dir>: helm template of every tool with the same values and flags, and the manifests as they would be
+# applied, into <dir>/NN-<name>.yaml; AWS ids from $SPARTA_TF_OUTPUTS (default ci-terraform-outputs.env).
 . "$(dirname "$0")/../local/scripts/lib.sh"
 
 PLATFORM_DIR="$ROOT/deploy/platform"
@@ -26,11 +30,12 @@ MANIFESTS="$PLATFORM_DIR/manifests"
 ENV="${1:-}"
 case "$ENV" in
   local|aws) shift ;;
-  -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-  *) fail "usage: install.sh <local|aws> [--with linkerd] [--with observability] (see --help)" ;;
+  -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+  *) fail "usage: install.sh <local|aws> [--with linkerd] [--with observability] [--template <dir>] (see --help)" ;;
 esac
 WITH_LINKERD=false
 WITH_OBSERVABILITY=false
+TEMPLATE=""
 [ "$ENV" = aws ] && WITH_LINKERD=true
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -44,25 +49,51 @@ while [ $# -gt 0 ]; do
         esac
       done
       shift 2 ;;
+    --template)
+      [ $# -ge 2 ] || fail "--template needs a folder"
+      TEMPLATE="$2"; shift 2 ;;
     *) fail "unknown option $1 (see --help)" ;;
   esac
 done
+if [ -n "$TEMPLATE" ]; then
+  $WITH_OBSERVABILITY && fail "--template renders the platform only (the Grafana stack is deploy/local's)"
+  mkdir -p "$TEMPLATE" && rm -f "$TEMPLATE"/*.yaml
+fi
+rendering() { [ -n "$TEMPLATE" ]; }
 
-# ── 1. The context. ───────────────────────────────────────────────────────────────────────────────────────────
-KCTX="$(kubectl config current-context 2>/dev/null || true)"
-case "$ENV" in
-  local)
-    [ "$KCTX" = "$CONTEXT" ] || fail "kubectl context is '${KCTX:-none}', not $CONTEXT: install.sh local runs only on the kind cluster"
-    ;;
-  aws)
-    cluster="$(kubectl config view --minify -o jsonpath='{.contexts[0].context.cluster}' 2>/dev/null || true)"
-    case "$cluster" in
-      arn:aws*:eks:*:*:cluster/sparta) ;;
-      *) fail "kubectl context '${KCTX:-none}' is not the EKS cluster sparta: install.sh aws stops (nothing changed)" ;;
-    esac
-    fail "the AWS tools (External Secrets, Load Balancer Controller, ExternalDNS, cluster-autoscaler, KEDA) come with a later PLT-11 step"
-    ;;
-esac
+# ── 1. The context, and on AWS the cluster's ids. ─────────────────────────────────────────────────────────────
+KCTX=""
+if ! rendering; then
+  KCTX="$(kubectl config current-context 2>/dev/null || true)"
+  case "$ENV" in
+    local)
+      [ "$KCTX" = "$CONTEXT" ] || fail "kubectl context is '${KCTX:-none}', not $CONTEXT: install.sh local runs only on the kind cluster"
+      ;;
+    aws)
+      cluster="$(kubectl config view --minify -o jsonpath='{.contexts[0].context.cluster}' 2>/dev/null || true)"
+      case "$cluster" in
+        arn:aws*:eks:*:*:cluster/sparta) ;;
+        *) fail "kubectl context '${KCTX:-none}' is not the EKS cluster sparta: install.sh aws stops (nothing changed)" ;;
+      esac
+      ;;
+  esac
+fi
+# tf_output <output>: one output of deploy/terraform/envs/aws (names and ids only; outputs.tf there).
+TF_OUTPUTS="${SPARTA_TF_OUTPUTS:-}"
+rendering && [ -z "$TF_OUTPUTS" ] && TF_OUTPUTS="$PLATFORM_DIR/ci-terraform-outputs.env"
+tf_output() {
+  if [ -n "$TF_OUTPUTS" ]; then
+    sed -n "s/^$1=//p" "$TF_OUTPUTS" | tr -d '\r'
+  else
+    terraform -chdir="$ROOT/deploy/terraform/envs/aws" output -raw "$1"
+  fi
+}
+if [ "$ENV" = aws ]; then
+  for name in region cluster_name vpc_id domain zone_id; do
+    value="$(tf_output "$name")" && [ -n "$value" ] || fail "terraform output $name is empty (deploy/terraform/envs/aws applied?)"
+    printf -v "TF_$name" '%s' "$value"
+  done
+fi
 [ "$ENV" = local ] && load_versions   # the Grafana stack's chart versions (--with observability)
 kc() { kubectl --context "$KCTX" "$@"; }
 hc() { helm --kube-context "$KCTX" "$@"; }
@@ -86,18 +117,58 @@ values_files() {
   return 0
 }
 
+# aws_args <tool>: the flags that carry the cluster's ids (terraform output) into a tool's chart.
+aws_args() {
+  [ "$ENV" = aws ] || return 0
+  case "$1" in
+    aws-load-balancer-controller)
+      printf '%s\n' --set "clusterName=$TF_cluster_name" --set "region=$TF_region" --set "vpcId=$TF_vpc_id" ;;
+    external-dns)
+      printf '%s\n' --set "domainFilters[0]=$TF_domain" --set "txtOwnerId=$TF_cluster_name" \
+        --set "extraArgs[0]=--zone-id-filter=$TF_zone_id" ;;
+    cluster-autoscaler)
+      printf '%s\n' --set "autoDiscovery.clusterName=$TF_cluster_name" --set "awsRegion=$TF_region" ;;
+  esac
+}
+
+# --template: each output file is numbered in install order.
+RENDERED=0
+next_file() { RENDERED=$((RENDERED + 1)); printf -v OUT_FILE '%s/%02d-%s.yaml' "$TEMPLATE" "$RENDERED" "$1"; }
+
+# render_manifest <file>: the manifest as it is applied (${AWS_REGION} from terraform output).
+render_manifest() { sed "s|\${AWS_REGION}|${TF_region:-}|g" "$1"; }
+
+# apply_manifests <name> <file>...: kubectl apply (or, rendering, one output file); SKIP when nothing changed.
+apply_manifests() {
+  local name="$1" f out; shift
+  if rendering; then
+    next_file "$name"
+    for f in "$@"; do render_manifest "$f"; printf '\n---\n'; done >"$OUT_FILE"
+    return 0
+  fi
+  out="$(for f in "$@"; do render_manifest "$f"; printf '\n---\n'; done | kc apply -f -)" || return 1
+  printf '%s\n' "$out" | grep -qv unchanged || return $SKIP
+}
+
 # install_tool <tool> <namespace> <repo> <chart> <version> [extra helm args...]
 # Skipped when the release has this chart version and the same values (their checksum is a release label).
 install_tool() {
   local tool="$1" ns="$2" repo="$3" chart="$4" version="$5"; shift 5
   local files=() file sum installed_version installed_sum args=()
   while IFS= read -r file; do [ -n "$file" ] && files+=("$file"); done < <(values_files "$tool")
+  for file in "${files[@]}"; do args+=(-f "$file"); done
+  if rendering; then
+    next_file "$tool"
+    helm template "$tool" "$chart" --repo "$repo" --version "$version" -n "$ns" --include-crds \
+      --kube-version "${KUBERNETES_VERSION:-1.37.0}" "${args[@]}" "$@" >"$OUT_FILE" \
+      || fail "helm template of $tool ($chart $version) failed"
+    return 0
+  fi
   sum="$( { [ ${#files[@]} -gt 0 ] && cat "${files[@]}"; printf '%s' "$*"; } | sha256sum | cut -c1-16)"
   installed_version="$(hc list -n "$ns" -f "^$tool\$" -o json 2>/dev/null | sed -n "s/.*\"chart\":\"$chart-\([^\"]*\)\".*/\1/p")"
   installed_sum="$(hc get metadata "$tool" -n "$ns" -o json 2>/dev/null | sed -n 's/.*"values-sum":"\([^"]*\)".*/\1/p')"
   [ "$installed_version" = "${version#v}" ] || [ "$installed_version" = "$version" ] || installed_version=""
   [ -n "$installed_version" ] && [ "$installed_sum" = "$sum" ] && return $SKIP
-  for file in "${files[@]}"; do args+=(-f "$file"); done
   hc upgrade --install "$tool" "$chart" --repo "$repo" --version "$version" -n "$ns" "${args[@]}" "$@" \
     --labels "values-sum=$sum" --rollback-on-failure --wait --timeout 5m >/dev/null \
     || fail "$tool ($chart $version) failed and was rolled back; the tools before it stay installed. Fix it and run install.sh again."
@@ -106,12 +177,7 @@ install_tool() {
 INSTALLED=""
 
 # ── 2. Namespaces. ────────────────────────────────────────────────────────────────────────────────────────────
-namespaces() {
-  local out
-  out="$(kc apply -f "$MANIFESTS/namespaces.yaml")"
-  printf '%s\n' "$out" | grep -qv unchanged || return $SKIP
-}
-step "namespaces" namespaces
+step "namespaces" apply_manifests namespaces "$MANIFESTS/namespaces.yaml"
 
 # ── Linkerd's trust anchor and identity issuer (A-17). ────────────────────────────────────────────────────────
 # Locally the trust anchor lives in deploy/local/.secrets.env (base64, one line each), made once with openssl; an
@@ -125,10 +191,7 @@ local_trust_anchor() {
   if [ -f "$old/ca.crt" ] && [ -f "$old/ca.key" ]; then
     cp "$old/ca.crt" "$old/ca.key" "$dir/"
   else
-    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/ca.key" 2>/dev/null
-    openssl req -x509 -new -key "$dir/ca.key" -days 3650 -subj "/CN=root.linkerd.cluster.local" \
-      -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
-      -out "$dir/ca.crt" 2>/dev/null
+    new_anchor "$dir"
   fi
   {
     echo "LINKERD_TRUST_ANCHOR_CRT=$(base64 <"$dir/ca.crt" | tr -d '\n')"
@@ -136,15 +199,23 @@ local_trust_anchor() {
   } >>"$SECRETS_FILE"
   rm -rf "$dir"
 }
+new_anchor() {  # new_anchor <dir>: ca.key and ca.crt, ECDSA P-256, 10 years (the same as Terraform's on AWS)
+  # In the folder with relative paths and no path conversion: Git Bash would turn the subject /CN=... into a
+  # Windows path.
+  ( cd "$1" && openssl ecparam -name prime256v1 -genkey -noout -out ca.key 2>/dev/null &&
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -new -key ca.key -days 3650 \
+      -subj "/CN=root.linkerd.cluster.local" -addext "basicConstraints=critical,CA:TRUE" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" -out ca.crt 2>/dev/null ) \
+    || fail "openssl could not make a trust anchor"
+}
 
-ANCHOR_PEM=""   # the trust anchor's certificate, for the control plane's identityTrustAnchorsPEM
-linkerd_identity() {
-  local changed=false out i
+# The local trust anchor as the Secret linkerd/linkerd-trust-anchor. The values in .secrets.env are already base64,
+# as a Secret's data is; no file with the key is written.
+local_anchor_secret() {
   local_trust_anchor
   load_secrets
   ANCHOR_PEM="$(printf '%s' "$LINKERD_TRUST_ANCHOR_CRT" | base64 -d)"
-  # The values in .secrets.env are already base64, as a Secret's data is; no file with the key is written.
-  out="$(kc apply -f - <<EOF
+  kc apply -f - <<EOF
 apiVersion: v1
 kind: Secret
 type: kubernetes.io/tls
@@ -153,8 +224,34 @@ data:
   tls.crt: $LINKERD_TRUST_ANCHOR_CRT
   tls.key: $LINKERD_TRUST_ANCHOR_KEY
 EOF
-)" || fail "could not write the Secret linkerd/linkerd-trust-anchor"
+}
+
+# On AWS External Secrets makes that Secret from sparta/platform/linkerd-trust-anchor (manifests/aws/secrets.yaml).
+aws_anchor_secret() {
+  local i
+  render_manifest "$MANIFESTS/aws/secrets.yaml" | kc apply -f - || return 1
+  for i in $(seq 1 60); do
+    ANCHOR_PEM="$(kc -n linkerd get secret linkerd-trust-anchor -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d)"
+    [ -n "$ANCHOR_PEM" ] && return 0
+    sleep 2
+  done
+  fail "External Secrets did not make linkerd/linkerd-trust-anchor (kubectl -n linkerd describe externalsecret linkerd-trust-anchor)"
+}
+
+ANCHOR_PEM=""   # the trust anchor's certificate, for the control plane's identityTrustAnchorsPEM
+linkerd_identity() {
+  local changed=false out i
+  if rendering; then
+    # A throwaway anchor: the chart only needs a certificate's format.
+    local dir; dir="$(mktemp -d)"; new_anchor "$dir"; ANCHOR_PEM="$(tr -d '\r' <"$dir/ca.crt")"; rm -rf "$dir"
+    if [ "$ENV" = aws ]; then apply_manifests linkerd-identity "$MANIFESTS/aws/secrets.yaml" "$MANIFESTS/linkerd-identity.yaml"
+    else apply_manifests linkerd-identity "$MANIFESTS/linkerd-identity.yaml"; fi
+    return 0
+  fi
+  if [ "$ENV" = aws ]; then out="$(aws_anchor_secret)"; else out="$(local_anchor_secret)"; fi \
+    || fail "could not write the Secret linkerd/linkerd-trust-anchor"
   printf '%s\n' "$out" | grep -qv unchanged && changed=true
+  [ -n "$ANCHOR_PEM" ] || ANCHOR_PEM="$(kc -n linkerd get secret linkerd-trust-anchor -o jsonpath='{.data.tls\.crt}' | base64 -d)"
   # cert-manager's webhook may need a moment after its chart reports ready.
   for i in $(seq 1 30); do
     out="$(kc apply -f "$MANIFESTS/linkerd-identity.yaml" 2>&1)" && break
@@ -175,10 +272,12 @@ while IFS= read -r line <&3; do   # fd 3: helm and kubectl inside the loop can't
   [ "$env" = both ] || [ "$env" = "$ENV" ] || continue
   case "$tool" in linkerd-cni|linkerd-control-plane) $WITH_LINKERD || continue ;; esac
   extra=()
+  while IFS= read -r arg; do [ -n "$arg" ] && extra+=("$arg"); done < <(aws_args "$tool")
   if [ "$tool" = linkerd-control-plane ]; then
+    # Not in $(...): the step sets ANCHOR_PEM for the control plane.
     step "linkerd identity" linkerd_identity
-    [ -n "$ANCHOR_PEM" ] || { load_secrets; ANCHOR_PEM="$(printf '%s' "$LINKERD_TRUST_ANCHOR_CRT" | base64 -d)"; }
-    extra=(--set-string "identityTrustAnchorsPEM=$ANCHOR_PEM")
+    [ -n "$ANCHOR_PEM" ] || ANCHOR_PEM="$(kc -n linkerd get secret linkerd-trust-anchor -o jsonpath='{.data.tls\.crt}' | base64 -d)"
+    extra+=(--set-string "identityTrustAnchorsPEM=$ANCHOR_PEM")
   fi
   # The Grafana stack (local --with observability) before the collector, so its exporters have somewhere to send.
   if [ "$tool" = otel-collector ] && $WITH_OBSERVABILITY; then
@@ -190,14 +289,19 @@ while IFS= read -r line <&3; do   # fd 3: helm and kubectl inside the loop can't
 done 3<"$VERSIONS"
 
 # ── 4. The platform manifests: manifests/common/*.yaml in both environments, then manifests/<env>/*.yaml. ────
-manifests() {
-  local files=() f out
-  for f in "$MANIFESTS"/common/*.yaml "$MANIFESTS/$ENV"/*.yaml; do [ -f "$f" ] && files+=(-f "$f"); done
+platform_manifests() {
+  local files=() f
+  for f in "$MANIFESTS"/common/*.yaml "$MANIFESTS/$ENV"/*.yaml; do [ -f "$f" ] && files+=("$f"); done
   [ ${#files[@]} -gt 0 ] || return $SKIP
-  out="$(kc apply "${files[@]}")" || return 1
-  printf '%s\n' "$out" | grep -qv unchanged || return $SKIP
+  apply_manifests manifests "${files[@]}"
 }
-step "manifests" manifests
+step "manifests" platform_manifests
+
+if rendering; then
+  echo
+  say "Rendered $RENDERED files ($ENV) into $TEMPLATE"
+  exit 0
+fi
 
 # Pods that started before the mesh, or with the old linkerd-init container (before linkerd-cni; Pod Security
 # restricted refuses it), get their proxy at a restart. Also after any new control plane.

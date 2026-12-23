@@ -1,0 +1,11 @@
+# AWS Load Balancer Controller (aws): the gateway's ALB with IP targets (A-20). clusterName, region and vpcId come
+# from terraform output (install.sh); the role is PLT-10's aws-load-balancer-controller.
+serviceAccount:
+  name: aws-load-balancer-controller
+replicaCount: 2
+podDisruptionBudget:
+  maxUnavailable: 1
+# Only Ingresses: no Service of type LoadBalancer is used, so its mutating webhook would only be a way to fail.
+enableServiceMutatorWebhook: false
+resources:
+  requests: {cpu: 50m, memory: 128Mi}

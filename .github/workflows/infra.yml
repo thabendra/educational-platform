@@ -3,7 +3,8 @@
 # calls it and ci-gate waits for it.
 #   workflows: actionlint (with shellcheck on every run: block) and every third-party action pinned to a commit (AC-13)
 #   charts:    every service chart, so a change of the library chart deploy/helm/sparta-service is checked on all;
-#              and its scaling (HPA default, KEDA examples; PLT-11 AC-11), the allowed calls (AC-10), the platform manifests
+#              and its scaling (HPA default, KEDA examples; PLT-11 AC-11), the allowed calls (AC-10), and the platform
+#              as install.sh renders it for local and aws (AC-8)
 #   terraform: fmt, rules, validate, tflint, the offline plan and its checks, trivy config (PLT-10)
 #   terraform-local: envs/local applied on LocalStack, then planned again with no changes (PLT-10 AC-5)
 name: infra
@@ -32,7 +33,7 @@ jobs:
   charts:
     name: charts
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -52,7 +53,19 @@ jobs:
         run: |
           python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
           python3 deploy/platform/generate-policies.py --check
-      - name: Platform manifests
+      # PLT-11 AC-8: install.sh <env> --template runs helm on the host; the version of deploy/local/versions.env.
+      - name: Helm (versions.env)
+        if: ${{ !cancelled() }}
+        run: |
+          . deploy/local/versions.env
+          tgz="helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://get.helm.sh/$tgz"
+          echo "$(curl -fsSL "https://get.helm.sh/$tgz.sha256sum" | cut -d' ' -f1)  $tgz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$tgz" -C "$HOME/.local/bin" --strip-components=1 linux-amd64/helm
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Platform (every tool and manifest, local and aws)
         if: ${{ !cancelled() }}
         run: bash deploy/ci/chart-check.sh --platform
 
