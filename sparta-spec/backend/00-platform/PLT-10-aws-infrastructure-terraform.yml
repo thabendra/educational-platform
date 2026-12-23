@@ -169,9 +169,9 @@ iam_policies:
   - {role: "gateway, graphql", allows: "secrets sparta/<service>/*; kms data key; the gateway also sparta/shared/web-gateway-key (CR-27)"}
   - {role: "external-secrets", allows: "secretsmanager:GetSecretValue and DescribeSecret on sparta/* and on the two RDS-managed master secrets (their ARNs come from module.rds outputs, master_user_secret[0].secret_arn, no data source); kms:Decrypt. The master secrets are synced only into namespace platform for the db-bootstrap Job (PLT-11)."}
   - {role: "aws-load-balancer-controller", allows: "the controller's published policy (pinned version), limited to resources tagged for this cluster"}
-  - {role: "keda", allows: "sqs:GetQueueAttributes on the jobs queue (PLT-12)"}
+  - {role: "keda", allows: "sqs:GetQueueAttributes on the jobs queue (PLT-12); cloudwatch:GetMetricData (the chat and notification triggers, PLT-11)"}
   - {role: "web (CR-27)", allows: "secrets sparta/web/* and sparta/shared/web-gateway-key; kms data key; nothing else (it calls the backend only through the gateway)"}
-  - {role: "otel-collector", allows: "xray:PutTraceSegments / PutTelemetryRecords, logs:CreateLogStream / PutLogEvents on /sparta/*, cloudwatch:PutMetricData (namespace Sparta)"}
+  - {role: "otel-collector", allows: "xray:PutTraceSegments / PutTelemetryRecords, logs:CreateLogStream / PutLogEvents on /sparta/*, cloudwatch:PutMetricData (namespace SPARTA)"}
   - {role: "cluster-autoscaler", allows: "autoscaling describe and set-desired on this cluster's node groups only"}
   - {role: "external-dns", allows: "route53:ChangeResourceRecordSets on the SPARTA hosted zone only; route53:ListHostedZones, ListResourceRecordSets"}
 security:
