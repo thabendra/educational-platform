@@ -38,8 +38,9 @@ The spec calls this folder `infra/terraform`; it lives in `deploy/` next to the 
 
 Topics and queues come with PLT-12 (`modules/messaging`); the cluster add-ons with PLT-11. The service accounts the
 `iam` module binds (`platform/aws-load-balancer-controller`, `platform/keda-operator`, ...) are the names PLT-11 must
-use. `envs/aws` outputs (region, cluster name, VPC id, domain, zone id, ALB certificate, the RDS master secrets) are
-what `deploy/platform/install.sh aws` reads with `terraform output -json`; names and ids only, never a secret.
+use. `envs/aws` outputs (region, cluster name, VPC id, domain, zone id, ALB certificate, the RDS master secrets, and
+`db_instances`: each RDS instance's host, master secret and databases for the db-bootstrap Job) are what
+`deploy/platform/install.sh aws` reads with `terraform output -raw`; names and ids only, never a secret.
 
 ## What CI checks (`.github/workflows/infra.yml`)
 

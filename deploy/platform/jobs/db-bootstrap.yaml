@@ -1,0 +1,77 @@
+# The db-bootstrap Job and its service account (PLT-11, AWS only; locally PLT-02's init.sh does the same).
+# install.sh aws applies it after the platform manifests, together with what it writes from terraform output:
+#   ConfigMap db-bootstrap       db-bootstrap.sh, deploy/sql/bootstrap-databases.sql and the instances list
+#   ExternalSecret db-bootstrap  the RDS master users and the services' database passwords, as the Secret
+#                                db-bootstrap; it exists only in namespace platform
+# A Job can't be changed in place: install.sh deletes the last run's Job, applies this one and waits for Complete.
+# The image is the pinned PostgreSQL of deploy/local/versions.env (its psql is the client); install.sh fills it in.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: db-bootstrap
+  namespace: platform
+  labels:
+    app.kubernetes.io/name: db-bootstrap
+    app.kubernetes.io/part-of: sparta
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-bootstrap
+  namespace: platform
+  labels:
+    app.kubernetes.io/name: db-bootstrap
+    app.kubernetes.io/part-of: sparta
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-bootstrap
+        app.kubernetes.io/part-of: sparta
+    spec:
+      serviceAccountName: db-bootstrap
+      automountServiceAccountToken: false   # it never calls the Kubernetes API
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70                       # postgres in the alpine image
+        runAsGroup: 70
+        fsGroup: 70                         # reads the mounted secret files (mode 0440)
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: db-bootstrap
+          image: ${POSTGRES_IMAGE}
+          command: [sh, /sparta/job/db-bootstrap.sh]
+          env:
+            - name: PGSSLMODE
+              value: require                # RDS PostgreSQL 17 refuses connections without TLS
+            - name: PGCONNECT_TIMEOUT
+              value: "10"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: job, mountPath: /sparta/job, readOnly: true}
+            - {name: secrets, mountPath: /sparta/secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: job
+          configMap:
+            name: db-bootstrap
+            defaultMode: 0444
+        - name: secrets
+          secret:
+            secretName: db-bootstrap
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
