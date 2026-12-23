@@ -108,6 +108,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSLO "$base/$zip"
           curl -fsSL "$base/terraform_${TERRAFORM_VERSION}_SHA256SUMS" | grep " $zip\$" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
           unzip -q "$zip" terraform -d "$HOME/.local/bin"
           pip install --user --quiet "terraform-local==$TFLOCAL_VERSION"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
