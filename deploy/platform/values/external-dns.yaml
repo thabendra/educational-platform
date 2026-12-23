@@ -1,0 +1,13 @@
+# ExternalDNS (aws): Route 53 records for the Ingresses' ALB. domainFilters, txtOwnerId and the zone filter come from
+# terraform output (install.sh); the role may change only that zone. sync with the txt registry deletes only records
+# it made itself.
+serviceAccount:
+  name: external-dns
+provider:
+  name: aws
+sources: [ingress]
+policy: sync
+registry: txt
+interval: 1m
+resources:
+  requests: {cpu: 10m, memory: 64Mi}

@@ -1,0 +1,10 @@
+# How every KEDA trigger authenticates on AWS (PLT-11, decision T1): with the KEDA operator's own Pod Identity
+# (PLT-10's role keda: cloudwatch:GetMetricData, and the jobs queue's attributes with PLT-12). The library chart's
+# ScaledObjects name it (scaling.keda.authentication, default aws).
+apiVersion: keda.sh/v1alpha1
+kind: ClusterTriggerAuthentication
+metadata:
+  name: aws
+spec:
+  podIdentity:
+    provider: aws

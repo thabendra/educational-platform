@@ -1,0 +1,13 @@
+# cluster-autoscaler (aws): nodes for pending pods; the worker group from 0 (KEDA scales the worker, §9.2). The cluster
+# name and region come from terraform output (install.sh); auto-discovery finds the node groups by their EKS tags.
+cloudProvider: aws
+rbac:
+  serviceAccount:
+    name: cluster-autoscaler
+extraArgs:
+  balance-similar-node-groups: true
+  expander: least-waste
+  skip-nodes-with-local-storage: false
+  scale-down-unneeded-time: 5m
+resources:
+  requests: {cpu: 50m, memory: 128Mi}

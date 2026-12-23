@@ -1,0 +1,13 @@
+# KEDA (aws): the ScaledObjects of the library chart (chat on open sockets, the worker on its queue). The triggers
+# authenticate with the ClusterTriggerAuthentication aws (manifests/aws/keda.yaml): the operator's own Pod Identity,
+# PLT-10's role keda.
+serviceAccount:
+  operator:
+    name: keda-operator
+resources:
+  operator:
+    requests: {cpu: 50m, memory: 128Mi}
+  metricServer:
+    requests: {cpu: 50m, memory: 128Mi}
+  webhooks:
+    requests: {cpu: 10m, memory: 64Mi}

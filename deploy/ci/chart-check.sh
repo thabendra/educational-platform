@@ -98,20 +98,32 @@ scaling_check() {
   say "### Scaling (library chart through $name) ❌" "" "$(printf -- '- %s\n' "${scaling_failed[@]}")" ""
   return 1
 }
-# ── --platform: deploy/platform/manifests (namespaces, PriorityClasses, quotas, the generated allowed calls), each
-#    file through kubeconform; Linkerd's CRDs come from the catalogue. The generator's own check is AC-10. ─────────
+# ── --platform (PLT-11 AC-8): deploy/platform as install.sh would apply it, per environment: every tool of
+#    versions.yaml through helm template with its values and flags (aws: the ids of ci-terraform-outputs.env), and the
+#    manifests; each file through kubeconform. Custom resources (Linkerd, External Secrets, KEDA, ...) are checked
+#    against the CRD catalogue; the charts' own CRD definitions are skipped (kubeconform has no schema for that kind;
+#    the API server validates them). Needs helm on the PATH (CI installs the version of deploy/local/versions.env). ───────────────────────────────
 if [ "${1:-}" = --platform ]; then
   bad=0
-  while IFS= read -r f; do
-    rel="${f#"$ROOT"/}"
-    if out="$(MSYS_NO_PATHCONV=1 docker run --rm -v "$R:/r" -v "$(host_path "$CACHE"):/cache" "$KUBECONFORM" -strict \
-        -summary -cache /cache -kubernetes-version "$KUBERNETES_VERSION" -schema-location default \
-        -schema-location "$CRDS" "/r/$rel" 2>&1)"; then
-      say "- ✅ $rel: $(printf '%s' "$out" | tail -1)"
-    else
-      say "- ❌ $rel" '```' "$out" '```'; bad=1
+  for env in local aws; do
+    dir="$(mktemp -d)"
+    with=(); [ "$env" = local ] && with=(--with linkerd)
+    if ! out="$(KUBERNETES_VERSION="$KUBERNETES_VERSION" bash "$ROOT/deploy/platform/install.sh" "$env" "${with[@]}" --template "$dir" 2>&1)"; then
+      say "- ❌ install.sh $env --template" '```' "$out" '```'; bad=1; continue
     fi
-  done < <(find "$ROOT/deploy/platform/manifests" -name '*.yaml' | sort)
+    for f in "$dir"/*.yaml; do
+      name="$env/$(basename "$f")"
+      if out="$(MSYS_NO_PATHCONV=1 docker run --rm -v "$(host_path "$dir"):/d" -v "$(host_path "$CACHE"):/cache" \
+          "$KUBECONFORM" -strict -summary -skip CustomResourceDefinition -cache /cache \
+          -kubernetes-version "$KUBERNETES_VERSION" \
+          -schema-location default -schema-location "$CRDS" "/d/$(basename "$f")" 2>&1)"; then
+        say "- ✅ $name: $(printf '%s' "$out" | tail -1 | sed 's/^Summary: //')"
+      else
+        say "- ❌ $name" '```' "$(printf '%s\n' "$out" | grep -v '^Summary' | head -20)" '```'; bad=1
+      fi
+    done
+    rm -rf "$dir"
+  done
   [ $bad -eq 0 ] || { echo "Platform manifests check failed" >&2; exit 1; }
   echo "Platform manifests check passed."
   exit 0
