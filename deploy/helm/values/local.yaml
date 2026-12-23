@@ -24,9 +24,12 @@ otel:
   sampleRatio: "1.0"            # shared.observability.trace-sample-ratio
   metricExportIntervalSec: 30   # shared.observability.metric-export-interval-sec
 
-# Locally there is no KEDA (the Worker runs 1 pod) and no CDN (§9.3).
-keda:
-  enabled: false
+# Locally nothing autoscales (§9.2): one pod each, the Worker too; there is no KEDA and no CDN (§9.3).
+scaling:
+  hpa:
+    enabled: false
+  keda:
+    enabled: false
 
 env:
   # LocalStack instead of AWS; the fake key test/test never reaches a real account (CR-01).

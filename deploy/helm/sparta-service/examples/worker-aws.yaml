@@ -1,0 +1,16 @@
+# Example (PLT-11 AC-11): the worker's scaling on AWS (§9.2), for the worker chart's values-aws.yaml when the worker
+# is built. deploy/ci/chart-examples-check.sh renders it through a real chart and checks the ScaledObject.
+# 0 to 10 pods on the jobs queue, one message per pod; at 0 the next job starts a pod (and cluster-autoscaler a node).
+# The queue URL comes with PLT-12 (messaging); the account id here is the fake one of ci.tfvars.
+priorityClassName: sparta-batch
+scaling:
+  keda:
+    enabled: true
+    min: 0
+    max: 10
+    triggers:
+      - type: aws-sqs-queue
+        metadata:
+          queueURL: https://sqs.eu-west-1.amazonaws.com/123456789012/sparta-jobs
+          queueLength: "1"
+          awsRegion: eu-west-1

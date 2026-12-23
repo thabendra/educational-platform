@@ -1,0 +1,26 @@
+# Who runs first when nodes are full (PLT-11, §9.2). The library chart sets priorityClassName (default
+# sparta-standard); a pod naming a class that doesn't exist is refused, so install.sh applies these in every env.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: sparta-critical
+value: 1000
+globalDefault: false
+description: "SPARTA's front door and sign-in: gateway, account."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: sparta-standard
+value: 500
+globalDefault: false
+description: "Every other SPARTA service (the library chart's default)."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: sparta-batch
+value: 100
+globalDefault: false
+preemptionPolicy: Never     # a waiting job never evicts a serving pod; it waits for room (cluster-autoscaler adds a node)
+description: "Background work: the worker."

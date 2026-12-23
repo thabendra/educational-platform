@@ -1,0 +1,25 @@
+# Namespace sparta on kind (PLT-11): a guard sized for a laptop (Docker with 6 to 12 GB, PLT-02), so a mistake shows
+# as a refused pod instead of a frozen computer.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sparta
+  namespace: sparta
+spec:
+  hard:
+    requests.cpu: "6"
+    requests.memory: 10Gi
+    pods: "40"
+---
+# Same defaults and per-container maximum as on AWS (manifests/aws/sparta-limits.yaml).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: sparta
+  namespace: sparta
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {cpu: 250m, memory: 512Mi}
+      default: {cpu: "1", memory: 768Mi}
+      max: {cpu: "8", memory: 16Gi}

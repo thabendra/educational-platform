@@ -3,6 +3,10 @@
 cniEnabled: true            # linkerd-cni does the network setup: no linkerd-init container in our pods
 proxy:
   nativeSidecar: true       # an init container that keeps running: starts before the app, and Jobs still finish
+  # Its own small requests, so the LimitRange default of namespace sparta (meant for app containers) doesn't apply.
+  resources:
+    cpu: {request: 20m}
+    memory: {request: 32Mi, limit: 256Mi}
 identity:
   # The issuer comes from cert-manager (manifests/linkerd-identity.yaml): Linkerd reads the Secret
   # linkerd-identity-issuer instead of making one. (Not identity.externalCA: that would also leave the trust-roots
