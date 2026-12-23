@@ -51,8 +51,8 @@ resource "aws_xray_group" "sparta" {
   }
 }
 
-# ── ALB access logs. The ALB can only write to a bucket with S3-managed encryption (not KMS): accepted in
-#    .trivyignore with this reason.
+# ── ALB access logs. The ALB can only write to a bucket with S3-managed encryption (not KMS): accepted for trivy
+#    on the encryption configuration below.
 resource "aws_s3_bucket" "alb_logs" {
   bucket = "sparta-alb-logs-${var.account_id}"
 }
@@ -72,6 +72,8 @@ resource "aws_s3_bucket_ownership_controls" "alb_logs" {
   }
 }
 
+# Accepted (trivy): SSE-S3, not a KMS key; ALB access logs can only be written to SSE-S3 buckets.
+#trivy:ignore:AWS-0132:exp:2027-06-30
 resource "aws_s3_bucket_server_side_encryption_configuration" "alb_logs" {
   bucket = aws_s3_bucket.alb_logs.id
   rule {

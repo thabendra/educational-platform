@@ -65,6 +65,9 @@ resource "aws_vpc_security_group_ingress_rule" "nodes_from_nodes" {
   referenced_security_group_id = aws_security_group.nodes.id
 }
 
+# Accepted (trivy): the nodes pull images from ghcr.io and call services outside AWS through the NAT gateways;
+# their addresses are not fixed. Only this rule: every other security group keeps its narrow rules.
+#trivy:ignore:AWS-0104:exp:2027-06-30
 resource "aws_vpc_security_group_egress_rule" "nodes_out" {
   security_group_id = aws_security_group.nodes.id
   description       = "Out through the NAT gateways (container images from ghcr.io) and to the VPC"
