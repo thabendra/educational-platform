@@ -8,7 +8,8 @@
 #   every envs/<env>          init -backend=false against the committed .terraform.lock.hcl, validate
 #   envs with a ci.tfvars     tflint (AWS ruleset, modules included); an OFFLINE plan with the fake credentials
 #   (aws, bootstrap)          test/test and ci.tfvars (offline_plan = true); its JSON goes to $PLAN_DIR/<env>.json
-#                             (default: build/terraform-plans) for plan-summary.py and the job artifact
+#                             (default: build/terraform-plans) for the job artifact
+#   every plan                plan-summary.py: counts per module and type, the AC checks (see that script)
 #
 # The tree is copied to a temporary folder first, so a laptop's own .terraform folders and state stay untouched.
 # Providers are kept in $TF_PLUGIN_CACHE_DIR, tflint's plugin in $TFLINT_PLUGIN_DIR (CI caches both). Terraform and
@@ -24,6 +25,7 @@ CACHE="${TF_PLUGIN_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/terraform-plugins}
 TFLINT_CACHE="${TFLINT_PLUGIN_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tflint-plugins}"
 PLAN_DIR="${PLAN_DIR:-$ROOT/build/terraform-plans}"
 mkdir -p "$CACHE" "$TFLINT_CACHE" "$PLAN_DIR"
+rm -f "$PLAN_DIR"/*.json   # only this run's plans are checked and uploaded
 
 host_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 say() { printf '%s\n' "$@"; if [ -n "$SUMMARY" ]; then printf '%s\n' "$@" >>"$SUMMARY"; fi; }
@@ -97,6 +99,13 @@ for dir in "$work"/envs/*/; do
   fi
   report "offline plan envs/$env" "$status" "$out"
 done
+
+# The plans' counts and checks (stateful replaces; for envs/aws the expected resources, IAM, Redis, media, web).
+plans=("$PLAN_DIR"/*.json)
+if [ -e "${plans[0]}" ]; then
+  out="$("$py" "$ROOT/deploy/ci/plan-summary.py" ${SUMMARY:+--summary "$SUMMARY"} "${plans[@]}" 2>&1)"
+  report "plan checks" "$?" "$out"
+fi
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo "Terraform check failed: ${failed[*]}" >&2

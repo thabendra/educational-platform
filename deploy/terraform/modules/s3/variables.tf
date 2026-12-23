@@ -18,10 +18,21 @@ variable "cors_origins" {
   type        = list(string)
 }
 
+variable "cloudfront_reads" {
+  description = "Let the media distribution read the media bucket (OAC); off in envs/local. A plain switch, known at plan time, so the policy statement shows in the offline plan (AC-9); the ARN itself is only known after apply"
+  type        = bool
+  default     = false
+}
+
 variable "media_distribution_arn" {
-  description = "The media CloudFront distribution, the only reader of the media bucket (OAC); null: no CloudFront (envs/local)"
+  description = "The media CloudFront distribution, the only reader of the media bucket; required when cloudfront_reads is on"
   type        = string
   default     = null
+
+  validation {
+    condition     = !var.cloudfront_reads || var.media_distribution_arn != null
+    error_message = "cloudfront_reads needs media_distribution_arn."
+  }
 }
 
 variable "force_destroy" {

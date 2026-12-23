@@ -143,7 +143,7 @@ data "aws_iam_policy_document" "bucket" {
   }
 
   dynamic "statement" {
-    for_each = each.key == "media" && var.media_distribution_arn != null ? [1] : []
+    for_each = each.key == "media" && var.cloudfront_reads ? [1] : []
     content {
       sid       = "CloudFrontReads"
       actions   = ["s3:GetObject"]
