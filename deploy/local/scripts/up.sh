@@ -160,7 +160,9 @@ step "databases and users" bootstrap_databases
 apply_terraform() {
   (
     cd "$TERRAFORM_DIR"
-    [ -d .terraform ] || tf init -input=false -no-color >/dev/null
+    # Every run: a new shared module (PLT-10 s3, PLT-12 messaging) needs init even when .terraform exists. With the
+    # providers already installed it only checks them (a few seconds).
+    tf init -input=false -no-color >/dev/null
     tf apply -input=false -auto-approve -no-color > .apply.log 2>&1 || { cat .apply.log >&2; exit 1; }
     if grep -q "Resources: 0 added, 0 changed, 0 destroyed" .apply.log; then rm -f .apply.log; exit $SKIP; fi
     rm -f .apply.log
