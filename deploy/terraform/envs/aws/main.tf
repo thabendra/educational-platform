@@ -1,4 +1,4 @@
-# envs/aws calls every module (PLT-10 layout). Still to come: cdn, then compute and access.
+# envs/aws calls every module (PLT-10 layout). Still to come: compute and access.
 
 module "kms" {
   source     = "../../modules/kms"
@@ -36,6 +36,10 @@ module "secrets" {
   database_services = flatten(values(module.rds.databases))
   redis_tokens      = module.redis.auth_tokens
   data_key_arn      = module.kms.data_key_arn
+
+  cloudfront_key_pair_id = module.cdn.stream_key_pair_id
+  cloudfront_private_key = module.cdn.stream_private_key
+  web_origin_header      = module.cdn.origin_verify_header
 }
 
 module "s3" {
@@ -44,6 +48,8 @@ module "s3" {
   media_bucket = "sparta-media-${var.account_id}"
   kms_key_arn  = module.kms.data_key_arn
   cors_origins = ["https://app.${var.domain}"]
+
+  media_distribution_arn = module.cdn.media_distribution_arn
 }
 
 module "edge" {
@@ -56,4 +62,16 @@ module "ses" {
   domain  = var.domain
   zone_id = module.edge.zone_id
   region  = var.region
+}
+
+module "cdn" {
+  source                       = "../../modules/cdn"
+  domain                       = var.domain
+  zone_id                      = module.edge.zone_id
+  media_bucket_regional_domain = module.s3.media_bucket_regional_domain
+
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
 }

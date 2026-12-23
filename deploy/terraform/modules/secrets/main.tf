@@ -71,3 +71,30 @@ resource "aws_secretsmanager_secret_version" "web_gateway" {
   secret_id     = aws_secretsmanager_secret.web_gateway.id
   secret_string = jsonencode({ key = random_password.web_gateway.result })
 }
+
+# Video signs the /streams/* cookies with this key (A-35); CloudFront only knows its public half (modules/cdn).
+resource "aws_secretsmanager_secret" "cloudfront_key" {
+  name                    = "sparta/video/cloudfront-key"
+  description             = "video: private key and key pair id for the CloudFront stream cookies"
+  kms_key_id              = var.data_key_arn
+  recovery_window_in_days = var.recovery_window_days
+}
+
+resource "aws_secretsmanager_secret_version" "cloudfront_key" {
+  secret_id     = aws_secretsmanager_secret.cloudfront_key.id
+  secret_string = jsonencode({ "key-pair-id" = var.cloudfront_key_pair_id, "private-key" = var.cloudfront_private_key })
+}
+
+# The header that proves a request to the ALB came through the web distribution (CR-27); the web Ingress checks it
+# (W00-08).
+resource "aws_secretsmanager_secret" "web_origin_header" {
+  name                    = "sparta/web/origin-header"
+  description             = "web: the CloudFront origin header name and value"
+  kms_key_id              = var.data_key_arn
+  recovery_window_in_days = var.recovery_window_days
+}
+
+resource "aws_secretsmanager_secret_version" "web_origin_header" {
+  secret_id     = aws_secretsmanager_secret.web_origin_header.id
+  secret_string = jsonencode(var.web_origin_header)
+}
