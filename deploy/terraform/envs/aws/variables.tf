@@ -54,7 +54,6 @@ variable "domain" {
   }
 }
 
-# tflint-ignore: terraform_unused_declarations # used by eks (sub-problem 5); remove this line then
 variable "api_access_cidrs" {
   description = "Who may reach the EKS public endpoint (IAM is still required). GitHub-hosted runners have no fixed addresses."
   type        = list(string)
@@ -64,6 +63,18 @@ variable "api_access_cidrs" {
     condition     = alltrue([for c in var.api_access_cidrs : can(cidrnetmask(c))])
     error_message = "api_access_cidrs holds IPv4 CIDRs."
   }
+}
+
+variable "admin_principals" {
+  description = "IAM roles (never users) with cluster admin rights, for example the SSO admin role"
+  type        = list(string)
+  default     = []
+}
+
+variable "github_repository" {
+  description = "owner/name of the repository whose production deploy jobs may assume sparta-ci-deploy"
+  type        = string
+  default     = "thabendra/educational-platform"
 }
 
 # tflint-ignore: terraform_unused_declarations # used by budget (sub-problem 5); remove this line then

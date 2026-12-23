@@ -1,4 +1,4 @@
-# envs/aws calls every module (PLT-10 layout). Still to come: compute and access.
+# envs/aws calls every module (PLT-10 layout). Still to come: iam, observability, budget.
 
 module "kms" {
   source     = "../../modules/kms"
@@ -74,4 +74,28 @@ module "cdn" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
+}
+
+module "eks" {
+  source                  = "../../modules/eks"
+  partition               = var.partition
+  subnet_ids              = module.network.private_subnet_ids
+  nodes_security_group_id = module.network.security_group_ids.nodes
+  api_access_cidrs        = var.api_access_cidrs
+  data_key_arn            = module.kms.data_key_arn
+  logs_key_arn            = module.kms.logs_key_arn
+  ci_deploy_role_arn      = module.github_oidc.deploy_role_arn
+  admin_principals        = var.admin_principals
+}
+
+module "ecr" {
+  source      = "../../modules/ecr"
+  kms_key_arn = module.kms.data_key_arn
+}
+
+module "github_oidc" {
+  source            = "../../modules/github-oidc"
+  github_repository = var.github_repository
+  cluster_arn       = module.eks.cluster_arn
+  repository_arns   = values(module.ecr.repository_arns)
 }
