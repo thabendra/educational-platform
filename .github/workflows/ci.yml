@@ -79,6 +79,7 @@ jobs:
             platform:
               - *shared
               - 'deploy/local/postgres/**'
+              - 'deploy/platform/jobs/**'            # the db-bootstrap Job and its Testcontainers test (PLT-11 AC-9)
               - 'deploy/sql/**'
             hello:
               - *shared
@@ -165,7 +166,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: >-
           bash deploy/ci/security-scan.sh deps libs libs/*/gradle.lockfile settings-gradle.lockfile
-          deploy/local/postgres/gradle.lockfile
+          deploy/local/postgres/gradle.lockfile deploy/platform/jobs/gradle.lockfile
       - name: CI scripts' own tests
         run: |
           python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
@@ -182,6 +183,7 @@ jobs:
             libs/*/build/reports/tests/
             libs/*/build/reports/jacoco/
             deploy/local/postgres/build/reports/tests/
+            deploy/platform/jobs/build/reports/tests/
           retention-days: 7
 
   # NFR-CO-08: a contract change must break no caller (contracts.yml).

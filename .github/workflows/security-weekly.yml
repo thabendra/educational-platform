@@ -31,7 +31,7 @@ jobs:
       - name: Every lockfile of the build (Trivy, fresh database)
         run: >-
           bash deploy/ci/security-scan.sh deps everything services/*/gradle.lockfile libs/*/gradle.lockfile
-          settings-gradle.lockfile deploy/local/postgres/gradle.lockfile
+          settings-gradle.lockfile deploy/local/postgres/gradle.lockfile deploy/platform/jobs/gradle.lockfile
 
   # PLT-10 AC-3: new trivy checks, and inline acceptances (#trivy:ignore:<ID>:exp:<date>) past their date, fail
   # here even when the Terraform has not changed.

@@ -14,7 +14,9 @@
 #      (manifests/linkerd-identity.yaml) between cert-manager and the Linkerd control plane
 #   4. the platform manifests: manifests/common (PriorityClasses) and manifests/<env> (quota, LimitRange, the allowed
 #      calls generated from allowed-calls.yaml; on AWS the secret store and KEDA's trigger authentication)
-#   5. the installed versions, and every Deployment of the tools' namespaces Available
+#   5. (aws) the db-bootstrap Job (jobs/db-bootstrap.yaml): the service databases and users on RDS, waited for;
+#      locally PLT-02's init.sh made them
+#   6. the installed versions, and every Deployment of the tools' namespaces Available
 #
 # Linkerd: always on AWS; locally only with --with linkerd (its CRDs always, the mesh policies need them).
 # A failing chart is rolled back; the script stops and names it. Running it again continues from there.
@@ -30,7 +32,7 @@ MANIFESTS="$PLATFORM_DIR/manifests"
 ENV="${1:-}"
 case "$ENV" in
   local|aws) shift ;;
-  -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
   *) fail "usage: install.sh <local|aws> [--with linkerd] [--with observability] [--template <dir>] (see --help)" ;;
 esac
 WITH_LINKERD=false
@@ -89,12 +91,12 @@ tf_output() {
   fi
 }
 if [ "$ENV" = aws ]; then
-  for name in region cluster_name vpc_id domain zone_id; do
+  for name in region cluster_name vpc_id domain zone_id db_instances; do
     value="$(tf_output "$name")" && [ -n "$value" ] || fail "terraform output $name is empty (deploy/terraform/envs/aws applied?)"
     printf -v "TF_$name" '%s' "$value"
   done
 fi
-[ "$ENV" = local ] && load_versions   # the Grafana stack's chart versions (--with observability)
+load_versions   # the Grafana stack's chart versions (--with observability), the db-bootstrap Job's image
 kc() { kubectl --context "$KCTX" "$@"; }
 hc() { helm --kube-context "$KCTX" "$@"; }
 
@@ -135,8 +137,9 @@ aws_args() {
 RENDERED=0
 next_file() { RENDERED=$((RENDERED + 1)); printf -v OUT_FILE '%s/%02d-%s.yaml' "$TEMPLATE" "$RENDERED" "$1"; }
 
-# render_manifest <file>: the manifest as it is applied (${AWS_REGION} from terraform output).
-render_manifest() { sed "s|\${AWS_REGION}|${TF_region:-}|g" "$1"; }
+# render_manifest <file>: the manifest as it is applied (${AWS_REGION} from terraform output, ${POSTGRES_IMAGE} from
+# deploy/local/versions.env).
+render_manifest() { sed -e "s|\${AWS_REGION}|${TF_region:-}|g" -e "s|\${POSTGRES_IMAGE}|${POSTGRES_IMAGE:-}|g" "$1"; }
 
 # apply_manifests <name> <file>...: kubectl apply (or, rendering, one output file); SKIP when nothing changed.
 apply_manifests() {
@@ -297,6 +300,99 @@ platform_manifests() {
 }
 step "manifests" platform_manifests
 
+# ── 5. The db-bootstrap Job (aws). ────────────────────────────────────────────────────────────────────────────
+# yaml_block <file>: the file as the lines of a YAML block scalar two levels down (4 spaces).
+yaml_block() { tr -d '\r' <"$1" | sed 's/^/    /'; }
+
+# db_bootstrap_inputs: the Job's ConfigMap (script, shared SQL, instances) and ExternalSecret (passwords), from
+# terraform output db_instances: name|host:port|master secret ARN|database,database per instance.
+check_db_instances() {
+  local entry name endpoint arn databases
+  for entry in $TF_db_instances; do
+    IFS='|' read -r name endpoint arn databases <<<"$entry"
+    [ -n "$databases" ] && [ "${endpoint##*:}" != "$endpoint" ] \
+      || fail "terraform output db_instances: '$entry' is not name|host:port|arn|databases"
+  done
+}
+db_bootstrap_inputs() {
+  local entry name endpoint arn databases svc
+  cat <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-bootstrap
+  namespace: platform
+  labels: {app.kubernetes.io/name: db-bootstrap, app.kubernetes.io/part-of: sparta}
+data:
+  db-bootstrap.sh: |
+$(yaml_block "$PLATFORM_DIR/jobs/db-bootstrap.sh")
+  bootstrap-databases.sql: |
+$(yaml_block "$ROOT/deploy/sql/bootstrap-databases.sql")
+  instances: |
+EOF
+  for entry in $TF_db_instances; do
+    IFS='|' read -r name endpoint arn databases <<<"$entry"
+    printf '    %s %s %s %s\n' "$name" "${endpoint%:*}" "${endpoint##*:}" "$databases"
+  done
+  cat <<EOF
+---
+# The RDS master users and the services' database passwords, only in namespace platform (the Job's own Secret).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: db-bootstrap
+  namespace: platform
+  labels: {app.kubernetes.io/name: db-bootstrap, app.kubernetes.io/part-of: sparta}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: db-bootstrap
+  data:
+EOF
+  for entry in $TF_db_instances; do
+    IFS='|' read -r name endpoint arn databases <<<"$entry"
+    printf '    - secretKey: %s.master-%s\n      remoteRef: {key: "%s", property: %s}\n' \
+      "$name" username "$arn" username "$name" password "$arn" password
+    for svc in ${databases//,/ }; do
+      printf '    - secretKey: %s.%s-password\n      remoteRef: {key: sparta/%s/db, property: %s-password}\n' \
+        "$svc" app "$svc" app "$svc" migrator "$svc" migrator
+    done
+  done
+}
+
+db_bootstrap() {
+  [ "$ENV" = aws ] || return $SKIP   # locally PLT-02's init.sh made the databases
+  local job="$PLATFORM_DIR/jobs/db-bootstrap.yaml" i state
+  check_db_instances
+  if rendering; then
+    next_file db-bootstrap
+    { db_bootstrap_inputs; printf '\n---\n'; render_manifest "$job"; } >"$OUT_FILE"
+    return 0
+  fi
+  db_bootstrap_inputs | kc apply -f - >/dev/null || return 1
+  for i in $(seq 1 60); do
+    kc -n platform get secret db-bootstrap >/dev/null 2>&1 && break
+    sleep 2
+  done
+  [ "$i" -lt 60 ] || fail "External Secrets did not make platform/db-bootstrap (kubectl -n platform describe externalsecret db-bootstrap)"
+  # A Job can't be changed in place: the last run's goes first, with its pod.
+  kc -n platform delete job db-bootstrap --ignore-not-found --cascade=foreground --wait >/dev/null || return 1
+  render_manifest "$job" | kc apply -f - >/dev/null || return 1
+  for i in $(seq 1 120); do
+    state="$(kc -n platform get job db-bootstrap -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')"
+    case " $state " in
+      *" Complete "*) return 0 ;;
+      *" Failed "*) fail "the db-bootstrap Job failed (kubectl -n platform logs job/db-bootstrap)" ;;
+    esac
+    sleep 5
+  done
+  fail "the db-bootstrap Job did not finish within 10 minutes (kubectl -n platform describe job db-bootstrap)"
+}
+step "db-bootstrap" db_bootstrap
+
 if rendering; then
   echo
   say "Rendered $RENDERED files ($ENV) into $TEMPLATE"
@@ -316,7 +412,7 @@ restart_meshed() {
 }
 step "restart meshed pods" restart_meshed
 
-# ── 5. Versions and health. ───────────────────────────────────────────────────────────────────────────────────
+# ── 6. Versions and health. ───────────────────────────────────────────────────────────────────────────────────
 health() {
   local ns bad=""
   for ns in platform linkerd linkerd-cni; do
