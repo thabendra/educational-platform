@@ -16,7 +16,7 @@ terraform {
     }
     tls = {
       source  = "hashicorp/tls"
-      version = "4.4.2" # the CloudFront key pair of the stream cookies
+      version = "4.4.2" # the CloudFront key pair of the stream cookies, the Linkerd trust anchor
     }
   }
 

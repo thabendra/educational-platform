@@ -24,7 +24,7 @@ The spec calls this folder `infra/terraform`; it lives in `deploy/` next to the 
 | `network` | VPC `10.20.0.0/16` over 2 zones: public, private (nodes) and data subnets (no internet route); a NAT gateway per zone; the S3 gateway and 11 interface endpoints; security groups `alb`, `nodes`, `data`, `endpoints`; VPC flow logs |
 | `rds` | 2 PostgreSQL 17 instances, Multi-AZ: `sparta-core` (account, video) and `sparta-social` (engagement, chat, notification); master passwords in Secrets Manager |
 | `redis` | 6 replication groups (account, gateway and web with failover; video, chat and notification single node), TLS and AUTH token; `noeviction`, `volatile-ttl` for gateway |
-| `secrets` | `sparta/<service>/db`, `sparta/<service>/redis`, the JWT signing key, the web-gateway key, the CloudFront key and the origin header (same keys as PLT-02 locally) |
+| `secrets` | `sparta/<service>/db`, `sparta/<service>/redis`, the JWT signing key, the web-gateway key, the CloudFront key, the origin header (same keys as PLT-02 locally) and the Linkerd trust anchor `sparta/platform/linkerd-trust-anchor` (PLT-11; 10 years, rotated by hand) |
 | `s3` | The raw and media buckets with their rules (shared with `envs/local`) |
 | `edge` | The Route 53 zone, the ACM certificate of the ALB, the WAF ACL `sparta-alb` |
 | `ses` | The domain identity with DKIM, MAIL FROM `mail.<domain>`, a configuration set |
@@ -38,7 +38,8 @@ The spec calls this folder `infra/terraform`; it lives in `deploy/` next to the 
 
 Topics and queues come with PLT-12 (`modules/messaging`); the cluster add-ons with PLT-11. The service accounts the
 `iam` module binds (`platform/aws-load-balancer-controller`, `platform/keda-operator`, ...) are the names PLT-11 must
-use.
+use. `envs/aws` outputs (region, cluster name, VPC id, domain, zone id, ALB certificate, the RDS master secrets) are
+what `deploy/platform/install.sh aws` reads with `terraform output -json`; names and ids only, never a secret.
 
 ## What CI checks (`.github/workflows/infra.yml`)
 

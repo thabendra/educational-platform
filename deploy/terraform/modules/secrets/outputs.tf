@@ -7,5 +7,6 @@ output "secret_arns" {
     { (aws_secretsmanager_secret.web_gateway.name) = aws_secretsmanager_secret.web_gateway.arn },
     { (aws_secretsmanager_secret.cloudfront_key.name) = aws_secretsmanager_secret.cloudfront_key.arn },
     { (aws_secretsmanager_secret.web_origin_header.name) = aws_secretsmanager_secret.web_origin_header.arn },
+    { (aws_secretsmanager_secret.linkerd_trust_anchor.name) = aws_secretsmanager_secret.linkerd_trust_anchor.arn },
   )
 }
