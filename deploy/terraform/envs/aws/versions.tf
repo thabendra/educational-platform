@@ -14,6 +14,10 @@ terraform {
       source  = "hashicorp/random"
       version = "3.9.1" # passwords and AUTH tokens (stored in Secrets Manager)
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "4.4.2" # the CloudFront key pair of the stream cookies
+    }
   }
 
   backend "s3" {

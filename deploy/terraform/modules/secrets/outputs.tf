@@ -5,5 +5,7 @@ output "secret_arns" {
     { for s in aws_secretsmanager_secret.redis : s.name => s.arn },
     { (aws_secretsmanager_secret.jwt.name) = aws_secretsmanager_secret.jwt.arn },
     { (aws_secretsmanager_secret.web_gateway.name) = aws_secretsmanager_secret.web_gateway.arn },
+    { (aws_secretsmanager_secret.cloudfront_key.name) = aws_secretsmanager_secret.cloudfront_key.arn },
+    { (aws_secretsmanager_secret.web_origin_header.name) = aws_secretsmanager_secret.web_origin_header.arn },
   )
 }
