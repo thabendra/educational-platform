@@ -1,0 +1,5 @@
+# Linkerd's CNI plugin, both environments, before the control plane (PLT-11; an addition to the spec's tool list).
+# It sets up each meshed pod's iptables from the node, so pods need no linkerd-init container with NET_ADMIN and
+# NET_RAW, which Pod Security "restricted" in namespace sparta forbids. It chains onto the cluster's CNI: kindnet on
+# kind, the VPC CNI on EKS (default paths /etc/cni/net.d and /opt/cni/bin on both).
+priorityClassName: system-node-critical

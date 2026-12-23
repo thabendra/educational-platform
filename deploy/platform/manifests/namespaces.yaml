@@ -1,0 +1,46 @@
+# The namespaces of the cluster (PLT-11, §9.2), applied first by deploy/platform/install.sh.
+#   sparta       our services: Pod Security "restricted" (non-root, no privilege escalation, seccomp RuntimeDefault, all
+#                capabilities dropped; the PLT-01 container rules), every pod meshed by Linkerd (A-17)
+#   platform     the cluster tools (pinned third-party charts): baseline is reported (warn, audit), not enforced;
+#                ingress-nginx on kind needs a hostPort, which baseline forbids
+#   linkerd      the mesh control plane; linkerd-cni: the CNI plugin's DaemonSet (node network setup, so meshed pods
+#                need no NET_ADMIN init container; privileged by nature)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sparta
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+  annotations:
+    linkerd.io/inject: enabled
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform
+  labels:
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/audit: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: linkerd
+  labels:
+    linkerd.io/is-control-plane: "true"
+    linkerd.io/control-plane-ns: linkerd
+    config.linkerd.io/admission-webhooks: disabled
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    linkerd.io/inject: disabled
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: linkerd-cni
+  labels:
+    config.linkerd.io/admission-webhooks: disabled
+    linkerd.io/cni-resource: "true"
+    pod-security.kubernetes.io/enforce: privileged

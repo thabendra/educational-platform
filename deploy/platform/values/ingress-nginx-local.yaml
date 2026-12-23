@@ -1,4 +1,4 @@
-# ingress-nginx on kind (PLT-02 step 8): runs on the control-plane node, which kind maps to
+# ingress-nginx on kind (PLT-02; installed by deploy/platform/install.sh local, PLT-11): runs on the control-plane node, which kind maps to
 # localhost:8080 (kind-config.yaml). Only the gateway's Ingress uses it once GW-01 exists.
 controller:
   hostPort:

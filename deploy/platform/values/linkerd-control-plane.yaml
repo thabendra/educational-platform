@@ -1,0 +1,11 @@
+# Linkerd's control plane, both environments (A-17; locally with --with linkerd). install.sh passes the trust anchor's
+# certificate as identityTrustAnchorsPEM; viz is not installed (the proxies' own metrics go to the collector).
+cniEnabled: true            # linkerd-cni does the network setup: no linkerd-init container in our pods
+proxy:
+  nativeSidecar: true       # an init container that keeps running: starts before the app, and Jobs still finish
+identity:
+  # The issuer comes from cert-manager (manifests/linkerd-identity.yaml): Linkerd reads the Secret
+  # linkerd-identity-issuer instead of making one. (Not identity.externalCA: that would also leave the trust-roots
+  # ConfigMap to another tool; the chart makes it from identityTrustAnchorsPEM.)
+  issuer:
+    scheme: kubernetes.io/tls

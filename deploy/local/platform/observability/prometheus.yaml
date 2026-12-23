@@ -5,7 +5,7 @@
 alertmanager: {enabled: false}
 prometheus-pushgateway: {enabled: false}
 prometheus-node-exporter: {enabled: false}
-kube-state-metrics: {enabled: true}
+kube-state-metrics: {enabled: false}   # a cluster tool since PLT-11 (deploy/platform); scraped by its annotation
 server:
   retention: 15d                       # shared.observability.metric-retention-days
   extraFlags:

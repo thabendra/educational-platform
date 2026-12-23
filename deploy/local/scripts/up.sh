@@ -170,27 +170,13 @@ apply_terraform() {
 }
 step "localstack resources" apply_terraform
 
-# ── 8. Namespaces, ingress-nginx, and each service's Secrets from .secrets.env. ─────────────────
-namespaces() {
-  local ns created=0
-  for ns in sparta platform; do
-    k get namespace "$ns" >/dev/null 2>&1 && continue
-    k create namespace "$ns" >/dev/null
-    created=1
-  done
-  [ "$created" = 1 ] || return $SKIP
-}
-step "namespaces" namespaces
-
-install_ingress() {
-  local installed
-  installed="$(h list -n platform -f '^ingress-nginx$' -o json 2>/dev/null | sed -n 's/.*"chart":"ingress-nginx-\([^"]*\)".*/\1/p')"
-  [ "$installed" = "$INGRESS_NGINX_CHART_VERSION" ] && return $SKIP
-  h upgrade --install ingress-nginx ingress-nginx --repo https://kubernetes.github.io/ingress-nginx \
-    --version "$INGRESS_NGINX_CHART_VERSION" -n platform -f "$LOCAL_DIR/platform/ingress-nginx.yaml" \
-    --wait --timeout 5m >/dev/null
-}
-step "ingress-nginx" install_ingress
+# ── 8. The cluster platform (PLT-11): namespaces and their rules, cert-manager, Linkerd (CRDs always; the mesh with
+#    --with linkerd), metrics-server, kube-state-metrics, ingress-nginx, the Grafana stack (--with observability)
+#    and the OpenTelemetry collector. The same script installs the platform on EKS. Then each service's Secrets.
+platform_args=(local)
+$WITH_LINKERD && platform_args+=(--with linkerd)
+$WITH_OBSERVABILITY && platform_args+=(--with observability)
+bash "$ROOT/deploy/platform/install.sh" "${platform_args[@]}" || fail "the cluster platform (deploy/platform/install.sh) failed"
 
 apply_secret() {   # apply_secret <name> key=value...  (prints nothing; "unchanged" when equal)
   local name="$1"; shift
@@ -270,19 +256,7 @@ EOF
 }
 step "container names from pods" check_container_dns
 
-# ── 10. Optional: Linkerd (mesh TLS) and the Grafana stack; always the OpenTelemetry collector. ──
-if $WITH_LINKERD; then
-  . "$LOCAL_DIR/scripts/linkerd.sh"
-  step "linkerd" install_linkerd
-fi
-. "$LOCAL_DIR/scripts/observability.sh"
-if $WITH_OBSERVABILITY; then
-  step "observability" install_observability
-fi
-# After the stack, so its exporters have somewhere to send (PLT-08). Without the stack: debug exporter only.
-step "otel collector" install_collector "$WITH_OBSERVABILITY"
-
-# ── 11. Summary. ──────────────────────────────────────────────────────────────────────────────
+# ── 10. Summary. ──────────────────────────────────────────────────────────────────────────────
 echo
 say "SPARTA local environment is up."
 say "  gateway (ingress)  http://localhost:8080"

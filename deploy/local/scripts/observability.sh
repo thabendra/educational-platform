@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Telemetry on kind. Sourced by up.sh.
-#   install_observability  (--with observability): Prometheus, Loki, Tempo and Grafana in the platform
-#                          namespace, small enough for a laptop. Dashboards and alerts are PLT-17.
-#   install_collector      (always, PLT-08): the OpenTelemetry collector every service sends to. Without the
-#                          stack it only prints to its debug exporter, so services start the same way.
+# The Grafana stack on kind. Sourced by deploy/platform/install.sh local --with observability (PLT-11).
+#   install_observability  Prometheus, Loki, Tempo and Grafana in the platform namespace, small enough for a
+#                          laptop. Dashboards and alerts are PLT-17. The OpenTelemetry collector that sends to
+#                          them is a cluster tool (deploy/platform/versions.yaml), installed right after.
 
 OBS_VALUES="$LOCAL_DIR/platform/observability"
-COLLECTOR_VALUES="$ROOT/deploy/helm/otel-collector"
 
 # install_chart_once <release> <chart> <repo> <version> <values file>...
 # Skips when the release already runs this chart version with the same values files (their checksum is kept
@@ -37,12 +35,4 @@ install_observability() {
   done
   say "Grafana: run 'kubectl --context $CONTEXT -n platform port-forward svc/grafana 3000:80', then open http://localhost:3000"
   $changed || return $SKIP
-}
-
-# install_collector <with stack: true|false>
-install_collector() {
-  local files=("$COLLECTOR_VALUES/values.yaml")
-  [ "$1" = true ] && files+=("$COLLECTOR_VALUES/values-local.yaml")
-  install_chart_once otel-collector opentelemetry-collector https://open-telemetry.github.io/opentelemetry-helm-charts \
-    "$OTEL_COLLECTOR_CHART_VERSION" "${files[@]}"
 }

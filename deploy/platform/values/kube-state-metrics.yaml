@@ -1,0 +1,6 @@
+# kube-state-metrics, both environments: Deployment and pod state for PLT-17's service-down and platform-tool-down
+# alerts. Locally Prometheus scrapes it (the Service carries prometheus.io/scrape); on AWS the collector's prometheus
+# receiver reads it and sends CloudWatch metrics.
+prometheusScrape: true
+resources:
+  requests: {cpu: 10m, memory: 64Mi}

@@ -1,0 +1,15 @@
+# cert-manager, both environments (PLT-11). Issues the Linkerd identity issuer (manifests/linkerd-identity.yaml).
+crds:
+  enabled: true
+  keep: true            # removing the chart never deletes the CRDs (and with them every Certificate)
+global:
+  leaderElection:
+    namespace: platform
+resources:
+  requests: {cpu: 10m, memory: 64Mi}
+webhook:
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+cainjector:
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}

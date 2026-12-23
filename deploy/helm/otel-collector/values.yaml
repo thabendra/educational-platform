@@ -1,5 +1,5 @@
 # OpenTelemetry collector, one per cluster in the platform namespace (PLT-08, A-24).
-# Chart: open-telemetry/opentelemetry-collector (version in deploy/local/versions.env). Install with this file
+# Chart: open-telemetry/opentelemetry-collector (version in deploy/platform/versions.yaml; installed by deploy/platform/install.sh). Install with this file
 # first, then the environment's file:
 #   helm upgrade --install otel-collector opentelemetry-collector --repo https://open-telemetry.github.io/opentelemetry-helm-charts \
 #     -n platform -f values.yaml [-f values-local.yaml | -f values-aws.yaml]
