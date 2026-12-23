@@ -70,6 +70,10 @@ jobs:
               - 'deploy/ci/terraform-check.sh'
               - 'deploy/ci/terraform-rules.py'
               - 'deploy/ci/plan-summary.py'
+              - 'deploy/ci/terraform-local-check.sh'
+              - 'deploy/ci/security-scan.sh'         # its config mode: trivy config of the Terraform
+              - 'deploy/local/versions.env'          # Terraform, tflocal and LocalStack of terraform-local
+              - 'deploy/local/scripts/lib.sh'
               - 'deploy/ci/actions-pinned.py'
             platform:
               - *shared

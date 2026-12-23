@@ -109,6 +109,8 @@ resource "aws_cloudfront_function" "apex_redirect" {
   EOT
 }
 
+# Accepted (trivy): no WAF here; the WAF sits on the ALB this distribution forwards to (modules/edge, one ACL).
+#trivy:ignore:AWS-0011:exp:2027-06-30
 resource "aws_cloudfront_distribution" "web" {
   enabled         = true
   comment         = "SPARTA web app (CR-27)"
@@ -223,6 +225,9 @@ resource "aws_cloudfront_response_headers_policy" "media_cors" {
   }
 }
 
+# Accepted (trivy): no WAF; it serves only stream files behind signed cookies and public thumbnails, nothing to
+# post to; a CloudFront WAF ACL is another monthly cost.
+#trivy:ignore:AWS-0011:exp:2027-06-30
 resource "aws_cloudfront_distribution" "media" {
   enabled         = true
   comment         = "SPARTA media: streams and thumbnails"

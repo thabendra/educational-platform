@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Secret and dependency scans (PLT-09, NFR-SE-09, NFR-SE-11). Docker images pinned by digest; the same on a laptop.
+# Secret, dependency and Terraform scans (PLT-09, PLT-10, NFR-SE-09, NFR-SE-11). Docker images pinned by digest; the same on a laptop.
 #
 #   deploy/ci/security-scan.sh secrets [<git log range>]   gitleaks over the commits of the range (base..head),
 #                                                         or over the whole history without one (weekly)
@@ -8,6 +8,9 @@
 #                                                         (deploy/ci/trivy-report.py); accepted findings: .trivyignore
 #   deploy/ci/security-scan.sh image <name> <image>       Trivy over an image of the local Docker (operating system
 #                                                         packages and jars), same rules; main's image job, before push
+#   deploy/ci/security-scan.sh config                     Trivy over the Terraform of every deploy/terraform/envs/*;
+#                                                         fails on a HIGH or CRITICAL misconfiguration (PLT-10 AC-3);
+#                                                         accepted ones inline: #trivy:ignore:<ID>:exp:<date>
 #
 # e.g.  deploy/ci/security-scan.sh secrets origin/main..HEAD
 #       deploy/ci/security-scan.sh deps hello services/hello/gradle.lockfile libs/*/gradle.lockfile settings-gradle.lockfile
@@ -119,9 +122,37 @@ image() {
   exit "$status"
 }
 
+config() {
+  # Terraform misconfigurations (PLT-10 AC-3), env by env: an env with its ci.tfvars shows trivy what CI plans, and
+  # every module is checked through the envs that call it (a module on its own has no inputs, so trivy would miss
+  # the settings of for_each resources). Accepted findings are inline, on the resource itself, with a reason and an
+  # expiry: "#trivy:ignore:<ID>:exp:<date>"; an expired one fails again (the weekly run sees it without a change).
+  local cache="${TRIVY_CACHE_DIR:-$HOME/.cache/trivy}" dir env vars out status=0 result
+  mkdir -p "$cache"
+  for dir in "$ROOT"/deploy/terraform/envs/*/; do
+    env="$(basename "$dir")"
+    vars=()
+    [ -f "$dir/ci.tfvars" ] && vars=(--tf-vars "/scan/envs/$env/ci.tfvars")
+    result=0
+    out="$(MSYS_NO_PATHCONV=1 docker run --rm -v "$(host_path "$ROOT/deploy/terraform"):/scan:ro" \
+      -v "$(host_path "$cache"):/cache" "$TRIVY" config --quiet --cache-dir /cache --skip-dirs '**/.terraform' \
+      --severity HIGH,CRITICAL --exit-code 1 ${vars[@]+"${vars[@]}"} --format table "/scan/envs/$env" 2>&1)" || result=$?
+    [ "$result" = 0 ] || status=1
+    local mark="✅"; [ "$result" = 0 ] || mark="❌"
+    local text
+    text="$(printf '### Terraform misconfigurations (trivy config): envs/%s %s\n\n```\n%s\n```\n' "$env" "$mark" \
+      "${out:-No HIGH or CRITICAL finding.}")"
+    if [ -n "$SUMMARY" ]; then printf '%s\n\n' "$text" >>"$SUMMARY"; fi
+    printf '%s\n' "$text"
+  done
+  exit "$status"
+}
+
 case "${1:-}" in
   secrets) shift; secrets "$@" ;;
+  config) config ;;
   deps) shift; [ $# -ge 2 ] || { echo "usage: $0 deps <name> <lockfile>..." >&2; exit 2; }; deps "$@" ;;
   image) shift; [ $# -eq 2 ] || { echo "usage: $0 image <name> <image>" >&2; exit 2; }; image "$@" ;;
-  *) echo "usage: $0 secrets [<git log range>] | deps <name> <lockfile>... | image <name> <image>" >&2; exit 2 ;;
+  *) echo "usage: $0 secrets [<git log range>] | deps <name> <lockfile>... | image <name> <image> | config" >&2
+     exit 2 ;;
 esac

@@ -3,7 +3,8 @@
 # calls it and ci-gate waits for it.
 #   workflows: actionlint (with shellcheck on every run: block) and every third-party action pinned to a commit (AC-13)
 #   charts:    every service chart, so a change of the library chart deploy/helm/sparta-service is checked on all
-#   terraform: fmt, rules, validate, tflint and the offline plan (PLT-10)
+#   terraform: fmt, rules, validate, tflint, the offline plan and its checks, trivy config (PLT-10)
+#   terraform-local: envs/local applied on LocalStack, then planned again with no changes (PLT-10 AC-5)
 name: infra
 
 on:
@@ -61,6 +62,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # tflint --init downloads its AWS ruleset from GitHub
         run: bash deploy/ci/terraform-check.sh
+      # Trivy's misconfiguration checks (no vulnerability database), kept for a day like the database elsewhere.
+      - name: Trivy checks cache key
+        if: ${{ !cancelled() }}
+        id: trivy-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/trivy
+          key: trivy-checks-${{ steps.trivy-day.outputs.day }}
+          restore-keys: trivy-checks-
+      # AC-3: no HIGH or CRITICAL misconfiguration; accepted ones inline on the resource, with reason and expiry.
+      - name: Misconfigurations (trivy config)
+        if: ${{ !cancelled() }}
+        run: bash deploy/ci/security-scan.sh config
       # For the review of a change: the offline plans as JSON (terraform show -json).
       - name: Plans
         if: ${{ !cancelled() }}
@@ -70,3 +86,30 @@ jobs:
           path: build/terraform-plans/
           if-no-files-found: ignore
           retention-days: 14
+
+  # envs/local is repeatable (PLT-10 AC-5): tflocal apply on a fresh LocalStack, then a plan with no changes. Only
+  # LocalStack, never AWS. Terraform, tflocal and the LocalStack image are the versions of deploy/local/versions.env.
+  terraform-local:
+    name: terraform-local
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/terraform-plugins
+          key: terraform-local-plugins-${{ hashFiles('deploy/terraform/envs/local/.terraform.lock.hcl') }}
+          restore-keys: terraform-local-plugins-
+      - name: Terraform and tflocal (versions.env)
+        run: |
+          . deploy/local/versions.env
+          base="https://releases.hashicorp.com/terraform/$TERRAFORM_VERSION"
+          zip="terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$zip"
+          curl -fsSL "$base/terraform_${TERRAFORM_VERSION}_SHA256SUMS" | grep " $zip\$" | sha256sum -c -
+          unzip -q "$zip" terraform -d "$HOME/.local/bin"
+          pip install --user --quiet "terraform-local==$TFLOCAL_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: envs/local on LocalStack, apply then plan
+        run: bash deploy/ci/terraform-local-check.sh

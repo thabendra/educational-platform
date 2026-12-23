@@ -1,6 +1,6 @@
 # Weekly security rescan (PLT-09, NFR-SE-09, NFR-SE-11). New CVEs are published every day, so a dependency that
 # passed its pull request can become vulnerable later; and a secret could have been pushed before gitleaks ran.
-# Also reviews .trivyignore: an entry past its expiry date fails here. The rescan of the main images comes with the
+# Also reviews .trivyignore and the inline Terraform acceptances: an entry past its expiry date fails here. The rescan of the main images comes with the
 # image stage (PLT-09, later step).
 name: security-weekly
 
@@ -32,3 +32,13 @@ jobs:
         run: >-
           bash deploy/ci/security-scan.sh deps everything services/*/gradle.lockfile libs/*/gradle.lockfile
           settings-gradle.lockfile deploy/local/postgres/gradle.lockfile
+
+  # PLT-10 AC-3: new trivy checks, and inline acceptances (#trivy:ignore:<ID>:exp:<date>) past their date, fail
+  # here even when the Terraform has not changed.
+  terraform-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Terraform misconfigurations (trivy config, fresh checks)
+        run: bash deploy/ci/security-scan.sh config

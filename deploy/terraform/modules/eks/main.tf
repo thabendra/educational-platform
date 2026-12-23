@@ -37,9 +37,12 @@ resource "aws_eks_cluster" "this" {
   vpc_config {
     subnet_ids              = var.subnet_ids
     endpoint_private_access = true
-    # GitHub-hosted runners of the deploy stage have no fixed addresses; trivy's finding is accepted in .trivyignore.
+    # Accepted (trivy): a public endpoint, because GitHub-hosted runners of the deploy stage have no fixed addresses.
+    # Open to every address by default (var.api_access_cidrs); narrow it before a real apply (README).
+    #trivy:ignore:AWS-0040:exp:2027-06-30
     endpoint_public_access = true
-    public_access_cidrs    = var.api_access_cidrs
+    #trivy:ignore:AWS-0041:exp:2027-06-30
+    public_access_cidrs = var.api_access_cidrs
   }
 
   access_config {
