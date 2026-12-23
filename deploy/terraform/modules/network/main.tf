@@ -140,3 +140,6 @@ resource "aws_vpc_endpoint" "interface" {
   security_group_ids  = [aws_security_group.endpoints.id]
   tags                = { Name = "${var.name}-${each.key}" }
 }
+
+# DEMO (PLT-10 AC-4), never merged: a data source that calls AWS breaks the offline plan rule.
+data "aws_caller_identity" "demo" {}
