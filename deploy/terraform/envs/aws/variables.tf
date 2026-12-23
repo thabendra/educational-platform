@@ -12,7 +12,17 @@ variable "region" {
   }
 }
 
-# tflint-ignore: terraform_unused_declarations # used by network (sub-problem 2); remove this line then
+variable "partition" {
+  description = "AWS partition (ARNs are built from it, never looked up)"
+  type        = string
+  default     = "aws"
+
+  validation {
+    condition     = contains(["aws", "aws-cn", "aws-us-gov"], var.partition)
+    error_message = "partition is aws, aws-cn or aws-us-gov."
+  }
+}
+
 variable "zones" {
   description = "The two availability zones everything that serves traffic is spread over (NFR-RE-01, A-21)"
   type        = list(string)
@@ -24,7 +34,6 @@ variable "zones" {
   }
 }
 
-# tflint-ignore: terraform_unused_declarations # used by s3 bucket names (sub-problem 4); remove this line then
 variable "account_id" {
   description = "AWS account id (part of the bucket names; never looked up)"
   type        = string
