@@ -10,7 +10,8 @@
 #   3. the tools of versions.yaml in order, each with helm upgrade --install --rollback-on-failure --wait --timeout 5m
 #      and values/<tool>.yaml + values/<tool>-<env>.yaml (where they exist); Linkerd's identity certificates
 #      (manifests/linkerd-identity.yaml) between cert-manager and the Linkerd control plane
-#   4. the platform manifests: manifests/common (PriorityClasses, ...) and manifests/<env> (quota, LimitRange, ...)
+#   4. the platform manifests: manifests/common (PriorityClasses) and manifests/<env> (quota, LimitRange, and the
+#      allowed calls generated from allowed-calls.yaml: default-deny NetworkPolicy, Linkerd Servers and policies)
 #   5. the installed versions, and every Deployment of the tools' namespaces Available
 #
 # Linkerd: always on AWS; locally only with --with linkerd (its CRDs always, the mesh policies need them).

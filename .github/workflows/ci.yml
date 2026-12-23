@@ -64,6 +64,7 @@ jobs:
             infra:
               - 'deploy/helm/**'
               - 'deploy/terraform/**'
+              - 'deploy/platform/**'                 # allowed-calls.yaml and its generated policies (PLT-11 AC-10)
               - 'services/*/chart/**'
               - '.github/**'
               - 'deploy/ci/chart-check.sh'
