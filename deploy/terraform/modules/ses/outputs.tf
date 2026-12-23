@@ -6,3 +6,8 @@ output "identity_arn" {
 output "configuration_set" {
   value = aws_sesv2_configuration_set.this.configuration_set_name
 }
+
+output "configuration_set_arn" {
+  description = "For the account role (SendEmail through this configuration set, modules/iam)"
+  value       = aws_sesv2_configuration_set.this.arn
+}
