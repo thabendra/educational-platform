@@ -58,6 +58,7 @@ grpc-services = { module = "io.grpc:grpc-services" }
 grpc-protobuf = { module = "io.grpc:grpc-protobuf" }
 grpc-stub = { module = "io.grpc:grpc-stub" }
 grpc-inprocess = { module = "io.grpc:grpc-inprocess" }
+grpc-netty = { module = "io.grpc:grpc-netty" }
 protobuf-java = { module = "com.google.protobuf:protobuf-java" }
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 postgresql = { module = "org.postgresql:postgresql" }

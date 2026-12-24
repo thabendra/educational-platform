@@ -1,5 +1,6 @@
 package com.sparta.platform.grpc.client;
 
+import com.sparta.platform.core.error.GrpcErrorMapper;
 import com.sparta.platform.grpc.client.GrpcClients.TargetGuard;
 import io.grpc.CallOptions;
 import io.grpc.Channel;
@@ -13,14 +14,22 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * One unary call made with its policy (CON-02): bulkhead, breaker, deadline, and new attempts while it fails with a
  * retried code. Every method of contracts/proto is unary, so the one request can be sent again. The caller sees one
- * call: the headers, reply and status of the attempt that ended it.
+ * call: the headers, reply and status of the attempt that ended it. A call that ends in an error is logged once,
+ * {@code grpc.call_failed} (WARN), with what identifies it and never the request or reply.
  */
 final class GuardedCall<Q, R> extends ClientCall<Q, R> {
 
+    static final Metadata.Key<String> REQUEST_ID = Metadata.Key.of("x-request-id", Metadata.ASCII_STRING_MARSHALLER);
+    private static final Logger log = LoggerFactory.getLogger(GuardedCall.class);
+
+    private final String caller;
+    private final long created = System.nanoTime();
     private final Channel channel;
     private final MethodDescriptor<Q, R> method;
     private final CallOptions options;
@@ -39,8 +48,9 @@ final class GuardedCall<Q, R> extends ClientCall<Q, R> {
     private boolean holdsBulkhead;
     private boolean finished;
 
-    GuardedCall(Channel channel, MethodDescriptor<Q, R> method, CallOptions options, CallLimits limits,
+    GuardedCall(String caller, Channel channel, MethodDescriptor<Q, R> method, CallOptions options, CallLimits limits,
                 TargetGuard guard, ScheduledExecutorService retries) {
+        this.caller = caller;
         this.channel = channel;
         this.method = method;
         this.options = options;
@@ -204,6 +214,9 @@ final class GuardedCall<Q, R> extends ClientCall<Q, R> {
             guard.bulkhead().onComplete();
             holdsBulkhead = false;
         }
+        if (!status.isOk()) {
+            logFailure(status, trailers);
+        }
         Listener<R> to = listener;
         callbacks.execute(() -> {
             if (replyHeaders != null) {
@@ -214,5 +227,20 @@ final class GuardedCall<Q, R> extends ClientCall<Q, R> {
             }
             to.onClose(status, trailers);
         });
+    }
+
+    private void logFailure(Status status, Metadata trailers) {
+        String errorCode = GrpcErrorMapper.toException(status.asRuntimeException(trailers)).code().name();
+        log.atWarn()
+                .addKeyValue("event", "grpc.call_failed")
+                .addKeyValue("caller", caller)
+                .addKeyValue("target", guard.target())
+                .addKeyValue("method", method.getFullMethodName())
+                .addKeyValue("status", status.getCode().name())
+                .addKeyValue("errorCode", errorCode)
+                .addKeyValue("durationMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - created))
+                .addKeyValue("attempts", attempts)
+                .addKeyValue("requestId", headers == null ? null : headers.get(REQUEST_ID))
+                .log("grpc.call_failed");
     }
 }

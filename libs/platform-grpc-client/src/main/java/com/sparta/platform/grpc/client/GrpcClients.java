@@ -223,7 +223,8 @@ public final class GrpcClients implements AutoCloseable {
             if (incoming != null) {
                 deadline = deadline.minimum(incoming);
             }
-            return new GuardedCall<>(channel, method, options.withDeadline(deadline), limits, guard, retries);
+            return new GuardedCall<>(caller, channel, method, options.withDeadline(deadline), limits, guard,
+                    retries);
         }
 
         @Override
