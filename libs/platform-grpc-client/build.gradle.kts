@@ -10,6 +10,11 @@ description = "SPARTA gRPC client"
 dependencies {
     api(project(":libs:contracts-grpc"))   // the stubs, client-policies.yaml and the descriptor set
     implementation(libs.snakeyaml)
+    implementation(libs.resilience4j.circuitbreaker)   // per target service: 5 in a row, open 30 s
+    implementation(libs.resilience4j.bulkhead)         // per target service: 50 calls at once
+    api(libs.micrometer.core)                          // GrpcClients takes a MeterRegistry (breaker state)
+
+    testImplementation(project(":libs:contracts-test"))   // GrpcStub: the target, in memory
 }
 
 // AC-8 compares the policies with the allowed calls of PLT-11, read where they are.
