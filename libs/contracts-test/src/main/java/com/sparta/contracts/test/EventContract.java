@@ -55,14 +55,26 @@ public final class EventContract {
         }
     }
 
-    /** Every difference from events.yaml, empty when the message is valid. An unknown type throws AssertionError. */
+    /**
+     * Every difference from events.yaml, empty when the message is valid. An unknown type throws AssertionError. An
+     * event may carry any schemaVersion of its type up to the current one: older messages are still in queues.
+     */
     public static List<String> problems(String type, String json) {
-        JsonSchema schema = SCHEMAS.computeIfAbsent(type, EventContract::schema);
+        return problems(EventSchemas.contract(), SCHEMAS.computeIfAbsent(type,
+                t -> schema(EventSchemas.contract(), t)), json);
+    }
+
+    /** The same check against other schemas: a changed copy of the contract in a test (AC-5). */
+    static List<String> problems(EventSchemas schemas, String type, String json) {
+        return problems(schemas, schema(schemas, type), json);
+    }
+
+    private static List<String> problems(EventSchemas schemas, JsonSchema schema, String json) {
         if (json == null) {
             return List.of("the message is null");
         }
         int bytes = json.getBytes(StandardCharsets.UTF_8).length;
-        int max = EventSchemas.contract().maxMessageBytes();
+        int max = schemas.maxMessageBytes();
         JsonNode message;
         try {
             message = JSON.readTree(json);
@@ -79,7 +91,7 @@ public final class EventContract {
         return problems;
     }
 
-    private static JsonSchema schema(String type) {
-        return FACTORY.getSchema(JSON.valueToTree(EventSchemas.contract().validationSchema(type)), CONFIG);
+    private static JsonSchema schema(EventSchemas schemas, String type) {
+        return FACTORY.getSchema(JSON.valueToTree(schemas.validationSchema(type)), CONFIG);
     }
 }

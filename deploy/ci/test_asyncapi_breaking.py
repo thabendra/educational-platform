@@ -91,12 +91,49 @@ class AsyncApiBreakingTest(unittest.TestCase):
 
     def test_a_changed_type_or_const_is_breaking(self):
         head = BASE.replace("userId: {type: string, format: uuid}", "userId: {type: integer}") \
-            .replace("schemaVersion: {const: 1}", "schemaVersion: {const: 2}")
+            .replace("type: {const: account.created}", "type: {const: account.made}")
         self.assertEqual([
             "account.created: field `payload.userId`: type 'string' → 'integer'",
             "account.created: field `payload.userId`: format 'uuid' → None",
-            "account.created: field `schemaVersion`: const 1 → 2",
+            "account.created: field `type`: const 'account.created' → 'account.made'",
         ], self.breaking(head))
+
+    # CON-01: schemaVersion goes up by exactly one with each merged change that adds fields.
+    BIO_AND_LOCALE = ("                  bio: {type: string}\n",
+                      "                  bio: {type: string}\n                  locale: {type: string}\n")
+
+    def test_an_optional_field_with_schema_version_plus_one_passes(self):
+        head = BASE.replace(*self.BIO_AND_LOCALE).replace("schemaVersion: {const: 1}", "schemaVersion: {const: 2}")
+        self.assertEqual([], self.breaking(head))
+        notes = [n for _, _, _, ns in ab.compare(self.base, self.head) for n in ns]
+        self.assertEqual(["new optional field `payload.locale`", "schemaVersion 1 → 2"], notes)
+
+    def test_a_new_field_without_a_new_schema_version_is_breaking(self):
+        self.assertEqual(["account.created: new field(s) without schemaVersion + 1 (still 1): `payload.locale`"],
+                         self.breaking(BASE.replace(*self.BIO_AND_LOCALE)))
+
+    def test_schema_version_moves_only_up_by_one(self):
+        for version in (3, 0):
+            with self.subTest(version=version):
+                head = BASE.replace(*self.BIO_AND_LOCALE) \
+                    .replace("schemaVersion: {const: 1}", f"schemaVersion: {{const: {version}}}")
+                self.assertEqual([f"account.created: schemaVersion 1 → {version}: it goes up by exactly 1"],
+                                 self.breaking(head))
+
+    def test_a_message_without_schema_version_needs_no_bump(self):
+        head = BASE.replace("payload: {type: object, properties: {name: {type: string}}}",
+                            "payload: {type: object, properties: {name: {type: string}, nick: {type: string}}}")
+        self.assertEqual([], self.breaking(head))
+
+    def test_a_retired_message_may_go_and_needs_its_date(self):
+        without = BASE[:BASE.index("    account_renamed:")]
+        self.assertEqual([], self.breaking(without + "x-retired:\n- {type: account.renamed, retiredOn: 2027-03-01}\n"))
+        notes = [n for _, _, _, ns in ab.compare(self.base, self.head) for n in ns]
+        self.assertEqual(["retired on 2027-03-01 (x-retired)"], notes)
+        self.assertEqual(["account.renamed: message removed: its x-retired entry needs a retiredOn date"],
+                         self.breaking(without + "x-retired:\n- {type: account.renamed, retiredOn: soon}\n"))
+        self.assertEqual(["account.renamed: message removed"],
+                         self.breaking(without + "x-retired:\n- {type: account.created, retiredOn: 2027-03-01}\n"))
 
     def test_required_changes_are_breaking_both_ways(self):
         head = BASE.replace("required: [userId, role]", "required: [userId, bio]")
@@ -107,7 +144,8 @@ class AsyncApiBreakingTest(unittest.TestCase):
         head = BASE.replace("required: [userId, role]", "required: [userId, role, plan]") \
             .replace("                  bio: {type: string}\n",
                      "                  bio: {type: string}\n                  plan: {type: string}\n"
-                     "                  locale: {type: string}\n")
+                     "                  locale: {type: string}\n") \
+            .replace("schemaVersion: {const: 1}", "schemaVersion: {const: 2}")
         self.assertEqual(["account.created: new field `payload.plan` is required"], self.breaking(head))
         notes = [n for _, _, _, ns in ab.compare(self.base, self.head) for n in ns]
         self.assertIn("new optional field `payload.locale`", notes)

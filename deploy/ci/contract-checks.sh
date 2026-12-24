@@ -9,6 +9,7 @@
 #   openapi/  oasdiff breaking per file (errors fail)                     a removed operation, a new required param
 #   graphql/  graphql-inspector diff over the whole schema                 a removed field, a new required argument
 #   asyncapi/ asyncapi-breaking.py (events, WebSocket, SSE messages)       a removed message or field, a new required one
+#             events.yaml: AsyncAPI CLI validate (CON-01)
 #   errors/   error-catalogue-breaking.py                                  a removed or renamed code
 # Lint rules and generated files come with the contract specs (CON-02 buf.yaml, CON-03 the catalogue): they add
 # their steps here. Every check runs even when one fails; reports go to $GITHUB_STEP_SUMMARY, else the console.
@@ -19,6 +20,9 @@ BUF="bufbuild/buf:1.76.0@sha256:d81ef436d89faaffda2f5241ebccc9e4a5a9c3aed626a2da
 OASDIFF="tufin/oasdiff:v1.46.0@sha256:67581554d27e2ea46d16723da327be473d4d5480541f57dabb91fee8a7ae06cf"
 NODE="node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
 GRAPHQL_INSPECTOR="@graphql-inspector/cli@8.0.1"
+# The AsyncAPI CLI 6 needs Node 24 or later.
+NODE24="node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+ASYNCAPI_CLI="@asyncapi/cli@6.3.1"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SUMMARY="${GITHUB_STEP_SUMMARY:-}"   # empty: reports go to the console
@@ -89,6 +93,15 @@ py=python3
 out="$("$py" "$ROOT/deploy/ci/asyncapi-breaking.py" --base "$work/base/contracts/asyncapi" \
   --head "$work/head/contracts/asyncapi" 2>&1)"; status=$?
 section "asyncapi" "$status" "$out"
+
+# events.yaml is a valid AsyncAPI document (CON-01 AC-1). Errors and warnings fail; information notes don't.
+# npm's download is retried up to 3 times when it fails on the network (ECONNRESET); a validation error is not.
+out="$(run -e CI=true -e NPM_CONFIG_UPDATE_NOTIFIER=false "$NODE24" sh -c \
+  "for try in 1 2 3; do
+     npx -y $ASYNCAPI_CLI validate head/contracts/asyncapi/events.yaml --fail-severity=warn >/tmp/out 2>&1; s=\$?
+     grep -q 'npm error network' /tmp/out || break; sleep 5
+   done; grep -v 'npm warn' /tmp/out; exit \$s" 2>&1)"; status=$?
+section "events.yaml (AsyncAPI validate)" "$status" "$out"
 
 # errors
 out="$("$py" "$ROOT/deploy/ci/error-catalogue-breaking.py" --base "$work/base/contracts/errors/error-catalogue.yaml" \

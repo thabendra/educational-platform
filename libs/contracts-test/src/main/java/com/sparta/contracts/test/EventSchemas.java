@@ -56,9 +56,31 @@ final class EventSchemas {
         return maxMessageBytes;
     }
 
-    /** The schema to validate against: self-contained, with the draft it is written in. */
+    /** The schemaVersion an event of {@code type} is sent with now (its const); 0 for a work-queue message. */
+    int schemaVersion(String type) {
+        return merged(type).get("properties") instanceof Map<?, ?> properties
+                && properties.get("schemaVersion") instanceof Map<?, ?> version
+                && version.get("const") instanceof Integer n ? n : 0;
+    }
+
+    /**
+     * The schema to validate against: self-contained, with the draft it is written in. An event's schemaVersion may
+     * be any from 1 to the current one: a message sent before a field was added can still be in a queue, and
+     * listeners accept every version of their type (CON-01). Senders always send the current one (EventTypes).
+     */
+    @SuppressWarnings("unchecked")
     Map<String, Object> validationSchema(String type) {
-        Map<String, Object> schema = new LinkedHashMap<>(require(type));
+        Map<String, Object> schema = (Map<String, Object>) resolve(Map.of(), require(type), Set.of());   // a copy
+        int current = schemaVersion(type);
+        if (current > 0 && schema.get("allOf") instanceof List<?> parts) {
+            for (Object part : parts) {
+                if (part instanceof Map<?, ?> p && p.get("properties") instanceof Map<?, ?> properties
+                        && properties.get("schemaVersion") instanceof Map<?, ?> version && version.containsKey("const")) {
+                    ((Map<String, Object>) properties).put("schemaVersion",
+                            Map.of("type", "integer", "minimum", 1, "maximum", current));
+                }
+            }
+        }
         schema.put("$schema", DRAFT);
         return schema;
     }
@@ -79,29 +101,38 @@ final class EventSchemas {
 
     // ── Reading ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    @SuppressWarnings("unchecked")
     private static EventSchemas load() {
+        return of(contractTree());
+    }
+
+    /** events.yaml as read by SnakeYAML: a fresh tree on every call, so a test may change its own copy. */
+    static Map<String, Object> contractTree() {
         try (InputStream in = EventSchemas.class.getClassLoader().getResourceAsStream(RESOURCE)) {
             if (in == null) {
                 throw new IllegalStateException(RESOURCE + " is not on the class path (it is bundled in contracts-test)");
             }
             var options = new LoaderOptions();
             options.setMaxAliasesForCollections(10_000);       // our own contract shares schemas through YAML anchors
-            Map<String, Object> root = new Yaml(new SafeConstructor(options)).load(in);
-            Map<String, Object> components = (Map<String, Object>) root.get("components");
-            Map<String, Object> messages = (Map<String, Object>) components.get("messages");
-
-            Map<String, Map<String, Object>> resolved = new LinkedHashMap<>();
-            for (Object message : messages.values()) {
-                Map<String, Object> m = (Map<String, Object>) message;
-                resolved.put((String) m.get("name"), (Map<String, Object>) resolve(root, m.get("payload"), Set.of()));
-            }
-            Map<String, Object> defaults = (Map<String, Object>) components.get("x-queue-defaults");
-            int maxBytes = defaults != null && defaults.get("maxMessageBytes") instanceof Integer n ? n : 65_536;
-            return new EventSchemas(Collections.unmodifiableMap(resolved), maxBytes);
+            return new Yaml(new SafeConstructor(options)).load(in);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** The schemas of an AsyncAPI tree: the contract's, or a changed copy of it in a test (CON-01 AC-5). */
+    @SuppressWarnings("unchecked")
+    static EventSchemas of(Map<String, Object> root) {
+        Map<String, Object> components = (Map<String, Object>) root.get("components");
+        Map<String, Object> messages = (Map<String, Object>) components.get("messages");
+
+        Map<String, Map<String, Object>> resolved = new LinkedHashMap<>();
+        for (Object message : messages.values()) {
+            Map<String, Object> m = (Map<String, Object>) message;
+            resolved.put((String) m.get("name"), (Map<String, Object>) resolve(root, m.get("payload"), Set.of()));
+        }
+        Map<String, Object> defaults = (Map<String, Object>) components.get("x-queue-defaults");
+        int maxBytes = defaults != null && defaults.get("maxMessageBytes") instanceof Integer n ? n : 65_536;
+        return new EventSchemas(Collections.unmodifiableMap(resolved), maxBytes);
     }
 
     /**

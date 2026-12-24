@@ -141,7 +141,7 @@ observability:
   alerts: []
 configuration: []
 files:
-  - {path: contracts/asyncapi/events.yaml, contents: "the contract (generated today by tools/generators/gen_events.py; after this spec it is edited by hand or by that generator, never both: the generator stays the source)"}
+  - {path: contracts/asyncapi/events.yaml, contents: "the contract, edited by hand from this spec on (it was first written by tools/generators/gen_events.py, which is no longer used); CI validates it with the AsyncAPI CLI and compares it with main"}
   - {path: libs/contracts-events/build.gradle.kts, contents: "generateEvents task (reads events.yaml, writes records), compile depends on it"}
   - {path: libs/contracts-test/, contents: "EventContract, EventExamples"}
 
