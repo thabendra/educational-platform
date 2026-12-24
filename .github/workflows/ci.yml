@@ -61,6 +61,8 @@ jobs:
               - 'deploy/ci/contract-checks.sh'
               - 'deploy/ci/error-catalogue-breaking.py'
               - 'deploy/ci/asyncapi-breaking.py'
+              - 'deploy/ci/gen-messaging.py'                   # PLT-12: topology.json from events.yaml
+              - 'deploy/terraform/modules/messaging/**'
               - '.github/workflows/contracts.yml'
             infra:
               - 'deploy/helm/**'

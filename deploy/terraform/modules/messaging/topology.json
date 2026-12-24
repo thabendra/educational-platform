@@ -1,0 +1,248 @@
+{
+  "topics": [
+    {
+      "name": "sparta-account-events",
+      "sender": "account"
+    },
+    {
+      "name": "sparta-chat-events",
+      "sender": "chat"
+    },
+    {
+      "name": "sparta-engagement-events",
+      "sender": "engagement"
+    },
+    {
+      "name": "sparta-video-events",
+      "sender": "video"
+    }
+  ],
+  "queues": [
+    {
+      "name": "sparta-chat--account-events",
+      "consumer": "chat",
+      "sender": "account",
+      "topic": "sparta-account-events",
+      "filter_types": [
+        "account.created",
+        "account.reactivated",
+        "account.renamed",
+        "account.suspended"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-chat--account-events-dlq"
+    },
+    {
+      "name": "sparta-chat--video-events",
+      "consumer": "chat",
+      "sender": "video",
+      "topic": "sparta-video-events",
+      "filter_types": [
+        "video.deleted",
+        "video.published",
+        "video.updated"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-chat--video-events-dlq"
+    },
+    {
+      "name": "sparta-engagement--account-events",
+      "consumer": "engagement",
+      "sender": "account",
+      "topic": "sparta-account-events",
+      "filter_types": [
+        "account.created",
+        "account.reactivated",
+        "account.removed",
+        "account.renamed",
+        "account.suspended"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-engagement--account-events-dlq"
+    },
+    {
+      "name": "sparta-engagement--video-events",
+      "consumer": "engagement",
+      "sender": "video",
+      "topic": "sparta-video-events",
+      "filter_types": [
+        "video.deleted",
+        "video.published",
+        "video.updated"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-engagement--video-events-dlq"
+    },
+    {
+      "name": "sparta-jobs",
+      "consumer": "worker",
+      "sender": "video",
+      "topic": null,
+      "filter_types": [],
+      "visibility_sec": 900,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-jobs-dlq"
+    },
+    {
+      "name": "sparta-notification--account-events",
+      "consumer": "notification",
+      "sender": "account",
+      "topic": "sparta-account-events",
+      "filter_types": [
+        "account.created",
+        "account.reactivated",
+        "account.removed",
+        "account.suspended"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-notification--account-events-dlq"
+    },
+    {
+      "name": "sparta-notification--chat-events",
+      "consumer": "notification",
+      "sender": "chat",
+      "topic": "sparta-chat-events",
+      "filter_types": [
+        "chat.answer_created",
+        "chat.discussion_deleted",
+        "chat.discussion_readonly",
+        "chat.doubt_created",
+        "chat.doubt_deleted",
+        "chat.group_deleted",
+        "chat.invite_created",
+        "chat.invite_declined",
+        "chat.invite_expired",
+        "chat.member_joined",
+        "chat.member_removed",
+        "chat.post_reported"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-notification--chat-events-dlq"
+    },
+    {
+      "name": "sparta-notification--engagement-events",
+      "consumer": "notification",
+      "sender": "engagement",
+      "topic": "sparta-engagement-events",
+      "filter_types": [
+        "engagement.friend_accepted",
+        "engagement.friend_request_cancelled",
+        "engagement.friend_request_declined",
+        "engagement.friend_requested",
+        "engagement.video_shared"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-notification--engagement-events-dlq"
+    },
+    {
+      "name": "sparta-notification--video-events",
+      "consumer": "notification",
+      "sender": "video",
+      "topic": "sparta-video-events",
+      "filter_types": [
+        "video.deleted",
+        "video.published",
+        "video.rejected",
+        "video.upload_auto_deleted",
+        "video.upload_completed"
+      ],
+      "visibility_sec": 300,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-notification--video-events-dlq"
+    },
+    {
+      "name": "sparta-results",
+      "consumer": "video",
+      "sender": "worker",
+      "topic": null,
+      "filter_types": [],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-results-dlq"
+    },
+    {
+      "name": "sparta-video--account-events",
+      "consumer": "video",
+      "sender": "account",
+      "topic": "sparta-account-events",
+      "filter_types": [
+        "account.content_rights_accepted",
+        "account.created",
+        "account.reactivated",
+        "account.removed",
+        "account.renamed",
+        "account.suspended"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-video--account-events-dlq"
+    },
+    {
+      "name": "sparta-video--engagement-events",
+      "consumer": "video",
+      "sender": "engagement",
+      "topic": "sparta-engagement-events",
+      "filter_types": [
+        "engagement.counts"
+      ],
+      "visibility_sec": 60,
+      "wait_sec": 20,
+      "max_receive": 5,
+      "retention_sec": 345600,
+      "dlq_retention_sec": 1209600,
+      "max_message_bytes": 65536,
+      "dlq": "sparta-video--engagement-events-dlq"
+    }
+  ]
+}

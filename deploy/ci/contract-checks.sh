@@ -10,6 +10,7 @@
 #   graphql/  graphql-inspector diff over the whole schema                 a removed field, a new required argument
 #   asyncapi/ asyncapi-breaking.py (events, WebSocket, SSE messages)       a removed message or field, a new required one
 #             events.yaml: AsyncAPI CLI validate (CON-01)
+#             events.yaml -> deploy/terraform/modules/messaging/topology.json, equal to the committed one (PLT-12)
 #   errors/   error-catalogue-breaking.py                                  a removed or renamed code
 # Lint rules and generated files come with the contract specs (CON-02 buf.yaml, CON-03 the catalogue): they add
 # their steps here. Every check runs even when one fails; reports go to $GITHUB_STEP_SUMMARY, else the console.
@@ -102,6 +103,22 @@ out="$(run -e CI=true -e NPM_CONFIG_UPDATE_NOTIFIER=false "$NODE24" sh -c \
      grep -q 'npm error network' /tmp/out || break; sleep 5
    done; grep -v 'npm warn' /tmp/out; exit \$s" 2>&1)"; status=$?
 section "events.yaml (AsyncAPI validate)" "$status" "$out"
+
+# The queues Terraform creates (PLT-12): topology.json is what gen-messaging.py makes from events.yaml (AC-1), and no
+# queue of the base's topology is gone unless x-retired-queues lists it (AC-9: a queue is deleted with its messages).
+TOPOLOGY="deploy/terraform/modules/messaging/topology.json"
+git -C "$ROOT" show "$BASE_REF:$TOPOLOGY" >"$work/base-topology.json" 2>/dev/null || rm -f "$work/base-topology.json"
+out="$("$py" "$ROOT/deploy/ci/gen-messaging.py" --contract "$work/head/contracts/asyncapi/events.yaml" \
+  --out "$work/topology.json" --previous "$work/base-topology.json" 2>&1)"; status=$?
+if [ "$status" = 0 ]; then
+  if diff -u "$ROOT/$TOPOLOGY" "$work/topology.json" >"$work/topology.diff" 2>&1; then
+    out="$out"$'\n'"$TOPOLOGY is what gen-messaging.py makes."
+  else
+    status=1
+    out="$TOPOLOGY differs from events.yaml: run python deploy/ci/gen-messaging.py and commit it."$'\n'"$(cat "$work/topology.diff")"
+  fi
+fi
+section "messaging topology (gen-messaging.py)" "$status" "$out"
 
 # errors
 out="$("$py" "$ROOT/deploy/ci/error-catalogue-breaking.py" --base "$work/base/contracts/errors/error-catalogue.yaml" \

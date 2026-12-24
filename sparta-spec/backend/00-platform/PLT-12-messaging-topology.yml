@@ -30,14 +30,14 @@ preconditions:
   - "PLT-10 is done (modules, KMS data key, IAM roles with ARN inputs)."
   - "CON-01 is done (events.yaml with channels, x-subscription, x-consumer and x-queue-defaults)."
 postconditions:
-  - "infra/terraform/modules/messaging creates everything from a generated file messaging.auto.tfvars.json; envs/local and envs/aws both call it."
-  - "scripts/ci/gen-messaging.py turns events.yaml into that file; CI fails if the committed file is not what the generator makes (no hand edits)."
+  - "deploy/terraform/modules/messaging creates everything from its generated topology.json (read by the module itself, so both envs get the same topology); envs/local and envs/aws both call it."
+  - "deploy/ci/gen-messaging.py turns events.yaml into that file; CI (contract-checks.sh) fails if the committed file is not what the generator makes (no hand edits)."
   - "The module outputs topic ARNs, queue URLs and ARNs, which feed the IAM roles (PLT-10), the services' configuration and KEDA (PLT-11)."
 business_rules:
   - "events.yaml is the only source: 4 standard SNS topics (sparta-account-events, sparta-video-events, sparta-engagement-events, sparta-chat-events), 10 consumer queues sparta-<listener>--<sender>-events, the work queues sparta-jobs and sparta-results, and one DLQ per queue (<queue>-dlq). Notification sends no events, so it has no topic."
   - "§7.1: standard topics and queues, never FIFO."
   - "Each consumer queue is subscribed to its sender's topic with rawMessageDelivery = true and the filter policy on the type message attribute exactly as in x-subscription."
-  - "Queue settings from x-queue-defaults unless a queue sets its own: long polling 20 s, visibility 60 s (jobs 900 s), maxReceiveCount 5 (jobs 3), retention 4 days, DLQ retention 14 days, max message 64 KB."
+  - "Queue settings from x-queue-defaults unless a queue sets its own: long polling 20 s, visibility 60 s (jobs 900 s), maxReceiveCount 5 (jobs too: the Worker sends FAILED on receive 3 itself, the DLQ catches only messages it cannot parse, WRK-06), retention 4 days, DLQ retention 14 days, max message 64 KB."
   - "Encryption: SSE-KMS with the data key on every topic and queue; the key policy lets sns.amazonaws.com and sqs.amazonaws.com use it for these resources only."
   - "Access policy of a consumer queue: sqs:SendMessage only from its topic (aws:SourceArn). Topic policy: sns:Publish only from the sender's role. The work queues accept SendMessage only from their sender's role (Video for jobs, Worker for results)."
   - "IAM statements per role (added to PLT-10's roles): sender → sns:Publish on its own topic; listener → sqs:ReceiveMessage, DeleteMessage, ChangeMessageVisibility, GetQueueAttributes on its own queues; Video → sqs:SendMessage on sparta-jobs, receive on sparta-results; Worker → receive on sparta-jobs, send on sparta-results; KEDA → GetQueueAttributes on sparta-jobs."
@@ -54,7 +54,7 @@ traceability:
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:
   main_flow:
-    - "1. gen-messaging.py reads events.yaml and writes infra/terraform/modules/messaging/messaging.auto.tfvars.json: topics [{name, sender}], queues [{name, consumer, topic or null, filter_types[], visibility_sec, max_receive, retention_sec, dlq_retention_sec}]."
+    - "1. gen-messaging.py reads events.yaml (senders from x-sender on topics and work queues, readers from x-consumer) and writes deploy/terraform/modules/messaging/topology.json: topics [{name, sender}], queues [{name, consumer, sender, topic or null, filter_types[], visibility_sec, wait_sec, max_receive, retention_sec, dlq_retention_sec, max_message_bytes, dlq}]."
     - "2. The module creates per topic: aws_sns_topic (KMS) and its policy."
     - "3. Per queue: the DLQ, then the queue with its redrive policy, its access policy, and (consumer queues) the SNS subscription with raw delivery and filter policy; the DLQ's redrive-allow policy."
     - "4. Outputs: topic_arns{sender}, queue_arns{name}, dlq_arns{name}, and iam_statements{role} for PLT-10's iam module and the jobs queue name for KEDA (PLT-11); used only inside Terraform."
@@ -131,15 +131,15 @@ observability:
   alerts: ["any message in a DLQ; oldest message older than 5 min in a consumer queue; jobs queue older than 30 min (events.yaml alarms, built in PLT-17)"]
 configuration: []          # queue settings come from events.yaml; service-side names come from module outputs via Helm values
 files:
-  - {path: scripts/ci/gen-messaging.py, contents: "events.yaml → messaging.auto.tfvars.json; fails on renames not in the retired list and on filters over 100 values"}
-  - {path: infra/terraform/modules/messaging/, contents: "main.tf, variables.tf, outputs.tf, messaging.auto.tfvars.json (generated)"}
+  - {path: deploy/ci/gen-messaging.py, contents: "events.yaml → topology.json; fails on queues gone from main's topology unless listed in events.yaml x-retired-queues, and on filters over 100 values"}
+  - {path: deploy/terraform/modules/messaging/, contents: "main.tf, variables.tf, outputs.tf, topology.json (generated)"}
   - {path: deploy/helm/values/local.yaml, contents: "SPARTA_AWS_ACCOUNT_ID=000000000000, region eu-west-1, the LocalStack endpoint (names and URLs are derived, see step 6)"}
 
 # ── 8. Done ──────────────────────────────────────────────────────────────────
 accepted_risks: ["KMS encryption of SNS / SQS is not enforced by LocalStack; it is checked only in the AWS plan."]
 open_questions: []
 acceptance:
-  - {id: AC-1, given: "events.yaml", when: "gen-messaging.py runs", then: "the committed messaging.auto.tfvars.json is identical (CI check)", covers: [NFR-CO-08]}
+  - {id: AC-1, given: "events.yaml", when: "gen-messaging.py runs", then: "the committed topology.json is identical (CI check)", covers: [NFR-CO-08]}
   - {id: AC-2, given: "LocalStack", when: "envs/local is applied", then: "4 topics, 12 queues, 12 DLQs and 10 subscriptions exist, each subscription with raw delivery and its filter policy", covers: []}
   - {id: AC-3, given: "a test message of type video.published on sparta-video-events", when: "it is published", then: "it arrives in sparta-engagement--video-events, sparta-chat--video-events and sparta-notification--video-events, and not in sparta-video--account-events", covers: []}
   - {id: AC-4, given: "a consumer queue's message that fails 5 times", when: "it is received a sixth time", then: "it is in <queue>-dlq", covers: [NFR-RE-07]}
@@ -157,7 +157,7 @@ tests:
   performance: []
 test_data: []
 local_run:
-  - "python scripts/ci/gen-messaging.py && (cd infra/terraform/envs/local && tflocal apply)"
+  - "python deploy/ci/gen-messaging.py && (cd deploy/terraform/envs/local && tflocal apply)"
   - "aws --endpoint-url http://localhost:4566 sns list-subscriptions"
 out_of_scope:
   - "The outbox and listener libraries (PLT-04, PLT-05)"
