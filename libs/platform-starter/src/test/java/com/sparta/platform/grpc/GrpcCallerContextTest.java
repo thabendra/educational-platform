@@ -25,10 +25,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 
 /**
@@ -94,6 +97,11 @@ class GrpcCallerContextTest {
         headers.put(CallerContext.USER_ROLE, "VENDOR");
 
         assertThat(who(headers)).startsWith("null null ");
+    }
+
+    @Test
+    void theFirstErrorIsPreparedAtStart(@Autowired ApplicationContext app) {   // CON-02: no cold 1.6 s first error
+        assertThat(app.getBean("spartaGrpcErrorWarmUp")).isInstanceOf(SmartInitializingSingleton.class);
     }
 
     private String who(Metadata headers) {

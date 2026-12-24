@@ -1,5 +1,6 @@
 package com.sparta.platform.grpc.client;
 
+import com.sparta.platform.core.error.GrpcErrorMapper;
 import com.sparta.platform.grpc.client.ClientPolicies.GraphqlCall;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
@@ -13,12 +14,13 @@ import io.grpc.Context;
 import io.grpc.Deadline;
 import io.grpc.MethodDescriptor;
 import io.grpc.ServiceDescriptor;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.AbstractStub;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.lang.reflect.Method;
-import java.time.Duration;
 import java.lang.reflect.Modifier;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * The one way a SPARTA service gets a gRPC client (CON-02): every call is made with its policy from
@@ -112,6 +115,23 @@ public final class GrpcClients implements AutoCloseable {
         Channel guarded = ClientInterceptors.intercept(new PolicyChannel(channels.apply(target), guard(target)),
                 new CallerMetadata(caller.equals(GRAPHQL)));
         return newStub(stubType, grpc, guarded);
+    }
+
+    /**
+     * Makes a call and gives its reply, or throws the SPARTA error it ended with (CON-02 AC-6): the code, field and
+     * details the server threw, or SERVICE_UNAVAILABLE for an outage, a timeout or a refusal of the breaker or the
+     * bulkhead. The gRPC error stays as the cause.
+     *
+     * <pre>{@code
+     * VideoSummary video = GrpcClients.call(() -> videos.getVideoSummary(request));
+     * }</pre>
+     */
+    public static <T> T call(Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (StatusRuntimeException e) {
+            throw GrpcErrorMapper.toException(e);
+        }
     }
 
     /** Stops the retry timer; the channels belong to whoever made them. */

@@ -30,12 +30,20 @@ public final class ClusterChannels implements Function<String, ManagedChannel>, 
         this.grpcPort = grpcPort;
     }
 
+    /**
+     * The channel to a target. A new one starts connecting at once: clients are made at start-up, and a first
+     * connection (the transport's classes, DNS, the TCP and HTTP/2 handshakes) can take longer than a 1 s deadline.
+     */
     @Override
     public ManagedChannel apply(String target) {
-        return channels.computeIfAbsent(target, name -> ManagedChannelBuilder.forTarget(address(name))
-                .usePlaintext()
-                .disableRetry()
-                .build());
+        return channels.computeIfAbsent(target, name -> {
+            ManagedChannel channel = ManagedChannelBuilder.forTarget(address(name))
+                    .usePlaintext()
+                    .disableRetry()
+                    .build();
+            channel.getState(true);   // connect now, not at the first call
+            return channel;
+        });
     }
 
     /** Where a target is reached. */

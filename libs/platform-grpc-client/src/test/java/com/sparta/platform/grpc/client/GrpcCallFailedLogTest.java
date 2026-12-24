@@ -36,13 +36,10 @@ class GrpcCallFailedLogTest {
     private final Logger logger = (Logger) LoggerFactory.getLogger(GuardedCall.class);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
 
-    /**
-     * The first SPARTA error of a JVM loads the error catalogue and the JSON mapper, which can take longer than
-     * chat's 1 s deadline in a cold test JVM: done once here, so the test measures the call, not the class loading.
-     */
+    /** As the starter does at start: cold, the stub's first SPARTA error takes longer than chat's 1 s deadline. */
     @BeforeAll
     static void warmUpTheErrorMapper() {
-        GrpcErrorMapper.toStatus(new SpartaException(ErrorCode.FORBIDDEN));
+        GrpcErrorMapper.warmUp();
     }
 
     @BeforeEach

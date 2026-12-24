@@ -46,9 +46,22 @@ public final class GrpcErrorMapper {
 
     /** The gRPC error to send for {@code e}; the server closes the call with it. Counts sparta_errors_total. */
     public static StatusException toStatus(SpartaException e) {
-        ErrorCode code = e.code();
-        ErrorMetrics.count(code, CHANNEL);
+        ErrorMetrics.count(e.code(), CHANNEL);
+        return status(e);
+    }
 
+    /**
+     * Does once what the first error of a process would do (CON-02): load the catalogue's texts, the JSON mapper of
+     * the details and protobuf's Status, ErrorInfo and Any, both ways. Cold, that takes over a second, more than a
+     * caller's 1 s deadline: the starter runs this at start, before the service is ready. Counts nothing.
+     */
+    public static void warmUp() {
+        StatusException sent = status(new SpartaException(ErrorCode.INTERNAL_ERROR, "warmUp", Map.of("warmUp", 1)));
+        toException(new StatusRuntimeException(sent.getStatus(), sent.getTrailers()));
+    }
+
+    private static StatusException status(SpartaException e) {
+        ErrorCode code = e.code();
         ErrorInfo.Builder info = ErrorInfo.newBuilder().setReason(code.name()).setDomain(DOMAIN);
         if (e.field() != null) {
             info.putMetadata(FIELD_KEY, e.field());

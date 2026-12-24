@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.sparta.contracts.engagement.v1.AreFriendsRequest;
 import com.sparta.contracts.engagement.v1.AreFriendsResponse;
 import com.sparta.contracts.engagement.v1.FriendServiceGrpc;
+import io.grpc.ConnectivityState;
 import io.grpc.Grpc;
 import io.grpc.InsecureServerCredentials;
 import io.grpc.ManagedChannel;
@@ -99,6 +100,8 @@ class GrpcClientsAutoConfigurationTest {
             context.withPropertyValues("spring.application.name=chat",
                     "sparta.grpc.targets.engagement=localhost:" + engagement.getPort()).run(app -> {
                         var friends = app.getBean(GrpcClients.class).get(FriendServiceGrpc.FriendServiceBlockingStub.class);
+                        // get() started the connection; a cold JVM's first one can take longer than the 1 s deadline
+                        awaitReady(app.getBean(ClusterChannels.class).apply("engagement"));
                         assertThat(friends.areFriends(AreFriendsRequest.newBuilder().setUserA("a").setUserB("b").build())
                                 .getFriends()).isTrue();
                         channel[0] = app.getBean(ClusterChannels.class).apply("engagement");
@@ -112,6 +115,34 @@ class GrpcClientsAutoConfigurationTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    @Test
+    void aClientStartsConnectingWhenItIsMade() throws IOException {
+        Server engagement = Grpc.newServerBuilderForPort(0, InsecureServerCredentials.create())
+                .addService(new FriendServiceGrpc.FriendServiceImplBase() { })
+                .build().start();
+        try {
+            context.withPropertyValues("spring.application.name=chat",
+                    "sparta.grpc.targets.engagement=localhost:" + engagement.getPort()).run(app -> {
+                        app.getBean(GrpcClients.class).get(FriendServiceGrpc.FriendServiceBlockingStub.class);
+                        ManagedChannel channel = app.getBean(ClusterChannels.class).apply("engagement");
+                        assertThat(channel.getState(false)).isNotEqualTo(ConnectivityState.IDLE);   // no call yet
+                        awaitReady(channel);
+                    });
+        } finally {
+            engagement.shutdownNow();
+        }
+    }
+
+    private static void awaitReady(ManagedChannel channel) {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (channel.getState(true) != ConnectivityState.READY) {
+            if (System.nanoTime() > until) {
+                throw new AssertionError("channel not ready after 10 s: " + channel.getState(false));
+            }
+            Thread.onSpinWait();
         }
     }
 
