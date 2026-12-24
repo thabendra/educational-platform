@@ -8,7 +8,12 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import tools.jackson.databind.JsonNode;
+import com.sparta.contracts.events.AccountRenamed;
+import com.sparta.contracts.events.Channels;
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.events.VideoDeleted;
+import com.sparta.contracts.events.VideoPublished;
 
 /**
  * When the listener base switches itself on (PLT-05). No database or SQS call succeeds here (both are unreachable):
@@ -49,16 +54,16 @@ class ListenerAutoConfigurationTest {
     }
 
     static class Handlers {
-        @SpartaListener(queue = "sparta-chat--video-events", type = "video.published")
-        void onPublished(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.CHAT_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<VideoPublished> event) {
         }
 
-        @SpartaListener(queue = "sparta-chat--video-events", type = "video.deleted")
-        void onDeleted(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.CHAT_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_DELETED)
+        void onDeleted(Envelope<VideoDeleted> event) {
         }
 
-        @SpartaListener(queue = "sparta-chat--account-events", type = "account.renamed")
-        void onRenamed(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.CHAT_ACCOUNT_EVENTS, type = EventTypes.Names.ACCOUNT_RENAMED)
+        void onRenamed(Envelope<AccountRenamed> event) {
         }
     }
 
@@ -104,10 +109,32 @@ class ListenerAutoConfigurationTest {
         Object typo() {
             return new Object() {
                 @SpartaListener(queue = "sparta-chat--video-event", type = "video.published")
-                void onPublished(Envelope envelope, JsonNode payload) {
+                void onPublished(Envelope<VideoPublished> event) {
                 }
             };
         }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class WrongPayload {
+        @Bean
+        Object wrongPayload() {
+            return new Object() {
+                @SpartaListener(queue = Channels.CHAT_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+                void onPublished(Envelope<AccountRenamed> event) {
+                }
+            };
+        }
+    }
+
+    @Test
+    void aHandlerWhosePayloadIsNotItsTypesRecordStopsStartUp() {                              // CON-01
+        new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(SERVICE))
+                .withUserConfiguration(WrongPayload.class).withPropertyValues(SETTINGS)
+                .withPropertyValues("sparta.aws.account-id=000000000000")
+                .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .hasMessageContaining("video.published carries com.sparta.contracts.events.VideoPublished, "
+                                + "not com.sparta.contracts.events.AccountRenamed"));
     }
 
     @Test

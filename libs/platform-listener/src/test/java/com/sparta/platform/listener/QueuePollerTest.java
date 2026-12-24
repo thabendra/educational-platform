@@ -31,6 +31,8 @@ import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import com.sparta.contracts.events.Envelope;
+
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -77,32 +79,32 @@ class QueuePollerTest {
             this.queue = queue;
         }
 
-        void ok(Envelope envelope, JsonNode payload) {
-            jdbc.update("INSERT INTO notice_test (event_id) VALUES (?)", envelope.eventId());
+        void ok(Envelope<JsonNode> event) {
+            jdbc.update("INSERT INTO notice_test (event_id) VALUES (?)", event.eventId());
         }
 
-        void flaky(Envelope envelope, JsonNode payload) {
-            if (tries.computeIfAbsent(envelope.eventId(), id -> new AtomicInteger()).incrementAndGet() <= 2) {
+        void flaky(Envelope<JsonNode> event) {
+            if (tries.computeIfAbsent(event.eventId(), id -> new AtomicInteger()).incrementAndGet() <= 2) {
                 throw new IllegalStateException("not yet");
             }
-            ok(envelope, payload);
+            ok(event);
         }
 
-        void slow(Envelope envelope, JsonNode payload) throws InterruptedException {
+        void slow(Envelope<JsonNode> event) throws InterruptedException {
             int now = running.incrementAndGet();
             mostAtOnce.accumulateAndGet(now, Math::max);
             Thread.sleep(300);
             running.decrementAndGet();
-            ok(envelope, payload);
+            ok(event);
         }
 
-        void blocking(Envelope envelope, JsonNode payload) throws InterruptedException {
+        void blocking(Envelope<JsonNode> event) throws InterruptedException {
             started.countDown();
             release.await(10, TimeUnit.SECONDS);
-            ok(envelope, payload);
+            ok(event);
         }
 
-        void always(Envelope envelope, JsonNode payload) {
+        void always(Envelope<JsonNode> event) {
             throw new IllegalStateException("a bug in this handler");
         }
     }
@@ -110,11 +112,12 @@ class QueuePollerTest {
     /**
      * Registers every method of {@link Handlers} as {@code @SpartaListener(queue = <this test's queue>, type =
      * "test.<method>")}: an annotation's queue must be a constant, so it is built here for each test's own queue.
+     * The poller's machinery is tested with made-up types, so their payload stays JSON.
      */
     private static ListenerRegistry registry(Handlers handlers) throws Exception {
         var registry = new ListenerRegistry();
         for (String type : new String[] {"ok", "flaky", "always", "slow", "blocking"}) {
-            var method = Handlers.class.getDeclaredMethod(type, Envelope.class, JsonNode.class);
+            var method = Handlers.class.getDeclaredMethod(type, Envelope.class);
             SpartaListener listener = org.springframework.core.annotation.AnnotationUtils.synthesizeAnnotation(
                     Map.of("queue", handlers.queue, "type", "test." + type, "dedupe", true), SpartaListener.class,
                     method);

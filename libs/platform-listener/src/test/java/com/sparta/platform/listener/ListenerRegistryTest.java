@@ -6,28 +6,34 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
 
+import com.sparta.contracts.events.AccountCreated;
+import com.sparta.contracts.events.AccountRenamed;
+import com.sparta.contracts.events.Channels;
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.events.ProcessingResult;
+import com.sparta.contracts.events.VideoDeleted;
+import com.sparta.contracts.events.VideoPublished;
+
 import tools.jackson.databind.JsonNode;
 
-/** Handler lookup by (queue, type) and the start-up checks of handler methods (PLT-05 unit tests). */
+/** Handler lookup by (queue, type) and the start-up checks of handler methods (PLT-05 unit tests, CON-01). */
 class ListenerRegistryTest {
 
-    record VideoPublished(String videoId) {
-    }
-
     static class Notices {
-        @SpartaListener(queue = "sparta-notification--video-events", type = "video.published")
-        void onPublished(Envelope envelope, VideoPublished payload) {
+        @SpartaListener(queue = Channels.NOTIFICATION_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<VideoPublished> event) {
         }
 
-        @SpartaListener(queue = "sparta-notification--video-events", type = "video.deleted")
-        void onDeleted(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.NOTIFICATION_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_DELETED)
+        void onDeleted(Envelope<VideoDeleted> event) {
         }
 
-        @SpartaListener(queue = "sparta-results", type = "video.processed", dedupe = false)
-        void onResult(JsonNode result) {
+        @SpartaListener(queue = Channels.RESULTS, type = EventTypes.Names.PROCESSING_RESULT, dedupe = false)
+        void onResult(ProcessingResult result) {
         }
 
-        void notAHandler(Envelope envelope, VideoPublished payload) {
+        void notAHandler(Envelope<VideoPublished> event) {
         }
     }
 
@@ -39,11 +45,12 @@ class ListenerRegistryTest {
         var published = registry.find("sparta-notification--video-events", "video.published");
         assertThat(published.method().getName()).isEqualTo("onPublished");
         assertThat(published.withEnvelope()).isTrue();
-        assertThat(published.payloadType()).isEqualTo(VideoPublished.class);
+        assertThat(published.payloadType()).isEqualTo(VideoPublished.class);     // the type inside the Envelope
         assertThat(published.dedupe()).isTrue();
 
-        var result = registry.find("sparta-results", "video.processed");
+        var result = registry.find("sparta-results", "processing.result");
         assertThat(result.withEnvelope()).isFalse();
+        assertThat(result.payloadType()).isEqualTo(ProcessingResult.class);
         assertThat(result.dedupe()).isFalse();
 
         assertThat(registry.all()).hasSize(3);
@@ -63,7 +70,7 @@ class ListenerRegistryTest {
         proxy.setProxyTargetClass(true);
         var registry = new ListenerRegistry();
         registry.register(proxy.getProxy());
-        assertThat(registry.find("sparta-results", "video.processed")).isNotNull();
+        assertThat(registry.find("sparta-results", "processing.result")).isNotNull();
     }
 
     @Test
@@ -73,44 +80,128 @@ class ListenerRegistryTest {
         assertThat(registry.all()).isEmpty();
     }
 
+    /** A type this library's tests make up (not in events.yaml): any payload class is accepted. */
+    record Ping(int n) {
+    }
+
+    static class TestTypes {
+        @SpartaListener(queue = "sparta-test--events", type = "test.ping")
+        void onPing(Envelope<Ping> event) {
+        }
+
+        @SpartaListener(queue = "sparta-test-jobs", type = "test.job")
+        void onJob(JsonNode job) {
+        }
+    }
+
+    @Test
+    void aMadeUpTypeMayTakeAnyClass() {
+        var registry = new ListenerRegistry();
+        registry.register(new TestTypes());
+        assertThat(registry.find("sparta-test--events", "test.ping").payloadType()).isEqualTo(Ping.class);
+        assertThat(registry.find("sparta-test-jobs", "test.job").payloadType()).isEqualTo(JsonNode.class);
+    }
+
     static class NoArguments {
         @SpartaListener(queue = "sparta-test--events", type = "test.ping")
         void handle() {
         }
     }
 
-    static class EnvelopeSecond {
+    static class TwoArguments {
         @SpartaListener(queue = "sparta-test--events", type = "test.ping")
-        void handle(JsonNode payload, Envelope envelope) {
-        }
-    }
-
-    static class OnlyEnvelope {
-        @SpartaListener(queue = "sparta-test--events", type = "test.ping")
-        void handle(Envelope envelope) {
+        void handle(Envelope<Ping> event, Ping payload) {
         }
     }
 
     static class ThreeArguments {
         @SpartaListener(queue = "sparta-test--events", type = "test.ping")
-        void handle(Envelope envelope, JsonNode payload, String extra) {
+        void handle(Envelope<Ping> event, Ping payload, String extra) {
         }
     }
 
     @Test
     void aWrongMethodShapeStopsStartUpNamingTheMethod() {
-        for (Object bean : new Object[] {new NoArguments(), new EnvelopeSecond(), new OnlyEnvelope(),
-                new ThreeArguments()}) {
+        for (Object bean : new Object[] {new NoArguments(), new TwoArguments(), new ThreeArguments()}) {
             assertThatThrownBy(() -> new ListenerRegistry().register(bean))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining(bean.getClass().getName() + ".handle")
-                    .hasMessageContaining("(Envelope, payload)");
+                    .hasMessageContaining("(Envelope<payload record>)");
         }
     }
 
+    static class BareEnvelope {
+        @SuppressWarnings("rawtypes")
+        @SpartaListener(queue = "sparta-test--events", type = "test.ping")
+        void handle(Envelope event) {
+        }
+    }
+
+    static class WildcardEnvelope {
+        @SpartaListener(queue = "sparta-test--events", type = "test.ping")
+        void handle(Envelope<?> event) {
+        }
+    }
+
+    @Test
+    void anEnvelopeMustNameItsPayload() {
+        for (Object bean : new Object[] {new BareEnvelope(), new WildcardEnvelope()}) {
+            assertThatThrownBy(() -> new ListenerRegistry().register(bean))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(bean.getClass().getName() + ".handle")
+                    .hasMessageContaining("must name its payload: Envelope<VideoPublished>");
+        }
+    }
+
+    // ── The payload of a type of events.yaml (CON-01) ──────────────────────────────────────────────
+
+    static class WrongRecord {
+        @SpartaListener(queue = Channels.NOTIFICATION_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<AccountCreated> event) {
+        }
+    }
+
+    static class RawJson {
+        @SpartaListener(queue = Channels.NOTIFICATION_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<JsonNode> event) {
+        }
+    }
+
+    @Test
+    void aRealTypeMustTakeItsOwnRecord() {
+        assertThatThrownBy(() -> new ListenerRegistry().register(new WrongRecord()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("WrongRecord.onPublished")
+                .hasMessageContaining("video.published carries com.sparta.contracts.events.VideoPublished, "
+                        + "not com.sparta.contracts.events.AccountCreated");
+        assertThatThrownBy(() -> new ListenerRegistry().register(new RawJson()))
+                .hasMessageContaining("not tools.jackson.databind.JsonNode");
+    }
+
+    static class EventWithoutEnvelope {
+        @SpartaListener(queue = Channels.NOTIFICATION_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(VideoPublished payload) {
+        }
+    }
+
+    static class ResultInAnEnvelope {
+        @SpartaListener(queue = Channels.RESULTS, type = EventTypes.Names.PROCESSING_RESULT)
+        void onResult(Envelope<ProcessingResult> result) {
+        }
+    }
+
+    @Test
+    void anEventComesInItsEnvelopeAndAWorkMessageWithoutOne() {
+        assertThatThrownBy(() -> new ListenerRegistry().register(new EventWithoutEnvelope()))
+                .hasMessageContaining("video.published is an event: take (Envelope<VideoPublished>)");
+        assertThatThrownBy(() -> new ListenerRegistry().register(new ResultInAnEnvelope()))
+                .hasMessageContaining("processing.result is a work-queue message without an Envelope: "
+                        + "take (ProcessingResult)");
+    }
+
     static class SecondNotices {
-        @SpartaListener(queue = "sparta-notification--video-events", type = "video.published")
-        void alsoOnPublished(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.NOTIFICATION_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void alsoOnPublished(Envelope<VideoPublished> event) {
         }
     }
 
@@ -127,24 +218,25 @@ class ListenerRegistryTest {
     // ── Checked against events.yaml (AC-11) ────────────────────────────────────────────────────────
 
     static class ChatHandlers {
-        @SpartaListener(queue = "sparta-chat--video-events", type = "video.published")
-        void onPublished(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.CHAT_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<VideoPublished> event) {
         }
 
-        @SpartaListener(queue = "sparta-chat--account-events", type = "account.renamed")
-        void onRenamed(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.CHAT_ACCOUNT_EVENTS, type = EventTypes.Names.ACCOUNT_RENAMED)
+        void onRenamed(Envelope<AccountRenamed> event) {
         }
     }
 
+    /** Typos are only possible with hand-typed strings; the generated constants rule them out. */
     static class QueueTypo {
         @SpartaListener(queue = "sparta-chat--video-event", type = "video.published")
-        void onPublished(Envelope envelope, JsonNode payload) {
+        void onPublished(Envelope<VideoPublished> event) {
         }
     }
 
     static class TypeTypo {
         @SpartaListener(queue = "sparta-chat--video-events", type = "video.publised")
-        void onPublished(Envelope envelope, JsonNode payload) {
+        void onPublished(Envelope<VideoPublished> event) {
         }
     }
 

@@ -33,6 +33,8 @@ import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.test.EventContract;
 import com.sparta.platform.web.RequestIds;
 
 import io.opentelemetry.api.OpenTelemetry;
@@ -67,7 +69,6 @@ import tools.jackson.databind.json.JsonMapper;
 @Testcontainers
 class OutboxEndToEndTest {
 
-    private static final String VIDEO_EVENTS = "topic:sparta-video-events";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final InMemorySpanExporter SPANS = InMemorySpanExporter.create();
 
@@ -152,11 +153,11 @@ class OutboxEndToEndTest {
         MDC.clear();
     }
 
-    /** A feature's transaction: its change and its event. */
+    /** A feature's transaction: its change and its event, a real video.published sent the typed way (CON-01). */
     private UUID publishVideo() {
         UUID videoId = UUID.randomUUID();
         jdbc.update("INSERT INTO video_test (id, title) VALUES (?, 'A video')", videoId);
-        return outbox.add(VIDEO_EVENTS, "video.published", 1, videoId, 0, Map.of("videoId", videoId.toString()));
+        return outbox.add(EventTypes.VIDEO_PUBLISHED, videoId, 0, OutboxTest.video(videoId, "D"));
     }
 
     /** Messages of the listener queue whose eventId is one of {@code ids}, until all arrived or {@code within}. */
@@ -206,7 +207,7 @@ class OutboxEndToEndTest {
         assertThat(took).as("commit to listener").isLessThanOrEqualTo(Duration.ofSeconds(1));
 
         Message message = received.getFirst();
-        EnvelopeSchema.assertValid(message.body());                                          // the contract
+        EventContract.assertValid("video.published", message.body());          // the contract: Envelope and payload
         JsonNode body = MAPPER.readTree(message.body());
         assertThat(body.get("eventId").asString()).isEqualTo(eventId.toString());
         assertThat(body.get("type").asString()).isEqualTo("video.published");

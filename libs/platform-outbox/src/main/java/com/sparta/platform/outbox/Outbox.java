@@ -12,6 +12,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.sparta.contracts.events.EventType;
+import com.sparta.contracts.events.EventTypes;
 import com.sparta.platform.core.id.Ids;
 import com.sparta.platform.core.sql.SqlFiles;
 import com.sparta.platform.web.RequestIds;
@@ -26,11 +28,13 @@ import tools.jackson.databind.json.JsonMapper;
  * @Transactional
  * void publish(Video video) {
  *     videos.save(video);
- *     outbox.add("topic:sparta-video-events", "video.published", 1, video.getId(), video.getVersion(), payload);
+ *     outbox.add(EventTypes.VIDEO_PUBLISHED, video.getId(), video.getVersion(), new VideoPublished(...));
  * }
  * }</pre>
  *
- * <p>Outside a transaction it throws and writes nothing, so an event is never saved without its change.
+ * <p>Events and work-queue messages use the typed {@link #add(EventType, UUID, long, Object)} (CON-01): the
+ * destination and schemaVersion come from contracts/asyncapi/events.yaml, and only that type's payload record
+ * compiles. Outside a transaction it throws and writes nothing, so an event is never saved without its change.
  * The SQL is in {@code sql/outbox/insert.sql}.
  */
 public class Outbox {
@@ -53,8 +57,32 @@ public class Outbox {
     }
 
     /**
-     * Adds one event; nothing is sent yet. Used by this library's tests and, until CON-01 brings EventType,
-     * by every caller.
+     * Adds one event or work-queue message of events.yaml; nothing is sent yet (CON-01). Its topic or queue and its
+     * schemaVersion come from {@code type}, so it can only go where the contract sends it, and {@code payload} must be
+     * the type's generated record:
+     * {@code outbox.add(EventTypes.VIDEO_PUBLISHED, videoId, version, new VideoPublished(...))}.
+     *
+     * @param type             a constant of {@link EventTypes}
+     * @param aggregateId      the id of the changed row
+     * @param aggregateVersion its version after the change (listeners apply only newer ones)
+     * @param payload          the type's payload record
+     * @return the eventId (also the row's id)
+     * @throws IllegalTransactionStateException outside a transaction
+     * @throws IllegalArgumentException         for a missing type, id or payload
+     * @throws IllegalStateException            when the payload is larger than sparta.outbox.max-payload-bytes
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public <P> UUID add(EventType<P> type, UUID aggregateId, long aggregateVersion, P payload) {
+        if (type == null) {
+            throw new IllegalArgumentException("event type is required (a constant of EventTypes)");
+        }
+        return add(type.destination(), type.type(), type.schemaVersion(), aggregateId, aggregateVersion, payload);
+    }
+
+    /**
+     * Adds one row by its parts; nothing is sent yet. For email rows ({@code email:<template>}, which are not in
+     * events.yaml) and this library's own tests. Events and work-queue messages use the typed
+     * {@link #add(EventType, UUID, long, Object)} instead, so their destination and version can't be mistyped.
      *
      * @param destination      {@code topic:sparta-<service>-events}, {@code queue:sparta-jobs} or {@code email:<template>}
      * @param type             the event type, e.g. {@code video.published}

@@ -18,6 +18,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.events.VideoDeleted;
+import com.sparta.contracts.events.VideoPublished;
+import com.sparta.contracts.test.EventExamples;
 import com.sparta.platform.web.RequestIds;
 
 import io.opentelemetry.api.trace.Span;
@@ -59,15 +64,15 @@ class ListenerTracingTest {
     }
 
     static class Handlers {
-        @SpartaListener(queue = QUEUE, type = "video.published", dedupe = false)
-        void onPublished(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = QUEUE, type = EventTypes.Names.VIDEO_PUBLISHED, dedupe = false)
+        void onPublished(Envelope<VideoPublished> event) {
             HANDLER_LOG.info("creating the chat entry");
             SEEN.add(seen("handler"));
             AfterCommit.run(() -> SEEN.add(seen("after-commit")));
         }
 
-        @SpartaListener(queue = QUEUE, type = "video.deleted", dedupe = false)
-        void onDeleted(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = QUEUE, type = EventTypes.Names.VIDEO_DELETED, dedupe = false)
+        void onDeleted(Envelope<VideoDeleted> event) {
             throw new IllegalStateException("a bug");
         }
 
@@ -107,12 +112,16 @@ class ListenerTracingTest {
         return "00-" + span.getSpanContext().getTraceId() + "-" + span.getSpanContext().getSpanId() + "-01";
     }
 
+    /** The example of {@code type} in events.yaml, with this test's eventId, requestId and time. */
     private static String envelope(UUID eventId, String type, UUID requestId, Instant occurredAt) {
-        return """
-                {"eventId":"%s","type":"%s","schemaVersion":1,"occurredAt":"%s","aggregateId":"%s",
-                 "aggregateVersion":1,"requestId":%s,"payload":{}}"""
-                .formatted(eventId, type, occurredAt, UUID.randomUUID(),
-                        requestId == null ? "null" : "\"" + requestId + "\"");
+        return ListenerDispatcherTest.example(EventExamples.of(type), eventId, message -> {
+            message.put("occurredAt", occurredAt.toString());
+            if (requestId == null) {
+                message.putNull("requestId");
+            } else {
+                message.put("requestId", requestId.toString());
+            }
+        });
     }
 
     private SpanData processSpan() {

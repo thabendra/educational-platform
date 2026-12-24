@@ -6,17 +6,21 @@
 Events and real-time messages evolve by adding: a new message, or a new optional field. Anything else breaks a
 producer or consumer that is still on the other version, and must be a new message (.v2 type) instead. Breaking,
 exit code 1:
-  - a file or a message (by its name, e.g. account.created) that the base has and this change doesn't;
-  - a payload field removed, or its type, format or const changed (a const is e.g. the type or schemaVersion);
+  - a file or a message (by its name, e.g. account.created) that the base has and this change doesn't, unless the
+    message is listed in the file's x-retired with a retiredOn date (CON-01: a type replaced by its .v2);
+  - a payload field removed, or its type, format or const changed (a const is e.g. the type);
+  - for a message with a schemaVersion const (events, CON-01): new fields without schemaVersion + 1, or a
+    schemaVersion that changes by anything but + 1 (it goes up by one with each merged change that adds fields);
   - a field that became required, or a new required field (old producers don't send it);
   - a field that was required and no longer is (consumers rely on it being there);
   - an enum value removed.
-Listed, not failing: new messages, new optional fields, new enum values. Channels, operations and queue settings are
+Listed, not failing: new messages, new optional fields, new enum values, schemaVersion + 1, retired messages. Channels, operations and queue settings are
 not compared here. Payload schemas are read with local $refs, allOf (merged) and oneOf (fields of every branch,
 none required) resolved.
 """
 import argparse
 import copy
+import datetime
 import glob
 import os
 import sys
@@ -91,17 +95,46 @@ def messages(path):
     return result
 
 
+def retired(path):
+    """{message name: x-retired entry} of one AsyncAPI file (CON-01); [] or no list: none."""
+    with open(path, encoding="utf-8") as file:
+        doc = yaml.safe_load(file) or {}
+    entries = doc.get("x-retired") or []
+    return {e["type"]: e for e in entries if isinstance(e, dict) and isinstance(e.get("type"), str)}
+
+
+def _version(found):
+    """The schemaVersion const of a message's fields, or None (real-time messages have none)."""
+    const = (found.get("schemaVersion") or {}).get("const")
+    return const if isinstance(const, int) and not isinstance(const, bool) else None
+
+
+def _date(value):
+    """True for an ISO date such as 2027-03-01 (YAML may already have read it as a date)."""
+    if isinstance(value, datetime.date):
+        return True
+    try:
+        datetime.date.fromisoformat(str(value))
+        return True
+    except ValueError:
+        return False
+
+
 # ── Comparing ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def compare_message(base, head):
     """(breaking, notes) for one message: lists of text."""
     breaking, notes = [], []
+    old_version, new_version = _version(base), _version(head)
+    versioned = old_version is not None and new_version is not None
     for path, before in sorted(base.items()):
         after = head.get(path)
         if after is None:
             breaking.append(f"field `{path}` removed")
             continue
         for key in ("type", "format", "const"):
+            if versioned and path == "schemaVersion" and key == "const":
+                continue                                    # the version rule below
             if before.get(key) != after.get(key):
                 breaking.append(f"field `{path}`: {key} {before.get(key)!r} → {after.get(key)!r}")
         if not before.get("required") and after.get("required"):
@@ -121,6 +154,15 @@ def compare_message(base, head):
                 breaking.append(f"new field `{path}` is required")
             else:
                 notes.append(f"new optional field `{path}`")
+    if versioned:
+        added = sorted(set(head) - set(base))
+        if new_version == old_version + 1:
+            notes.append(f"schemaVersion {old_version} → {new_version}")
+        elif new_version != old_version:
+            breaking.append(f"schemaVersion {old_version} → {new_version}: it goes up by exactly 1")
+        elif added:
+            breaking.append(f"new field(s) without schemaVersion + 1 (still {old_version}): "
+                            + ", ".join(f"`{p}`" for p in added))
     return breaking, notes
 
 
@@ -134,9 +176,16 @@ def compare(base_dir, head_dir):
             rows.append((name, "(whole file)", ["file removed"], []))
             continue
         base, head = messages(base_files[name]), messages(head_files[name])
+        gone = retired(head_files[name])
         for message in sorted(base):
             if message not in head:
-                rows.append((name, message, ["message removed"], []))
+                entry = gone.get(message)
+                if entry is None:
+                    rows.append((name, message, ["message removed"], []))
+                elif not _date(entry.get("retiredOn")):
+                    rows.append((name, message, ["message removed: its x-retired entry needs a retiredOn date"], []))
+                else:
+                    rows.append((name, message, [], [f"retired on {entry['retiredOn']} (x-retired)"]))
                 continue
             breaking, notes = compare_message(base[message], head[message])
             if breaking or notes:

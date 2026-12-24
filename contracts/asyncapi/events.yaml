@@ -1,3 +1,7 @@
+# The event contract (CON-01), edited by hand. libs/contracts-events generates the Java classes from it at build time.
+# Changes are add-only: a new payload field goes in without `required`, and the event's schemaVersion const goes up
+# by 1 (once per merged change). A breaking change is a new type <name>.v2; when the old one is no longer sent, remove
+# it and list it in x-retired at the end. CI validates this file (AsyncAPI CLI) and compares it with main.
 asyncapi: 3.0.0
 info:
   title: SPARTA events and queues
@@ -40,7 +44,8 @@ channels:
     bindings:
       sns:
         name: sparta-account-events
-        type: standard
+        ordering:
+          type: standard
   videoEvents:
     address: sparta-video-events
     title: Video events (topic)
@@ -60,7 +65,8 @@ channels:
     bindings:
       sns:
         name: sparta-video-events
-        type: standard
+        ordering:
+          type: standard
   engagementEvents:
     address: sparta-engagement-events
     title: Engagement events (topic)
@@ -80,7 +86,8 @@ channels:
     bindings:
       sns:
         name: sparta-engagement-events
-        type: standard
+        ordering:
+          type: standard
   chatEvents:
     address: sparta-chat-events
     title: Chat events (topic)
@@ -112,7 +119,8 @@ channels:
     bindings:
       sns:
         name: sparta-chat-events
-        type: standard
+        ordering:
+          type: standard
   chat_account_queue:
     address: sparta-chat--account-events
     title: Chat listens to Account events
@@ -140,6 +148,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-chat--account-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-account-events
@@ -184,6 +193,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-engagement--account-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-account-events
@@ -227,6 +237,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-notification--account-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-account-events
@@ -273,6 +284,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-video--account-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-account-events
@@ -315,6 +327,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-engagement--video-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-video-events
@@ -354,6 +367,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-chat--video-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-video-events
@@ -397,6 +411,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-notification--video-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-video-events
@@ -434,6 +449,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-video--engagement-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-engagement-events
@@ -475,6 +491,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-notification--engagement-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-engagement-events
@@ -534,6 +551,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-notification--chat-events-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-subscription:
       topic: sparta-chat-events
@@ -577,6 +595,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-jobs-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-consumer:
       service: worker
@@ -605,6 +624,7 @@ channels:
             maxReceiveCount: 5
         deadLetterQueue:
           name: sparta-results-dlq
+          fifoQueue: false
           messageRetentionPeriod: 1209600
     x-consumer:
       service: video
@@ -1798,6 +1818,7 @@ components:
       title: Process a video
       payload:
         type: object
+        additionalProperties: false
         required:
         - jobId
         - videoId
@@ -1827,6 +1848,7 @@ components:
       title: Processing result
       payload:
         type: object
+        additionalProperties: false
         required:
         - jobId
         - videoId
@@ -1902,3 +1924,6 @@ components:
     - jobs queue older than 30 min
     dlqHandling: inspect, fix, then redrive to the source queue (handlers are idempotent)
     processedEventsRetention: 15 days, longer than the 14-day maximum any message can live (§8.3)
+# Types replaced by a .v2 and no longer sent; removing a message is breaking unless it is listed here with its date:
+#   - {type: video.published, retiredOn: 2027-03-01, replacedBy: video.published.v2}
+x-retired: []

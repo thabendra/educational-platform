@@ -22,6 +22,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import com.sparta.contracts.events.EventType;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.test.EventContract;
+import com.sparta.contracts.test.EventExamples;
 import com.sparta.platform.core.id.Ids;
 import com.sparta.platform.outbox.OutboxMessages.Message;
 
@@ -117,13 +121,25 @@ class OutboxSenderTest {
         sqs.purgeQueue(p -> p.queueUrl(jobsQueue));
     }
 
-    private static OutboxRow row(String destination, String payload) {
-        return new OutboxRow(Ids.newId(), destination, "test.ping", 1, UUID.randomUUID(), 4, Ids.newId(), null,
+    private static OutboxRow row(String destination, String type, String payload) {
+        return new OutboxRow(Ids.newId(), destination, type, 1, UUID.randomUUID(), 4, Ids.newId(), null,
                 payload, Instant.now(), 0);
+    }
+
+    /** A row of the sender's machinery tests (batches, failures, sizes, emails): its type doesn't matter there. */
+    private static OutboxRow row(String destination, String payload) {
+        return row(destination, "test.ping", payload);
     }
 
     private static OutboxRow row(String destination) {
         return row(destination, "{\"n\": 1}");
+    }
+
+    /** A real event's row: the payload of its example in contracts/asyncapi/events.yaml (CON-01). */
+    private static OutboxRow eventRow(EventType<?> type) {
+        String example = EventExamples.of(type.type());
+        String payload = type.enveloped() ? MAPPER.readTree(example).get("payload").toString() : example;
+        return row(type.destination(), type.type(), payload);
     }
 
     /**
@@ -195,22 +211,23 @@ class OutboxSenderTest {
 
     @Test
     void aTopicMessageReachesTheListenerAsTheEnvelopeWithItsAttributes() {                   // AC-1, broker half
-        OutboxRow row = row(VIDEO_EVENTS);
+        OutboxRow row = eventRow(EventTypes.VIDEO_PUBLISHED);
         var result = sender.send(List.of(row));
         assertThat(result.accepted()).containsExactly(row.id());
         assertThat(result.refused()).isEmpty();
 
         var message = receive(listenerQueue, List.of(row), 1).getFirst();
+        EventContract.assertValid("video.published", message.body());        // the Envelope the sender built
         JsonNode body = MAPPER.readTree(message.body());
         assertThat(body.get("eventId").asString()).isEqualTo(row.id().toString());
-        assertThat(body.get("type").asString()).isEqualTo("test.ping");
+        assertThat(body.get("type").asString()).isEqualTo("video.published");
         assertThat(body.get("aggregateId").asString()).isEqualTo(row.aggregateId().toString());
         assertThat(body.get("aggregateVersion").asLong()).isEqualTo(4);
         assertThat(body.get("requestId").asString()).isEqualTo(row.requestId().toString());
-        assertThat(body.get("payload")).isEqualTo(MAPPER.readTree("{\"n\": 1}"));
+        assertThat(body.get("payload")).isEqualTo(MAPPER.readTree(row.payload()));
 
         var attributes = message.messageAttributes();
-        assertThat(attributes.get("type").stringValue()).isEqualTo("test.ping");
+        assertThat(attributes.get("type").stringValue()).isEqualTo("video.published");
         assertThat(attributes.get("schemaVersion").dataType()).isEqualTo("Number");
         assertThat(attributes.get("schemaVersion").stringValue()).isEqualTo("1");
         assertThat(attributes.get("eventId").stringValue()).isEqualTo(row.id().toString());
@@ -218,13 +235,15 @@ class OutboxSenderTest {
 
     @Test
     void aQueueMessageIsThePayloadOnly() {
-        OutboxRow row = row(JOBS, "{\"jobId\": \"j1\", \"attempt\": 1}");
+        OutboxRow row = eventRow(EventTypes.PROCESS_VIDEO);
+        assertThat(row.destination()).isEqualTo(JOBS);
         assertThat(sender.send(List.of(row)).accepted()).containsExactly(row.id());
 
         var message = receive(jobsQueue, List.of(row), 1).getFirst();
-        assertThat(MAPPER.readTree(message.body())).isEqualTo(MAPPER.readTree("{\"jobId\": \"j1\", \"attempt\": 1}"));
+        EventContract.assertValid("process.video", message.body());          // the job itself, no Envelope
+        assertThat(MAPPER.readTree(message.body())).isEqualTo(MAPPER.readTree(row.payload()));
         assertThat(message.messageAttributes().get("eventId").stringValue()).isEqualTo(row.id().toString());
-        assertThat(message.messageAttributes().get("type").stringValue()).isEqualTo("test.ping");
+        assertThat(message.messageAttributes().get("type").stringValue()).isEqualTo("process.video");
     }
 
     @Test
