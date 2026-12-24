@@ -5,6 +5,7 @@
 #
 #   all of deploy/terraform   fmt -check; terraform-rules.py (no AWS data source outside envs/local, AC-4; no tfvars
 #                             besides ci.tfvars, AC-10)
+#   modules with *.tftest.hcl terraform test with a mock provider, offline (PLT-12 messaging)
 #   every envs/<env>          init -backend=false against the committed .terraform.lock.hcl, validate
 #   envs with a ci.tfvars     tflint (AWS ruleset, modules included); an OFFLINE plan with the fake credentials
 #   (aws, bootstrap)          test/test and ci.tfvars (offline_plan = true); its JSON goes to $PLAN_DIR/<env>.json
@@ -42,7 +43,8 @@ failed=()
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 (cd "$ROOT/deploy/terraform" && find . -name .terraform -prune -o -type f \
-  \( -name '*.tf' -o -name '*.tfvars' -o -name '*.json' -o -name '.terraform.lock.hcl' -o -name '.tflint.hcl' \) \
+  \( -name '*.tf' -o -name '*.tfvars' -o -name '*.json' -o -name '.terraform.lock.hcl' -o -name '.tflint.hcl' \
+     -o -name '*.tftest.hcl' \) \
   ! -name 'localstack_providers_override.tf' -print | while read -r f; do
     mkdir -p "$work/$(dirname "$f")"; cp "$f" "$work/$f"
   done)
@@ -62,6 +64,22 @@ py=python3
 "$py" -c "import sys" 2>/dev/null || py=python
 out="$("$py" "$ROOT/deploy/ci/terraform-rules.py" "$work" 2>&1)"
 report "rules (data sources, tfvars)" "$?" "$out"
+
+# Module tests (terraform test, a mock provider, offline). A module has no lock file of its own: it gets envs/aws's
+# entry for the AWS provider, so the test runs on exactly the version and checksums envs/aws uses.
+for test_file in "$work"/modules/*/*.tftest.hcl; do
+  [ -e "$test_file" ] || continue
+  module="$(basename "$(dirname "$test_file")")"
+  [ -f "$work/modules/$module/.terraform.lock.hcl" ] && continue   # one run per module, however many test files
+  awk '/^provider "registry.terraform.io\/hashicorp\/aws"/{p=1} p{print} p&&/^}/{p=0}' \
+    "$work/envs/aws/.terraform.lock.hcl" >"$work/modules/$module/.terraform.lock.hcl"
+  tfm() { MSYS_NO_PATHCONV=1 docker run --rm -v "$W:/w" -v "$(host_path "$CACHE"):/plugins" -w "/w/modules/$module" \
+    -e TF_PLUGIN_CACHE_DIR=/plugins -e TF_IN_AUTOMATION=1 "$TERRAFORM" "$@"; }
+  out="$(tfm init -backend=false -input=false -no-color -lockfile=readonly 2>&1)"
+  status=$?
+  if [ "$status" = 0 ]; then out="$(tfm test -no-color 2>&1)"; status=$?; fi
+  report "test modules/$module" "$status" "$out"
+done
 
 for dir in "$work"/envs/*/; do
   env="$(basename "$dir")"
