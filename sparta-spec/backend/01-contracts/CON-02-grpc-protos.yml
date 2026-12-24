@@ -51,7 +51,7 @@ preconditions:
   - "PLT-01 is done (gRPC server in the starter); PLT-03 (GrpcErrorMapper) is used by the generated clients."
 postconditions:
   - "contracts/proto/sparta/<service>/v1/*.proto (6 files, 10 services, 107 methods) and contracts/proto/client-policies.yaml are the only definitions of internal calls."
-  - "libs/contracts-grpc (Gradle module, protobuf plugin) generates Java messages and gRPC stubs; buf.yaml and buf.gen.yaml at contracts/proto."
+  - "libs/contracts-grpc (Gradle module, protobuf plugin) generates Java messages and gRPC stubs on every build, reading contracts/proto where it is; buf.yaml at contracts/proto (lint and breaking only: Gradle is the one generator, so there is no buf.gen.yaml)."
   - "libs/platform-grpc-client: a client factory that builds every client with its policy from client-policies.yaml (Resilience4j deadline, retry, circuit breaker, bulkhead) and the metadata interceptor."
   - "libs/contracts-test: GrpcStub — an in-process server for any service from the same protos, with programmable answers, used by each packet's tests."
 business_rules:
@@ -164,7 +164,7 @@ configuration:
   - shared.grpc.bulkhead.max-concurrent
 files:
   - {path: contracts/proto/buf.yaml, contents: "lint DEFAULT (STANDARD) except ENUM_VALUE_PREFIX, RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE (reasons as comments); breaking FILE"}
-  - {path: libs/contracts-grpc/build.gradle.kts, contents: "protobuf plugin, pinned protoc and grpc-java"}
+  - {path: libs/contracts-grpc/build.gradle.kts, contents: "protobuf plugin, protoc and grpc-java pinned in libs.versions.toml; checkGeneratorVersions fails when they differ from the runtime the Spring gRPC BOM brings"}
   - {path: libs/platform-grpc-client/, contents: "GrpcClients, policy loader (reads client-policies.yaml from the contracts jar), metadata interceptor"}
   - {path: libs/contracts-test/, contents: "GrpcStub"}
 

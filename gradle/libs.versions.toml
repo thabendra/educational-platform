@@ -7,6 +7,10 @@ spring-grpc = "1.0.3"
 spring-cloud-aws = "4.0.2"
 springdoc = "3.0.3"
 protobuf-plugin = "0.10.1"
+# The code generators of libs/contracts-grpc (CON-02). Each must equal the runtime the Spring gRPC BOM brings
+# (protobuf-java, grpc-java): :libs:contracts-grpc:checkGeneratorVersions fails the build when they differ.
+protoc = "4.33.4"
+grpc-java = "1.77.1"
 opentelemetry-javaagent = "2.34.0"   # 2.21.0 has CVE-2026-33701 (critical, Trivy)
 json-schema-validator = "1.5.6"
 rest-assured = "6.0.0"                # 5.x does not run on the Groovy 5 of Spring Boot 4
@@ -53,6 +57,7 @@ grpc-services = { module = "io.grpc:grpc-services" }
 grpc-protobuf = { module = "io.grpc:grpc-protobuf" }
 grpc-stub = { module = "io.grpc:grpc-stub" }
 grpc-inprocess = { module = "io.grpc:grpc-inprocess" }
+protobuf-java = { module = "com.google.protobuf:protobuf-java" }
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 postgresql = { module = "org.postgresql:postgresql" }
 opentelemetry-api = { module = "io.opentelemetry:opentelemetry-api" }
@@ -86,6 +91,9 @@ uuid-creator = { module = "com.github.f4b6a3:uuid-creator", version.ref = "uuid-
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+# The generators themselves (native programs, one per OS), run by the protobuf plugin in libs/contracts-grpc
+protoc = { module = "com.google.protobuf:protoc", version.ref = "protoc" }
+protoc-gen-grpc-java = { module = "io.grpc:protoc-gen-grpc-java", version.ref = "grpc-java" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
