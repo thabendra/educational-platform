@@ -10,6 +10,7 @@ description = "SPARTA platform outbox"
 
 dependencies {
     api(project(":libs:platform-starter"))  // Ids, the lenient JSON mapper, the request id of the log context
+    api(project(":libs:contracts-events"))  // EventTypes and the payload records of the typed add (CON-01)
     api(libs.spring.jdbc)                   // the writer runs its SQL through a NamedParameterJdbcTemplate
     // The nightly purges of published and given-up rows (PLT-07's PurgeJob); brings db/jobs (job_lock) along.
     implementation(project(":libs:platform-jobs"))
@@ -34,9 +35,8 @@ dependencies {
     // A real OpenTelemetry SDK that keeps spans in memory: the trace from request to message (AC-10).
     testImplementation(libs.opentelemetry.sdk.testing)
     testImplementation(testFixtures(project(":libs:platform-starter")))   // OtelCollector (PLT-08)
-    // The contract check: the sent body against components.schemas.Envelope of contracts/asyncapi/events.yaml.
-    testImplementation(libs.json.schema.validator)
-    testImplementation(libs.snakeyaml)                  // events.yaml uses YAML anchors; SnakeYAML resolves them
+    // The contract check: a sent message, Envelope and payload, against contracts/asyncapi/events.yaml (CON-01).
+    testImplementation(project(":libs:contracts-test"))
     testRuntimeOnly(libs.postgresql)
 }
 
@@ -52,10 +52,4 @@ val performanceTest = tasks.register<Test>("performanceTest") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("performance") }
-}
-
-// The event contract travels with the tests, so the end-to-end test checks real messages against it.
-val eventsContract = rootProject.layout.projectDirectory.file("contracts/asyncapi/events.yaml")
-tasks.named<ProcessResources>("processTestResources") {
-    from(eventsContract) { into("sparta/contracts") }
 }

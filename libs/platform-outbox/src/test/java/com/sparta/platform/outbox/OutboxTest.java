@@ -3,6 +3,7 @@ package com.sparta.platform.outbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -24,6 +25,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.sparta.contracts.events.EventType;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.events.ProcessVideo;
+import com.sparta.contracts.events.VideoPublished;
 import com.sparta.platform.web.RequestIds;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -67,9 +72,15 @@ class OutboxTest {
         MDC.clear();
     }
 
-    private UUID saveVideoAndEvent(UUID videoId, Object payload) {
+    /** A feature's transaction: its change and its event, sent the typed way (CON-01). */
+    private UUID saveVideoAndEvent(UUID videoId, String description) {
         jdbc.update("INSERT INTO video_test (id, title) VALUES (?, 'A video')", videoId);
-        return outbox.add(VIDEO_EVENTS, "video.published", 1, videoId, 3, payload);
+        return outbox.add(EventTypes.VIDEO_PUBLISHED, videoId, 3, video(videoId, description));
+    }
+
+    static VideoPublished video(UUID videoId, String description) {
+        return new VideoPublished(videoId, UUID.randomUUID(), "Tech Talks", 2, "A video", description, "thumb.jpg", 61,
+                Instant.parse("2026-12-24T10:00:00Z"));
     }
 
     private long count(String table) {
@@ -79,12 +90,12 @@ class OutboxTest {
     @Test
     void aCommitSavesTheChangeAndItsEventTogether() {                                        // AC-1
         UUID videoId = UUID.randomUUID();
-        UUID eventId = transaction.execute(status -> saveVideoAndEvent(videoId, Map.of("n", 1)));
+        UUID eventId = transaction.execute(status -> saveVideoAndEvent(videoId, "D"));
 
         assertThat(count("video_test")).isEqualTo(1);
         Map<String, Object> row = jdbc.queryForMap("SELECT * FROM outbox");
         assertThat(row).containsEntry("id", eventId)
-                .containsEntry("destination", VIDEO_EVENTS)
+                .containsEntry("destination", VIDEO_EVENTS)                // from EventTypes.VIDEO_PUBLISHED
                 .containsEntry("type", "video.published")
                 .containsEntry("schema_version", 1)
                 .containsEntry("aggregate_id", videoId)
@@ -94,7 +105,11 @@ class OutboxTest {
                 .containsEntry("failed_at", null)
                 .containsEntry("last_error", null)
                 .containsEntry("traceparent", null);
-        assertThat(jdbc.queryForObject("SELECT payload = '{\"n\": 1}'::jsonb FROM outbox", Boolean.class)).isTrue();
+        assertThat(jdbc.queryForMap("SELECT payload ->> 'videoId' AS video, payload ->> 'channelName' AS channel, "
+                + "payload ->> 'publishedAt' AS published FROM outbox"))
+                .containsEntry("video", videoId.toString())
+                .containsEntry("channel", "Tech Talks")
+                .containsEntry("published", "2026-12-24T10:00:00Z");
         assertThat(eventId.version()).as("eventId is a UUIDv7").isEqualTo(7);
         // Ready for the relay as soon as it is committed (the database clock decides).
         assertThat(jdbc.queryForObject("SELECT next_attempt_at <= now() AND occurred_at <= now() FROM outbox",
@@ -104,7 +119,7 @@ class OutboxTest {
     @Test
     void aRollbackLeavesNeitherTheChangeNorItsEvent() {                                      // AC-2
         transaction.executeWithoutResult(status -> {
-            saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1));
+            saveVideoAndEvent(UUID.randomUUID(), "D");
             status.setRollbackOnly();
         });
         assertThat(count("video_test")).isZero();
@@ -113,9 +128,42 @@ class OutboxTest {
 
     @Test
     void withoutATransactionItThrowsAndWritesNothing() {                                     // AC-3
-        assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, Map.of("n", 1)))
+        UUID videoId = UUID.randomUUID();
+        assertThatThrownBy(() -> outbox.add(EventTypes.VIDEO_PUBLISHED, videoId, 0, video(videoId, "D")))
                 .isInstanceOf(IllegalTransactionStateException.class)
                 .hasMessageContaining("needs the caller's transaction");
+        assertThatThrownBy(() -> outbox.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, Map.of("n", 1)))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void theTypedAddTakesTheDestinationAndVersionFromTheContract() {                         // CON-01 flow step 4
+        UUID videoId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+        transaction.executeWithoutResult(status -> {
+            outbox.add(EventTypes.VIDEO_PUBLISHED, videoId, 1, video(videoId, "D"));
+            outbox.add(EventTypes.PROCESS_VIDEO, videoId, 1,
+                    new ProcessVideo(jobId, videoId, 1, "raw/v/source.mp4", "raw/v/thumbnail.jpg", null));
+        });
+
+        assertThat(jdbc.queryForList("SELECT destination || ' ' || type || ' ' || schema_version FROM outbox ORDER BY id",
+                String.class)).containsExactly(
+                "topic:sparta-video-events video.published " + EventTypes.VIDEO_PUBLISHED.schemaVersion(),
+                "queue:sparta-jobs process.video 1");
+    }
+
+    @Test
+    void theTypedAddRefusesAMissingTypeIdOrPayload() {
+        UUID id = UUID.randomUUID();
+        transaction.executeWithoutResult(status -> {
+            assertThatThrownBy(() -> outbox.add((EventType<VideoPublished>) null, id, 0, video(id, "D")))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("constant of EventTypes");
+            assertThatThrownBy(() -> outbox.add(EventTypes.VIDEO_PUBLISHED, null, 0, video(id, "D")))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("aggregateId");
+            assertThatThrownBy(() -> outbox.add(EventTypes.VIDEO_PUBLISHED, id, 0, null))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("payload");
+        });
         assertThat(count("outbox")).isZero();
     }
 
@@ -123,7 +171,7 @@ class OutboxTest {
     void aPayloadOver64KbThrowsAndTheWholeTransactionRollsBack() {                           // AC-8
         String seventyKb = "x".repeat(70 * 1024);
         assertThatThrownBy(() -> transaction.executeWithoutResult(status ->
-                saveVideoAndEvent(UUID.randomUUID(), Map.of("text", seventyKb))))
+                saveVideoAndEvent(UUID.randomUUID(), seventyKb)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("video.published")
                 .hasMessageContaining("the limit is 65536 (sparta.outbox.max-payload-bytes)")
@@ -148,7 +196,7 @@ class OutboxTest {
     void theRequestIdOfTheLogContextIsKept() {                                               // AC-10, request part
         String requestId = RequestIds.newId();
         MDC.put(RequestIds.MDC_KEY, requestId);
-        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1)));
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), "D"));
         assertThat(jdbc.queryForObject("SELECT request_id FROM outbox", UUID.class)).hasToString(requestId);
     }
 
@@ -158,12 +206,12 @@ class OutboxTest {
                 .setTracerProvider(io.opentelemetry.sdk.trace.SdkTracerProvider.builder().build()).build();
         var request = sdk.getTracer("test").spanBuilder("POST /videos").startSpan();
         try (var _ = request.makeCurrent()) {
-            transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1)));
+            transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), "D"));
         } finally {
             request.end();
             sdk.close();
         }
-        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 2)));   // no trace
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), "D2"));   // no trace
 
         assertThat(jdbc.queryForList("SELECT traceparent FROM outbox ORDER BY id", String.class)).containsExactly(
                 "00-" + request.getSpanContext().getTraceId() + "-" + request.getSpanContext().getSpanId() + "-01",
@@ -173,9 +221,9 @@ class OutboxTest {
     @Test
     void outsideARequestTheRequestIdIsEmpty() {
         MDC.put(RequestIds.MDC_KEY, "not-a-uuid");
-        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 1)));
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), "D"));
         MDC.clear();
-        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), Map.of("n", 2)));
+        transaction.execute(status -> saveVideoAndEvent(UUID.randomUUID(), "D2"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE request_id IS NULL", Long.class)).isEqualTo(2);
     }
 
@@ -265,11 +313,15 @@ class OutboxTest {
         service().run(context -> {
             assertThat(context).hasNotFailed();
             Outbox bean = context.getBean(Outbox.class);
+            UUID videoId = UUID.randomUUID();
             assertThatThrownBy(() -> bean.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, Map.of()))
                     .isInstanceOf(IllegalTransactionStateException.class)
                     .hasMessageContaining("propagation 'mandatory'");
+            assertThatThrownBy(() -> bean.add(EventTypes.VIDEO_PUBLISHED, videoId, 0, video(videoId, "D")))
+                    .isInstanceOf(IllegalTransactionStateException.class)
+                    .hasMessageContaining("propagation 'mandatory'");
             context.getBean(TransactionTemplate.class).executeWithoutResult(status ->
-                    bean.add(VIDEO_EVENTS, "video.published", 1, UUID.randomUUID(), 0, Map.of("n", 1)));
+                    bean.add(EventTypes.VIDEO_PUBLISHED, videoId, 0, video(videoId, "D")));
         });
         assertThat(count("outbox")).isEqualTo(1);
     }
