@@ -62,6 +62,7 @@ jobs:
               - 'deploy/ci/error-catalogue-breaking.py'
               - 'deploy/ci/asyncapi-breaking.py'
               - 'deploy/ci/gen-messaging.py'                   # PLT-12: topology.json from events.yaml
+              - 'deploy/ci/proto-inventory.py'                 # CON-02: services and methods of the protos
               - 'deploy/terraform/modules/messaging/**'
               - '.github/workflows/contracts.yml'
             infra:

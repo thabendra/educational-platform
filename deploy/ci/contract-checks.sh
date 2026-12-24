@@ -5,7 +5,10 @@
 #
 #   deploy/ci/contract-checks.sh <base-ref>        e.g. origin/main, or a commit id
 #
-#   proto/    buf build, buf breaking against the base (FILE rules)       a removed field, a reused number, ...
+#   proto/    buf lint (buf.yaml: STANDARD minus 4 rules, CON-02)          an enum without _UNSPECIFIED = 0, ...
+#             buf build, its services and methods listed (proto-inventory.py, AC-1)
+#             buf breaking against the base (FILE rules)                  a removed field (reserved or not), ...
+#             a self-test that buf breaking is armed (AC-2): a field removed from a copy must fail
 #   openapi/  oasdiff breaking per file (errors fail)                     a removed operation, a new required param
 #   graphql/  graphql-inspector diff over the whole schema                 a removed field, a new required argument
 #   asyncapi/ asyncapi-breaking.py (events, WebSocket, SSE messages)       a removed message or field, a new required one
@@ -53,13 +56,45 @@ section() {  # section <title> <exit code> <output>
 
 say "Compared with \`$BASE_REF\` ($(git -C "$ROOT" rev-parse --short "$BASE_REF"))." ""
 
-# proto
-out="$(run "$BUF" build head/contracts/proto 2>&1)"; status=$?
+# The Python that has PyYAML (on some machines python3 and python are different installs).
+py=python3
+"$py" -c "import yaml" 2>/dev/null || py=python
+
+# proto: lint with contracts/proto/buf.yaml (head only: the base's protos are not this change's)
+out="$(run "$BUF" lint head/contracts/proto 2>&1)"; status=$?
+[ "$status" = 0 ] && [ -z "$out" ] && out="No lint finding."
+section "proto lint (buf)" "$status" "$out"
+
+# proto: build, list the services and methods (AC-1), then breaking against the base (FILE rules)
+out="$(run "$BUF" build head/contracts/proto --exclude-source-info -o image.json 2>&1)"; status=$?
+[ "$status" = 0 ] && { out="$("$py" "$ROOT/deploy/ci/proto-inventory.py" "$work/image.json" 2>&1)"; status=$?; }
 if [ "$status" = 0 ] && [ -d "$work/base/contracts/proto" ]; then
-  out="$(run "$BUF" breaking head/contracts/proto --against base/contracts/proto 2>&1)"; status=$?
-  [ "$status" = 0 ] && [ -z "$out" ] && out="No breaking change."
+  breaking="$(run "$BUF" breaking head/contracts/proto --against base/contracts/proto 2>&1)"; status=$?
+  [ "$status" = 0 ] && [ -z "$breaking" ] && breaking="No breaking change."
+  out="$out"$'\n\n'"$breaking"
 fi
 section "proto (buf)" "$status" "$out"
+
+# AC-2: buf breaking is armed. Copies of head: unchanged must pass; PageRequest.after removed must fail, and still
+# fail with its number and name reserved (FILE rules: a removal is a new package version).
+breaking_self_test() {
+  local file="sparta/common/v1/common.proto" field='  string after = 2;' c
+  for c in same removed reserved; do cp -r "$work/head/contracts/proto" "$work/self-test-$c"; done
+  grep -q "^$field" "$work/self-test-same/$file" \
+    || { echo "PageRequest.after (the self-test's field) is no longer in $file: pick another field here"; return 1; }
+  sed -i "s#^$field.*#  // removed by the self-test#" "$work/self-test-removed/$file"
+  sed -i "s#^$field.*#  reserved 2;\n  reserved \"after\";#" "$work/self-test-reserved/$file"
+  run "$BUF" breaking self-test-same --against head/contracts/proto >/dev/null 2>&1 \
+    || { echo "An unchanged copy fails buf breaking: the self-test itself is wrong."; return 1; }
+  for c in removed reserved; do
+    if run "$BUF" breaking "self-test-$c" --against head/contracts/proto >/dev/null 2>&1; then
+      echo "PageRequest.after $c: buf breaking passed, but a removed field must fail (FILE rules)."; return 1
+    fi
+  done
+  echo "buf breaking is armed: an unchanged copy passes; PageRequest.after removed fails, reserved or not."
+}
+out="$(breaking_self_test 2>&1)"; status=$?
+section "proto breaking self-test (AC-2)" "$status" "$out"
 
 # openapi: each file of the base must still be there and not broken
 out=""; status=0
@@ -85,10 +120,6 @@ else
   out="No GraphQL schema on the base."; status=0
 fi
 section "graphql (graphql-inspector)" "$status" "$out"
-
-# The Python that has PyYAML (on some machines python3 and python are different installs).
-py=python3
-"$py" -c "import yaml" 2>/dev/null || py=python
 
 # asyncapi: events, chat WebSocket, notification SSE
 out="$("$py" "$ROOT/deploy/ci/asyncapi-breaking.py" --base "$work/base/contracts/asyncapi" \
