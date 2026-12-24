@@ -1,4 +1,5 @@
 // libs/contracts-grpc (CON-02): the Java of contracts/proto, generated on every build and never edited or committed.
+// The jar also carries client-policies.yaml and the protos' descriptor set (sparta/contracts/).
 // Per proto file the message classes and per service its *Grpc class (the *ImplBase servers extend, and the blocking,
 // future and async stubs callers use), in com.sparta.contracts.<service>.v1. A service, platform-grpc-client and
 // contracts-test depend on this library, so callers and servers always use the same code from the same protos.
@@ -48,6 +49,10 @@ protobuf {
     }
     generateProtoTasks {
         all().configureEach {
+            // Every service and method of the protos in one file (descriptor_set.desc in the task's output folder),
+            // so platform-grpc-client checks each policy names a real method without a list kept by hand.
+            generateDescriptorSet = true
+            descriptorSetOptions.includeImports = false
             plugins {
                 id("grpc") {
                     option("@generated=omit")   // no javax.annotation.Generated, so no javax.annotation library
@@ -55,6 +60,15 @@ protobuf {
             }
         }
     }
+}
+
+// The jar carries the call policies and the descriptor set at sparta/contracts/, where platform-grpc-client's
+// ClientPolicies reads them: a service runs from jars, so the contract travels with the code generated from it.
+val generateProto = tasks.named<com.google.protobuf.gradle.GenerateProtoTask>("generateProto")
+tasks.named<ProcessResources>("processResources") {
+    from(protoDir.file("client-policies.yaml")) { into("sparta/contracts") }
+    from(generateProto.map { it.descriptorPath }) { into("sparta/contracts") }
+    dependsOn(generateProto)
 }
 
 // Every Java file of main is generated: protoc's code is not ours to change, so its warnings don't fail the build
