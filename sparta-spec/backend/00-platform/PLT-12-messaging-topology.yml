@@ -159,6 +159,7 @@ test_data: []
 local_run:
   - "python deploy/ci/gen-messaging.py && (cd deploy/terraform/envs/local && tflocal apply)"
   - "aws --endpoint-url http://localhost:4566 sns list-subscriptions"
+  - "bash deploy/ci/terraform-local-check.sh   # its own fresh LocalStack: apply, no-change plan, then deploy/ci/messaging-check.py (AC-2, AC-3, AC-4)"
 out_of_scope:
   - "The outbox and listener libraries (PLT-04, PLT-05)"
   - "Alarms and the redrive tool (PLT-17)"

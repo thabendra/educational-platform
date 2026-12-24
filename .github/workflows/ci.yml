@@ -75,6 +75,7 @@ jobs:
               - 'deploy/ci/terraform-rules.py'
               - 'deploy/ci/plan-summary.py'
               - 'deploy/ci/terraform-local-check.sh'
+              - 'deploy/ci/messaging-check.py'       # PLT-12 AC-2 to AC-4 in terraform-local
               - 'deploy/ci/security-scan.sh'         # its config mode: trivy config of the Terraform
               - 'deploy/local/versions.env'          # Terraform, tflocal and LocalStack of terraform-local
               - 'deploy/local/scripts/lib.sh'

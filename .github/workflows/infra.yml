@@ -6,7 +6,8 @@
 #              and its scaling (HPA default, KEDA examples; PLT-11 AC-11), the allowed calls (AC-10), and the platform
 #              as install.sh renders it for local and aws (AC-8)
 #   terraform: fmt, rules, validate, tflint, the offline plan and its checks, trivy config (PLT-10)
-#   terraform-local: envs/local applied on LocalStack, then planned again with no changes (PLT-10 AC-5)
+#   terraform-local: envs/local applied on LocalStack, then planned again with no changes (PLT-10 AC-5); then the
+#              messaging topology proved on it: resources, every filter, raw delivery, redrive (PLT-12 AC-2 to AC-4)
 name: infra
 
 on:
@@ -114,7 +115,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # envs/local is repeatable (PLT-10 AC-5): tflocal apply on a fresh LocalStack, then a plan with no changes. Only
+  # envs/local is repeatable (PLT-10 AC-5): tflocal apply on a fresh LocalStack, then a plan with no changes; then
+  # messaging-check.py proves the topics and queues on it with the runner's AWS CLI (PLT-12 AC-2 to AC-4). Only
   # LocalStack, never AWS. Terraform, tflocal and the LocalStack image are the versions of deploy/local/versions.env.
   terraform-local:
     name: terraform-local
