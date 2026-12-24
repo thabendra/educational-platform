@@ -5,9 +5,9 @@ locals {
   root = "arn:${var.partition}:iam::${var.account_id}:root"
 }
 
-# The account administers the key; IAM policies (one Pod Identity role per service, modules/iam) then grant its use.
-# Resource "*" is how a key policy names its own key: AWS requires it.
-data "aws_iam_policy_document" "data" {
+# The account administers both keys; IAM policies (one Pod Identity role per service, modules/iam) then grant their
+# use. Resource "*" is how a key policy names its own key: AWS requires it.
+data "aws_iam_policy_document" "admin" {
   statement {
     sid       = "AccountAdministers"
     actions   = ["kms:*"]
@@ -19,9 +19,33 @@ data "aws_iam_policy_document" "data" {
   }
 }
 
-# As above, plus CloudWatch Logs may use the key, but only for log groups of this account and region.
+# The data key: as above, plus the AWS services in data_key_service_grants (SNS delivering into encrypted queues,
+# PLT-12), each only for the topics and queues it lists (aws:SourceArn).
+data "aws_iam_policy_document" "data" {
+  source_policy_documents = [data.aws_iam_policy_document.admin.json]
+
+  dynamic "statement" {
+    for_each = var.data_key_service_grants
+    content {
+      sid       = "ServiceUse${title(split(".", statement.value.service)[0])}"
+      actions   = ["kms:GenerateDataKey*", "kms:Decrypt"]
+      resources = ["*"]
+      principals {
+        type        = "Service"
+        identifiers = [statement.value.service]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "aws:SourceArn"
+        values   = statement.value.source_arns
+      }
+    }
+  }
+}
+
+# The logs key: as above, plus CloudWatch Logs may use the key, but only for log groups of this account and region.
 data "aws_iam_policy_document" "logs" {
-  source_policy_documents = [data.aws_iam_policy_document.data.json]
+  source_policy_documents = [data.aws_iam_policy_document.admin.json]
 
   statement {
     sid       = "CloudWatchLogsUse"

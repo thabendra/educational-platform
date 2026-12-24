@@ -4,8 +4,7 @@
 # Per topic: a standard SNS topic. Per queue: its dead-letter queue <queue>-dlq, the queue with its redrive policy,
 # and the DLQ's redrive-allow policy (only its own queue may move messages back, PLT-17). Per consumer queue: the
 # subscription to its sender's topic, raw delivery, filtered on the `type` message attribute. Everything is
-# encrypted with the data key. Who may publish, send and receive (topic, queue and key policies, IAM) is added by
-# PLT-12's permissions part.
+# encrypted with the data key. Who may publish, send and receive (topic, queue and key policies, IAM): permissions.tf.
 #
 # Every resource is keyed by its name, so a new queue in the contract adds only that queue. Queues and DLQs can't be
 # destroyed by a plan (prevent_destroy): a deleted queue loses every message in it. To retire one, see README.md.
@@ -91,5 +90,6 @@ resource "aws_sns_topic_subscription" "subscription" {
   filter_policy_scope  = "MessageAttributes" # PLT-04's relay sets the type attribute
   filter_policy        = jsonencode({ type = each.value.filter_types })
 
-  depends_on = [aws_sns_topic.topic, aws_sqs_queue.queue]
+  # The queue policy first, so SNS's first delivery isn't refused.
+  depends_on = [aws_sns_topic.topic, aws_sqs_queue_policy.queue]
 }

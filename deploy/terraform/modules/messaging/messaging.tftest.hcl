@@ -134,6 +134,117 @@ run "outputs_for_iam_keda_and_the_services" {
   }
 }
 
+run "only_the_sender_publishes_to_its_topic" {
+  command = plan
+
+  assert {
+    condition = alltrue([for name, t in output.topology.topics :
+      jsondecode(aws_sns_topic_policy.topic[name].policy).Statement == [{
+        Sid       = "SenderPublishes"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::123456789012:root" }
+        Action    = "sns:Publish"
+        Resource  = "arn:aws:sns:eu-west-1:123456789012:${name}"
+        Condition = { ArnEquals = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/sparta-${t.sender}" } }
+    }]])
+    error_message = "each topic policy allows sns:Publish only to its sender's role"
+  }
+}
+
+run "queues_accept_only_their_one_writer" {
+  command = plan
+
+  assert {
+    condition = alltrue([for name, q in output.topology.queues :
+      jsondecode(aws_sqs_queue_policy.queue[name].policy).Statement == [{
+        Sid       = "TopicDelivers"
+        Effect    = "Allow"
+        Principal = { Service = "sns.amazonaws.com" }
+        Action    = "sqs:SendMessage"
+        Resource  = "arn:aws:sqs:eu-west-1:123456789012:${name}"
+        Condition = { ArnEquals = { "aws:SourceArn" = "arn:aws:sns:eu-west-1:123456789012:${q.topic}" } }
+    }] if q.topic != null])
+    error_message = "a consumer queue takes SendMessage only from SNS for its own topic (AC-6)"
+  }
+  assert {
+    condition = jsondecode(aws_sqs_queue_policy.queue["sparta-jobs"].policy).Statement == [{
+      Sid       = "SenderSends"
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::123456789012:root" }
+      Action    = "sqs:SendMessage"
+      Resource  = "arn:aws:sqs:eu-west-1:123456789012:sparta-jobs"
+      Condition = { ArnEquals = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/sparta-video" } }
+    }]
+    error_message = "only Video's role sends to sparta-jobs"
+  }
+  assert {
+    condition = (jsondecode(aws_sqs_queue_policy.queue["sparta-results"].policy).Statement[0].Condition.ArnEquals["aws:PrincipalArn"]
+    == "arn:aws:iam::123456789012:role/sparta-worker")
+    error_message = "only the Worker's role sends to sparta-results"
+  }
+}
+
+run "each_role_gets_only_its_own_topics_and_queues" {
+  command = plan
+
+  assert {
+    condition = { for s in output.iam_statements.video : s.sid => s.resources } == {
+      Publish          = ["arn:aws:sns:eu-west-1:123456789012:sparta-video-events"]
+      SendWork         = ["arn:aws:sqs:eu-west-1:123456789012:sparta-jobs"]
+      Receive          = ["arn:aws:sqs:eu-west-1:123456789012:sparta-results", "arn:aws:sqs:eu-west-1:123456789012:sparta-video--account-events", "arn:aws:sqs:eu-west-1:123456789012:sparta-video--engagement-events"]
+      MessagingDataKey = [var.kms_key_arn]
+    }
+    error_message = "Video publishes video events, sends jobs, receives results and its two consumer queues"
+  }
+  assert {
+    condition = { for s in output.iam_statements.worker : s.sid => s.resources } == {
+      SendWork         = ["arn:aws:sqs:eu-west-1:123456789012:sparta-results"]
+      Receive          = ["arn:aws:sqs:eu-west-1:123456789012:sparta-jobs"]
+      MessagingDataKey = [var.kms_key_arn]
+    }
+    error_message = "the Worker receives jobs and sends results, nothing else"
+  }
+  assert {
+    condition = (!contains([for s in output.iam_statements.notification : s.sid], "Publish") &&
+      length([for s in output.iam_statements.notification : s if s.sid == "Receive"][0].resources) == 4 &&
+    join(",", [for s in output.iam_statements.notification : s if s.sid == "MessagingDataKey"][0].actions) == "kms:Decrypt")
+    error_message = "Notification sends nothing: it receives its 4 queues and only decrypts"
+  }
+  assert {
+    condition = output.iam_statements.keda == [{
+      sid       = "JobsQueueDepth"
+      actions   = ["sqs:GetQueueAttributes"]
+      resources = ["arn:aws:sqs:eu-west-1:123456789012:sparta-jobs"]
+      condition = []
+    }]
+    error_message = "KEDA may only read the jobs queue's attributes"
+  }
+  assert {
+    condition = alltrue(flatten([for role, statements in output.iam_statements : [for s in statements :
+    [for a in s.actions : !strcontains(a, "*")]]]))
+    error_message = "no wildcard action, such as sqs:* or sns:* (AC-5)"
+  }
+  assert {
+    condition     = keys(output.iam_statements) == ["account", "chat", "engagement", "keda", "notification", "video", "worker"]
+    error_message = "the senders, the listeners and KEDA, nobody else"
+  }
+}
+
+run "sns_and_sqs_use_the_data_key_only_for_these_resources" {
+  command = plan
+
+  assert {
+    condition = (output.key_grants[0].service == "sns.amazonaws.com" &&
+    output.key_grants[0].source_arns == sort(values(output.topic_arns)))
+    error_message = "SNS may use the data key only for the 4 topics"
+  }
+  assert {
+    condition = (output.key_grants[1].service == "sqs.amazonaws.com" &&
+    output.key_grants[1].source_arns == sort(concat(values(output.queue_arns), values(output.dlq_arns))))
+    error_message = "SQS may use the data key only for the 12 queues and 12 DLQs"
+  }
+}
+
 run "the_account_id_is_checked" {
   command = plan
 

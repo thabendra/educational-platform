@@ -1,4 +1,5 @@
 """Tests of plan-summary.py (PLT-10 AC-2, AC-6 to AC-9, AC-11). Run: python3 -m unittest discover -s deploy/ci -p "test_*.py" """
+import collections
 import copy
 import importlib.util
 import json
@@ -297,6 +298,207 @@ class PlanSummaryTest(unittest.TestCase):
             self.assertEqual(1, ps.main([good, bad]))
             with open(summary, encoding="utf-8") as text:
                 self.assertIn("#### Plan envs/aws", text.read())
+
+
+# ── Messaging (PLT-12 AC-5, AC-6, AC-7) ───────────────────────────────────────────────────────────────────────
+
+ACCOUNT = "123456789012"
+TOPOLOGY = ps.load_topology()
+
+
+def arn(service, name):
+    return f"arn:aws:{service}:eu-west-1:{ACCOUNT}:{name}"
+
+
+def role_arn(role):
+    return f"arn:aws:iam::{ACCOUNT}:role/sparta-{role}"
+
+
+def resource_policy(sid, action, resource, principal, key, value):
+    return json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Sid": sid, "Effect": "Allow", "Principal": principal, "Action": action, "Resource": resource,
+        "Condition": {"ArnEquals": {key: value}}}]})
+
+
+def messaging_plan():
+    """good_plan plus what the messaging module and the data key add, written out from topology.json the way the
+    module does it (not with plan-summary's own functions)."""
+    plan = good_plan()
+    c = plan["resource_changes"]
+    root = {"AWS": f"arn:aws:iam::{ACCOUNT}:root"}
+    extra = collections.defaultdict(list)
+    for t in TOPOLOGY["topics"]:
+        extra[t["sender"]].append(statement("Publish", ["sns:Publish"], [arn("sns", t["name"])]))
+        c.append(change(f'module.messaging.aws_sns_topic.topic["{t["name"]}"]', "aws_sns_topic",
+                        {"name": t["name"], "kms_master_key_id": UNKNOWN}, {"kms_master_key_id": True}))
+        c.append(change(ps.TOPIC_POLICY.format(t["name"]), "aws_sns_topic_policy", {"policy": resource_policy(
+            "SenderPublishes", "sns:Publish", arn("sns", t["name"]), root, "aws:PrincipalArn",
+            role_arn(t["sender"]))}))
+    for q in TOPOLOGY["queues"]:
+        name = q["name"]
+        extra[q["consumer"]].append(statement("Receive", list(ps.RECEIVE), [arn("sqs", name)]))
+        if q["topic"]:
+            policy = resource_policy("TopicDelivers", "sqs:SendMessage", arn("sqs", name),
+                                     {"Service": "sns.amazonaws.com"}, "aws:SourceArn", arn("sns", q["topic"]))
+        else:
+            extra[q["sender"]].append(statement("SendWork", ["sqs:SendMessage"], [arn("sqs", name)]))
+            policy = resource_policy("SenderSends", "sqs:SendMessage", arn("sqs", name), root, "aws:PrincipalArn",
+                                     role_arn(q["sender"]))
+        for queue in (name, q["dlq"]):
+            c.append(change(f'module.messaging.aws_sqs_queue.{"queue" if queue == name else "dlq"}["{name}"]',
+                            "aws_sqs_queue", {"name": queue, "kms_master_key_id": UNKNOWN},
+                            {"kms_master_key_id": True}))
+        c.append(change(ps.QUEUE_POLICY.format(name), "aws_sqs_queue_policy", {"policy": policy}, {"queue_url": True}))
+    for role, statements in extra.items():
+        doc = next(x for x in c if x["address"] == f'module.iam.data.aws_iam_policy_document.role["{role}"]')
+        doc["change"]["after"]["statement"].extend(statements)
+    c.append(document('module.iam.data.aws_iam_policy_document.role["keda"]', [
+        statement("ReadMetrics", ["cloudwatch:GetMetricData"], ["*"]),
+        statement("JobsQueueDepth", ["sqs:GetQueueAttributes"], [arn("sqs", "sparta-jobs")])]))
+    c.append(document(ps.DATA_KEY_POLICY, [
+        statement("AccountAdministers", ["kms:*"], ["*"], principals=[("AWS", [f"arn:aws:iam::{ACCOUNT}:root"])]),
+        statement("ServiceUseSns", ["kms:GenerateDataKey*", "kms:Decrypt"], ["*"],
+                  principals=[("Service", ["sns.amazonaws.com"])], conditions=[("ArnEquals", "aws:SourceArn")]),
+        statement("ServiceUseSqs", ["kms:GenerateDataKey*", "kms:Decrypt"], ["*"],
+                  principals=[("Service", ["sqs.amazonaws.com"])], conditions=[("ArnEquals", "aws:SourceArn")])]))
+    plan["configuration"]["root_module"]["module_calls"]["messaging"] = {
+        "expressions": {"kms_key_arn": {"references": ["module.kms.data_key_arn", "module.kms"]}}}
+    return plan
+
+
+class MessagingPlanTest(unittest.TestCase):
+
+    def setUp(self):
+        self.plan = messaging_plan()
+
+    def problems(self):
+        return ps.check_messaging(ps.Plan(self.plan), TOPOLOGY)
+
+    def find(self, address):
+        return next(c for c in self.plan["resource_changes"] if c["address"] == address)
+
+    def role(self, role):
+        return self.find(f'module.iam.data.aws_iam_policy_document.role["{role}"]')["change"]["after"]["statement"]
+
+    def policy(self, address):
+        return json.loads(self.find(address)["change"]["after"]["policy"])
+
+    def set_policy(self, address, policy):
+        self.find(address)["change"]["after"]["policy"] = json.dumps(policy)
+
+    def test_the_good_plan_passes(self):
+        self.assertEqual([], self.problems())
+        self.assertEqual([], ps.check("aws", self.plan)[0])  # and the PLT-10 checks still pass
+
+    def test_a_wildcard_messaging_action_fails(self):  # AC-5
+        self.role("chat").append(statement("All", ["sqs:*"], [arn("sqs", "sparta-chat--video-events")]))
+        [problem] = self.problems()
+        self.assertIn("AC-5", problem)
+        self.assertIn("sqs:*", problem)
+
+    def test_receiving_from_another_services_queue_fails(self):
+        self.role("chat").append(statement("Peek", ["sqs:ReceiveMessage"], [arn("sqs", "sparta-jobs")]))
+        [problem] = self.problems()
+        self.assertIn("role chat may sqs:receivemessage on sparta-jobs", problem)
+
+    def test_publishing_to_another_topic_fails(self):
+        self.role("engagement").append(statement("Publish2", ["sns:Publish"], [arn("sns", "sparta-video-events")]))
+        [problem] = self.problems()
+        self.assertIn("role engagement may sns:publish on sparta-video-events", problem)
+
+    def test_a_messaging_action_on_star_fails(self):
+        self.role("video").append(statement("Any", ["sns:Publish"], ["*"]))
+        self.assertTrue(any("AC-5" in p and "not a sns resource" in p for p in self.problems()))
+
+    def test_a_missing_grant_fails(self):
+        statements = self.role("worker")
+        statements.remove(next(s for s in statements if s["sid"] == "SendWork"))
+        [problem] = self.problems()
+        self.assertIn("role worker lacks sqs:sendmessage on sparta-results", problem)
+
+    def test_keda_may_only_read_the_jobs_queue(self):
+        self.role("keda").append(statement("More", ["sqs:GetQueueAttributes"], [arn("sqs", "sparta-results")]))
+        [problem] = self.problems()
+        self.assertIn("role keda may sqs:getqueueattributes on sparta-results", problem)
+
+    def test_a_consumer_queue_accepting_another_topic_fails(self):  # AC-6
+        address = ps.QUEUE_POLICY.format("sparta-chat--video-events")
+        policy = self.policy(address)
+        policy["Statement"][0]["Condition"]["ArnEquals"]["aws:SourceArn"] = arn("sns", "sparta-account-events")
+        self.set_policy(address, policy)
+        [problem] = self.problems()
+        self.assertIn("AC-6", problem)
+        self.assertIn("sparta-chat--video-events must allow SendMessage only from its topic sparta-video-events",
+                      problem)
+
+    def test_a_second_writer_on_a_queue_fails(self):
+        address = ps.QUEUE_POLICY.format("sparta-notification--chat-events")
+        policy = self.policy(address)
+        policy["Statement"].append({"Effect": "Allow", "Principal": "*", "Action": "sqs:SendMessage",
+                                    "Resource": arn("sqs", "sparta-notification--chat-events")})
+        self.set_policy(address, policy)
+        [problem] = self.problems()
+        self.assertIn("sparta-notification--chat-events", problem)
+
+    def test_a_consumer_queue_without_a_condition_fails(self):
+        address = ps.QUEUE_POLICY.format("sparta-video--account-events")
+        policy = self.policy(address)
+        del policy["Statement"][0]["Condition"]
+        self.set_policy(address, policy)
+        self.assertEqual(1, len(self.problems()))
+
+    def test_the_jobs_queue_from_the_wrong_role_fails(self):
+        address = ps.QUEUE_POLICY.format("sparta-jobs")
+        policy = self.policy(address)
+        policy["Statement"][0]["Condition"]["ArnEquals"]["aws:PrincipalArn"] = role_arn("worker")
+        self.set_policy(address, policy)
+        [problem] = self.problems()
+        self.assertIn("sparta-jobs must allow SendMessage only from the role sparta-video", problem)
+
+    def test_a_topic_policy_for_another_role_fails(self):
+        address = ps.TOPIC_POLICY.format("sparta-account-events")
+        policy = self.policy(address)
+        policy["Statement"][0]["Condition"]["ArnEquals"]["aws:PrincipalArn"] = role_arn("chat")
+        self.set_policy(address, policy)
+        [problem] = self.problems()
+        self.assertIn("topic policy of sparta-account-events", problem)
+
+    def test_a_missing_queue_policy_fails(self):
+        self.plan["resource_changes"].remove(self.find(ps.QUEUE_POLICY.format("sparta-results")))
+        [problem] = self.problems()
+        self.assertIn("queue policy of sparta-results", problem)
+
+    def test_an_unencrypted_queue_fails(self):  # AC-7
+        dlq = self.find('module.messaging.aws_sqs_queue.dlq["sparta-jobs"]')["change"]
+        dlq["after"]["kms_master_key_id"], dlq["after_unknown"] = None, {}
+        [problem] = self.problems()
+        self.assertIn('AC-7: module.messaging.aws_sqs_queue.dlq["sparta-jobs"] is not encrypted', problem)
+
+    def test_a_missing_topic_fails(self):
+        self.plan["resource_changes"].remove(self.find('module.messaging.aws_sns_topic.topic["sparta-chat-events"]'))
+        self.assertTrue(any("missing sparta-chat-events" in p for p in self.problems()))
+
+    def test_another_key_fails(self):
+        self.plan["configuration"]["root_module"]["module_calls"]["messaging"]["expressions"]["kms_key_arn"][
+            "references"] = ["module.kms.logs_key_arn", "module.kms"]
+        [problem] = self.problems()
+        self.assertIn("kms_key_arn must be module.kms.data_key_arn", problem)
+
+    def test_the_data_key_must_let_sns_deliver_for_these_topics_only(self):
+        statements = self.find(ps.DATA_KEY_POLICY)["change"]["after"]["statement"]
+        next(s for s in statements if s["sid"] == "ServiceUseSns")["condition"] = []
+        [problem] = self.problems()
+        self.assertIn("sns.amazonaws.com", problem)
+        statements.remove(next(s for s in statements if s["sid"] == "ServiceUseSqs"))
+        self.assertEqual(2, len(self.problems()))
+
+    def test_the_real_topology_has_what_the_spec_lists(self):
+        grants = ps.messaging_grants(TOPOLOGY)
+        self.assertEqual({("sqs:getqueueattributes", "sparta-jobs")}, grants["keda"])
+        self.assertEqual({"sparta-video-events"}, {n for a, n in grants["video"] if a == "sns:publish"})
+        self.assertEqual({"sparta-jobs"}, {n for a, n in grants["video"] if a == "sqs:sendmessage"})
+        self.assertEqual({"sparta-results"}, {n for a, n in grants["worker"] if a == "sqs:sendmessage"})
+        self.assertNotIn("notification", {t["sender"] for t in TOPOLOGY["topics"]})
 
 
 if __name__ == "__main__":

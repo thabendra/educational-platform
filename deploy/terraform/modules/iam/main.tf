@@ -1,7 +1,7 @@
 # One IAM role per service and per platform tool (PLT-10 modules/iam, §8.5): least privilege, no access keys. EKS Pod
 # Identity hands each role to exactly one Kubernetes service account. Every "*" resource below has a comment saying
 # why AWS requires it (AC-6); the Load Balancer Controller uses its published policy, pinned (policies/).
-# Topic and queue statements come from PLT-12 through var.messaging_policies.
+# Topic, queue and their data-key statements come from PLT-12's messaging module through var.messaging_statements.
 
 locals {
   arn     = "arn:${var.partition}"
@@ -41,7 +41,7 @@ locals {
     condition = []
   }
 
-  statements = {
+  own = {
     account = concat(local.own_secrets.account, [{
       sid       = "SendEmail"
       actions   = ["ses:SendEmail", "ses:SendRawEmail"]
@@ -104,7 +104,7 @@ locals {
       condition = []
     }]
 
-    # sqs:GetQueueAttributes on the jobs queue comes with PLT-12 (messaging_policies).
+    # sqs:GetQueueAttributes on the jobs queue comes with PLT-12 (messaging_statements).
     keda = [{
       sid       = "ReadMetrics" # the aws-cloudwatch triggers (chat's open sockets, PLT-11)
       actions   = ["cloudwatch:GetMetricData"]
@@ -162,6 +162,11 @@ locals {
       condition = []
     }]
   }
+
+  statements = { for role, s in local.own : role => concat(s, lookup(var.messaging_statements, role, [])) }
+
+  # A messaging statement for a role that doesn't exist would be dropped without a word.
+  unknown_roles = setsubtract(keys(var.messaging_statements), keys(local.own))
 }
 
 # ── Roles: trusted by EKS Pod Identity in this account only.
@@ -188,9 +193,14 @@ resource "aws_iam_role" "this" {
 }
 
 data "aws_iam_policy_document" "role" {
-  for_each = { for k, v in local.statements : k => v if length(v) > 0 || contains(keys(var.messaging_policies), k) }
+  for_each = { for k, v in local.statements : k => v if length(v) > 0 }
 
-  source_policy_documents = contains(keys(var.messaging_policies), each.key) ? [var.messaging_policies[each.key]] : []
+  lifecycle {
+    precondition {
+      condition     = length(local.unknown_roles) == 0
+      error_message = "messaging_statements names roles this module doesn't have: ${join(", ", sort(local.unknown_roles))}"
+    }
+  }
 
   dynamic "statement" {
     for_each = each.value

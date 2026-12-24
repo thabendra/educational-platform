@@ -33,3 +33,13 @@ output "topology" {
     queues = local.queues
   }
 }
+
+output "iam_statements" {
+  description = "role => its messaging statements {sid, actions, resources, condition}, for the iam module's messaging_statements (KEDA included)"
+  value       = local.iam_statements
+}
+
+output "key_grants" {
+  description = "[{service, source_arns}]: the services that may use the data key, and for which topics and queues (modules/kms)"
+  value       = local.key_grants
+}
