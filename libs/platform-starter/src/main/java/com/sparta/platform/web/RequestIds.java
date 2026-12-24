@@ -4,6 +4,7 @@ import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import com.sparta.platform.core.grpc.CallerContext;
 import com.sparta.platform.core.id.Ids;
 
 /**
@@ -15,7 +16,7 @@ public final class RequestIds {
     public static final String HEADER = "X-Request-Id";
     public static final String GRPC_METADATA_KEY = "x-request-id";
     /** Log context (MDC) key; the agent copies it into every OTLP log record under this name (PLT-08). */
-    public static final String MDC_KEY = "request_id";
+    public static final String MDC_KEY = CallerContext.MDC_REQUEST_ID;
     public static final String ATTRIBUTE = RequestIds.class.getName() + ".requestId";
 
     private static final Pattern UUID_TEXT =

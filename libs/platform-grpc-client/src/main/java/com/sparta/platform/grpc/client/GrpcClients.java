@@ -8,6 +8,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;
+import io.grpc.ClientInterceptors;
 import io.grpc.Context;
 import io.grpc.Deadline;
 import io.grpc.MethodDescriptor;
@@ -44,6 +45,9 @@ import java.util.function.Function;
  * <p>The breaker and the bulkhead are per target service (engagement), shared by its methods and sized from the
  * defaults; deadline and retry are per method. Only the codes of {@code circuitBreaker.countAs} count as failures: a
  * NOT_FOUND is an answer. {@code grpc.client.breaker.state{caller, target}} is 0 closed, 1 open, 2 half-open.
+ *
+ * <p>Every call carries x-request-id, and when GraphQL calls x-user-id and x-user-role, from {@link
+ * com.sparta.platform.core.grpc.CallerContext#current()} (CallerMetadata).
  *
  * <p>The channels come from {@code channels} (target service → channel): the Kubernetes Service in the cluster, a
  * {@code GrpcStub} in tests. They should have gRPC's own retry off, so attempts are only the policy's.
@@ -104,7 +108,9 @@ public final class GrpcClients implements AutoCloseable {
             }
         }
         String target = targetOf(service.getName());
-        Channel guarded = new PolicyChannel(channels.apply(target), guard(target));
+        // The headers are set first, so every attempt and the failure log carry them.
+        Channel guarded = ClientInterceptors.intercept(new PolicyChannel(channels.apply(target), guard(target)),
+                new CallerMetadata(caller.equals(GRAPHQL)));
         return newStub(stubType, grpc, guarded);
     }
 

@@ -15,7 +15,7 @@ dependencies {
     implementation(libs.resilience4j.circuitbreaker)   // per target service: 5 in a row, open 30 s
     implementation(libs.resilience4j.bulkhead)         // per target service: 50 calls at once
     api(libs.micrometer.core)                          // GrpcClients takes a MeterRegistry (breaker state)
-    implementation(project(":libs:platform-core"))     // the errorCode of grpc.call_failed (GrpcErrorMapper)
+    api(project(":libs:platform-core"))                // CallerContext (who a call is for); GrpcErrorMapper
     implementation(libs.slf4j.api)
     implementation(libs.spring.boot.autoconfigure)     // GrpcClientsAutoConfiguration: the bean of every service
     runtimeOnly(libs.grpc.netty)                       // the transport of the cluster channels

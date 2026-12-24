@@ -1,5 +1,6 @@
 package com.sparta.platform.grpc;
 
+import com.sparta.platform.core.grpc.CallerContext;
 import com.sparta.platform.web.RequestIds;
 
 import io.grpc.Context;
@@ -16,6 +17,8 @@ import org.slf4j.MDC;
 /**
  * gRPC side of the request id (PLT-01 main flow step 7): read from metadata key x-request-id when it
  * is a valid UUID, otherwise created; kept in the gRPC Context and in the log context of each callback.
+ * The caller (CON-02): while the call is served, {@link CallerContext#current()} gives the user and role of
+ * x-user-id and x-user-role and this request id, and the calls it makes to other services carry the id on.
  */
 public class GrpcRequestIdInterceptor implements ServerInterceptor {
 
@@ -27,7 +30,8 @@ public class GrpcRequestIdInterceptor implements ServerInterceptor {
     public <Q, R> ServerCall.Listener<Q> interceptCall(ServerCall<Q, R> call, Metadata headers,
             ServerCallHandler<Q, R> next) {
         String requestId = RequestIds.acceptOrCreate(headers.get(KEY));
-        Context context = Context.current().withValue(CONTEXT_KEY, requestId);
+        Context context = CallerContext.fromHeaders(headers).withRequestId(requestId)
+                .attachTo(Context.current().withValue(CONTEXT_KEY, requestId));
         ServerCall.Listener<Q> listener = Contexts.interceptCall(context, call, headers, next);
         return new SimpleForwardingServerCallListener<>(listener) {
             private void withId(Runnable action) {
