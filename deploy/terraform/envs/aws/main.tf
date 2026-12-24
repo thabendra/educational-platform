@@ -1,10 +1,23 @@
-# envs/aws calls every module (PLT-10 layout). Topics and queues come with PLT-12 (modules/messaging).
+# envs/aws calls every module (PLT-10 layout). Topics and queues: modules/messaging (PLT-12).
+#
+# kms -> messaging -> kms and iam: messaging is encrypted with the data key, and its key_grants (SNS and SQS may use
+# that key) and iam_statements (each role's topics and queues) go back into kms and iam. Terraform links single values,
+# not whole modules, and both outputs depend only on the region, the account and topology.json, never on the key, so
+# this is no cycle. A depends_on on any of these three module calls would make it one: don't add it.
 
 module "kms" {
-  source     = "../../modules/kms"
-  account_id = var.account_id
-  region     = var.region
-  partition  = var.partition
+  source                  = "../../modules/kms"
+  account_id              = var.account_id
+  region                  = var.region
+  partition               = var.partition
+  data_key_service_grants = module.messaging.key_grants
+}
+
+module "messaging" {
+  source      = "../../modules/messaging"
+  kms_key_arn = module.kms.data_key_arn
+  region      = var.region
+  account_id  = var.account_id
 }
 
 module "network" {
@@ -115,6 +128,7 @@ module "iam" {
   ses_configuration_set_arn = module.ses.configuration_set_arn
   rds_master_secret_arns    = values(module.rds.master_secret_arns)
   zone_arn                  = module.edge.zone_arn
+  messaging_statements      = module.messaging.iam_statements
 }
 
 module "observability" {

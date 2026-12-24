@@ -103,7 +103,7 @@ def good_plan():
 class PlanSummaryTest(unittest.TestCase):
 
     def setUp(self):
-        self.plan = good_plan()
+        self.plan = messaging_plan()  # the whole good plan: PLT-10's part and PLT-12's messaging
 
     def find(self, address):
         return next(c for c in self.plan["resource_changes"] if c["address"] == address)
@@ -172,7 +172,9 @@ class PlanSummaryTest(unittest.TestCase):
     def test_a_star_action_fails_even_on_a_real_resource(self):
         doc = self.find('module.iam.data.aws_iam_policy_document.role["chat"]')
         doc["change"]["after"]["statement"].append(statement("All", ["sqs:*"], [UNKNOWN]))
-        self.assertOneProblem("AC-6", "role chat", "action sqs:*")
+        [ac6, ac5] = sorted(self.problems(), reverse=True)  # PLT-12's messaging check sees it too
+        self.assertIn("AC-6: role chat, statement All: action sqs:*", ac6)
+        self.assertIn("AC-5: role chat, statement All: sqs:*", ac5)
 
     def test_not_action_fails(self):
         doc = self.find('module.iam.data.aws_iam_policy_document.role["web"]')
@@ -211,7 +213,11 @@ class PlanSummaryTest(unittest.TestCase):
         doc = self.find('module.iam.data.aws_iam_policy_document.role["notification"]')
         doc["change"]["after"] = {}
         doc["change"]["after_unknown"] = {"statement": True}
-        self.assertOneProblem("AC-6", "notification", "can't be read")
+        problems = self.problems()
+        self.assertEqual(["AC-6: the statements of the role notification can't be read from the plan"],
+                         [p for p in problems if p.startswith("AC-6")])
+        # and its receive grants can't be shown: PLT-12's AC-5 names each one
+        self.assertTrue(all(p.startswith("AC-5: role notification lacks") for p in problems if not p.startswith("AC-6")))
 
     def test_upstream_wildcards_are_listed_not_failed(self):
         policy = {"Statement": [{"Effect": "Allow", "Action": ["ec2:DescribeVpcs"], "Resource": "*"}]}
@@ -345,8 +351,10 @@ def messaging_plan():
             policy = resource_policy("SenderSends", "sqs:SendMessage", arn("sqs", name), root, "aws:PrincipalArn",
                                      role_arn(q["sender"]))
         for queue in (name, q["dlq"]):
+            retention = q["retention_sec"] if queue == name else q["dlq_retention_sec"]
             c.append(change(f'module.messaging.aws_sqs_queue.{"queue" if queue == name else "dlq"}["{name}"]',
-                            "aws_sqs_queue", {"name": queue, "kms_master_key_id": UNKNOWN},
+                            "aws_sqs_queue", {"name": queue, "kms_master_key_id": UNKNOWN,
+                                              "message_retention_seconds": retention},
                             {"kms_master_key_id": True}))
         c.append(change(ps.QUEUE_POLICY.format(name), "aws_sqs_queue_policy", {"policy": policy}, {"queue_url": True}))
     for role, statements in extra.items():
@@ -491,6 +499,21 @@ class MessagingPlanTest(unittest.TestCase):
         self.assertIn("sns.amazonaws.com", problem)
         statements.remove(next(s for s in statements if s["sid"] == "ServiceUseSqs"))
         self.assertEqual(2, len(self.problems()))
+
+    def test_a_queue_keeping_messages_too_long_fails(self):  # AC-8
+        self.find('module.messaging.aws_sqs_queue.queue["sparta-chat--video-events"]')["change"]["after"][
+            "message_retention_seconds"] = 1209600
+        [problem] = self.problems()
+        self.assertIn('AC-8: module.messaging.aws_sqs_queue.queue["sparta-chat--video-events"] keeps messages '
+                      '1209600 s, topology.json says 345600 s', problem)
+
+    def test_a_plan_without_messaging_fails(self):
+        self.plan["resource_changes"] = [c for c in self.plan["resource_changes"]
+                                         if not c["address"].startswith("module.messaging.")]
+        problems = ps.check("aws", self.plan)[0]
+        self.assertTrue(any(p.startswith("AC-6") for p in problems))
+        self.assertTrue(any(p.startswith("AC-7") and "missing" in p for p in problems))
+        self.assertTrue(any(p.startswith("AC-8") for p in problems))
 
     def test_the_real_topology_has_what_the_spec_lists(self):
         grants = ps.messaging_grants(TOPOLOGY)

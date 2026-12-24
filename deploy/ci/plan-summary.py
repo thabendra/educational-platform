@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads the offline plans (terraform show -json) and checks them (PLT-10 AC-2, AC-6 to AC-9, AC-11).
+"""Reads the offline plans (terraform show -json) and checks them (PLT-10 AC-2, AC-6 to AC-9, AC-11; PLT-12 AC-5 to AC-8).
 
     python3 deploy/ci/plan-summary.py [--summary FILE] PLAN.json...        (terraform-check.sh passes every env)
 
@@ -15,6 +15,13 @@ stateful resource (database, cache, bucket, KMS key; AC-7). aws.json, the plan o
   AC-9   the media bucket: versioning, noncurrent versions expire after 7 days, read only by the media distribution
   AC-11  the web distribution: origin web-origin.<domain> with the secret header, only /_next/static/* cached, no
          response-headers policy
+  PLT-12 messaging, against modules/messaging/topology.json (who sends and who reads):
+  AC-5   each role publishes, sends and receives exactly on its own topics and queues; no sns/sqs wildcard
+  AC-6   each topic policy allows only its sender's role; each consumer queue only its topic, each work queue only
+         its sender's role
+  AC-7   every topic and queue of the topology is planned and encrypted with the data key, which SNS and SQS may use
+         only for these resources (aws:SourceArn)
+  AC-8   each queue's and DLQ's retention is the topology's (consumer queues 4 days, 345600 s)
 Values are never printed (the plan holds generated passwords as unknown or sensitive); only names and counts.
 Exit code 1 when a check fails.
 """
@@ -493,9 +500,21 @@ def check_messaging_encryption(plan, topology):  # AC-7
     return problems
 
 
+def check_messaging_retention(plan, topology):  # AC-8
+    problems = []
+    for q in topology["queues"]:
+        for kind, wanted in (("queue", q["retention_sec"]), ("dlq", q["dlq_retention_sec"])):
+            address = f'module.messaging.aws_sqs_queue.{kind}["{q['name']}"]'
+            after, _ = plan.after(address)
+            got = (after or {}).get("message_retention_seconds")
+            if got != wanted:
+                problems.append(f"AC-8: {address} keeps messages {got} s, topology.json says {wanted} s")
+    return problems
+
+
 def check_messaging(plan, topology):
     return (check_messaging_iam(plan, topology) + check_messaging_policies(plan, topology)
-            + check_messaging_encryption(plan, topology))
+            + check_messaging_encryption(plan, topology) + check_messaging_retention(plan, topology))
 
 
 # ── Output ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -526,6 +545,7 @@ def check(name, doc):
         problems += check_expected(plan)
         iam, upstream = check_iam(plan)
         problems += iam + check_eviction(plan) + check_media(plan) + check_web(plan)
+        problems += check_messaging(plan, load_topology())
     return problems, upstream, plan
 
 
