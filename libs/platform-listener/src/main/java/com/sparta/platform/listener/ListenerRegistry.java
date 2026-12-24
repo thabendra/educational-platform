@@ -1,7 +1,10 @@
 package com.sparta.platform.listener;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.lang.reflect.WildcardType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -13,13 +16,21 @@ import org.springframework.core.MethodIntrospector;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.util.ReflectionUtils;
 
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventType;
+import com.sparta.contracts.events.EventTypes;
+
 /**
  * Every {@link SpartaListener} method of the service, found at start-up and looked up by (queue, type) (PLT-05).
- * A wrong method shape or a second handler for the same (queue, type) stops start-up, naming the method.
+ * A wrong method shape, a payload class that is not the type's record (CON-01) or a second handler for the same
+ * (queue, type) stops start-up, naming the method.
  */
 final class ListenerRegistry implements BeanPostProcessor {
 
-    /** One handler method. {@code withEnvelope}: event queues get (Envelope, payload), others (message) only. */
+    /**
+     * One handler method. {@code withEnvelope}: event queues get (Envelope&lt;payload&gt;), others (message).
+     * {@code payloadType}: the payload record (inside the Envelope) or the message class.
+     */
     record Handler(String queue, String type, boolean dedupe, Object bean, Method method, boolean withEnvelope,
             Type payloadType) {
 
@@ -77,19 +88,23 @@ final class ListenerRegistry implements BeanPostProcessor {
                     + ProcessedEvents.MAX_TYPE + " characters: " + listener.type());
         }
         checkAgainstContract(where, listener);
-        Class<?>[] parameters = method.getParameterTypes();
-        boolean withEnvelope;
-        Type payloadType;
-        if (parameters.length == 2 && parameters[0] == Envelope.class && parameters[1] != Envelope.class) {
-            withEnvelope = true;
-            payloadType = method.getGenericParameterTypes()[1];
-        } else if (parameters.length == 1 && parameters[0] != Envelope.class) {
-            withEnvelope = false;
-            payloadType = method.getGenericParameterTypes()[0];
-        } else {
-            throw new IllegalStateException("@SpartaListener " + where + " must take (Envelope, payload) for an event "
-                    + "queue or (message) for a job or result queue");
+        if (method.getParameterCount() != 1) {
+            throw new IllegalStateException("@SpartaListener " + where + " must take one parameter: "
+                    + "(Envelope<payload record>) for an event queue or (message) for a job or result queue");
         }
+        Type parameter = method.getGenericParameterTypes()[0];
+        boolean withEnvelope = method.getParameterTypes()[0] == Envelope.class;
+        Type payloadType = parameter;
+        if (withEnvelope) {
+            if (!(parameter instanceof ParameterizedType envelope)
+                    || envelope.getActualTypeArguments()[0] instanceof WildcardType
+                    || envelope.getActualTypeArguments()[0] instanceof TypeVariable<?>) {
+                throw new IllegalStateException("@SpartaListener " + where
+                        + " must name its payload: Envelope<VideoPublished>, not a bare Envelope");
+            }
+            payloadType = envelope.getActualTypeArguments()[0];
+        }
+        checkPayload(where, listener.type(), withEnvelope, payloadType);
         Method invocable = AopUtils.selectInvocableMethod(method, bean.getClass());
         ReflectionUtils.makeAccessible(invocable);
         Handler handler = new Handler(listener.queue(), listener.type(), listener.dedupe(), bean, invocable,
@@ -98,6 +113,27 @@ final class ListenerRegistry implements BeanPostProcessor {
         if (before != null && !before.method().equals(invocable)) {
             throw new IllegalStateException("two @SpartaListener handlers for queue " + listener.queue() + " and type "
                     + listener.type() + ": " + before.describe() + " and " + where);
+        }
+    }
+
+    /**
+     * A type of events.yaml has one payload record and one shape (CON-01): an event comes in its Envelope, a work-queue
+     * message as itself. A handler that declares anything else would fail on its first message, so it stops start-up.
+     * Types that are not in events.yaml (this library's own tests) may take any class.
+     */
+    private static void checkPayload(String where, String type, boolean withEnvelope, Type payloadType) {
+        EventType<?> known = EventTypes.of(type).orElse(null);
+        if (known == null) {
+            return;
+        }
+        if (known.enveloped() != withEnvelope) {
+            throw new IllegalStateException("@SpartaListener " + where + ": " + type + (known.enveloped()
+                    ? " is an event: take (Envelope<" + known.payloadClass().getSimpleName() + ">)"
+                    : " is a work-queue message without an Envelope: take (" + known.payloadClass().getSimpleName() + ")"));
+        }
+        if (!known.payloadClass().equals(payloadType)) {
+            throw new IllegalStateException("@SpartaListener " + where + ": " + type + " carries "
+                    + known.payloadClass().getName() + ", not " + payloadType.getTypeName());
         }
     }
 

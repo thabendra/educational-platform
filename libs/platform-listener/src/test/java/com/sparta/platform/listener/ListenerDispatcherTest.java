@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
@@ -24,22 +25,30 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.sparta.contracts.events.Channels;
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.events.ProcessingResult;
+import com.sparta.contracts.events.VideoDeleted;
+import com.sparta.contracts.events.VideoPublished;
+import com.sparta.contracts.test.EventExamples;
 import com.sparta.platform.listener.ListenerDispatcher.BrokenMessage;
 import com.sparta.platform.listener.ListenerDispatcher.Result;
 
 import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
- * From a queue message to a handler call, on a real PostgreSQL (PLT-05 sub-problem 2): the Envelope and its payload,
- * job messages without one, unknown fields (AC-8), duplicates, and messages that can't be read.
+ * From a queue message to a handler call, on a real PostgreSQL (PLT-05 sub-problem 2): the generated Envelope and its
+ * payload record (CON-01), job and result messages without one, unknown fields (AC-8, CON-01 AC-6), duplicates, and
+ * messages that can't be read. The messages are the examples of contracts/asyncapi/events.yaml.
  */
 @Testcontainers
 class ListenerDispatcherTest {
 
-    private static final String EVENTS = "sparta-notification--video-events";
-    private static final String RESULTS = "sparta-results";
+    private static final String EVENTS = Channels.NOTIFICATION_VIDEO_EVENTS;
+    private static final String RESULTS = Channels.RESULTS;
 
     /** The platform's lenient mapper: unknown fields are ignored (NFR-CO-08). */
     private static final JsonMapper LENIENT = JsonMapper.builder()
@@ -52,30 +61,24 @@ class ListenerDispatcherTest {
     static JdbcTemplate jdbc;
     static HandlerRunner runner;
 
-    record VideoPublished(UUID videoId, String title) {
-    }
-
-    record VideoProcessed(UUID videoId, String status) {
-    }
-
     /** A feature's handlers; they record what they were given and write a row. */
     static class Notices {
-        final List<Object[]> calls = new CopyOnWriteArrayList<>();
+        final List<Object> calls = new CopyOnWriteArrayList<>();
 
-        @SpartaListener(queue = EVENTS, type = "video.published")
-        void onPublished(Envelope envelope, VideoPublished payload) {
-            calls.add(new Object[] {envelope, payload});
-            jdbc.update("INSERT INTO notice_test (event_id) VALUES (?)", envelope.eventId());
+        @SpartaListener(queue = EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<VideoPublished> event) {
+            calls.add(event);
+            jdbc.update("INSERT INTO notice_test (event_id) VALUES (?)", event.eventId());
         }
 
-        @SpartaListener(queue = EVENTS, type = "video.deleted")
-        void onDeleted(Envelope envelope, JsonNode payload) throws IOException {
+        @SpartaListener(queue = EVENTS, type = EventTypes.Names.VIDEO_DELETED)
+        void onDeleted(Envelope<VideoDeleted> event) throws IOException {
             throw new IOException("a checked failure");
         }
 
-        @SpartaListener(queue = RESULTS, type = "video.processed", dedupe = false)
-        void onResult(VideoProcessed result) {
-            calls.add(new Object[] {result});
+        @SpartaListener(queue = RESULTS, type = EventTypes.Names.PROCESSING_RESULT, dedupe = false)
+        void onResult(ProcessingResult result) {
+            calls.add(result);
         }
     }
 
@@ -106,13 +109,18 @@ class ListenerDispatcherTest {
         return Map.of("type", type, "schemaVersion", "1", "eventId", eventId.toString());
     }
 
-    /** An Envelope as PLT-04's relay sends it, with {@code payload} as its JSON payload. */
-    private static String envelope(UUID eventId, String type, String payload) {
-        return """
-                {"eventId":"%s","type":"%s","schemaVersion":1,"occurredAt":"2026-12-18T10:15:30.123Z",
-                 "aggregateId":"0190a1b2-0000-7000-8000-00000000000a","aggregateVersion":4,
-                 "requestId":"0190a1b2-0000-7000-8000-00000000000f","payload":%s}"""
-                .formatted(eventId, type, payload);
+    /** The example of {@code type} in events.yaml, with its own eventId and the change {@code edit} makes. */
+    static String example(String json, UUID eventId, Consumer<ObjectNode> edit) {
+        ObjectNode message = (ObjectNode) LENIENT.readTree(json);
+        if (eventId != null) {
+            message.put("eventId", eventId.toString());
+        }
+        edit.accept(message);
+        return message.toString();
+    }
+
+    static String example(String type, UUID eventId) {
+        return example(EventExamples.of(type), eventId, message -> { });
     }
 
     private static long count(String table) {
@@ -120,52 +128,59 @@ class ListenerDispatcherTest {
     }
 
     @Test
-    void anEventReachesItsHandlerAsEnvelopeAndPayload() {
+    void anEventReachesItsHandlerAsTheTypedEnvelope() {
         UUID eventId = UUID.randomUUID();
-        UUID videoId = UUID.randomUUID();
-        var result = dispatcher.dispatch(EVENTS, attributes("video.published", eventId),
-                envelope(eventId, "video.published", "{\"videoId\":\"" + videoId + "\",\"title\":\"Intro\"}"));
+        String body = example("video.published", eventId);
+        var result = dispatcher.dispatch(EVENTS, attributes("video.published", eventId), body);
 
         assertThat(result).isEqualTo(Result.OK);
-        Envelope envelope = (Envelope) notices.calls.getFirst()[0];
-        assertThat(envelope.eventId()).isEqualTo(eventId);
-        assertThat(envelope.type()).isEqualTo("video.published");
-        assertThat(envelope.schemaVersion()).isEqualTo(1);
-        assertThat(envelope.occurredAt()).isEqualTo(Instant.parse("2026-12-18T10:15:30.123Z"));
-        assertThat(envelope.aggregateVersion()).isEqualTo(4);
-        assertThat(envelope.requestId()).hasToString("0190a1b2-0000-7000-8000-00000000000f");
-        assertThat(notices.calls.getFirst()[1]).isEqualTo(new VideoPublished(videoId, "Intro"));
+        @SuppressWarnings("unchecked")
+        var event = (Envelope<VideoPublished>) notices.calls.getFirst();
+        var sent = LENIENT.readTree(body);
+        assertThat(event.eventId()).isEqualTo(eventId);
+        assertThat(event.type()).isEqualTo("video.published");
+        assertThat(event.schemaVersion()).isEqualTo(1);
+        assertThat(event.occurredAt()).isEqualTo(Instant.parse(sent.get("occurredAt").asString()));
+        assertThat(event.aggregateId()).hasToString(sent.get("aggregateId").asString());
+        assertThat(event.aggregateVersion()).isEqualTo(sent.get("aggregateVersion").asLong());
+        assertThat(event.requestId()).hasToString(sent.get("requestId").asString());
+        assertThat(event.payload()).isEqualTo(LENIENT.treeToValue(sent.get("payload"), VideoPublished.class));
+        assertThat(event.payload().channelName()).isEqualTo("channelName example");
         assertThat(count("notice_test")).isEqualTo(1);
         assertThat(count("processed_events")).isEqualTo(1);
     }
 
     @Test
-    void anUnknownFieldIsIgnored() {                                                         // AC-8
+    void anUnknownFieldIsIgnored() {                                                         // AC-8, CON-01 AC-6
         UUID eventId = UUID.randomUUID();
-        String body = envelope(eventId, "video.published",
-                "{\"videoId\":\"" + UUID.randomUUID() + "\",\"title\":\"Intro\",\"thumbnailUrl\":\"https://x\"}")
-                .replace("\"schemaVersion\":1", "\"schemaVersion\":2,\"newEnvelopeField\":true");
+        String body = example(EventExamples.withUnknownField("video.published"), eventId, message -> { });
+
         assertThat(dispatcher.dispatch(EVENTS, attributes("video.published", eventId), body)).isEqualTo(Result.OK);
-        assertThat(notices.calls).hasSize(1);
+        @SuppressWarnings("unchecked")
+        var event = (Envelope<VideoPublished>) notices.calls.getFirst();
+        assertThat(event.payload()).isEqualTo(
+                LENIENT.treeToValue(LENIENT.readTree(EventExamples.of("video.published")).get("payload"),
+                        VideoPublished.class));
     }
 
     @Test
     void aHigherSchemaVersionOfTheSameTypeIsHandled() {                // fields are only ever added (§7.1)
         UUID eventId = UUID.randomUUID();
-        UUID videoId = UUID.randomUUID();
-        String body = envelope(eventId, "video.published", "{\"videoId\":\"" + videoId + "\",\"title\":\"Intro\","
-                + "\"addedInVersion3\":{\"nested\":[1,2]}}").replace("\"schemaVersion\":1", "\"schemaVersion\":3");
+        String body = example(EventExamples.of("video.published"), eventId, message -> {
+            message.put("schemaVersion", 3);
+            ((ObjectNode) message.get("payload")).putObject("addedInVersion3").putArray("nested").add(1).add(2);
+        });
         Map<String, String> attributes = Map.of("type", "video.published", "schemaVersion", "3",
                 "eventId", eventId.toString());
+
         assertThat(dispatcher.dispatch(EVENTS, attributes, body)).isEqualTo(Result.OK);
-        assertThat(((Envelope) notices.calls.getFirst()[0]).schemaVersion()).isEqualTo(3);
-        assertThat(notices.calls.getFirst()[1]).isEqualTo(new VideoPublished(videoId, "Intro"));
+        assertThat(((Envelope<?>) notices.calls.getFirst()).schemaVersion()).isEqualTo(3);
     }
 
     @Test
     void theSameEventTwiceIsADuplicate() {
         UUID eventId = UUID.randomUUID();
-        String body = envelope(eventId, "video.published", "{\"videoId\":\"" + UUID.randomUUID() + "\"}");
+        String body = example("video.published", eventId);
         assertThat(dispatcher.dispatch(EVENTS, attributes("video.published", eventId), body)).isEqualTo(Result.OK);
         assertThat(dispatcher.dispatch(EVENTS, attributes("video.published", eventId), body))
                 .isEqualTo(Result.DUPLICATE);
@@ -175,20 +190,21 @@ class ListenerDispatcherTest {
     @Test
     void aJobOrResultMessageIsTheBodyItselfWithoutAnEnvelope() {
         UUID eventId = UUID.randomUUID();
-        UUID videoId = UUID.randomUUID();
-        String body = "{\"videoId\":\"" + videoId + "\",\"status\":\"READY\"}";
-        assertThat(dispatcher.dispatch(RESULTS, attributes("video.processed", eventId), body)).isEqualTo(Result.OK);
-        assertThat(dispatcher.dispatch(RESULTS, attributes("video.processed", eventId), body)).isEqualTo(Result.OK);
-        assertThat(notices.calls).extracting(call -> call[0])
-                .containsExactly(new VideoProcessed(videoId, "READY"), new VideoProcessed(videoId, "READY"));
+        String body = EventExamples.of("processing.result");
+        ProcessingResult expected = LENIENT.readValue(body, ProcessingResult.class);
+
+        assertThat(dispatcher.dispatch(RESULTS, attributes("processing.result", eventId), body)).isEqualTo(Result.OK);
+        assertThat(dispatcher.dispatch(RESULTS, attributes("processing.result", eventId), body)).isEqualTo(Result.OK);
+        assertThat(notices.calls).containsExactly(expected, expected);
+        assertThat(expected.outcome()).isEqualTo(ProcessingResult.Outcome.DONE);
         assertThat(count("processed_events")).as("dedupe = false").isZero();
     }
 
     @Test
     void aTypeWithoutAHandlerIsReportedNotRun() {
         UUID eventId = UUID.randomUUID();
-        assertThat(dispatcher.dispatch(EVENTS, attributes("video.renamed", eventId),
-                envelope(eventId, "video.renamed", "{}"))).isEqualTo(Result.NO_HANDLER);
+        assertThat(dispatcher.dispatch(EVENTS, attributes("video.upload_completed", eventId),
+                example("video.upload_completed", eventId))).isEqualTo(Result.NO_HANDLER);
         assertThat(count("processed_events")).isZero();
     }
 
@@ -196,7 +212,7 @@ class ListenerDispatcherTest {
     void aHandlersCheckedExceptionRollsBackAndReachesTheCaller() {
         UUID eventId = UUID.randomUUID();
         assertThatThrownBy(() -> dispatcher.dispatch(EVENTS, attributes("video.deleted", eventId),
-                envelope(eventId, "video.deleted", "{}")))
+                example("video.deleted", eventId)))
                 .isInstanceOf(UndeclaredThrowableException.class).hasCauseInstanceOf(IOException.class);
         assertThat(count("processed_events")).isZero();
     }
@@ -204,7 +220,7 @@ class ListenerDispatcherTest {
     @Test
     void messagesThatCanNotBeReadAreBrokenAndNeverHandled() {
         UUID eventId = UUID.randomUUID();
-        String good = envelope(eventId, "video.published", "{\"videoId\":\"" + UUID.randomUUID() + "\"}");
+        String good = example("video.published", eventId);
         Map<String, String> ok = attributes("video.published", eventId);
 
         assertBroken(Map.of("eventId", eventId.toString()), good, "no type attribute");
@@ -212,10 +228,14 @@ class ListenerDispatcherTest {
         assertBroken(Map.of("type", "video.published", "eventId", "42"), good, "not a UUID");
         assertBroken(ok, "not json at all", "can't be read");
         assertBroken(ok, "[1, 2]", "not an Envelope");
-        assertBroken(ok, good.replace("\"aggregateId\"", "\"otherId\""), "no aggregateId");
-        assertBroken(ok, good.replace("\"payload\":{", "\"payload\":null,\"x\":{"), "no payload");
+        assertBroken(ok, example(good, null, message -> message.remove("aggregateId")), "no aggregateId");
+        assertBroken(ok, example(good, null, message -> message.putNull("payload")), "no payload");
         assertBroken(attributes("video.published", UUID.randomUUID()), good, "differs from the message attributes");
-        assertBroken(ok, envelope(eventId, "video.published", "{\"videoId\":\"not-a-uuid\"}"), "can't be read");
+        assertBroken(ok, example(good, null, message ->
+                ((ObjectNode) message.get("payload")).put("videoId", "not-a-uuid")), "can't be read");
+        // A required number the record can't do without (a long) is missing: the message can't be read.
+        assertBroken(ok, example(good, null, message ->
+                ((ObjectNode) message.get("payload")).remove("channelNameVersion")), "can't be read");
 
         assertThat(notices.calls).isEmpty();
         assertThat(count("processed_events")).isZero();

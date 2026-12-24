@@ -10,6 +10,7 @@ description = "SPARTA platform listener"
 
 dependencies {
     api(project(":libs:platform-starter"))  // Ids, the lenient JSON mapper, the request id of the log context
+    api(project(":libs:contracts-events"))  // Envelope<T>, the payload records, EventTypes and Channels (CON-01)
     api(libs.spring.jdbc)                   // the processed_events insert and the handler's transaction
     implementation(libs.slf4j.api)
     // The nightly purge of processed_events (PLT-07's PurgeJob); brings db/jobs (job_lock) along.
@@ -35,6 +36,7 @@ dependencies {
     // End to end: PLT-04's outbox is the real sender (outbox → relay → SNS → SQS → this listener).
     testImplementation(project(":libs:platform-outbox"))
     testImplementation(libs.spring.cloud.aws.starter.sns)
+    testImplementation(project(":libs:contracts-test"))   // EventExamples: real messages of events.yaml (CON-01)
     testRuntimeOnly(libs.postgresql)
 }
 

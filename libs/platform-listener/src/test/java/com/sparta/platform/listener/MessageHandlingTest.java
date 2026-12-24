@@ -15,14 +15,19 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 
+import com.sparta.contracts.events.AccountCreated;
+import com.sparta.contracts.events.AccountRenamed;
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.test.EventExamples;
 import com.sparta.platform.listener.MessageHandling.Decision;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Delete or keep, and what is logged (PLT-05 sub-problem 3: the "receive-count to DLQ logging" unit test). No
@@ -54,12 +59,12 @@ class MessageHandlingTest {
     }
 
     static class Handlers {
-        @SpartaListener(queue = QUEUE, type = "account.created", dedupe = false)
-        void onCreated(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = QUEUE, type = EventTypes.Names.ACCOUNT_CREATED, dedupe = false)
+        void onCreated(Envelope<AccountCreated> event) {
         }
 
-        @SpartaListener(queue = QUEUE, type = "account.renamed", dedupe = false)
-        void onRenamed(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = QUEUE, type = EventTypes.Names.ACCOUNT_RENAMED, dedupe = false)
+        void onRenamed(Envelope<AccountRenamed> event) {
             throw new IllegalStateException("the copy table is locked");
         }
     }
@@ -91,11 +96,12 @@ class MessageHandlingTest {
         return Map.of("type", type, "schemaVersion", "1", "eventId", eventId.toString());
     }
 
+    /** The example of {@code type}, with SECRET in its payload (in username, where the type has one). */
     private static String envelope(UUID eventId, String type) {
-        return """
-                {"eventId":"%s","type":"%s","schemaVersion":1,"occurredAt":"2026-12-18T10:15:30.123Z",
-                 "aggregateId":"%s","aggregateVersion":1,"requestId":null,"payload":{"note":"%s"}}"""
-                .formatted(eventId, type, UUID.randomUUID(), SECRET);
+        return ListenerDispatcherTest.example(EventExamples.of(type), eventId, message -> {
+            ObjectNode payload = (ObjectNode) message.get("payload");
+            payload.put(payload.has("username") ? "username" : "note", SECRET);
+        });
     }
 
     private Decision handle(String type, int receiveCount) {

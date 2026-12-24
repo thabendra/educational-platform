@@ -22,6 +22,11 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.events.VideoDeleted;
+import com.sparta.contracts.events.VideoPublished;
+import com.sparta.contracts.test.EventExamples;
 import com.sparta.platform.jobs.JobContext;
 import com.sparta.platform.jobs.PurgeRegistration;
 import com.sparta.platform.jobs.PurgeRunner;
@@ -29,7 +34,6 @@ import com.sparta.platform.jobs.testing.PurgeChecks;
 
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -119,12 +123,12 @@ class ListenerCleanupAndMetricsTest {
     // ── Metrics ─────────────────────────────────────────────────────────────────────────────────────────
 
     static class Handlers {
-        @SpartaListener(queue = QUEUE, type = "video.published")
-        void onPublished(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = QUEUE, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<VideoPublished> event) {
         }
 
-        @SpartaListener(queue = QUEUE, type = "video.deleted")
-        void onDeleted(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = QUEUE, type = EventTypes.Names.VIDEO_DELETED)
+        void onDeleted(Envelope<VideoDeleted> event) {
             throw new IllegalStateException("a bug");
         }
     }
@@ -135,7 +139,11 @@ class ListenerCleanupAndMetricsTest {
         return Double.parseDouble(m.group(1));
     }
 
+    /** The example of a type of events.yaml; a made-up type (no handler) gets an Envelope with an empty payload. */
     private static String envelope(UUID eventId, String type) {
+        if (EventExamples.types().contains(type)) {
+            return ListenerDispatcherTest.example(type, eventId);
+        }
         return """
                 {"eventId":"%s","type":"%s","schemaVersion":1,"occurredAt":"2026-12-18T10:15:30.123Z",
                  "aggregateId":"%s","aggregateVersion":1,"requestId":null,"payload":{}}"""

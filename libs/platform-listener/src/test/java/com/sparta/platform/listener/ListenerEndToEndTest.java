@@ -3,6 +3,7 @@ package com.sparta.platform.listener;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +33,10 @@ import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import com.sparta.contracts.events.Channels;
+import com.sparta.contracts.events.Envelope;
+import com.sparta.contracts.events.EventTypes;
+import com.sparta.contracts.events.VideoPublished;
 import com.sparta.platform.outbox.Outbox;
 import com.sparta.platform.web.RequestIds;
 
@@ -51,7 +56,6 @@ import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.MessageAttributeValue;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 import software.amazon.awssdk.services.sqs.model.SendMessageBatchRequestEntry;
-import tools.jackson.databind.JsonNode;
 
 /**
  * PLT-04 and PLT-05 together, as two services run them: Spring Boot with the platform starter (the catalogue's
@@ -69,8 +73,7 @@ import tools.jackson.databind.JsonNode;
 @Testcontainers
 class ListenerEndToEndTest {
 
-    private static final String TOPIC = "topic:sparta-video-events";
-    private static final String QUEUE = "sparta-chat--video-events";
+    private static final String QUEUE = Channels.CHAT_VIDEO_EVENTS;
     private static final InMemorySpanExporter SPANS = InMemorySpanExporter.create();
 
     @Container
@@ -97,11 +100,11 @@ class ListenerEndToEndTest {
             this.jdbc = jdbc;
         }
 
-        @SpartaListener(queue = QUEUE, type = "video.published")
-        void onPublished(Envelope envelope, JsonNode payload) {
+        @SpartaListener(queue = Channels.CHAT_VIDEO_EVENTS, type = EventTypes.Names.VIDEO_PUBLISHED)
+        void onPublished(Envelope<VideoPublished> event) {
             jdbc.update("INSERT INTO chat_video_test (event_id, video_id) VALUES (?, ?)",
-                    envelope.eventId(), payload.get("videoId").asString());
-            seen.add(new Seen(envelope.eventId(), MDC.get(RequestIds.MDC_KEY),
+                    event.eventId(), event.payload().videoId().toString());
+            seen.add(new Seen(event.eventId(), MDC.get(RequestIds.MDC_KEY),
                     Span.current().getSpanContext().getTraceId()));
         }
     }
@@ -187,10 +190,12 @@ class ListenerEndToEndTest {
         MDC.clear();
     }
 
-    /** Video's side: a change and its event, in one transaction. */
+    /** Video's side: a change and its event, in one transaction, sent the typed way (CON-01). */
     private UUID publishVideo() {
-        return transaction.execute(status -> outbox.add(TOPIC, "video.published", 1, UUID.randomUUID(), 0,
-                Map.of("videoId", UUID.randomUUID().toString(), "title", "Intro")));
+        UUID videoId = UUID.randomUUID();
+        return transaction.execute(status -> outbox.add(EventTypes.VIDEO_PUBLISHED, videoId, 0,
+                new VideoPublished(videoId, UUID.randomUUID(), "Tech Talks", 1, "Intro", "D", "thumb.jpg", 61,
+                        Instant.parse("2026-12-24T10:00:00Z"))));
     }
 
     private long count(String sql, Object... args) {
@@ -313,10 +318,7 @@ class ListenerEndToEndTest {
         List<SendMessageBatchRequestEntry> batch = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             UUID eventId = UUID.randomUUID();
-            String body = """
-                    {"eventId":"%s","type":"video.published","schemaVersion":1,"occurredAt":"2026-12-18T10:15:30.123Z",
-                     "aggregateId":"%s","aggregateVersion":0,"requestId":null,"payload":{"videoId":"%s"}}"""
-                    .formatted(eventId, UUID.randomUUID(), UUID.randomUUID());
+            String body = ListenerDispatcherTest.example("video.published", eventId);
             Map<String, MessageAttributeValue> attributes = new HashMap<>();
             attributes.put("type", MessageAttributeValue.builder().dataType("String").stringValue("video.published")
                     .build());

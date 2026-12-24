@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.sparta.contracts.events.Envelope;
+
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,8 +17,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <ol>
  *   <li>the type and eventId come from the message attributes (the same ones the SNS filters and the dedupe use);</li>
  *   <li>the handler is looked up by (queue, type);</li>
- *   <li>the body is read with the lenient mapper: an Envelope and its payload for event queues, the message itself for
- *       job and result queues;</li>
+ *   <li>the body is read with the lenient mapper: the generated {@code Envelope<payload record>} for event queues,
+ *       the message itself for job and result queues (CON-01);</li>
  *   <li>the handler runs through {@link HandlerRunner}: marked first, in one transaction.</li>
  * </ol>
  * A message that can't be read (no type or eventId attribute, not JSON, a missing Envelope field, an Envelope that
@@ -73,15 +75,15 @@ final class ListenerDispatcher {
         }
 
         JavaType payloadType = mapper.getTypeFactory().constructType(handler.payloadType());
-        Object[] arguments;
-        Envelope envelope = null;
+        Envelope<?> envelope = null;
+        Object argument;
         if (handler.withEnvelope()) {
-            Envelope read = envelope(body, type, eventId);
-            envelope = read;
-            arguments = new Object[] {read, read(() -> mapper.convertValue(read.payload(), payloadType))};
+            envelope = envelope(body, type, eventId, payloadType);
+            argument = envelope;
         } else {
-            arguments = new Object[] {read(() -> mapper.readValue(body, payloadType))};
+            argument = read(() -> mapper.readValue(body, payloadType));
         }
+        Object[] arguments = {argument};
 
         // The request's trace and requestId follow the handler, its after-commit work and its logs (AC-12).
         try (var handling = tracing.open(queue, attributes, envelope, eventId)) {
@@ -107,7 +109,8 @@ final class ListenerDispatcher {
         }
     }
 
-    private Envelope envelope(String body, String type, UUID eventId) {
+    /** The body as the generated Envelope with its payload read into the handler's record (CON-01). */
+    private Envelope<?> envelope(String body, String type, UUID eventId, JavaType payloadType) {
         JsonNode tree = read(() -> mapper.readTree(body));
         if (tree == null || !tree.isObject()) {
             throw new BrokenMessage("the body is not an Envelope object");
@@ -118,7 +121,8 @@ final class ListenerDispatcher {
                 throw new BrokenMessage("the Envelope has no " + field);
             }
         }
-        Envelope envelope = read(() -> mapper.treeToValue(tree, Envelope.class));
+        JavaType envelopeType = mapper.getTypeFactory().constructParametricType(Envelope.class, payloadType);
+        Envelope<?> envelope = read(() -> mapper.treeToValue(tree, envelopeType));
         if (!eventId.equals(envelope.eventId()) || !type.equals(envelope.type())) {
             throw new BrokenMessage("the Envelope's eventId or type differs from the message attributes");
         }

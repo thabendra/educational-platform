@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.slf4j.MDC;
 
+import com.sparta.contracts.events.Envelope;
 import com.sparta.platform.web.RequestIds;
 
 import io.opentelemetry.api.OpenTelemetry;
@@ -62,7 +63,7 @@ final class ListenerTracing {
     }
 
     /** Opens the log context and the span of one message; close it when the handling ends. */
-    Handling open(String queue, Map<String, String> attributes, Envelope envelope, UUID eventId) {
+    Handling open(String queue, Map<String, String> attributes, Envelope<?> envelope, UUID eventId) {
         String previousRequestId = MDC.get(RequestIds.MDC_KEY);
         String previousEventId = MDC.get(EVENT_ID);
         MDC.put(EVENT_ID, eventId.toString());
