@@ -156,7 +156,7 @@ bootstrap_databases() {
 }
 step "databases and users" bootstrap_databases
 
-# ── 7. LocalStack base resources with tflocal: buckets, SES sender, KMS key. ──────────────────
+# ── 7. LocalStack resources with tflocal: buckets, SES sender, KMS key, topics and queues. ──
 apply_terraform() {
   (
     cd "$TERRAFORM_DIR"

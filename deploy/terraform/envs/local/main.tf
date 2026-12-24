@@ -1,6 +1,6 @@
 # The base LocalStack resources (PLT-02 step 7), applied with tflocal by deploy/local/scripts/up.sh.
 # tflocal points the AWS provider at LocalStack (http://localhost:4566) with the fake key test/test;
-# no real AWS resource is ever created (CR-01). Shared modules: s3 (PLT-10); topics and queues come with PLT-12.
+# no real AWS resource is ever created (CR-01). Shared modules: s3 (PLT-10), messaging (PLT-12).
 
 terraform {
   required_version = ">= 1.17.0"
@@ -49,6 +49,17 @@ moved {
   to   = module.s3.aws_s3_bucket.media
 }
 
+# Every topic, queue, subscription and DLQ, the same as on AWS (PLT-12): LocalStack's account and the local key.
+# Their policies are created too, but LocalStack enforces none of them, and there are no IAM roles or kms module here
+# for the iam_statements and key_grants outputs: the AWS plan checks those. LocalStack keeps no data, so after a
+# restart the next apply finds the queues gone and creates them again (prevent_destroy only stops a delete).
+module "messaging" {
+  source      = "../../modules/messaging"
+  kms_key_arn = aws_kms_key.sparta.arn
+  region      = var.region
+  account_id  = "000000000000" # LocalStack's account
+}
+
 # The sender address of every SPARTA email. LocalStack marks it verified at once.
 resource "aws_ses_email_identity" "sender" {
   email = "no-reply@sparta.test"
@@ -70,6 +81,10 @@ output "buckets" {
 
 output "ses_sender" {
   value = aws_ses_email_identity.sender.email
+}
+
+output "queue_urls" {
+  value = module.messaging.queue_urls
 }
 
 output "kms_alias" {

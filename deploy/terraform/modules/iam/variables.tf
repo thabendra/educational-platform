@@ -78,8 +78,13 @@ variable "zone_arn" {
   type        = string
 }
 
-variable "messaging_policies" {
-  description = "role => extra policy JSON for its topics and queues (PLT-12 fills it; keda gets GetQueueAttributes here)"
-  type        = map(string)
-  default     = {}
+variable "messaging_statements" {
+  description = "role => its statements for topics, queues and the data key: the messaging module's iam_statements (PLT-12). Statements, not JSON, so plan-summary.py can read them in the plan (AC-5)"
+  type = map(list(object({
+    sid       = string
+    actions   = list(string)
+    resources = list(string)
+    condition = list(object({ test = string, variable = string, values = list(string) }))
+  })))
+  default = {}
 }

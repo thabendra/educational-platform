@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads the offline plans (terraform show -json) and checks them (PLT-10 AC-2, AC-6 to AC-9, AC-11).
+"""Reads the offline plans (terraform show -json) and checks them (PLT-10 AC-2, AC-6 to AC-9, AC-11; PLT-12 AC-5 to AC-8).
 
     python3 deploy/ci/plan-summary.py [--summary FILE] PLAN.json...        (terraform-check.sh passes every env)
 
@@ -15,6 +15,13 @@ stateful resource (database, cache, bucket, KMS key; AC-7). aws.json, the plan o
   AC-9   the media bucket: versioning, noncurrent versions expire after 7 days, read only by the media distribution
   AC-11  the web distribution: origin web-origin.<domain> with the secret header, only /_next/static/* cached, no
          response-headers policy
+  PLT-12 messaging, against modules/messaging/topology.json (who sends and who reads):
+  AC-5   each role publishes, sends and receives exactly on its own topics and queues; no sns/sqs wildcard
+  AC-6   each topic policy allows only its sender's role; each consumer queue only its topic, each work queue only
+         its sender's role
+  AC-7   every topic and queue of the topology is planned and encrypted with the data key, which SNS and SQS may use
+         only for these resources (aws:SourceArn)
+  AC-8   each queue's and DLQ's retention is the topology's (consumer queues 4 days, 345600 s)
 Values are never printed (the plan holds generated passwords as unknown or sensitive); only names and counts.
 Exit code 1 when a check fails.
 """
@@ -348,6 +355,168 @@ def check_web(plan):  # AC-11
     return problems
 
 
+# ── Messaging (PLT-12): topology.json is the truth of who sends and who reads ──────────────────────────────────
+
+TOPOLOGY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "terraform", "modules", "messaging",
+                        "topology.json")
+RECEIVE = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]
+MESSAGING_ARN = re.compile(r"^arn:[^:]+:(?P<service>sns|sqs):[^:]+:\d{12}:(?P<name>[^:]+)$")
+TOPIC_POLICY = 'module.messaging.aws_sns_topic_policy.topic["{}"]'
+QUEUE_POLICY = 'module.messaging.aws_sqs_queue_policy.queue["{}"]'
+DATA_KEY_POLICY = "module.kms.data.aws_iam_policy_document.data"
+DATA_KEY = "module.kms.data_key_arn"
+
+
+def load_topology(path=TOPOLOGY):
+    with open(path, encoding="utf-8") as text:
+        return json.load(text)
+
+
+def messaging_grants(topology):
+    """{role: {(action lower-cased, topic or queue name)}}: what the topology gives each role, and nothing more."""
+    grants = collections.defaultdict(set)
+    for t in topology["topics"]:
+        grants[t["sender"]].add(("sns:publish", t["name"]))
+    for q in topology["queues"]:
+        grants[q["consumer"]].update((a.lower(), q["name"]) for a in RECEIVE)
+        if q["topic"] is None:
+            grants[q["sender"]].add(("sqs:sendmessage", q["name"]))
+            if q["consumer"] == "worker":  # the module's rule: KEDA scales the Worker on its work queue
+                grants["keda"].add(("sqs:getqueueattributes", q["name"]))
+    return grants
+
+
+def check_messaging_iam(plan, topology):  # AC-5
+    """Each role publishes, sends and receives exactly where topology.json says: no more (another service's topic or
+    queue, a wildcard) and no less (a missing grant drops messages without a word on AWS)."""
+    problems, found = [], collections.defaultdict(set)
+    for role, statements in sorted(role_permissions(plan).items()):
+        for s in statements or []:  # None: check_iam reports it
+            if s["effect"] != "Allow":
+                continue
+            where = f"role {role}, statement {s['sid'] or '(no sid)'}"
+            for action in s["actions"]:
+                service = action.split(":", 1)[0].lower()
+                if action == "*" or service in ("sns", "sqs") and "*" in action:
+                    problems.append(f"AC-5: {where}: {action} (only named sns/sqs actions)")
+                    continue
+                if service not in ("sns", "sqs"):
+                    continue
+                for resource in s["resources"]:
+                    m = MESSAGING_ARN.match(resource or "")
+                    if not m or m.group("service") != service:
+                        problems.append(f"AC-5: {where}: {action} on {resource or 'a resource known after apply'}, "
+                                        f"not a {service} resource of the topology")
+                    else:
+                        found[role].add((action.lower(), m.group("name")))
+    wanted = messaging_grants(topology)
+    for role in sorted(set(wanted) | set(found)):
+        for action, name in sorted(found[role] - wanted[role]):
+            problems.append(f"AC-5: role {role} may {action} on {name}, which topology.json doesn't give it")
+        for action, name in sorted(wanted[role] - found[role]):
+            problems.append(f"AC-5: role {role} lacks {action} on {name} (topology.json gives it)")
+    return problems
+
+
+def _policy(plan, address):
+    """The parsed JSON of a planned resource policy, or None."""
+    after, _ = plan.after(address)
+    return json.loads(after["policy"]) if after and after.get("policy") else None
+
+
+def _one_writer(policy, action, principal, key, arn_pattern):
+    """True when the policy has exactly one statement: Allow action by principal, condition ArnEquals key."""
+    statements = _listify((policy or {}).get("Statement"))
+    if len(statements) != 1:
+        return False
+    s = statements[0]
+    values = _listify((s.get("Condition") or {}).get("ArnEquals", {}).get(key))
+    return (s.get("Effect") == "Allow" and _listify(s.get("Action")) == [action] and s.get("Principal") == principal
+            and len(s.get("Condition") or {}) == 1 and len(values) == 1 and bool(re.fullmatch(arn_pattern, values[0])))
+
+
+def check_messaging_policies(plan, topology):  # AC-6 and the topic policies
+    problems = []
+    for t in topology["topics"]:
+        policy = _policy(plan, TOPIC_POLICY.format(t["name"]))
+        root = {"AWS": f"arn:aws:iam::{_account(policy)}:root"}
+        if not _one_writer(policy, "sns:Publish", root, "aws:PrincipalArn",
+                           rf"arn:aws:iam::\d{{12}}:role/sparta-{re.escape(t['sender'])}"):
+            problems.append(f"AC-6: the topic policy of {t['name']} must allow sns:Publish only to the role "
+                            f"sparta-{t['sender']}")
+    for q in topology["queues"]:
+        policy = _policy(plan, QUEUE_POLICY.format(q["name"]))
+        if q["topic"] is not None:
+            ok = _one_writer(policy, "sqs:SendMessage", {"Service": "sns.amazonaws.com"}, "aws:SourceArn",
+                             rf"arn:aws:sns:[^:]+:\d{{12}}:{re.escape(q['topic'])}")
+            wanted = f"SendMessage only from its topic {q['topic']}"
+        else:
+            root = {"AWS": f"arn:aws:iam::{_account(policy)}:root"}
+            ok = _one_writer(policy, "sqs:SendMessage", root, "aws:PrincipalArn",
+                             rf"arn:aws:iam::\d{{12}}:role/sparta-{re.escape(q['sender'])}")
+            wanted = f"SendMessage only from the role sparta-{q['sender']}"
+        if not ok:
+            problems.append(f"AC-6: the queue policy of {q['name']} must allow {wanted}")
+    return problems
+
+
+def _account(policy):
+    """The account in a policy's Resource ARN (the account root it may name as principal)."""
+    for s in _listify((policy or {}).get("Statement")):
+        m = re.match(r"^arn:[^:]+:[^:]+:[^:]+:(\d{12}):", str(s.get("Resource", "")))
+        if m:
+            return m.group(1)
+    return "?"
+
+
+def check_messaging_encryption(plan, topology):  # AC-7
+    problems = []
+    names = {"aws_sns_topic": {t["name"] for t in topology["topics"]},
+             "aws_sqs_queue": {q["name"] for q in topology["queues"]} | {q["dlq"] for q in topology["queues"]}}
+    for resource_type, wanted in names.items():
+        found = set()
+        for c in plan.planned(resource_type):
+            if not c["address"].startswith("module.messaging."):
+                continue
+            after, unknown = c["change"].get("after") or {}, c["change"].get("after_unknown") or {}
+            found.add(after.get("name"))
+            if not (after.get("kms_master_key_id") or unknown.get("kms_master_key_id") is True):
+                problems.append(f"AC-7: {c['address']} is not encrypted with a KMS key")
+        if found != wanted:
+            missing, extra = sorted(wanted - found), sorted(found - wanted, key=str)
+            problems.append(f"AC-7: {resource_type} in module.messaging differ from topology.json"
+                            + (f"; missing {', '.join(missing)}" if missing else "")
+                            + (f"; not in it {', '.join(map(str, extra))}" if extra else ""))
+    passed = (plan.configuration.get("root_module", {}).get("module_calls", {}).get("messaging", {})
+              .get("expressions", {}).get("kms_key_arn", {}).get("references", []))
+    if DATA_KEY not in passed:
+        problems.append(f"AC-7: module.messaging's kms_key_arn must be {DATA_KEY}")
+    statements = plan.statements(DATA_KEY_POLICY)
+    for service in ("sns.amazonaws.com", "sqs.amazonaws.com"):
+        grants = [s for s in statements or [] if s["effect"] == "Allow" and s["principals"] == [("Service", [service])]]
+        if len(grants) != 1 or grants[0]["conditions"] != [("ArnEquals", "aws:SourceArn")]:
+            problems.append(f"AC-7: the data key policy must let {service} use the key, limited by ArnEquals "
+                            "aws:SourceArn to the topics and queues")
+    return problems
+
+
+def check_messaging_retention(plan, topology):  # AC-8
+    problems = []
+    for q in topology["queues"]:
+        for kind, wanted in (("queue", q["retention_sec"]), ("dlq", q["dlq_retention_sec"])):
+            address = f'module.messaging.aws_sqs_queue.{kind}["{q['name']}"]'
+            after, _ = plan.after(address)
+            got = (after or {}).get("message_retention_seconds")
+            if got != wanted:
+                problems.append(f"AC-8: {address} keeps messages {got} s, topology.json says {wanted} s")
+    return problems
+
+
+def check_messaging(plan, topology):
+    return (check_messaging_iam(plan, topology) + check_messaging_policies(plan, topology)
+            + check_messaging_encryption(plan, topology) + check_messaging_retention(plan, topology))
+
+
 # ── Output ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -376,6 +545,7 @@ def check(name, doc):
         problems += check_expected(plan)
         iam, upstream = check_iam(plan)
         problems += iam + check_eviction(plan) + check_media(plan) + check_web(plan)
+        problems += check_messaging(plan, load_topology())
     return problems, upstream, plan
 
 

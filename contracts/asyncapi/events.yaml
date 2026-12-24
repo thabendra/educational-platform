@@ -2,6 +2,8 @@
 # Changes are add-only: a new payload field goes in without `required`, and the event's schemaVersion const goes up
 # by 1 (once per merged change). A breaking change is a new type <name>.v2; when the old one is no longer sent, remove
 # it and list it in x-retired at the end. CI validates this file (AsyncAPI CLI) and compares it with main.
+# Topics and queues are created from the channels (PLT-12): x-sender names who sends to a topic or work queue,
+# x-consumer who reads a queue; deploy/ci/gen-messaging.py turns them into Terraform's topology.json.
 asyncapi: 3.0.0
 info:
   title: SPARTA events and queues
@@ -28,6 +30,7 @@ channels:
   accountEvents:
     address: sparta-account-events
     title: Account events (topic)
+    x-sender: account
     messages:
       account_created:
         $ref: '#/components/messages/account_created'
@@ -49,6 +52,7 @@ channels:
   videoEvents:
     address: sparta-video-events
     title: Video events (topic)
+    x-sender: video
     messages:
       video_published:
         $ref: '#/components/messages/video_published'
@@ -70,6 +74,7 @@ channels:
   engagementEvents:
     address: sparta-engagement-events
     title: Engagement events (topic)
+    x-sender: engagement
     messages:
       engagement_counts:
         $ref: '#/components/messages/engagement_counts'
@@ -91,6 +96,7 @@ channels:
   chatEvents:
     address: sparta-chat-events
     title: Chat events (topic)
+    x-sender: chat
     messages:
       chat_invite_created:
         $ref: '#/components/messages/chat_invite_created'
@@ -578,6 +584,7 @@ channels:
   jobsQueue:
     address: sparta-jobs
     title: Processing jobs (Video → Worker)
+    x-sender: video
     messages:
       processVideo:
         $ref: '#/components/messages/processVideo'
@@ -607,6 +614,7 @@ channels:
   resultsQueue:
     address: sparta-results
     title: Processing results (Worker → Video)
+    x-sender: worker
     messages:
       processingResult:
         $ref: '#/components/messages/processingResult'
@@ -1927,3 +1935,7 @@ components:
 # Types replaced by a .v2 and no longer sent; removing a message is breaking unless it is listed here with its date:
 #   - {type: video.published, retiredOn: 2027-03-01, replacedBy: video.published.v2}
 x-retired: []
+# Queues removed from the contract (PLT-12). A removed or renamed queue is deleted with every message still in it, so
+# deploy/ci/gen-messaging.py refuses it unless it is listed here once its queue and DLQ are empty:
+#   - {name: sparta-chat--video-events, retiredOn: 2027-03-01}
+x-retired-queues: []

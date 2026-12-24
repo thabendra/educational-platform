@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # envs/local is repeatable (PLT-10 AC-5, NFR-MA-07): apply it with tflocal on a fresh LocalStack, then plan again;
-# the second plan must show no changes. Runs in infra.yml and on a laptop:
+# the second plan must show no changes. Then messaging-check.py proves the topics and queues on that LocalStack
+# (PLT-12 AC-2, AC-3, AC-4; needs the AWS CLI). Runs in infra.yml and on a laptop:
 #
 #   deploy/ci/terraform-local-check.sh
 #
@@ -63,4 +64,9 @@ case $status in
 $(sed -n '/^\$ tflocal plan/,$p' "$log")" ;;
   *) report 1 "$(cat "$log")" ;;
 esac
-[ "$status" = 0 ]
+[ "$status" = 0 ] || exit 1
+
+# PLT-12: the messaging topology behaves as topology.json says (filters, raw delivery, redrive), on this LocalStack.
+py=python3
+"$py" -c "import sys" 2>/dev/null || py=python
+"$py" "$ROOT/deploy/ci/messaging-check.py" --endpoint "$AWS_ENDPOINT_URL" ${SUMMARY:+--summary "$SUMMARY"}

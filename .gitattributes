@@ -6,4 +6,5 @@
 *.yaml text eol=lf
 *.yml text eol=lf
 *.tf text eol=lf
+deploy/terraform/modules/messaging/topology.json text eol=lf
 *.env text eol=lf
