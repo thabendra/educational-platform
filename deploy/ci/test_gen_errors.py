@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _spec = importlib.util.spec_from_file_location("gen_errors", os.path.join(ROOT, "deploy", "ci", "gen-errors.py"))
@@ -152,7 +153,8 @@ paths:
         self.assertTrue(any("READ_ONLY: WebSocket (missing from chat-websocket.yaml)" in p for p in found))
 
 
-class Check(unittest.TestCase):   # AC-1
+class ContractsCopy(unittest.TestCase):
+    """A copy of the real contracts folder to change, and gen-errors.py --check on it. No tests of its own."""
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -167,6 +169,9 @@ class Check(unittest.TestCase):   # AC-1
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             status = gen.main(["--check", "--contracts", self.contracts])
         return status, err.getvalue()
+
+
+class Check(ContractsCopy):   # AC-1
 
     def test_todays_contracts_pass_and_the_committed_catalogue_is_up_to_date(self):
         self.assertEqual((0, ""), self.check())
@@ -191,6 +196,76 @@ class Check(unittest.TestCase):   # AC-1
 
         self.assertEqual(1, status)
         self.assertIn("BRAND_NEW_CODE is used (REST GET /v1/x) but has no row", err)
+
+
+_bspec = importlib.util.spec_from_file_location(
+    "error_catalogue_breaking", os.path.join(ROOT, "deploy", "ci", "error-catalogue-breaking.py"))
+breaking = importlib.util.module_from_spec(_bspec)
+_bspec.loader.exec_module(breaking)
+
+
+class RemovingACode(ContractsCopy):   # AC-2: a pull request that removes USERNAME_TAKEN, on the real contracts
+
+    CODE = "USERNAME_TAKEN"
+
+    def setUp(self):
+        super().setUp()
+        self.main_catalogue = os.path.join(ROOT, "contracts", "errors", "error-catalogue.yaml")   # what main has
+
+    def edit(self, name, old, new):
+        path = os.path.join(self.contracts, name)
+        text = gen.read(path)
+        self.assertIn(old, text)
+        with io.open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text.replace(old, new))
+
+    def stop_using_it_in_the_contracts(self):
+        self.edit("graphql/account.graphqls", '@errors(codes: ["FIELD_INVALID", "USERNAME_TAKEN"])',
+                  '@errors(codes: ["FIELD_INVALID"])')
+        self.edit("openapi/account-api.yaml", '"409": [EMAIL_ALREADY_REGISTERED, USERNAME_TAKEN]',
+                  '"409": [EMAIL_ALREADY_REGISTERED]')
+        self.edit("openapi/account-api.yaml", '        "409": [USERNAME_TAKEN]\n', "")
+
+    def regenerate(self):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return gen.main(["--contracts", self.contracts])
+
+    def breaking_check(self):
+        summary = os.path.join(self.dir, "summary.md")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            status = breaking.main(["--base", self.main_catalogue, "--summary", summary,
+                                    "--head", os.path.join(self.contracts, "errors", "error-catalogue.yaml")])
+        return status, gen.read(summary)
+
+    def test_deleting_only_the_row_fails_the_rules_check(self):
+        rows = {c: r for c, r in gen.E.items() if c != self.CODE}
+        with unittest.mock.patch.dict(gen.E, rows, clear=True):
+            status, err = self.check()
+
+        self.assertEqual(1, status)
+        self.assertIn("USERNAME_TAKEN is used (GraphQL updateProfile, REST POST /v1/signups", err)
+
+    def test_deleting_it_everywhere_passes_the_rules_but_the_breaking_check_fails(self):
+        self.stop_using_it_in_the_contracts()
+        rows = {c: r for c, r in gen.E.items() if c != self.CODE}
+        with unittest.mock.patch.dict(gen.E, rows, clear=True):
+            self.assertEqual(0, self.regenerate())
+            self.assertEqual((0, ""), self.check())   # nothing uses it, nothing misses it
+
+        status, summary = self.breaking_check()
+
+        self.assertEqual(1, status)   # only this check stands between the pull request and main
+        self.assertIn("`USERNAME_TAKEN`", summary)
+
+    def test_retiring_it_instead_passes_both(self):
+        self.stop_using_it_in_the_contracts()
+        http, grpc, msg, retry, notes = gen.E[self.CODE]
+        retired = (http, grpc, msg, retry, (notes + "; " if notes else "") + "retired 2026-12-25 (no longer used)")
+        with unittest.mock.patch.dict(gen.E, {self.CODE: retired}):
+            self.assertEqual(0, self.regenerate())
+            self.assertEqual((0, ""), self.check())
+
+        self.assertEqual(0, self.breaking_check()[0])   # old clients still find the code
 
 
 if __name__ == "__main__":
