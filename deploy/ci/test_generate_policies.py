@@ -74,6 +74,26 @@ class TableCheckTest(unittest.TestCase):
     def test_self_call(self):
         self.assertIn("account calls itself", self.problems(lambda t: t["calls"][2]["callers"].append("account")))
 
+    def test_self_call_said_with_a_reason_is_allowed(self):
+        t = copy.deepcopy(TABLE)
+        t["calls"][2]["callers"].append("account")
+        t["calls"][2].update({"self": True, "note": "the sample calls its own method"})
+        gp.check(t)   # no TableError
+
+    def test_self_call_needs_its_reason(self):
+        def no_note(t):
+            t["calls"][2]["callers"].append("account")
+            t["calls"][2]["self"] = True
+            t["calls"][2].pop("note", None)
+        self.assertIn("self: true needs a note", self.problems(no_note))
+
+    def test_self_true_needs_the_target_as_a_caller(self):
+        self.assertIn("is not one of its callers",
+                      self.problems(lambda t: t["calls"][2].update({"self": True, "note": "x"})))
+
+    def test_self_is_a_boolean(self):
+        self.assertIn("self is true or false", self.problems(lambda t: t["calls"][2].update({"self": "yes"})))
+
     def test_external_port_is_a_number(self):
         self.assertIn("external target's port is a number", self.problems(lambda t: t["calls"][3].update(port="redis")))
 

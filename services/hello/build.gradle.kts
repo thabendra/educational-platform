@@ -9,6 +9,7 @@ description = "SPARTA hello sample service"
 dependencies {
     implementation(project(":libs:platform-starter"))
     implementation(project(":libs:platform-jobs"))          // scheduled jobs: the sample purge (PLT-07)
+    implementation(project(":libs:platform-grpc-client"))   // GrpcClients: GET /hello/grpc calls HelloService (CON-02)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)

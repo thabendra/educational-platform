@@ -27,7 +27,8 @@ platform_ports: [management, 4191]
 
 # One row per target port. port: the container port's name (http 8080, grpc 9090) or a number for external targets.
 # protocol: HTTP/1 (REST, WebSocket, SSE) or gRPC. routes: path rules on that port; a request matching no route is
-# refused, so the generator adds a catch-all route for the row's callers.
+# refused, so the generator adds a catch-all route for the row's callers. self: true lets a target be its own caller,
+# on purpose and with a note saying why (without it, a service calling itself is refused as a slip).
 calls:
   - {target: gateway, port: http, protocol: HTTP/1, callers: [outside]}
   - {target: graphql, port: http, protocol: HTTP/1, callers: [gateway]}
@@ -47,6 +48,7 @@ calls:
   - {target: chat, port: grpc, protocol: gRPC, callers: [graphql]}
   - {target: notification, port: grpc, protocol: gRPC, callers: [graphql]}
   - {target: hello, port: http, protocol: HTTP/1, callers: [outside], note: "the sample service; /hello through ingress-nginx locally"}
+  - {target: hello, port: grpc, protocol: gRPC, callers: [hello], self: true, note: "CON-02: the sample calls its own HelloService through the mesh, as Chat calls Engagement"}
   # Outside the cluster: no policy is generated; the Secret (only these callers get gateway-redis) and the data
   # security group enforce it. Listed so the table stays the whole design.
   - {target: gateway-redis, port: 6379, external: true, callers: [gateway, graphql], note: "graphql only for @rateLimit counters under gql:rl: (A-36, BFF-01)"}

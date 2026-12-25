@@ -69,6 +69,13 @@ service-to-service:
     retry: {maxAttempts: 3, backoffMs: 1000, readsOnly: true}
     onFailure: RETRY_LATER
     why: a background job, nobody is waiting
+  - caller: hello
+    method: sparta.hello.v1.HelloService/SayHello
+    use: the sample's GET /hello/grpc, proving the gRPC path on kind (CON-02 done_when)
+    deadlineMs: 1000
+    retry: {maxAttempts: 2}
+    onFailure: FAIL_CLOSED           # refuse with SERVICE_UNAVAILABLE; the sample has nothing to show without it
+    why: a sample read, like a real service's check
 
 graphql-to-services:
   # GraphQL (BFF) calls every service. Per-field deadlines and fail-open fields are in the schema (@timeout);

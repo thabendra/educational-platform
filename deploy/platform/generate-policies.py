@@ -91,11 +91,20 @@ def check(table):
                 problems.append(f"{where}: protocol is one of {sorted(PROTOCOLS)}")
             if row.get("routes") and row.get("protocol") != "HTTP/1":
                 problems.append(f"{where}: routes need protocol HTTP/1")
+        # A service calling itself is a slip in the table, unless the row says so (self: true) and why (its note):
+        # the sample hello calls its own gRPC method through the mesh (CON-02).
+        own = row.get("self", False)
+        if not isinstance(own, bool):
+            problems.append(f"{where}: self is true or false")
+        elif own and target not in callers:
+            problems.append(f"{where}: self: true, but {target} is not one of its callers")
+        elif own and not row.get("note"):
+            problems.append(f"{where}: self: true needs a note saying why {target} calls itself")
         for c in callers:
             if c != OUTSIDE and c not in known:
                 problems.append(f"{where}: caller {c!r} is not in services")
-            if c == target:
-                problems.append(f"{where}: {c} calls itself")
+            if c == target and own is not True:
+                problems.append(f"{where}: {c} calls itself (if it should, say self: true and why in note)")
             if c == OUTSIDE and row.get("external"):
                 problems.append(f"{where}: an external target has no outside callers")
         paths = set()

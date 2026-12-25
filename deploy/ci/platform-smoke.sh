@@ -14,6 +14,7 @@
 #   AC-4   a pod in namespace default can't connect to hello; a pod in platform reaches hello's management port
 #   AC-6   draining the node of one hello pod keeps at least 1 Ready; the second comes back on the other node
 #   AC-7   100 requests/s through ingress-nginx while hello moves to a new digest: no request fails
+#   CON-02 GET /hello/grpc: hello calls its own HelloService through GrpcClients and the mesh; R logged on both sides
 #
 # Every check runs even after one fails; the script exits 1 if any failed. The smoke objects (label sparta.io/smoke)
 # go at the end and a drained node is uncordoned, so it can run on a laptop's cluster too. The smoke pods' calls
@@ -344,6 +345,26 @@ ac7_upgrade() {
     || { echo "hello does not run the new digest"; return 1; }
 }
 
+# ── CON-02. ───────────────────────────────────────────────────────────────────────────────────────────────────
+# hello's GET /hello/grpc calls its own HelloService/SayHello through GrpcClients: the Kubernetes Service hello:9090,
+# Linkerd (its Server hello-grpc lets only hello's identity in) and the policy's deadline. Through ingress-nginx with a
+# request id R: the answer comes back, and hello's logs show R on the calling side and on the serving side.
+con02_grpc() {
+  local id reply i logs
+  id="$("$PY" -c 'import uuid; print(uuid.uuid4())')"
+  for i in $(seq 1 10); do   # the first call after a rollout may meet a pod that is still connecting
+    reply="$(curl -fsS -H "X-Request-Id: $id" "http://localhost:8080/hello/grpc?name=smoke" 2>&1)" && break
+    sleep 3
+  done
+  echo "reply: $reply"
+  case "$reply" in *'"message":"Hello, smoke"'*) ;; *) echo "not Hello, smoke"; return 1 ;; esac
+  sleep 2   # the log lines reach kubectl a moment after the reply
+  logs="$(k -n sparta logs -l app.kubernetes.io/name=hello -c hello --tail=2000 --prefix 2>/dev/null | grep "$id")"
+  printf '%s\n' "$logs" | grep -q '"hello.grpc_called"' || { echo "no hello.grpc_called with request_id $id"; return 1; }
+  printf '%s\n' "$logs" | grep -q '"hello.grpc_served"' || { echo "no hello.grpc_served with request_id $id"; return 1; }
+  echo "request_id $id logged by the caller and by $(printf '%s\n' "$logs" | grep '"hello.grpc_served"' | cut -d']' -f1 | tr -d '[' | head -n 1)"
+}
+
 # ── Run. ──────────────────────────────────────────────────────────────────────────────────────────────────────
 say "platform smoke on $CONTEXT"
 check AC-1  "install.sh within 8 minutes, platform Available" ac1_install
@@ -353,6 +374,7 @@ check setup "smoke-grpc and its allowed calls" smoke_setup
 check AC-3  "the mesh refuses an unlisted caller (PERMISSION_DENIED)" ac3_mesh_policy
 check AC-2  "mTLS between meshed pods" ac2_mtls
 check AC-4  "NetworkPolicy refuses a pod outside the mesh" ac4_network_policy
+check CON-02 "hello calls its gRPC method through GrpcClients and the mesh" con02_grpc
 check AC-6  "a node drain keeps hello up" ac6_drain
 check AC-7  "no failed request during an upgrade at 100 rps" ac7_upgrade
 

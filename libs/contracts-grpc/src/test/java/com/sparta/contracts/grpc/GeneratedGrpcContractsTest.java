@@ -17,6 +17,7 @@ import com.sparta.contracts.engagement.v1.AreFriendsRequest;
 import com.sparta.contracts.engagement.v1.AreFriendsResponse;
 import com.sparta.contracts.engagement.v1.Engagement;
 import com.sparta.contracts.engagement.v1.FriendServiceGrpc;
+import com.sparta.contracts.hello.v1.Hello;
 import com.sparta.contracts.notification.v1.NotificationOuterClass;
 import com.sparta.contracts.video.v1.Video;
 import io.grpc.ManagedChannel;
@@ -52,7 +53,7 @@ class GeneratedGrpcContractsTest {
     /** The outer class of every proto file: Notification's is NotificationOuterClass (it has a message Notification). */
     private static final List<FileDescriptor> FILES = List.of(Common.getDescriptor(), Account.getDescriptor(),
             Video.getDescriptor(), Engagement.getDescriptor(), Chat.getDescriptor(),
-            NotificationOuterClass.getDescriptor());
+            NotificationOuterClass.getDescriptor(), Hello.getDescriptor());
 
     @Test
     void everyServiceAndMethodOfTheProtosIsGenerated() throws IOException {
@@ -66,9 +67,9 @@ class GeneratedGrpcContractsTest {
         }
 
         assertThat(generated).isEqualTo(declared);
-        assertThat(declared).hasSize(10);   // CON-02 AC-1: 10 services
+        assertThat(declared).hasSize(11);   // CON-02 AC-1: 11 services (10, and hello's sample)
         assertThat(declared.values().stream().mapToInt(TreeSet::size).sum())
-                .as("methods (CON-02 AC-1)").isEqualTo(107);
+                .as("methods (CON-02 AC-1)").isEqualTo(108);
     }
 
     @Test
@@ -143,7 +144,7 @@ class GeneratedGrpcContractsTest {
         try (Stream<Path> walk = Files.walk(protoDir)) {
             walk.filter(p -> p.toString().endsWith(".proto")).sorted().forEach(files::add);
         }
-        assertThat(files).as("proto files in " + protoDir).hasSize(6);
+        assertThat(files).as("proto files in " + protoDir).hasSize(7);
         Map<String, TreeSet<String>> declared = new TreeMap<>();
         for (Path file : files) {
             String text = Files.readString(file, StandardCharsets.UTF_8).replaceAll("//[^\\n]*", "");
