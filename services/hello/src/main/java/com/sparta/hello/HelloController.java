@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The hello sample service. Besides a greeting it has one endpoint per platform behaviour the
+ * The hello sample service (the PLT-09 AC-1 demo changes only this comment). Besides a greeting it has one endpoint per platform behaviour the
  * acceptance criteria check: a database endpoint (PLT-01 AC-2), one that fails (AC-4) and a slow one
  * (AC-8). The pings show the PLT-03 data rules: ids from Ids.newId(), common columns, and an edit that
  * checks the version the client last saw (409 EDIT_CONFLICT when someone saved first).
