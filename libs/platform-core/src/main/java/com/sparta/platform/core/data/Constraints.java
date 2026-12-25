@@ -7,7 +7,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 /**
  * Which database rule a failed write broke, so a feature can turn its own unique key into its own error
  * code (for example users_email_uk into EMAIL_ALREADY_REGISTERED). Any other violation stays an internal
- * error; its name is for the log only, never for the reply.
+ * error; its name is for the log only, never for the reply. (PLT-09 AC-2 demo: only this comment changes.)
  */
 public final class Constraints {
 
