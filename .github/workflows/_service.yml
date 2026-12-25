@@ -1,5 +1,5 @@
 # One service's pipeline (PLT-09, A-25), called by ci.yml for every affected service.
-# Pull request stage: build-test, sonar, security, chart. On main also image (NFR-MA-06); smoke comes later.
+# Pull request stage: build-test, sonar, security, chart. On main also image (NFR-MA-06), then smoke on kind (AC-10).
 name: service
 
 on:
@@ -43,6 +43,13 @@ jobs:
         env:
           SERVICE: ${{ inputs.service }}
         run: ./gradlew --no-daemon --continue -Psparta.upgrade.required=true ":services:${SERVICE}:check" logInspection
+
+      # ci.yml started this pipeline from affected-services.py's library graph: Gradle's must not have more in it.
+      - name: Dependencies match affected-services.py
+        if: ${{ !cancelled() }}
+        env:
+          SERVICE: ${{ inputs.service }}
+        run: python3 deploy/ci/affected-services.py --verify "$SERVICE"
 
       - name: Test summary
         if: always()
@@ -277,3 +284,46 @@ jobs:
             echo "| Check | \`gh attestation verify oci://$IMAGE@$DIGEST --owner $OWNER\` |"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Step 7, main only (AC-10): exactly this commit's digest on a fresh kind cluster (up.sh, no mesh: the platform
+  # smoke checks the mesh), the other services at their main-green, then this service's smoke tests through the
+  # ingress (services/<service>/smoke/smoke.sh). Helm rolls a release that never gets Ready back by itself (AC-12).
+  # When the tests pass, main-green moves to this digest and the one before becomes main-green-prev (rollback.yml).
+  # One smoke per service at a time, never cancelled: two merges close together run in order, so main-green only
+  # moves forward.
+  smoke:
+    name: smoke
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(inputs.service, '_')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: smoke-${{ inputs.service }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write       # read the images of every service; move main-green and main-green-prev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: kind, kubectl, helm, terraform, tflocal (versions.env)
+        run: bash deploy/ci/install-kind-tools.sh
+      - name: PyYAML (the allowed-calls generator)
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fresh cluster (up.sh)
+        run: bash deploy/local/scripts/up.sh
+      - name: Deploy and smoke test (main-green when they pass)
+        env:
+          SERVICE: ${{ inputs.service }}
+          IMAGE: ${{ needs.image.outputs.image }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: bash deploy/ci/service-smoke.sh "$SERVICE" "$IMAGE" "$DIGEST" --promote
+      - name: Cluster state
+        if: failure()
+        run: |
+          kubectl --context kind-sparta get nodes,pods -A -o wide || true
+          kubectl --context kind-sparta get events -A --sort-by=.lastTimestamp | tail -n 80 || true

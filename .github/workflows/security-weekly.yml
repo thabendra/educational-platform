@@ -1,7 +1,7 @@
 # Weekly security rescan (PLT-09, NFR-SE-09, NFR-SE-11). New CVEs are published every day, so a dependency that
 # passed its pull request can become vulnerable later; and a secret could have been pushed before gitleaks ran.
-# Also reviews .trivyignore and the inline Terraform acceptances: an entry past its expiry date fails here. The rescan of the main images comes with the
-# image stage (PLT-09, later step).
+# Also reviews .trivyignore and the inline Terraform acceptances: an entry past its expiry date fails here. And every
+# service's deployable image (main-green) is scanned again, one job per service (deploy/ci/rescan-image.sh).
 name: security-weekly
 
 on:
@@ -42,3 +42,55 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - name: Terraform misconfigurations (trivy config, fresh checks)
         run: bash deploy/ci/security-scan.sh config
+
+  # The services with a chart (the ones that get an image), so a new service is rescanned without an edit here.
+  services:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Services with a chart
+        id: list
+        run: |
+          list="$(for chart in services/*/chart; do basename "$(dirname "$chart")"; done | grep -v '^_' \
+            | jq -R . | jq -cs .)"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "Images to rescan: $list" >> "$GITHUB_STEP_SUMMARY"
+
+  # Each service's main-green image with today's Trivy database: one job per service, so one bad image doesn't
+  # hide the others.
+  images:
+    needs: services
+    if: needs.services.outputs.list != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read        # pull main-green; nothing is pushed or tagged
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.services.outputs.list) }}
+    name: image (${{ matrix.service }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Trivy database cache key
+        id: trivy-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-image-db-${{ steps.trivy-day.outputs.day }}
+          restore-keys: trivy-image-db-
+      - name: Rescan main-green (Trivy)
+        env:
+          SERVICE: ${{ matrix.service }}
+          OWNER: ${{ github.repository_owner }}
+        run: bash deploy/ci/rescan-image.sh "$SERVICE" "ghcr.io/${OWNER,,}/sparta-$SERVICE"

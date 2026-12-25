@@ -132,6 +132,40 @@ is_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return
 
 cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; }
 
+# crane <args>: go-containerregistry's crane in a container on the kind network (the local registry is
+# sparta-registry:5000 there), with this machine's registry logins as docker login wrote them (CI: ghcr.io). A
+# credential helper (Docker Desktop's credsStore) can't run in the container: then crane gets no logins, which is
+# enough for the local registry. It copies an image byte for byte: same digest.
+crane() {
+  local config="${DOCKER_CONFIG:-$HOME/.docker}"
+  if grep -qs '"credsStore"\|"credHelpers"' "$config/config.json"; then
+    config="$(mktemp -d)"
+    echo '{}' >"$config/config.json"
+  fi
+  is_windows && config="$(cygpath -m "$config")"
+  # Plain HTTP only for the local registry: --insecure also skips TLS checks, never wanted for ghcr.io.
+  local insecure=""
+  case " $* " in *" sparta-registry:5000/"*) insecure="--insecure" ;; esac
+  MSYS_NO_PATHCONV=1 docker run --rm --network kind -v "$config:/docker-config:ro" \
+    -e DOCKER_CONFIG=/docker-config "$CRANE_IMAGE" "$@" $insecure
+}
+
+# runs_digest <service> <sha256:digest>: the deployment and every pod that isn't on its way out (an old one may
+# still be terminating after a rollout) run exactly that digest (PLT-09 smoke and rollback).
+runs_digest() {
+  local service="$1" digest="$2" image pods pod id
+  image="$(k -n sparta get deployment "$service" \
+    -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$service\")].image}")"
+  [ "${image##*@}" = "$digest" ] || { echo "$service is deployed as '$image', not $digest" >&2; return 1; }
+  pods="$(k -n sparta get pods -l "app.kubernetes.io/name=$service" \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}')"
+  [ -n "$pods" ] || { echo "no $service pod" >&2; return 1; }
+  for pod in $pods; do
+    id="$(k -n sparta get pod "$pod" -o jsonpath="{.status.containerStatuses[?(@.name==\"$service\")].imageID}")"
+    [ "${id##*@}" = "$digest" ] || { echo "pod $pod runs ${id##*@}, not $digest" >&2; return 1; }
+  done
+}
+
 random_password() {
   if command -v openssl >/dev/null; then openssl rand -hex 16; else od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; fi
 }
