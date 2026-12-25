@@ -220,8 +220,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # On main, also downloadDependencies (sparta.java-conventions): main's run saves the Gradle cache with only the
+      # files it used, and tasks from the build cache use no tools, so protoc dropped out of it and pull requests that
+      # ran generateProto downloaded it from Maven Central (429 Too Many Requests). Pull requests read that cache only.
       - name: check
-        run: ./gradlew --no-daemon --continue platformCheck logInspection
+        env:
+          PREFETCH: ${{ github.ref == 'refs/heads/main' && 'downloadDependencies' || '' }}
+        run: ./gradlew --no-daemon --continue ${PREFETCH:+"$PREFETCH"} platformCheck logInspection
       - name: SonarQube (libraries as sparta-libs)
         run: bash deploy/ci/sonar-gate.sh scan :libs:sonar sparta-libs
       # Trivy's database, kept for a day (the scan refreshes it when it is older than its own update interval).
