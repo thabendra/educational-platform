@@ -42,6 +42,8 @@ dependencies {
     testImplementation(libs.jakarta.persistence.api)
     testImplementation(libs.postgresql)
     testImplementation(libs.grpc.inprocess)
+    testImplementation(libs.graphql.java)       // CON-03 AC-5: one error through a real GraphQL schema
+    testImplementation(libs.json.schema.validator)
 }
 
 // The shared settings catalogue travels inside the jar, so every service reads the same defaults.
@@ -52,4 +54,9 @@ tasks.named<ProcessResources>("processResources") {
 }
 tasks.named<ProcessResources>("processTestFixturesResources") {
     from(contractsDir.file("openapi/common.yaml")) { into("sparta/contracts") }
+}
+// CON-03 AC-5: the GraphQL error and the WebSocket error frame are checked against their contracts.
+tasks.named<ProcessResources>("processTestResources") {
+    from(contractsDir.file("openapi/bff-api.yaml")) { into("sparta/contracts") }
+    from(contractsDir.file("asyncapi/chat-websocket.yaml")) { into("sparta/contracts") }
 }

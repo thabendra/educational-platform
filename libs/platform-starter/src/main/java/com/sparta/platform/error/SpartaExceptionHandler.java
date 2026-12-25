@@ -137,7 +137,8 @@ public class SpartaExceptionHandler extends ResponseEntityExceptionHandler {
         return path.isEmpty() ? null : path.toString();
     }
 
-    /** The Error reply for a code; also used by SpartaDataExceptionHandler. */
+    /** The Error reply for a code, with Retry-After when details.retryAfterSec is set (CON-03); also used by
+     * SpartaDataExceptionHandler. */
     static ResponseEntity<Object> reply(ErrorCode code, @Nullable String field, @Nullable Map<String, ?> details,
             HttpHeaders headers, WebRequest request) {
         HttpServletRequest servletRequest = ((NativeWebRequest) request).getNativeRequest(HttpServletRequest.class);
@@ -145,6 +146,7 @@ public class SpartaExceptionHandler extends ResponseEntityExceptionHandler {
         HttpHeaders replyHeaders = new HttpHeaders();
         replyHeaders.putAll(headers);
         replyHeaders.setContentType(MediaType.APPLICATION_JSON);
+        RestErrorMapper.retryAfter(details).ifPresent(sec -> replyHeaders.set(HttpHeaders.RETRY_AFTER, sec));
         return ResponseEntity.status(code.httpStatus()).headers(replyHeaders)
                 .body(RestErrorMapper.toReply(code, field, details, requestId));
     }

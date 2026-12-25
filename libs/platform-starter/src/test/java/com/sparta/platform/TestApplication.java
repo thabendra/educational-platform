@@ -71,6 +71,12 @@ public class TestApplication {
             throw new SpartaException(ErrorCode.RESEND_TOO_SOON, null, Map.of("retryAfterSec", 42));
         }
 
+        /** CON-03 AC-5: the same error on every channel. */
+        @GetMapping("/t/rate-limited")
+        Reply rateLimited() {
+            throw new SpartaException(ErrorCode.RATE_LIMITED, null, Map.of("retryAfterSec", 30));
+        }
+
         @GetMapping("/t/internal")
         Reply internal() {
             throw new SpartaException(ErrorCode.INTERNAL_ERROR);
