@@ -149,6 +149,19 @@ class HelloApiTest {
     }
 
     @Test
+    void textIsTrimmedAndAControlCharacterIsRefused() {
+        // CON-04 AC-6
+        String id = given().contentType("application/json").body("{\"note\":\"  Ann  \"}").post("/hello/pings")
+                .then().statusCode(201).body("note", equalTo("Ann")).extract().path("id");
+        given().get("/hello/pings/" + id).then().statusCode(200).body("note", equalTo("Ann"));
+
+        Response refused = given().contentType("application/json").body("{\"note\":\"  Ann\\u0007  \"}")
+                .post("/hello/pings");
+        expectError(refused, 400, "FIELD_INVALID");
+        refused.then().body("error.field", equalTo("note"));
+    }
+
+    @Test
     void twoMegabyteBodyIs413() {
         // AC-5
         String big = "{\"note\":\"" + "a".repeat(2 * 1024 * 1024) + "\"}";

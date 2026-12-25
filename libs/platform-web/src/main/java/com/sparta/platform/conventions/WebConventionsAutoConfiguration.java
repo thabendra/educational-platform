@@ -2,6 +2,7 @@ package com.sparta.platform.conventions;
 
 import com.sparta.platform.SpartaPlatformAutoConfiguration;
 import com.sparta.platform.error.ErrorReplies;
+import com.sparta.platform.json.SpartaJsonConfiguration.RestRequestCustomizer;
 
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -18,5 +19,11 @@ public class WebConventionsAutoConfiguration {
         var registration = new FilterRegistrationBean<>(new JsonOnlyFilter(errors));
         registration.setOrder(JsonOnlyFilter.ORDER);
         return registration;
+    }
+
+    /** The text rules for every String of a REST request body (TextNormalizer, @MultiLine). */
+    @Bean
+    RestRequestCustomizer spartaTextNormalizer() {
+        return builder -> builder.addModule(TextNormalizer.module());
     }
 }

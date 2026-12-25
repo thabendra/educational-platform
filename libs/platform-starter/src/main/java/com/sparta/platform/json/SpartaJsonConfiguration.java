@@ -5,6 +5,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.TimeZone;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -77,8 +78,20 @@ public class SpartaJsonConfiguration {
     }
 
     @Bean(REST_REQUEST)
-    JsonMapper restRequestMapper(@Qualifier(LENIENT) JsonMapper lenientMapper) {
-        return lenientMapper.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+    JsonMapper restRequestMapper(@Qualifier(LENIENT) JsonMapper lenientMapper,
+            ObjectProvider<RestRequestCustomizer> customizers) {
+        JsonMapper.Builder builder = lenientMapper.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        customizers.orderedStream().forEach(customizer -> customizer.customize(builder));
+        return builder.build();
+    }
+
+    /**
+     * Changes only the mapper of REST request bodies, not the lenient one of events, Redis and AWS replies.
+     * platform-web adds its TextNormalizer with one (CON-04).
+     */
+    @FunctionalInterface
+    public interface RestRequestCustomizer {
+        void customize(JsonMapper.Builder builder);
     }
 
     @Configuration(proxyBeanMethods = false)
