@@ -27,11 +27,38 @@ SUMMARY="${GITHUB_STEP_SUMMARY:-}"   # empty: reports go to the console
 
 host_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 say() { if [ -n "$SUMMARY" ]; then printf '%s\n' "$@" >>"$SUMMARY"; else printf '%s\n' "$@"; fi; }
+# A failure goes to the job summary and, in CI, to the log as well: the log is what a red check shows first.
+say_failed() { say "$@"; [ -z "$SUMMARY" ] || printf '%s\n' "$@" >&2; }
 R="$(host_path "$ROOT")"
 mkdir -p "$CACHE"
 docker_in() {  # docker_in <folder relative to the repository> <image> <args>...
   local dir="$1"; shift
   MSYS_NO_PATHCONV=1 docker run --rm -v "$R:/r" -w "/r/$dir" "$@"
+}
+# validate [<kubeconform flags>...] < manifests: kubeconform -strict with the schema cache, against the cluster's
+# Kubernetes version and the CRD catalogue; prints its output. Schemas are downloaded from raw.githubusercontent.com,
+# which answers 429 when many runners download at once (right after a merge): when a download failed, it waits and
+# tries once more. A wrong manifest fails both times; a refused download only the first time.
+DOWNLOAD_ERROR='download|could not find schema|429|too many requests|timeout|connection reset|EOF'
+RETRY_PAUSE="${KUBECONFORM_RETRY_PAUSE_SEC:-30}"
+validate() {
+  local input out attempt
+  input="$(cat)"
+  for attempt in 1 2; do
+    if out="$(printf '%s\n' "$input" | MSYS_NO_PATHCONV=1 docker run --rm -i -v "$(host_path "$CACHE"):/cache" \
+        "$KUBECONFORM" -strict -cache /cache -kubernetes-version "$KUBERNETES_VERSION" \
+        -schema-location default -schema-location "$CRDS" "$@" - 2>&1)"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    if [ "$attempt" = 2 ] || ! grep -qiE "$DOWNLOAD_ERROR" <<<"$out"; then
+      break
+    fi
+    echo "kubeconform: a schema download failed; trying again in ${RETRY_PAUSE}s" >&2
+    sleep "$RETRY_PAUSE"
+  done
+  printf '%s\n' "$out"
+  return 1
 }
 
 failed=()
@@ -58,14 +85,13 @@ scaling_check() {
   local chart="${1:-services/hello/chart}" name r out d s
   scaling_failed=()
   name="$(sed -n 's/^name: *//p' "$ROOT/$chart/Chart.yaml" | head -1 | tr -d '"\r ')"
-  out="$(docker_in "$chart" "$HELM" dependency build . 2>&1)" || { say "### Scaling ❌" '```' "$out" '```'; return 1; }
+  out="$(docker_in "$chart" "$HELM" dependency build . 2>&1)" || { say_failed "### Scaling ❌" '```' "$out" '```'; return 1; }
   render() {  # render <case> <helm args>...
     local case="$1"; shift
     r="$(docker_in "$chart" "$HELM" template "$name" . --namespace sparta --set "image.digest=$DIGEST" "$@" 2>&1)" \
       || { scaling_failed+=("$case: helm template failed: $(printf '%s' "$r" | tail -3)"); r=""; return 1; }
-    printf '%s\n' "$r" | MSYS_NO_PATHCONV=1 docker run --rm -i -v "$(host_path "$CACHE"):/cache" "$KUBECONFORM" \
-      -strict -cache /cache -kubernetes-version "$KUBERNETES_VERSION" -schema-location default \
-      -schema-location "$CRDS" - >/dev/null 2>&1 || scaling_failed+=("$case: kubeconform refused it")
+    out="$(printf '%s\n' "$r" | validate)" \
+      || scaling_failed+=("$case: kubeconform refused it: $(printf '%s' "$out" | grep -v '^Summary' | head -5)")
   }
   local lib=/r/deploy/helm/sparta-service/examples
   if render "aws default" --set secrets.mode=aws; then
@@ -95,7 +121,7 @@ scaling_check() {
     say "### Scaling (library chart through $name) ✅" "" "aws default (HPA 2–4, CPU 70 %), local (no autoscaler), chat (KEDA 2–6, chat_open_sockets), worker (KEDA 0–10, aws-sqs-queue)" ""
     return 0
   fi
-  say "### Scaling (library chart through $name) ❌" "" "$(printf -- '- %s\n' "${scaling_failed[@]}")" ""
+  say_failed "### Scaling (library chart through $name) ❌" "" "$(printf -- '- %s\n' "${scaling_failed[@]}")" ""
   return 1
 }
 # ── --platform (PLT-11 AC-8): deploy/platform as install.sh would apply it, per environment: every tool of
@@ -109,17 +135,14 @@ if [ "${1:-}" = --platform ]; then
     dir="$(mktemp -d)"
     with=(); [ "$env" = local ] && with=(--with linkerd)
     if ! out="$(KUBERNETES_VERSION="$KUBERNETES_VERSION" bash "$ROOT/deploy/platform/install.sh" "$env" "${with[@]}" --template "$dir" 2>&1)"; then
-      say "- ❌ install.sh $env --template" '```' "$out" '```'; bad=1; continue
+      say_failed "- ❌ install.sh $env --template" '```' "$out" '```'; bad=1; continue
     fi
     for f in "$dir"/*.yaml; do
       name="$env/$(basename "$f")"
-      if out="$(MSYS_NO_PATHCONV=1 docker run --rm -v "$(host_path "$dir"):/d" -v "$(host_path "$CACHE"):/cache" \
-          "$KUBECONFORM" -strict -summary -skip CustomResourceDefinition -cache /cache \
-          -kubernetes-version "$KUBERNETES_VERSION" \
-          -schema-location default -schema-location "$CRDS" "/d/$(basename "$f")" 2>&1)"; then
+      if out="$(validate -summary -skip CustomResourceDefinition <"$f")"; then
         say "- ✅ $name: $(printf '%s' "$out" | tail -1 | sed 's/^Summary: //')"
       else
-        say "- ❌ $name" '```' "$(printf '%s\n' "$out" | grep -v '^Summary' | head -20)" '```'; bad=1
+        say_failed "- ❌ $name" '```' "$(printf '%s\n' "$out" | grep -v '^Summary' | head -20)" '```'; bad=1
       fi
     done
     rm -rf "$dir"
@@ -141,7 +164,7 @@ for chart in "$@"; do
   # The release name is the chart's own name (the chart in services/_template is called template).
   name="$(sed -n 's/^name: *//p' "$ROOT/$chart/Chart.yaml" | head -1 | tr -d '"\r ')"
   out="$(docker_in "$chart" "$HELM" dependency build . 2>&1)" \
-    || { say "### Chart $name ❌" "" '```' "$out" '```' ""; failed+=("$name"); continue; }
+    || { say_failed "### Chart $name ❌" "" '```' "$out" '```' ""; failed+=("$name"); continue; }
 
   locals=()
   [ -f "$ROOT/$chart/values-local.yaml" ] && locals=(-f values-local.yaml)
@@ -154,17 +177,14 @@ for chart in "$@"; do
     rendered="$(docker_in "$chart" "$HELM" template "$name" . --namespace "$name" "${args[@]}" 2>&1)" || status=1
     check=""
     if [ "$status" = 0 ]; then
-      check="$(printf '%s\n' "$rendered" | MSYS_NO_PATHCONV=1 docker run --rm -i -v "$(host_path "$CACHE"):/cache" \
-        "$KUBECONFORM" -strict -summary -cache /cache \
-        -kubernetes-version "$KUBERNETES_VERSION" -schema-location default -schema-location "$CRDS" - 2>&1)" \
-        || status=1
+      check="$(printf '%s\n' "$rendered" | validate -summary)" || status=1
     fi
     kinds="$(printf '%s\n' "$rendered" | sed -n 's/^kind: //p' | sort | uniq -c | awk '{printf "%s %s, ", $1, $2}')"
     if [ "$status" = 0 ]; then
       say "### Chart $name ($mode) ✅" "" "${kinds%, }" "" '```' "$check" '```' ""
     else
       failed+=("$name ($mode)")
-      say "### Chart $name ($mode) ❌" "" '```' "$(printf '%s\n%s\n%s' "$lint" "$(printf '%s' "$rendered" \
+      say_failed "### Chart $name ($mode) ❌" "" '```' "$(printf '%s\n%s\n%s' "$lint" "$(printf '%s' "$rendered" \
         | grep -iE 'error|failed' | head -20)" "$check" | tail -40)" '```' ""
     fi
   done
