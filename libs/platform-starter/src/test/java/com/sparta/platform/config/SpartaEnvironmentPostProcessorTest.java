@@ -55,8 +55,9 @@ class SpartaEnvironmentPostProcessorTest {
     @Test
     void theJobsEndpointIsExposedOnTheManagementPort() {                                        // PLT-07
         var env = environment(Map.of());
-        assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,openapi,jobs");
+        assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,openapi,jobs,resync");
         assertThat(env.getProperty("management.endpoints.web.path-mapping.jobs")).isEqualTo("actuator/jobs");
+        assertThat(env.getProperty("management.endpoints.web.path-mapping.resync")).isEqualTo("actuator/resync");   // PLT-06
     }
 
     @Test

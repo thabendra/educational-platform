@@ -2,6 +2,7 @@ package com.sparta.platform.copy;
 
 import java.time.Duration;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -124,6 +125,18 @@ public final class ResyncJob implements ScheduledJob {
         } catch (RuntimeException e) {
             return Outcome.FAILED;   // logged in resync (or by the lease, when the database was down at the start)
         }
+    }
+
+    /**
+     * Takes the lease now, in the caller's thread, and if it got it hands the run to {@code starter} (a new thread):
+     * the manual run answers 202 only when the lease is really held, and 409 otherwise (AC-11).
+     *
+     * @param starter starts the given run; the run throws what the resync threw, after the lease recorded it
+     * @return false if another run (on any pod) holds the lease, or this pod is stopping
+     * @throws org.springframework.dao.DataAccessException if the lease could not be read (database down)
+     */
+    public boolean start(String reason, Consumer<Runnable> starter) {
+        return lock.tryStart(jobName, context -> resync(context, reason), starter);
     }
 
     private void resync(JobContext context, String reason) {

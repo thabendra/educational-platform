@@ -3,6 +3,7 @@ package com.sparta.platform.copy;
 import java.time.Clock;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.actuate.autoconfigure.endpoint.condition.ConditionalOnAvailableEndpoint;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -21,8 +22,9 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /**
  * Switches the copy library on in every service that has it and a database (PLT-06): {@link Copies}, for the
- * listeners of the feature specs, and {@link ResyncJobs}, which makes each copy's resync job and runs it at start-up
- * when the copy is empty. Settings come from {@link CopyProperties}; lease names start with spring.application.name.
+ * listeners of the feature specs, {@link ResyncJobs}, which makes each copy's resync job and runs it at start-up
+ * when the copy is empty, and {@link ResyncEndpoint} (POST /actuator/resync/{table}) when it is exposed. Settings
+ * come from {@link CopyProperties}; lease names start with spring.application.name.
  *
  * <p>Off in migrate-only mode. The copy trigger function comes from classpath:db/copy, which the platform starter adds
  * to Flyway's locations when this library is present (job_lock comes along with platform-jobs).
@@ -51,5 +53,12 @@ public class CopyAutoConfiguration {
             CopyProperties settings) {
         return new ResyncJobs(environment.getRequiredProperty("spring.application.name"), copies, lock, transactions,
                 jdbc, registry.getIfAvailable(SimpleMeterRegistry::new), settings);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnAvailableEndpoint
+    ResyncEndpoint spartaResyncEndpoint(ResyncJobs resyncs) {
+        return new ResyncEndpoint(resyncs);
     }
 }

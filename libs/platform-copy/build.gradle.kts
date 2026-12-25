@@ -1,7 +1,8 @@
 // libs/platform-copy (PLT-06): read-only copies of another service's data (§8.3). A feature spec declares its copy
 // table once (CopyTable); events and the resync job write it with Copies, a version-checked upsert, so only newer
 // versions change a row. ResyncJob fills or repairs a copy from the owner's sync call (SyncSource), one pod at a time.
-// The resync runs at start-up when the copy is empty (ResyncJobs) and weekly (PLT-07's scheduler); later on demand.
+// The resync runs at start-up when the copy is empty (ResyncJobs), weekly (PLT-07's scheduler) and on demand
+// (POST /actuator/resync/{table}, management port).
 // Services with copies add this library and classpath:db/copy (and db/jobs, for the resync's lease) to their Flyway
 // locations.
 plugins {

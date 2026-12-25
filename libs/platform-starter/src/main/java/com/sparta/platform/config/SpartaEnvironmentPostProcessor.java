@@ -209,15 +209,17 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
             p.put("spring.threads.virtual.enabled", "true");
         }
 
-        // Management port: only health, info, api-docs and jobs, at the paths the probes, PLT-09 and PLT-07
-        // use. The jobs endpoint exists only in services with platform-jobs; elsewhere the name is ignored.
+        // Management port: only health, info, api-docs, jobs and resync, at the paths the probes, PLT-09, PLT-07
+        // and PLT-06 use. The jobs and resync endpoints exist only in services with platform-jobs and platform-copy;
+        // elsewhere the names are ignored.
         p.put("management.endpoints.web.base-path", "/");
         p.put("management.endpoints.web.discovery.enabled", "false");
-        p.put("management.endpoints.web.exposure.include", "health,info,openapi,jobs");
+        p.put("management.endpoints.web.exposure.include", "health,info,openapi,jobs,resync");
         p.put("management.endpoints.web.path-mapping.health", "actuator/health");
         p.put("management.endpoints.web.path-mapping.info", "actuator/info");
         p.put("management.endpoints.web.path-mapping.openapi", "v3/api-docs");
         p.put("management.endpoints.web.path-mapping.jobs", "actuator/jobs");
+        p.put("management.endpoints.web.path-mapping.resync", "actuator/resync");
         p.put("management.endpoint.health.probes.enabled", "true");
         p.put("management.endpoint.health.show-details", "never");
         p.put("management.endpoint.health.show-components", "never");

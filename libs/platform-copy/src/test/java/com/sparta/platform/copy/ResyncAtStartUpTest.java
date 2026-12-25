@@ -3,6 +3,7 @@ package com.sparta.platform.copy;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.actuate.endpoint.web.WebEndpointResponse;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,11 +22,13 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.sparta.platform.core.error.ErrorReply;
+import com.sparta.platform.jobs.JobLock;
 import com.sparta.platform.jobs.JobScheduler;
 
 /**
- * The library as a service gets it (PLT-06 AC-7 through Spring, start-up, shutdown, the weekly schedule and the
- * performance target): the jobs and copy auto-configurations on a real PostgreSQL, with the owner as the in-process
+ * The library as a service gets it (PLT-06 AC-7 through Spring, start-up, shutdown, the weekly schedule, the
+ * manual run of POST /actuator/resync/{table} with AC-11, and the performance target): the jobs and copy auto-configurations on a real PostgreSQL, with the owner as the in-process
  * gRPC stub. The service declares its copy's resync job as a bean, as ENG-01 will.
  */
 @Testcontainers
@@ -92,8 +96,15 @@ class ResyncAtStartUpTest {
                 .withPropertyValues("spring.datasource.url=" + DB.getJdbcUrl(),
                         "spring.datasource.username=" + DB.getUsername(),
                         "spring.datasource.password=" + DB.getPassword())
+                .withPropertyValues("management.endpoints.web.exposure.include=resync")
                 .withPropertyValues(settings)
                 .withUserConfiguration(Service.class);
+    }
+
+    /** A row already there, so nothing runs at start-up and the manual run is the only one. */
+    private static void notEmpty() {
+        jdbc.update("INSERT INTO test_copy (id, name, status, name_version) VALUES (?, 'x', 'ACTIVE', 1)",
+                UUID.randomUUID());
     }
 
     @Test
@@ -113,8 +124,7 @@ class ResyncAtStartUpTest {
     @Test
     void aCopyWithRowsIsNotResyncedAtStartUp() {
         owner.users(3);
-        jdbc.update("INSERT INTO test_copy (id, name, status, name_version) VALUES (?, 'x', 'ACTIVE', 1)",
-                UUID.randomUUID());
+        notEmpty();
 
         service().run(context -> {
             assertThat(context).hasNotFailed();
@@ -163,6 +173,89 @@ class ResyncAtStartUpTest {
                     .hasEntrySatisfying("last_error", e -> assertThat((String) e).contains("stopped after page"));
         });
     }
+
+    // --- POST /actuator/resync/{table} ------------------------------------------------------------
+
+    @Test
+    void theManualRunAnswers202AndResyncsInTheBackground() {
+        notEmpty();
+        owner.users(1234);
+
+        service().run(context -> {
+            WebEndpointResponse<Object> reply = context.getBean(ResyncEndpoint.class).resync("test_copy");
+
+            assertThat(reply.getStatus()).isEqualTo(202);
+            assertThat(reply.getBody()).isEqualTo(Map.of("table", "test_copy", "status", "started"));
+            waitFor(() -> rows() == 1235 && context.getBean(ResyncJobs.class).runningNow() == 0, Duration.ofSeconds(30));
+            assertThat(owner.calls).hasValue(3);
+        });
+    }
+
+    @Test
+    void whileAResyncRunsTheManualRunAnswers409AndStartsNoSecondRun() {   // AC-11
+        notEmpty();
+        owner.users(1234);
+
+        service("sparta.copy.resync-pause-ms=500").run(context -> {
+            ResyncEndpoint endpoint = context.getBean(ResyncEndpoint.class);
+            assertThat(endpoint.resync("test_copy").getStatus()).isEqualTo(202);
+
+            WebEndpointResponse<Object> again = endpoint.resync("test_copy");   // the same pod
+            assertThat(again.getStatus()).isEqualTo(409);
+            assertThat(error(again).code()).isEqualTo("JOB_RUNNING");
+            JobLock otherPod = new JobLock(jdbc, "pod-b", Duration.ofSeconds(5), Duration.ofSeconds(1));
+            assertThat(otherPod.tryRun("test.resync-test-copy", () -> { })).isFalse();   // nor any other pod
+
+            waitFor(() -> context.getBean(ResyncJobs.class).runningNow() == 0, Duration.ofSeconds(30));
+            assertThat(owner.calls).hasValue(3);   // one run: 500, 500, 234
+            assertThat(owner.pageSizes).hasSize(3);
+        });
+    }
+
+    @Test
+    void aTableTheServiceHasNoCopyOfIs404() {
+        service().run(context -> {
+            WebEndpointResponse<Object> reply = context.getBean(ResyncEndpoint.class).resync("nope");
+
+            assertThat(reply.getStatus()).isEqualTo(404);
+            assertThat(error(reply).code()).isEqualTo("NOT_FOUND");
+        });
+    }
+
+    @Test
+    void whenTheDatabaseIsDownTheManualRunIs503AndStartUpGoesOn() {
+        new ApplicationContextRunner()
+                .withConfiguration(CopyAutoConfigurationTest.WITH_DATABASE)
+                .withPropertyValues(CopyAutoConfigurationTest.SETTINGS)
+                .withPropertyValues("spring.datasource.url=jdbc:postgresql://localhost:1/none",
+                        "spring.datasource.hikari.connection-timeout=250",
+                        "management.endpoints.web.exposure.include=resync")
+                .withUserConfiguration(Service.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();   // the start-up check only warns
+                    WebEndpointResponse<Object> reply = context.getBean(ResyncEndpoint.class).resync("test_copy");
+
+                    assertThat(reply.getStatus()).isEqualTo(503);
+                    assertThat(error(reply).code()).isEqualTo("SERVICE_UNAVAILABLE");
+                });
+    }
+
+    @Test
+    void theEndpointIsMadeOnlyWhenItIsExposed() {
+        service("management.endpoints.web.exposure.include=health").run(context -> {
+            assertThat(context).hasSingleBean(ResyncJobs.class);
+            assertThat(context).doesNotHaveBean(ResyncEndpoint.class);
+        });
+    }
+
+    private static ErrorReply.Body error(WebEndpointResponse<Object> reply) {
+        assertThat(reply.getBody()).isInstanceOf(ErrorReply.class);
+        ErrorReply.Body body = ((ErrorReply) reply.getBody()).error();
+        assertThat(body.requestId()).isNotBlank();
+        return body;
+    }
+
+    // --- performance ---------------------------------------------------------------------------
 
     @Test
     void aFullResyncOf10000RowsWithTheDefaultSettingsTakesAtMost2Minutes() {   // performance

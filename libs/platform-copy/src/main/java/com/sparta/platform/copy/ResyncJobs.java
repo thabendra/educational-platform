@@ -18,7 +18,8 @@ import com.sparta.platform.jobs.JobLock;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * Makes the resync job of each copy table (PLT-06), and runs it at start-up when the table is empty. A service
+ * Makes the resync job of each copy table (PLT-06), runs it at start-up when the table is empty, and on demand
+ * ({@link #runNow}, for POST /actuator/resync/{table}). A service
  * declares each job as a bean, so PLT-07's scheduler also runs it weekly:
  *
  * <pre>{@code
@@ -32,13 +33,24 @@ import io.micrometer.core.instrument.MeterRegistry;
  *   <li>Start-up: once the context has started, every job whose table has no row runs once with reason empty, in its
  *       own virtual thread, so start-up is not held up (AC-7). On several pods the lease lets one of them run it;
  *       the others get BUSY and do nothing.</li>
- *   <li>Shutdown: those runs are told to stop after their current page (they then release the lease), and Spring
- *       waits for them, like for the scheduler's runs.</li>
+ *   <li>On demand: the lease is taken before the answer, so STARTED and ALREADY_RUNNING are always true (AC-11).</li>
+ *   <li>Shutdown: the start-up and on-demand runs are told to stop after their current page (they then release the
+ *       lease), and Spring waits for them, like for the scheduler's runs. The weekly runs belong to the scheduler.</li>
  * </ul>
  */
 public final class ResyncJobs implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(ResyncJobs.class);
+
+    /** What {@link #runNow} did. */
+    public enum ManualRun {
+        /** This pod took the lease and started the resync. */
+        STARTED,
+        /** A resync of this table runs already (on any pod), or this pod is stopping; nothing started. */
+        ALREADY_RUNNING,
+        /** No copy table of that name in this service. */
+        UNKNOWN_TABLE
+    }
 
     private final String service;
     private final Copies copies;
@@ -84,24 +96,51 @@ public final class ResyncJobs implements SmartLifecycle {
         return List.copyOf(jobs);
     }
 
-    // --- start: the resync of empty copies ------------------------------------------------------
+    // --- start: the resync of empty copies, and on demand ----------------------------------------
 
     @Override
     public void start() {
         started = true;
         for (ResyncJob job : jobs) {
             if (isEmpty(job.table())) {
-                Thread thread = Thread.ofVirtual().name("resync-" + job.table().name()).unstarted(() -> {
-                    try {
-                        job.run("empty");
-                    } finally {
-                        running.remove(job.name());
-                    }
-                });
-                running.put(job.name(), thread);
-                thread.start();
+                try {
+                    startInBackground(job, "empty");   // false: another pod resyncs it already
+                } catch (DataAccessException e) {
+                    warn(job.table(), "could not take the lease: " + e);
+                }
             }
         }
+    }
+
+    /**
+     * Starts the resync of {@code table} now, reason manual, if no resync of it runs on any pod.
+     *
+     * @param table the copy table's name, for example user_copy; only declared tables are accepted
+     * @throws DataAccessException if the lease could not be read (database down)
+     */
+    public ManualRun runNow(String table) {
+        ResyncJob job = jobs.stream().filter(j -> j.table().name().equals(table)).findFirst().orElse(null);
+        if (job == null) {
+            return ManualRun.UNKNOWN_TABLE;
+        }
+        return startInBackground(job, "manual") ? ManualRun.STARTED : ManualRun.ALREADY_RUNNING;
+    }
+
+    /** Takes the lease here, then runs the resync in its own virtual thread, which shutdown waits for. */
+    private boolean startInBackground(ResyncJob job, String reason) {
+        return job.start(reason, held -> {
+            Thread thread = Thread.ofVirtual().name("resync-" + job.table().name()).unstarted(() -> {
+                try {
+                    held.run();
+                } catch (RuntimeException e) {
+                    // Logged by the resync (copy.resync_failed) and saved by the lease (last_error).
+                } finally {
+                    running.remove(job.name());
+                }
+            });
+            running.put(job.name(), thread);
+            thread.start();
+        });
     }
 
     /** True when the copy has no row; false, with a warning, when the database cannot tell (the weekly run repairs). */
@@ -111,12 +150,15 @@ public final class ResyncJobs implements SmartLifecycle {
             return !Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT EXISTS (SELECT 1 FROM " + table.name() + ")", Boolean.class));
         } catch (DataAccessException e) {
-            log.atWarn().addKeyValue("event", "copy.resync_failed").addKeyValue("table", table.name())
-                    .addKeyValue("page", 0).addKeyValue("applied", 0)
-                    .addKeyValue("error", "could not tell whether the copy is empty: " + e)
-                    .log("copy.resync_failed");
+            warn(table, "could not tell whether the copy is empty: " + e);
             return false;
         }
+    }
+
+    private static void warn(CopyTable table, String error) {
+        log.atWarn().addKeyValue("event", "copy.resync_failed").addKeyValue("table", table.name())
+                .addKeyValue("page", 0).addKeyValue("applied", 0).addKeyValue("error", error)
+                .log("copy.resync_failed");
     }
 
     // --- stop ----------------------------------------------------------------------------------
@@ -156,7 +198,7 @@ public final class ResyncJobs implements SmartLifecycle {
         return SmartLifecycle.DEFAULT_PHASE;
     }
 
-    /** For tests: how many start-up runs are going on now. */
+    /** For tests: how many start-up and on-demand runs are going on now. */
     int runningNow() {
         return running.size();
     }
