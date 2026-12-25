@@ -103,8 +103,65 @@ public final class Copies {
         return applied;
     }
 
+    /**
+     * Applies an event to a group keyed by another column: every row with that value whose group version is older
+     * gets the values (a channel rename reaches all of the vendor's videos, AC-5). It never creates a row, so a
+     * vendor without videos in the copy changes nothing; a row that came later with a newer version keeps it
+     * (AC-14). Counted once: applied when at least one row changed.
+     *
+     * @param column the group's keyed-by column (vendor_id)
+     * @param value  the owner's id in it
+     * @return how many rows changed
+     */
+    public int applyByColumn(CopyTable table, String group, String column, UUID value, Map<String, ?> values,
+            long version, Instant occurredAt) {
+        CopyGroup copyGroup = table.group(group);
+        if (!copyGroup.keyedBy().map(column::equals).orElse(false)) {
+            throw new IllegalArgumentException(table.name() + " group '" + group + "' is "
+                    + copyGroup.keyedBy().map(k -> "keyed by " + k + ", not " + column)
+                            .orElse("found by the key " + table.key() + ": apply it with apply"));
+        }
+        Objects.requireNonNull(value, column);
+        Objects.requireNonNull(occurredAt, "occurredAt");
+        int rows = update(table, copyGroup, column, value, values, version, "by-column");
+        if (counted(table, group, rows)) {
+            metrics.lag(table.name(), Duration.between(occurredAt, clock.instant()));
+        }
+        return rows;
+    }
+
+    /**
+     * Sets a group keyed by another column on one row that already exists, found by the table's key, when the row's
+     * group version is older. For a new row: video.published carries the channel name and its version, so the
+     * handler applies the video group, then this (AC-14); the resync does the same with a sync item. The lag is the
+     * other group's, so none is recorded here.
+     *
+     * @return true when the row changed, false when it had this or a newer version, or doesn't exist
+     */
+    public boolean applyToRow(CopyTable table, String group, UUID key, Map<String, ?> values, long version) {
+        CopyGroup copyGroup = table.group(group);
+        if (copyGroup.byRowKey()) {
+            throw new IllegalArgumentException(table.name() + " group '" + group
+                    + "' is found by the key " + table.key() + ": apply it with apply");
+        }
+        Objects.requireNonNull(key, "key");
+        return counted(table, group, update(table, copyGroup, table.key(), key, values, version, "row"));
+    }
+
+    private int update(CopyTable table, CopyGroup group, String column, UUID value, Map<String, ?> values,
+            long version, String kind) {
+        checkVersion(table, group, version);
+        List<Object> args = new ArrayList<>(columnValues(table, group, values));
+        args.add(version);
+        args.add(value);
+        args.add(version);
+        String sql = statements.computeIfAbsent(table.name() + "." + group.name() + "." + kind,
+                s -> CopySql.updateWhere(table, group, column));
+        return jdbc.update(sql, args.toArray());
+    }
+
     private boolean counted(CopyTable table, String group, int rows) {
-        if (rows == 1) {
+        if (rows > 0) {
             metrics.applied(table.name(), group);
             return true;
         }
@@ -116,7 +173,7 @@ public final class Copies {
         CopyGroup copyGroup = table.group(group);
         if (!copyGroup.byRowKey()) {
             throw new IllegalArgumentException(table.name() + " group '" + group + "' is keyed by "
-                    + copyGroup.keyedBy().orElseThrow() + ": apply it with applyByColumn");
+                    + copyGroup.keyedBy().orElseThrow() + ": apply it with applyByColumn or applyToRow");
         }
         return copyGroup;
     }

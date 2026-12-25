@@ -41,6 +41,18 @@ final class CopySql {
                 + " WHERE " + table.name() + "." + version + " < EXCLUDED." + version;
     }
 
+    /**
+     * The version-checked update of a group keyed by another column (video_copy's channel by vendor_id): every row
+     * with that value whose group version is older. It never inserts: a channel name alone makes no video row.
+     * Parameters: the group's columns in declaration order, the version, the column's value, the version again.
+     */
+    static String updateWhere(CopyTable table, CopyGroup group, String column) {
+        String version = group.versionColumn();
+        String set = group.columns().stream().map(c -> c + " = ?").collect(Collectors.joining(", "));
+        return "UPDATE " + table.name() + " SET " + set + ", " + version + " = ?"
+                + " WHERE " + column + " = ? AND " + version + " < ?";
+    }
+
     private static String insertOrNewer(CopyTable table, CopyGroup group, List<String> columns) {
         String version = group.versionColumn();
         String set = columns.stream().skip(1)   // never the key

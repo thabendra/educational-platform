@@ -42,6 +42,21 @@ class CopySqlTest {
     }
 
     @Test
+    void aByColumnGroupUpdatesEveryRowOfThatValueWithAnOlderVersionAndNeverInserts() {
+        CopyTable videoCopy = CopyTable.builder("video_copy").key("video_id")
+                .group("video", "version", "vendor_id", "status", "title")
+                .groupBy("channel", "channel_name_version", "vendor_id", "channel_name")
+                .build();
+
+        assertThat(CopySql.updateWhere(videoCopy, videoCopy.group("channel"), "vendor_id")).isEqualTo(
+                "UPDATE video_copy SET channel_name = ?, channel_name_version = ?"
+                        + " WHERE vendor_id = ? AND channel_name_version < ?");
+        assertThat(CopySql.updateWhere(videoCopy, videoCopy.group("channel"), "video_id")).isEqualTo(
+                "UPDATE video_copy SET channel_name = ?, channel_name_version = ?"
+                        + " WHERE video_id = ? AND channel_name_version < ?");
+    }
+
+    @Test
     void aDeleteSetsOnlyTheStatusAndTheVersion() {
         assertThat(CopySql.markDeleted(USER_COPY, USER_COPY.group("user"), "status")).isEqualTo(
                 "INSERT INTO user_copy (user_id, status, version) VALUES (?, 'DELETED', ?)"

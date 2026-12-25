@@ -64,7 +64,7 @@ class CopiesTest {
                 .locations("classpath:db/copy", "classpath:db/test-copy")
                 .load()
                 .migrate();
-        assertThat(result.migrations).extracting(m -> m.version).containsExactly("0.4", "1");
+        assertThat(result.migrations).extracting(m -> m.version).containsExactly("0.4", "1", "2");
         jdbc = new JdbcTemplate(new DriverManagerDataSource(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword()));
     }
 
@@ -76,6 +76,7 @@ class CopiesTest {
     @BeforeEach
     void empty() {
         jdbc.update("DELETE FROM test_copy");
+        jdbc.update("DELETE FROM test_video_copy");
         registry = new SimpleMeterRegistry();
         copies = new Copies(jdbc, registry, Clock.fixed(NOW, ZoneOffset.UTC));
         id = UUID.randomUUID();
@@ -231,6 +232,121 @@ class CopiesTest {
 
         assertThat(row()).containsEntry("name", "v16").containsEntry("name_version", 16L);
         assertThat(count("name", "applied") + count("name", "stale")).isEqualTo(pods);
+    }
+
+    // ── A group keyed by another column (AC-5, AC-14) ─────────────────────────────────────────────────────────────
+
+    private static final CopyTable VIDEO_COPY = CopyTable.builder("test_video_copy").key("video_id")
+            .group("video", "version", "vendor_id", "status", "title")
+            .groupBy("channel", "channel_name_version", "vendor_id", "channel_name")
+            .statusColumn("status")
+            .build();
+
+    @Test
+    void aRenameReachesEveryVideoOfTheVendorAndAnOlderOneNone() {   // AC-5
+        UUID anna = UUID.randomUUID();
+        UUID bob = UUID.randomUUID();
+        List<UUID> annas = List.of(published(anna, "ChefAnna", 2), published(anna, "ChefAnna", 2), published(anna, "ChefAnna", 2));
+        UUID bobs = published(bob, "BobBakes", 2);
+        double appliedBefore = count(VIDEO_COPY, "channel", "applied");   // the 4 videos' own channel names
+
+        assertThat(rename(anna, "AnnaCooks", 4)).isEqualTo(3);
+        assertThat(rename(anna, "TooLate", 3)).isZero();
+
+        annas.forEach(v -> assertThat(video(v)).containsEntry("channel_name", "AnnaCooks")
+                .containsEntry("channel_name_version", 4L));
+        assertThat(video(bobs)).containsEntry("channel_name", "BobBakes");   // another vendor's videos stay
+        assertThat(count(VIDEO_COPY, "channel", "applied") - appliedBefore).isEqualTo(1);   // one event, counted once
+        assertThat(count(VIDEO_COPY, "channel", "stale")).isEqualTo(1);
+    }
+
+    @Test
+    void aVideoPublishedWithANewerChannelNameKeepsItWhenALateRenameArrives() {   // AC-14
+        UUID anna = UUID.randomUUID();
+        UUID old = published(anna, "ChefAnna", 3);
+        UUID fresh = published(anna, "AnnaCooks", 5);   // video.published carried channelNameVersion 5
+
+        assertThat(rename(anna, "Renamed4", 4)).isEqualTo(1);   // only the older row
+
+        assertThat(video(fresh)).containsEntry("channel_name", "AnnaCooks").containsEntry("channel_name_version", 5L);
+        assertThat(video(old)).containsEntry("channel_name", "Renamed4");
+    }
+
+    @Test
+    void aRenameForAVendorWithoutVideosChangesNothing() {
+        assertThat(rename(UUID.randomUUID(), "Nobody", 1)).isZero();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_video_copy", Integer.class)).isZero();
+    }
+
+    @Test
+    void aRenameRecordsTheLagOnlyWhenARowChanged() {
+        UUID anna = UUID.randomUUID();
+        published(anna, "ChefAnna", 1);
+
+        copies.applyByColumn(VIDEO_COPY, "channel", "vendor_id", anna, Map.of("channel_name", "A"), 2, NOW.minusSeconds(10));
+        copies.applyByColumn(VIDEO_COPY, "channel", "vendor_id", anna, Map.of("channel_name", "B"), 2, NOW.minusSeconds(20));
+
+        DistributionSummary lag = registry.get("copy.apply.lag").tag("table", "test_video_copy").summary();
+        assertThat(lag.count()).isEqualTo(2);   // the video group's apply, and the first rename
+        assertThat(lag.max()).isEqualTo(10.0);
+    }
+
+    @Test
+    void applyToRowNeedsTheRowToExist() {
+        assertThat(copies.applyToRow(VIDEO_COPY, "channel", UUID.randomUUID(), Map.of("channel_name", "x"), 1)).isFalse();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_video_copy", Integer.class)).isZero();
+    }
+
+    @Test
+    void applyToRowKeepsANewerChannelName() {
+        UUID video = published(UUID.randomUUID(), "AnnaCooks", 5);
+
+        assertThat(copies.applyToRow(VIDEO_COPY, "channel", video, Map.of("channel_name", "Old"), 4)).isFalse();
+
+        assertThat(video(video)).containsEntry("channel_name", "AnnaCooks");
+    }
+
+    @Test
+    void aGroupIsAppliedByColumnOnlyThroughItsOwnKeyedByColumn() {
+        UUID any = UUID.randomUUID();
+
+        assertThatThrownBy(() -> copies.applyByColumn(VIDEO_COPY, "channel", "status", any, Map.of("channel_name", "x"), 1, NOW))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("keyed by vendor_id, not status");
+        assertThatThrownBy(() -> copies.applyByColumn(VIDEO_COPY, "video", "vendor_id", any,
+                Map.of("vendor_id", any, "status", "AVAILABLE", "title", "t"), 1, NOW))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("found by the key video_id");
+        assertThatThrownBy(() -> copies.applyToRow(VIDEO_COPY, "video", any,
+                Map.of("vendor_id", any, "status", "AVAILABLE", "title", "t"), 1))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("found by the key video_id");
+        assertThatThrownBy(() -> copies.applyByColumn(VIDEO_COPY, "channel", "vendor_id", any, Map.of(), 1, NOW))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("missing [channel_name]");
+        assertThatThrownBy(() -> copies.applyByColumn(VIDEO_COPY, "channel", "vendor_id", any, Map.of("channel_name", "x"), 0, NOW))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("they start at 1");
+    }
+
+    /** What the video.published handler does: the video group, then the channel name it carries (AC-14). */
+    private UUID published(UUID vendor, String channelName, long channelNameVersion) {
+        UUID video = UUID.randomUUID();
+        copies.apply(VIDEO_COPY, "video", video, Map.of("vendor_id", vendor, "status", "AVAILABLE", "title", "t"), 1, NOW);
+        copies.applyToRow(VIDEO_COPY, "channel", video, Map.of("channel_name", channelName), channelNameVersion);
+        return video;
+    }
+
+    private int rename(UUID vendor, String channelName, long version) {
+        return copies.applyByColumn(VIDEO_COPY, "channel", "vendor_id", vendor, Map.of("channel_name", channelName),
+                version, NOW);
+    }
+
+    private static Map<String, Object> video(UUID video) {
+        return jdbc.queryForMap("SELECT channel_name, channel_name_version FROM test_video_copy WHERE video_id = ?", video);
+    }
+
+    private double count(CopyTable table, String group, String result) {
+        var counter = registry.find("copy.apply").tag("table", table.name()).tag("group", group).tag("result", result)
+                .counter();
+        return counter == null ? 0 : counter.count();
     }
 
     // ── What apply refuses ────────────────────────────────────────────────────────────────────────────────────────
