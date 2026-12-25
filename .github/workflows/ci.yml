@@ -56,6 +56,7 @@ jobs:
               - 'contracts/proto/**'                 # contracts-grpc
               - 'contracts/asyncapi/**'              # contracts-events, contracts-test, platform-listener, -outbox
               - 'contracts/errors/**'                # platform-core
+              - 'frontend/src/base/api/generated/errors.ts'   # platform-core's checkErrorsTs (CON-03)
               - 'contracts/config/**'                # platform-starter
               - 'contracts/openapi/common.yaml'      # platform-starter
               - 'gradle/**'
@@ -97,6 +98,7 @@ jobs:
               - 'contracts/**'
               - 'deploy/ci/contract-checks.sh'
               - 'deploy/ci/error-catalogue-breaking.py'
+              - 'deploy/ci/gen-errors.py'                      # CON-03: the catalogue's rows and rules
               - 'deploy/ci/asyncapi-breaking.py'
               - 'deploy/ci/gen-messaging.py'                   # PLT-12: topology.json from events.yaml
               - 'deploy/ci/proto-inventory.py'                 # CON-02: services and methods of the protos

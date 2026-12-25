@@ -91,4 +91,80 @@ class ErrorCatalogueTest {
         assertFalse(java.contains("ends */"))
         assertFalse(java.contains("\\u0041"))
     }
+
+    // --- errors.ts (CON-03 AC-4) ---------------------------------------------------------------
+
+    @Test
+    fun theTypeScriptFileHasEveryCodeWithItsMessageAndRetryInOrder() {
+        val ts = ErrorCatalogue.renderTypeScript(ErrorCatalogue.parse(good))
+
+        assertTrue(ts.contains("""  EDIT_CONFLICT: { message: "Someone else changed this just now. Reload and try again.", retry: "NO" },"""), ts)
+        assertTrue(ts.contains("""  RESEND_TOO_SOON: { message: "You can request a new code in {retryAfterSec} seconds.", retry: "LATER" },"""), ts)
+        assertTrue(ts.indexOf("EDIT_CONFLICT:") < ts.indexOf("RESEND_TOO_SOON:"))
+        assertTrue(ts.contains("export type Retry = \"NO\" | \"LATER\" | \"REFRESH\";"))
+        assertTrue(ts.contains("} as const satisfies Record<string, ErrorInfo>;"))
+        assertTrue(ts.contains("export type ErrorCode = keyof typeof ERRORS;"))
+        assertFalse(ts.contains("notes"), "the notes are for developers, not the web app")
+    }
+
+    @Test
+    fun theTypeScriptFileAndTheRealCatalogueAgree() {   // AC-4 on the real catalogue
+        val entries = ErrorCatalogue.parse(realCatalogue())
+        val ts = ErrorCatalogue.renderTypeScript(entries)
+        val line = Regex("""^  ([A-Z][A-Z0-9_]*): \{ message: "((?:[^"\\]|\\.)*)", retry: "(NO|LATER|REFRESH)" },$""")
+        val found = ts.lines().mapNotNull { line.find(it) }.map { Triple(it.groupValues[1], unescape(it.groupValues[2]), it.groupValues[3]) }
+
+        assertEquals(entries.map { Triple(it.code, it.message, it.retry) }, found)
+    }
+
+    @Test
+    fun typeScriptStringsAreEscaped() {
+        val ts = ErrorCatalogue.renderTypeScript(listOf(
+            ErrorEntry("QUOTED", 400, "INVALID_ARGUMENT", "Say \"hi\" \\ bye\nnext line", "NO", null)))
+
+        val bs = "\\"
+        val expected = "QUOTED: { message: \"Say ${bs}\"hi${bs}\" ${bs}${bs} bye${bs}nnext${bs}u2028line\", retry: \"NO\" },"
+        assertTrue(ts.contains(expected), "expected $expected in:\n$ts")
+    }
+
+    @Test
+    fun aCommittedFileIsUpToDateWhatEverItsLineEndings() {
+        val ts = ErrorCatalogue.renderTypeScript(ErrorCatalogue.parse(good))
+
+        assertEquals(null, ErrorCatalogue.staleness(ts, ts, "errors.ts"))
+        assertEquals(null, ErrorCatalogue.staleness(ts, ts.replace("\n", "\r\n"), "errors.ts"))
+    }
+
+    @Test
+    fun aMissingStaleOrHandEditedFileFailsSayingWhatToRun() {
+        val ts = ErrorCatalogue.renderTypeScript(ErrorCatalogue.parse(good))
+
+        val missing = ErrorCatalogue.staleness(ts, null, "errors.ts")!!
+        assertTrue(missing.contains("errors.ts is missing: run ./gradlew :libs:platform-core:writeErrorsTs"), missing)
+
+        val edited = ErrorCatalogue.staleness(ts, ts.replace("Reload and try again.", "Oops."), "errors.ts")!!
+        assertTrue(edited.contains("first difference at line"), edited)
+        assertTrue(edited.contains("found '  EDIT_CONFLICT: { message: \"Someone else changed this just now. Oops.\""), edited)
+        assertTrue(edited.contains("run ./gradlew :libs:platform-core:writeErrorsTs"), edited)
+
+        val shorter = ErrorCatalogue.staleness(ts, ts.lines().take(5).joinToString("\n"), "errors.ts")!!
+        assertTrue(shorter.contains("not what error-catalogue.yaml makes"), shorter)
+    }
+
+    private fun realCatalogue(): String {
+        var dir: java.io.File? = java.io.File("").absoluteFile
+        while (dir != null && !dir.resolve("contracts/errors/error-catalogue.yaml").isFile) dir = dir.parentFile
+        return dir!!.resolve("contracts/errors/error-catalogue.yaml").readText(Charsets.UTF_8)
+    }
+
+    private fun unescape(text: String): String =
+        Regex("""\\(u[0-9a-fA-F]{4}|.)""").replace(text) { m ->
+            val c = m.groupValues[1]
+            when {
+                c.startsWith("u") && c.length == 5 -> c.substring(1).toInt(16).toChar().toString()
+                c == "n" -> "\n"
+                c == "r" -> "\r"
+                else -> c
+            }
+        }
 }

@@ -15,6 +15,8 @@
 #             events.yaml: AsyncAPI CLI validate (CON-01)
 #             events.yaml -> deploy/terraform/modules/messaging/topology.json, equal to the committed one (PLT-12)
 #   errors/   error-catalogue-breaking.py                                  a removed or renamed code
+#             gen-errors.py --check                                     the catalogue's rules, and up to date (CON-03)
+#             a self-test that error-catalogue-breaking.py is armed (CON-03 AC-2): a removed code must fail
 # Lint rules and generated files come with the contract specs (CON-02 buf.yaml, CON-03 the catalogue): they add
 # their steps here. Every check runs even when one fails; reports go to $GITHUB_STEP_SUMMARY, else the console.
 # Tools are Docker images pinned by digest (graphql-inspector: an exact npm version in a pinned Node image).
@@ -155,6 +157,35 @@ section "messaging topology (gen-messaging.py)" "$status" "$out"
 out="$("$py" "$ROOT/deploy/ci/error-catalogue-breaking.py" --base "$work/base/contracts/errors/error-catalogue.yaml" \
   --head "$work/head/contracts/errors/error-catalogue.yaml" 2>&1)"; status=$?
 section "error catalogue" "$status" "$out"
+# CON-03 AC-2: the check above is armed. A copy of head's catalogue must pass against head; the same copy with one code
+# removed (the first one, whatever it is) must fail, so a wrong path or a broken script can't let removals through.
+catalogue_self_test() {
+  local head="$work/head/contracts/errors/error-catalogue.yaml" removed="$work/self-test-catalogue.yaml" code
+  code="$("$py" - "$head" "$removed" <<'PY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    catalogue = yaml.safe_load(f)
+code = sorted(catalogue["codes"])[0]
+del catalogue["codes"][code]
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    yaml.safe_dump(catalogue, f, sort_keys=False, allow_unicode=True)
+print(code)
+PY
+)" || { echo "could not make the self-test catalogue"; return 1; }
+  "$py" "$ROOT/deploy/ci/error-catalogue-breaking.py" --base "$head" --head "$head" --summary /dev/null >/dev/null 2>&1 \
+    || { echo "An unchanged catalogue fails error-catalogue-breaking.py: the self-test itself is wrong."; return 1; }
+  if "$py" "$ROOT/deploy/ci/error-catalogue-breaking.py" --base "$head" --head "$removed" --summary /dev/null \
+      >/dev/null 2>&1; then
+    echo "$code removed: error-catalogue-breaking.py passed, but a removed code must fail."; return 1
+  fi
+  echo "error-catalogue-breaking.py is armed: an unchanged catalogue passes; $code removed fails."
+}
+out="$(catalogue_self_test 2>&1)"; status=$?
+section "error catalogue breaking self-test (AC-2)" "$status" "$out"
+# CON-03: every used code has a row and every row is used, the message rules, no two codes with one meaning, and the
+# committed catalogue is what deploy/ci/gen-errors.py makes.
+out="$("$py" "$ROOT/deploy/ci/gen-errors.py" --check --contracts "$work/head/contracts" 2>&1)"; status=$?
+section "error catalogue rules (gen-errors.py --check)" "$status" "$out"
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo "Contract checks failed: ${failed[*]}" >&2

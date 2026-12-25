@@ -84,6 +84,7 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 # Explicit versions (not in a BOM)
 springdoc-webmvc-api = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api", version.ref = "springdoc" }
 opentelemetry-javaagent = { module = "io.opentelemetry.javaagent:opentelemetry-javaagent", version.ref = "opentelemetry-javaagent" }
+graphql-java = { module = "com.graphql-java:graphql-java" }   # tests only: a GraphQL schema for CON-03 AC-5 (version: Spring Boot)
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5", version.ref = "httpclient5" }
