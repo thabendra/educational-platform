@@ -59,6 +59,7 @@ class ResyncJobTest {
             .statusColumn("status")
             .build();
     private static final Instant NOW = Instant.parse("2026-12-25T12:00:00Z");
+    private static final String WEEKLY = "0 0 3 * * SUN";
 
     @Container
     static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:17-alpine")
@@ -159,7 +160,7 @@ class ResyncJobTest {
         copies.applyToRow(videoCopy, "channel", second, Map.of("channel_name", "AnnaCooks"), 4);   // a newer rename
 
         JobLock lock = new JobLock(jdbc, "pod-a", Duration.ofSeconds(5), Duration.ofSeconds(1));
-        new ResyncJob("test", videoCopy, videos, copies, lock, transactions, jdbc, registry, 500, Duration.ZERO)
+        new ResyncJob("test", videoCopy, videos, copies, lock, transactions, jdbc, registry, 500, Duration.ZERO, WEEKLY)
                 .run("empty");
 
         assertThat(jdbc.queryForMap("SELECT title, channel_name FROM test_video_copy WHERE video_id = ?", first))
@@ -236,6 +237,27 @@ class ResyncJobTest {
         assertThat(job("pod-a").jobName()).isEqualTo("test.resync-test-copy");
     }
 
+    @Test
+    void forTheSchedulerItIsTheWeeklyJobUnderItsLeaseName() {
+        ResyncJob job = job("pod-a");
+
+        assertThat(job.name()).isEqualTo("test.resync-test-copy");
+        assertThat(job.cron()).isEqualTo(WEEKLY);
+    }
+
+    @Test
+    void theSchedulersRunResyncsUnderTheLeaseItHoldsAndThrowsWhenTheOwnerFails() {
+        owner.users(700);
+        JobLock lock = new JobLock(jdbc, "pod-a", Duration.ofSeconds(5), Duration.ofSeconds(1));
+        ResyncJob job = job("pod-a");
+
+        assertThat(lock.tryRunWithContext(job.name(), job::run)).isTrue();   // what JobScheduler does
+        assertThat(rows()).isEqualTo(700);
+
+        owner.failOnCall = calls.get() + 1;
+        assertThatThrownBy(() -> lock.tryRunWithContext(job.name(), job::run)).hasMessageContaining("UNAVAILABLE");
+    }
+
     // ── AC-10: the owner fails on page 2 ──────────────────────────────────────────────────────────────────────────
 
     @Test
@@ -306,7 +328,7 @@ class ResyncJobTest {
     private ResyncJob job(String pod, SyncSource source, int pageSize) {
         JobLock lock = new JobLock(jdbc, pod, Duration.ofSeconds(5), Duration.ofSeconds(1));
         return new ResyncJob("test", TEST_COPY, source, copies, lock, transactions, jdbc, registry, pageSize,
-                Duration.ofMillis(1));
+                Duration.ofMillis(1), WEEKLY);
     }
 
     /** What ENG-01's SyncSource will do: call ListAccountsForSync and map each item to the copy's group. */

@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.sparta.platform.jobs.JobContext;
 import com.sparta.platform.jobs.JobLock;
+import com.sparta.platform.jobs.ScheduledJob;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -29,8 +30,10 @@ import io.micrometer.core.instrument.MeterRegistry;
  *       copy.resync_failed is logged, the lease records the failure, and the next run starts again from the first
  *       page (AC-10; safe, because applying is idempotent).</li>
  * </ul>
+ * As a Spring bean it is also a {@link ScheduledJob}: PLT-07's scheduler runs it weekly (shared.copy.resync-weekly-cron)
+ * on one pod, and lists it in /actuator/jobs.
  */
-public final class ResyncJob {
+public final class ResyncJob implements ScheduledJob {
 
     private static final Logger log = LoggerFactory.getLogger(ResyncJob.class);
     static final int MAX_PAGE_SIZE = 1000;   // sync_paging_rules
@@ -54,15 +57,17 @@ public final class ResyncJob {
     private final CopyMetrics metrics;
     private final int pageSize;
     private final Duration pause;
+    private final String weeklyCron;
 
     /**
      * @param service  the service's name, the first part of the lease name (engagement)
      * @param pageSize shared.copy.resync-page-size, 1 to 1000
      * @param pause    shared.copy.resync-pause-ms, between two pages
+     * @param weeklyCron shared.copy.resync-weekly-cron (UTC), the scheduler's repair run
      */
     public ResyncJob(String service, CopyTable table, SyncSource source, Copies copies, JobLock lock,
             PlatformTransactionManager transactions, JdbcTemplate jdbc, MeterRegistry registry, int pageSize,
-            Duration pause) {
+            Duration pause, String weeklyCron) {
         this.table = Objects.requireNonNull(table, "table");
         this.jobName = Objects.requireNonNull(service, "service") + ".resync-" + table.name().replace('_', '-');
         this.source = Objects.requireNonNull(source, "source");
@@ -77,6 +82,7 @@ public final class ResyncJob {
         if (pause.isNegative()) {
             throw new IllegalArgumentException("resync pause " + pause + " is negative");
         }
+        this.weeklyCron = Objects.requireNonNull(weeklyCron, "weeklyCron");
         this.metrics = new CopyMetrics(registry);
         metrics.registerResync(table.name(), jobName, Objects.requireNonNull(jdbc, "jdbc"));
     }
@@ -88,6 +94,23 @@ public final class ResyncJob {
     /** The lease's name, for example engagement.resync-user-copy. */
     public String jobName() {
         return jobName;
+    }
+
+    /** The job's name for the scheduler: the lease's name. */
+    @Override
+    public String name() {
+        return jobName;
+    }
+
+    @Override
+    public String cron() {
+        return weeklyCron;
+    }
+
+    /** The weekly run, while the scheduler holds the lease; throws when it fails, so the run counts failed. */
+    @Override
+    public void run(JobContext context) {
+        resync(context, "weekly");
     }
 
     /**

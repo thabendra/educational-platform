@@ -208,6 +208,59 @@ class JobSchedulerTest {
     }
 
     @Test
+    void aScheduledJobBeanRunsAtItsCronUnderTheLeaseLikeAMethodJob() {
+        var a = pod("pod-a", ScheduledJobRegistration.class);
+
+        waitFor(() -> runs(a, "test.scheduled-bean", "ok") >= 2, Duration.ofSeconds(5));
+
+        assertThat(a.getBean(JobScheduler.class).crons()).containsEntry("test.scheduled-bean", "* * * * * *");
+        assertThat(ScheduledJobRegistration.heldLease).as("it ran with the scheduler's lease").isTrue();
+    }
+
+    @Test
+    void aScheduledJobWithAWrongNameStopsStartUp() {
+        assertThatThrownBy(() -> pod("pod-a", WrongScheduledJobRegistration.class))
+                .hasStackTraceContaining("job name must look like 'service.lowercase-words': Wrong_Name");
+    }
+
+    /** How a library declares a job it makes per declaration: a ScheduledJob bean. */
+    static class ScheduledJobRegistration {
+        static volatile boolean heldLease;
+
+        @Bean
+        ScheduledJob scheduledBean() {
+            return job("test.scheduled-bean", context -> heldLease = jdbc.queryForObject(
+                    "SELECT locked_until > now() FROM job_lock WHERE name = 'test.scheduled-bean'", Boolean.class));
+        }
+    }
+
+    static class WrongScheduledJobRegistration {
+        @Bean
+        ScheduledJob wrong() {
+            return job("Wrong_Name", context -> { });
+        }
+    }
+
+    private static ScheduledJob job(String name, java.util.function.Consumer<JobContext> body) {
+        return new ScheduledJob() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public String cron() {
+                return "* * * * * *";
+            }
+
+            @Override
+            public void run(JobContext context) {
+                body.accept(context);
+            }
+        };
+    }
+
+    @Test
     void aFailingJobIsCountedAndKeepsItsSchedule() {
         var a = pod("pod-a", FailingJob.class);
 
