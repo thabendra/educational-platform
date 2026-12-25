@@ -122,7 +122,6 @@ message Ok {
 
 message GroupCard {
   string id = 1;
-  string name = 2;
   GroupRole my_role = 3;
   int32 member_count = 4;
   int32 unread_count = 5;           // capped at 100

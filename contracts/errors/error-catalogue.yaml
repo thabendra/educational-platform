@@ -137,14 +137,6 @@ codes:
     notes: FR-VM-11
     usedBy:
     - REST POST /v1/uploads
-  DECLINED_RECENTLY:
-    http: 409
-    grpc: FAILED_PRECONDITION
-    message: You can send another request to this person after 7 days.
-    retry: 'NO'
-    notes: FR-FR-09
-    usedBy:
-    - GraphQL sendFriendRequest
   DUPLICATE_DESCRIPTION:
     http: 409
     grpc: ALREADY_EXISTS

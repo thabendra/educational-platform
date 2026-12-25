@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
     runtimeOnly(libs.postgresql)
+    implementation("org.apache.commons:commons-text:1.9")   // PLT-09 AC-8 demo: CVE-2022-42889, fixed in 1.10.0
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
     testImplementation(libs.spring.boot.testcontainers)
