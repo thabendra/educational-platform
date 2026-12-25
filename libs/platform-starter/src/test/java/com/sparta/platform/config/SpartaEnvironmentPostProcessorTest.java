@@ -55,8 +55,9 @@ class SpartaEnvironmentPostProcessorTest {
     @Test
     void theJobsEndpointIsExposedOnTheManagementPort() {                                        // PLT-07
         var env = environment(Map.of());
-        assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,openapi,jobs");
+        assertThat(env.getProperty("management.endpoints.web.exposure.include")).isEqualTo("health,info,openapi,jobs,resync");
         assertThat(env.getProperty("management.endpoints.web.path-mapping.jobs")).isEqualTo("actuator/jobs");
+        assertThat(env.getProperty("management.endpoints.web.path-mapping.resync")).isEqualTo("actuator/resync");   // PLT-06
     }
 
     @Test
@@ -101,6 +102,24 @@ class SpartaEnvironmentPostProcessorTest {
             assertThat(SpartaEnvironmentPostProcessor.platformDefaults(all).get("spring.flyway.locations"))
                     .isEqualTo("classpath:db/common,classpath:db/outbox,classpath:db/listener,classpath:db/jobs,"
                             + "classpath:db/migration");
+        }
+    }
+
+    @Test
+    void flywayReadsTheCopyTriggerOnlyInServicesWithTheCopyLibrary(@TempDir Path classes) throws Exception {   // PLT-06
+        Files.createDirectories(classes.resolve("db/copy"));
+        Files.createDirectories(classes.resolve("db/jobs"));
+        try (var withCopies = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(withCopies).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/copy,classpath:db/jobs,classpath:db/migration");
+        }
+        // Engagement: listens, has copies and jobs; Video also sends. Every shared migration, in version order.
+        Files.createDirectories(classes.resolve("db/outbox"));
+        Files.createDirectories(classes.resolve("db/listener"));
+        try (var all = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(all).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/outbox,classpath:db/listener,classpath:db/copy,"
+                            + "classpath:db/jobs,classpath:db/migration");
         }
     }
 

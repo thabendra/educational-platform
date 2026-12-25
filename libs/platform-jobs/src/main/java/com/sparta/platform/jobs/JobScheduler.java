@@ -38,9 +38,9 @@ import org.springframework.util.StringValueResolver;
  * Runs the scheduled jobs of a service (PLT-07, §6.3, §8.12, §9.2: inside the service, no Kubernetes
  * CronJobs). Every pod has this scheduler; {@link JobLock} lets one pod run each job at a time.
  * <ul>
- *   <li>Jobs: every bean method with {@link SpartaJob}, and every {@link PurgeRegistration} bean (run by
- *       {@link PurgeRunner} at shared.purge.daily-cron). Names are unique; a wrong name, cron or method
- *       shape stops start-up.</li>
+ *   <li>Jobs: every bean method with {@link SpartaJob}, every {@link ScheduledJob} bean, and every
+ *       {@link PurgeRegistration} bean (run by {@link PurgeRunner} at shared.purge.daily-cron). Names are unique;
+ *       a wrong name, cron or method shape stops start-up.</li>
  *   <li>At each cron time (UTC) the run is placed a random 0 to min(start-jitter-max, period / 10) later;
  *       no thread waits meanwhile. Jobs every minute or more often start at once.</li>
  *   <li>Each run gets its own virtual thread, so a long purge never delays another job.</li>
@@ -67,6 +67,7 @@ public final class JobScheduler implements BeanPostProcessor, EmbeddedValueResol
 
     private final List<Declared> methodJobs = Collections.synchronizedList(new ArrayList<>());
     private final List<PurgeRegistration> purges = Collections.synchronizedList(new ArrayList<>());
+    private final List<ScheduledJob> scheduledJobs = Collections.synchronizedList(new ArrayList<>());
     /** Filled at start; read by the jobs endpoint from web threads. */
     private final SortedMap<String, Job> jobs = new ConcurrentSkipListMap<>();
     private final Set<Thread> running = ConcurrentHashMap.newKeySet();
@@ -102,6 +103,9 @@ public final class JobScheduler implements BeanPostProcessor, EmbeddedValueResol
             purges.add(purge);
             return bean;
         }
+        if (bean instanceof ScheduledJob job) {
+            scheduledJobs.add(job);
+        }
         Class<?> type = AopUtils.getTargetClass(bean);
         Map<Method, SpartaJob> found = MethodIntrospector.selectMethods(type,
                 (MethodIntrospector.MetadataLookup<SpartaJob>) m ->
@@ -132,6 +136,9 @@ public final class JobScheduler implements BeanPostProcessor, EmbeddedValueResol
         jobs.clear();
         for (Declared d : List.copyOf(methodJobs)) {
             add(d.name(), d.cron(), context -> invoke(d, context));
+        }
+        for (ScheduledJob job : List.copyOf(scheduledJobs)) {
+            add(job.name(), job.cron(), job::run);
         }
         if (!purges.isEmpty()) {
             PurgeRunner runner = purgeRunner.getObject();
