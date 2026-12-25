@@ -56,6 +56,7 @@ jobs:
               - 'contracts/proto/**'                 # contracts-grpc
               - 'contracts/asyncapi/**'              # contracts-events, contracts-test, platform-listener, -outbox
               - 'contracts/errors/**'                # platform-core
+              - 'frontend/src/base/api/generated/errors.ts'   # platform-core's checkErrorsTs (CON-03)
               - 'contracts/config/**'                # platform-starter
               - 'contracts/openapi/common.yaml'      # platform-starter
               - 'gradle/**'
