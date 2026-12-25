@@ -440,6 +440,7 @@ codes:
     notes: management endpoint only (PLT-07)
     usedBy:
     - management POST /actuator/jobs/{name}/run (PLT-07)
+    - management POST /actuator/resync/{table} (PLT-06)
   LAST_VIDEO:
     http: 409
     grpc: FAILED_PRECONDITION

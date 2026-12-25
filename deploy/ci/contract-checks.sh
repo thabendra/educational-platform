@@ -15,6 +15,7 @@
 #             events.yaml: AsyncAPI CLI validate (CON-01)
 #             events.yaml -> deploy/terraform/modules/messaging/topology.json, equal to the committed one (PLT-12)
 #   errors/   error-catalogue-breaking.py                                  a removed or renamed code
+#             gen-errors.py --check                                     the catalogue's rules, and up to date (CON-03)
 # Lint rules and generated files come with the contract specs (CON-02 buf.yaml, CON-03 the catalogue): they add
 # their steps here. Every check runs even when one fails; reports go to $GITHUB_STEP_SUMMARY, else the console.
 # Tools are Docker images pinned by digest (graphql-inspector: an exact npm version in a pinned Node image).
@@ -155,6 +156,10 @@ section "messaging topology (gen-messaging.py)" "$status" "$out"
 out="$("$py" "$ROOT/deploy/ci/error-catalogue-breaking.py" --base "$work/base/contracts/errors/error-catalogue.yaml" \
   --head "$work/head/contracts/errors/error-catalogue.yaml" 2>&1)"; status=$?
 section "error catalogue" "$status" "$out"
+# CON-03: every used code has a row and every row is used, the message rules, no two codes with one meaning, and the
+# committed catalogue is what deploy/ci/gen-errors.py makes.
+out="$("$py" "$ROOT/deploy/ci/gen-errors.py" --check --contracts "$work/head/contracts" 2>&1)"; status=$?
+section "error catalogue rules (gen-errors.py --check)" "$status" "$out"
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo "Contract checks failed: ${failed[*]}" >&2
