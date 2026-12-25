@@ -39,10 +39,14 @@ jobs:
       # Compile, unit and integration tests (Testcontainers), agentTest (PLT-08), coverage ≥ 70 %, the migration
       # upgrade test, locked dependency versions, then the log inspection over every test's output.
       # The same as ./gradlew :services:<svc>:check logInspection on a laptop.
+      # On main, also downloadDependencies (sparta.java-conventions): main's run saves the Gradle cache with only the
+      # files it used, and tasks from the build cache use no tools, so protoc dropped out of it and pull requests that
+      # ran generateProto downloaded it from Maven Central (429 Too Many Requests). Pull requests read that cache only.
       - name: check
         env:
           SERVICE: ${{ inputs.service }}
-        run: ./gradlew --no-daemon --continue -Psparta.upgrade.required=true ":services:${SERVICE}:check" logInspection
+          PREFETCH: ${{ github.ref == 'refs/heads/main' && 'downloadDependencies' || '' }}
+        run: ./gradlew --no-daemon --continue -Psparta.upgrade.required=true ${PREFETCH:+"$PREFETCH"} ":services:${SERVICE}:check" logInspection
 
       # ci.yml started this pipeline from affected-services.py's library graph: Gradle's must not have more in it.
       - name: Dependencies match affected-services.py

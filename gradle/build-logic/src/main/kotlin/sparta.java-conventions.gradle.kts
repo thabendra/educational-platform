@@ -176,3 +176,19 @@ tasks.register("resolveAndLockAll") {
         configurations.filter { it.isCanBeResolved }.forEach { it.resolve() }
     }
 }
+
+// ── Every dependency file in the Gradle cache, before the build (CI) ──────────────────────────────────────────
+// CI's Gradle cache is saved on main, keeping only the files that build used (setup-gradle cache-cleanup). A task
+// that came from the build cache needs none of its tools, so they dropped out of it: protoc, for one. A change
+// to build-logic or the protos then runs generateProto on a pull request, which downloads protoc from Maven
+// Central, and Central answers CI runners with 429 Too Many Requests. This task resolves every configuration with
+// its files, the tools' too, so main's cache keeps them all; on a pull request they are all there and nothing is
+// downloaded, except a library the pull request adds or moves.
+tasks.register("downloadDependencies") {
+    description = "Puts the files of every configuration in the Gradle cache (CI runs it before the build)."
+    group = "help"
+    notCompatibleWithConfigurationCache("resolves configurations at execution time")
+    doLast {
+        configurations.filter { it.isCanBeResolved }.forEach { it.files }
+    }
+}
