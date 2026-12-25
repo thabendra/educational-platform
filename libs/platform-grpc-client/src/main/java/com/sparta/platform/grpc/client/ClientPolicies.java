@@ -68,13 +68,13 @@ public final class ClientPolicies {
 
     private static final Set<String> TOP = Set.of("defaults", "service-to-service", "graphql-to-services",
             "errorMapping");
-    private static final Set<String> DEFAULTS = Set.of("deadlineMs", "retry", "circuitBreaker", "bulkhead",
+    private static final Set<String> DEFAULTS_KEYS = Set.of("deadlineMs", "retry", "circuitBreaker", "bulkhead",
             "metadata");
     private static final Set<String> ENTRY = Set.of("caller", "method", "deadlineMs", "retry", "circuitBreaker",
             "bulkhead", "onFailure", "use", "why");
     // circuitBreaker and onFailure of a GraphQL kind are notes: the breaker is the target's default, and what a field
     // does on failure is its @timeout in the schema.
-    private static final Set<String> GRAPHQL = Set.of("deadlineMs", "retry", "circuitBreaker", "onFailure",
+    private static final Set<String> GRAPHQL_KEYS = Set.of("deadlineMs", "retry", "circuitBreaker", "onFailure",
             "examples");
     private static final Set<String> RETRY = Set.of("onlyFor", "maxAttempts", "backoffMs", "jitter", "readsOnly");
     private static final Set<String> BREAKER = Set.of("countAs", "openAfterConsecutiveFailures", "openForSec",
@@ -211,7 +211,7 @@ public final class ClientPolicies {
             keys("client-policies.yaml", root, TOP);
 
             Map<String, Object> rawDefaults = copy(map("defaults", root.get("defaults")));
-            keys("defaults", rawDefaults, DEFAULTS);
+            keys("defaults", rawDefaults, DEFAULTS_KEYS);
             applySettings(rawDefaults, settings);
             CallLimits defaults = limits("defaults", Map.of(), rawDefaults);
             List<String> metadata = metadata(rawDefaults.get("metadata"));
@@ -232,7 +232,7 @@ public final class ClientPolicies {
             for (GraphqlCall call : GraphqlCall.values()) {
                 String where = "graphql-to-services." + call.key;
                 Map<?, ?> raw = map(where, rawGraphql.get(call.key));
-                keys(where, raw, GRAPHQL);
+                keys(where, raw, GRAPHQL_KEYS);
                 Map<String, Object> limits = copy(raw);
                 if (!(limits.get("circuitBreaker") instanceof Map<?, ?>)) {
                     limits.remove("circuitBreaker");            // a note: the target's default breaker

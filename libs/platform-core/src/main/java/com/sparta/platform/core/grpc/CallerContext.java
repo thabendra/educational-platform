@@ -34,11 +34,11 @@ public record CallerContext(String userId, String role, String requestId) {
     public static final CallerContext NONE = new CallerContext(null, null, null);
 
     private static final Context.Key<CallerContext> KEY = Context.key("sparta-caller");
-    private static final Pattern ROLE = Pattern.compile("[A-Z][A-Z_]{0,31}");
+    private static final Pattern ROLE_FORMAT = Pattern.compile("[A-Z][A-Z_]{0,31}");
 
     public CallerContext {
         userId = uuid(userId);
-        role = userId != null && role != null && ROLE.matcher(role).matches() ? role : null;
+        role = userId != null && role != null && ROLE_FORMAT.matcher(role).matches() ? role : null;
         requestId = uuid(requestId);
     }
 
