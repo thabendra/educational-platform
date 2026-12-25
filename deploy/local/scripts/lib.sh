@@ -150,6 +150,22 @@ crane() {
     -e DOCKER_CONFIG=/docker-config "$CRANE_IMAGE" "$@" $insecure
 }
 
+# runs_digest <service> <sha256:digest>: the deployment and every pod that isn't on its way out (an old one may
+# still be terminating after a rollout) run exactly that digest (PLT-09 smoke and rollback).
+runs_digest() {
+  local service="$1" digest="$2" image pods pod id
+  image="$(k -n sparta get deployment "$service" \
+    -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$service\")].image}")"
+  [ "${image##*@}" = "$digest" ] || { echo "$service is deployed as '$image', not $digest" >&2; return 1; }
+  pods="$(k -n sparta get pods -l "app.kubernetes.io/name=$service" \
+    -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}')"
+  [ -n "$pods" ] || { echo "no $service pod" >&2; return 1; }
+  for pod in $pods; do
+    id="$(k -n sparta get pod "$pod" -o jsonpath="{.status.containerStatuses[?(@.name==\"$service\")].imageID}")"
+    [ "${id##*@}" = "$digest" ] || { echo "pod $pod runs ${id##*@}, not $digest" >&2; return 1; }
+  done
+}
+
 random_password() {
   if command -v openssl >/dev/null; then openssl rand -hex 16; else od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; fi
 }

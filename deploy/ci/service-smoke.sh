@@ -38,16 +38,7 @@ done
 
 # 2. This service at exactly that digest.
 bash "$ROOT/deploy/local/scripts/deploy.sh" "$service" --image "$image@$digest" || fail "deploy $service@$digest"
-running="$(k -n sparta get deployment "$service" \
-  -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$service\")].image}")"
-[ "$running" = "localhost:5001/$service@$digest" ] || fail "$service runs '$running', not $digest"
-# Every pod that isn't on its way out (an old one may still be terminating after the rollout).
-pods="$(k -n sparta get pods -l "app.kubernetes.io/name=$service" -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}')"
-[ -n "$pods" ] || fail "no $service pod"
-for pod in $pods; do
-  id="$(k -n sparta get pod "$pod" -o jsonpath="{.status.containerStatuses[?(@.name==\"$service\")].imageID}")"
-  [ "${id##*@}" = "$digest" ] || fail "pod $pod runs ${id##*@}, not $digest"
-done
+runs_digest "$service" "$digest" || fail "$service does not run $digest"
 echo "| **$service** | this commit \`$digest\` |" >>"$SUMMARY"
 
 # 3. Its smoke tests.
