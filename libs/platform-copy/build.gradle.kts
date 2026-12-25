@@ -21,6 +21,7 @@ dependencies {
     // A real PostgreSQL with the copy trigger, job_lock and test copy tables (test_copy, the spec's test data), and
     // the owner as an in-process gRPC server built from the real protos (A-30).
     testImplementation(project(":libs:contracts-grpc"))
+    testImplementation(project(":libs:contracts-events"))   // the contract test: event fields vs sync fields
     testImplementation(libs.grpc.inprocess)
     testImplementation(libs.spring.boot.starter.jdbc)   // the auto-configuration tests: a real DataSource
     testImplementation(libs.spring.boot.starter.flyway)
