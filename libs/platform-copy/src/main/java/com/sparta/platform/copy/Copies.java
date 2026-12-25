@@ -64,20 +64,40 @@ public final class Copies {
     }
 
     /**
-     * Applies values to a group found by the table's key, without a lag (the resync job: its rows are not events).
+     * Applies values to a group found by the table's key, without a lag (for a write that is not an event and has
+     * no occurredAt).
      *
      * @return true when the row changed, false when the copy already had this version or a newer one
      */
     public boolean apply(CopyTable table, String group, UUID key, Map<String, ?> values, long version) {
-        CopyGroup copyGroup = rowGroup(table, group);
+        return counted(table, group, upsert(table, rowGroup(table, group), key, values, version));
+    }
+
+    /**
+     * A resync row: the same version-checked writes as the events, without the event metrics (copy_apply_total
+     * counts events; the resync counts its rows in copy_resync_rows_total). A group keyed by another column is set on
+     * the row by its key, as {@link #applyToRow} does.
+     *
+     * @return true when the row changed
+     */
+    boolean write(CopyTable table, SyncPage.Row row) {
+        CopyGroup group = table.group(row.group());
+        int rows = group.byRowKey()
+                ? upsert(table, group, row.key(), row.values(), row.version())
+                : update(table, group, table.key(), row.key(), row.values(), row.version(), "row");
+        return rows > 0;
+    }
+
+    private int upsert(CopyTable table, CopyGroup group, UUID key, Map<String, ?> values, long version) {
         Objects.requireNonNull(key, "key");
-        checkVersion(table, copyGroup, version);
-        List<Object> args = new ArrayList<>(copyGroup.columns().size() + 2);
+        checkVersion(table, group, version);
+        List<Object> args = new ArrayList<>(group.columns().size() + 2);
         args.add(key);
-        args.addAll(columnValues(table, copyGroup, values));
+        args.addAll(columnValues(table, group, values));
         args.add(version);
-        String sql = statements.computeIfAbsent(table.name() + "." + group + ".upsert", s -> CopySql.upsert(table, copyGroup));
-        return counted(table, group, jdbc.update(sql, args.toArray()));
+        String sql = statements.computeIfAbsent(table.name() + "." + group.name() + ".upsert",
+                s -> CopySql.upsert(table, group));
+        return jdbc.update(sql, args.toArray());
     }
 
     /**
