@@ -1,6 +1,7 @@
 package com.sparta.platform;
 
 import com.sparta.platform.config.SpartaServiceProperties;
+import com.sparta.platform.core.error.GrpcErrorMapper;
 import com.sparta.platform.error.ErrorReplies;
 import com.sparta.platform.error.SpartaDataExceptionHandler;
 import com.sparta.platform.error.SpartaErrorController;
@@ -17,6 +18,7 @@ import com.sparta.platform.web.RequestIdFilter;
 import io.grpc.protobuf.services.HealthStatusManager;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -118,6 +120,15 @@ public class SpartaPlatformAutoConfiguration {
         @Bean
         SpartaGrpcExceptionHandler spartaGrpcExceptionHandler() {
             return new SpartaGrpcExceptionHandler();
+        }
+
+        /**
+         * The first error a process sends takes over a second cold (CON-02): done once when every bean is made,
+         * before the gRPC server starts and the service is ready, so no caller's first error times out.
+         */
+        @Bean
+        SmartInitializingSingleton spartaGrpcErrorWarmUp() {
+            return GrpcErrorMapper::warmUp;
         }
 
         @Bean

@@ -1,0 +1,25 @@
+# buf configuration for SPARTA's gRPC contracts (CON-02). The module is this folder: sparta/<service>/v1/*.proto.
+# deploy/ci/contract-checks.sh runs buf lint, buf build and buf breaking against the base (main) on every PR.
+version: v2
+
+lint:
+  # STANDARD is v2's name for the rule set buf v1 called DEFAULT (the spec's "DEFAULT"): package sparta.<service>.v1
+  # matching the folder, enums starting with <ENUM>_UNSPECIFIED = 0, naming, comments, ...
+  use:
+    - STANDARD
+  except:
+    # Enum values carry the names of their GraphQL enum values (INVITED, CATEGORY_UPLOAD, ...), so GraphQL maps them
+    # by name; a prefix would differ from the GraphQL schema.
+    - ENUM_VALUE_PREFIX
+    # Shared messages from common.proto (IdRequest, IdsRequest, Empty, PageRequest, ...) are reused across methods
+    # instead of one <Method>Request / <Method>Response pair each.
+    - RPC_REQUEST_STANDARD_NAME
+    - RPC_RESPONSE_STANDARD_NAME
+    - RPC_REQUEST_RESPONSE_UNIQUE
+
+breaking:
+  # FILE: nothing generated code depends on may change in a package version. This includes removing a field, even
+  # with its number and name reserved: a removal or any other breaking change is a new package sparta.<service>.v2
+  # next to v1 until every caller has moved (NFR-CO-08).
+  use:
+    - FILE

@@ -50,14 +50,14 @@ actors: [GraphQL (calls every service), Chat, Video, Notification, Engagement (s
 preconditions:
   - "PLT-01 is done (gRPC server in the starter); PLT-03 (GrpcErrorMapper) is used by the generated clients."
 postconditions:
-  - "contracts/proto/sparta/<service>/v1/*.proto (6 files, 10 services, 103 methods) and contracts/proto/client-policies.yaml are the only definitions of internal calls."
-  - "libs/contracts-grpc (Gradle module, protobuf plugin) generates Java messages and gRPC stubs; buf.yaml and buf.gen.yaml at contracts/proto."
+  - "contracts/proto/sparta/<service>/v1/*.proto (7 files, 11 services, 108 methods: hello's sample HelloService included) and contracts/proto/client-policies.yaml are the only definitions of internal calls."
+  - "libs/contracts-grpc (Gradle module, protobuf plugin) generates Java messages and gRPC stubs on every build, reading contracts/proto where it is; buf.yaml at contracts/proto (lint and breaking only: Gradle is the one generator, so there is no buf.gen.yaml)."
   - "libs/platform-grpc-client: a client factory that builds every client with its policy from client-policies.yaml (Resilience4j deadline, retry, circuit breaker, bulkhead) and the metadata interceptor."
   - "libs/contracts-test: GrpcStub — an in-process server for any service from the same protos, with programmable answers, used by each packet's tests."
 business_rules:
   - "Packages are sparta.<service>.v1; a breaking change makes sparta.<service>.v2 next to v1 until every caller moved (NFR-CO-08). buf breaking (FILE rules) runs in CI against main (PLT-09)."
-  - "buf lint uses DEFAULT except 4 rules, each left out on purpose: ENUM_VALUE_PREFIX (enum values are named like their GraphQL enum values, for example INVITED, CATEGORY_UPLOAD, so GraphQL maps them by name), RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME and RPC_REQUEST_RESPONSE_UNIQUE (shared messages such as IdRequest, Empty and PageRequest are reused across methods)."
-  - "Proto rules kept: enums start with <ENUM>_UNSPECIFIED = 0; field numbers are never reused (removed fields go to reserved); ids are string UUIDs; times are google.protobuf.Timestamp (UTC); optional for \"there may be none\"; lists of ids for batch calls (§6.4)."
+  - "buf lint uses DEFAULT (called STANDARD in buf.yaml v2) except 4 rules, each left out on purpose: ENUM_VALUE_PREFIX (enum values are named like their GraphQL enum values, for example INVITED, CATEGORY_UPLOAD, so GraphQL maps them by name), RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME and RPC_REQUEST_RESPONSE_UNIQUE (shared messages such as IdRequest, Empty and PageRequest are reused across methods)."
+  - "Proto rules kept: enums start with <ENUM>_UNSPECIFIED = 0; field numbers are never reused; a field is never removed inside a package version (buf breaking's FILE rules refuse it even when its number and name are reserved), so a removal is part of a v2, where the old number stays reserved; ids are string UUIDs; times are google.protobuf.Timestamp (UTC); optional for \"there may be none\"; lists of ids for batch calls (§6.4)."
   - "Paging messages from common.proto: PageRequest (first, after = signed cursor, CON-04), OffsetPageRequest (page from 1, page_size default 20, at most 100), SyncPageRequest (after_id, page_size default 500, at most 1000, resync only)."
   - "Metadata on every call: x-user-id, x-user-role (set by GraphQL from the checked JWT; empty for service-to-service and resync calls), x-request-id; traceparent is added by the OpenTelemetry agent (PLT-08). A service trusts this metadata only because the mesh lets only the allowed callers reach it (PLT-11)."
   - "Every client call has a deadline: the factory refuses to build a client without a policy entry; deadlines, retries (only UNAVAILABLE, reads only), breaker (5 failures in a row, open 30 s, 1 test call) and bulkhead (50 calls per target) come from client-policies.yaml and the shared.grpc.* settings."
@@ -106,10 +106,11 @@ api:
   contracts:
     - {file: proto/sparta/common/v1/common.proto, holds: "Role, PageRequest / PageInfo, OffsetPageRequest / OffsetPageInfo, SyncPageRequest, PersonCard, VideoCard, IdRequest, IdsRequest, Empty"}
     - {file: proto/sparta/account/v1/account.proto, services: "AccountService (19, GraphQL), AccountSyncService (1, resync)"}
-    - {file: proto/sparta/video/v1/video.proto, services: "VideoService (19, GraphQL), VideoLookupService (1, Chat), VideoSyncService (1, resync)"}
+    - {file: proto/sparta/video/v1/video.proto, services: "VideoService (20, GraphQL), VideoLookupService (2, Chat and Account), VideoSyncService (1, resync)"}
     - {file: proto/sparta/engagement/v1/engagement.proto, services: "EngagementService (17, GraphQL), FriendService (1, Chat), SubscriptionLookupService (2, Video and Notification)"}
-    - {file: proto/sparta/chat/v1/chat.proto, services: "ChatService (37, GraphQL)"}
+    - {file: proto/sparta/chat/v1/chat.proto, services: "ChatService (39, GraphQL)"}
     - {file: proto/sparta/notification/v1/notification.proto, services: "NotificationService (5, GraphQL)"}
+    - {file: proto/sparta/hello/v1/hello.proto, services: "HelloService (1, hello itself: the done_when check on kind)"}
     - {file: proto/client-policies.yaml, holds: "defaults, service-to-service entries, graphql-to-services defaults, errorMapping"}
 
 # ── 5. Data ──────────────────────────────────────────────────────────────────
@@ -163,8 +164,8 @@ configuration:
   - shared.grpc.breaker.open-sec
   - shared.grpc.bulkhead.max-concurrent
 files:
-  - {path: contracts/proto/buf.yaml, contents: "lint DEFAULT except ENUM_VALUE_PREFIX, RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE (reasons as comments); breaking FILE"}
-  - {path: libs/contracts-grpc/build.gradle.kts, contents: "protobuf plugin, pinned protoc and grpc-java"}
+  - {path: contracts/proto/buf.yaml, contents: "lint DEFAULT (STANDARD) except ENUM_VALUE_PREFIX, RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE (reasons as comments); breaking FILE"}
+  - {path: libs/contracts-grpc/build.gradle.kts, contents: "protobuf plugin, protoc and grpc-java pinned in libs.versions.toml; checkGeneratorVersions fails when they differ from the runtime the Spring gRPC BOM brings"}
   - {path: libs/platform-grpc-client/, contents: "GrpcClients, policy loader (reads client-policies.yaml from the contracts jar), metadata interceptor"}
   - {path: libs/contracts-test/, contents: "GrpcStub"}
 
@@ -172,7 +173,7 @@ files:
 accepted_risks: []
 open_questions: []
 acceptance:
-  - {id: AC-1, given: "contracts/proto", when: "buf lint and protoc run", then: "no errors; 10 services, 103 methods", covers: [NFR-CO-08]}
+  - {id: AC-1, given: "contracts/proto", when: "buf lint and protoc run", then: "no errors; 11 services, 108 methods, listed per service in the job summary (deploy/ci/proto-inventory.py)", covers: [NFR-CO-08]}
   - {id: AC-2, given: "a pull request removing a field without reserving its number", when: "buf breaking runs", then: "it fails", covers: [NFR-CO-08]}
   - {id: AC-3, given: "a caller asking for a client whose method has no policy entry", when: "the factory builds it", then: "start-up fails naming the method", covers: []}
   - {id: AC-4, given: "a GrpcStub that delays 2 s on AreFriends (deadline 1 s)", when: "Chat calls it", then: "DEADLINE_EXCEEDED after about 1 s and Chat's onFailure (FAIL_CLOSED) applies", covers: [NFR-RE-05]}

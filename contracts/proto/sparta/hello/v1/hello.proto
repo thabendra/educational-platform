@@ -1,0 +1,23 @@
+// The sample service's gRPC method (CON-02 done_when): hello serves SayHello, and hello calls it through
+// GrpcClients and the mesh (hello.sparta.svc.cluster.local:9090), the same way Chat calls Engagement.
+// It proves the gRPC path on kind: generated code, policy, deadline, mesh identity and request id.
+syntax = "proto3";
+
+package sparta.hello.v1;
+
+option java_multiple_files = true;
+option java_package = "com.sparta.contracts.hello.v1";
+
+service HelloService {
+  // A read: safe to repeat. Errors: FIELD_INVALID (a blank or too long name).
+  rpc SayHello(SayHelloRequest) returns (SayHelloResponse);
+}
+
+message SayHelloRequest {
+  string name = 1;           // 1 to 50 characters
+}
+
+message SayHelloResponse {
+  string message = 1;        // "Hello, <name>"
+  string served_by = 2;      // the pod that answered (HOSTNAME), so a smoke check sees the mesh balance
+}
