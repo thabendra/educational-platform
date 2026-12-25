@@ -38,17 +38,17 @@ The failing ones come from throwaway draft pull requests against the PLT-09 bran
 
 | AC | Shown by | Result | Run |
 |---|---|---|---|
-| AC-1 | a change to `services/hello` only | only hello's pipeline runs, ci-gate green | _pending_ |
+| AC-1 | a change to `services/hello` only | ✅ only hello's pipeline runs (build-test, chart, security, sonar; platform smoke skipped), ci-gate green, the whole pull request in 5m16s. The first run took 19m20s: hello's Java code also started the platform smoke, which now runs for it on main only. | [#47](https://github.com/thabendra/educational-platform/actions/runs/51780059365) |
 | AC-14 | a change to docs only | ✅ no service pipeline runs (service, platform, contracts, infra, smoke skipped), ci-gate green | [#48](https://github.com/thabendra/educational-platform/actions/runs/51778363932) |
 | AC-2 | a change to `libs/platform-core` | ✅ the platform job and the pipeline of every service that uses it (today hello: build-test, chart, sonar, security) run, ci-gate green | [#49](https://github.com/thabendra/educational-platform/actions/runs/51778437490) |
-| AC-3 | untested business logic in hello (coverage under 70 %) | build-test fails and names the coverage | _pending_ |
-| AC-4 | `test_a_mutation_without_api_test_is_named` (no service has GraphQL yet; the first real proof is the first one that does) | the coverage script names the mutation | _pending_ |
-| AC-5 | a field removed from a `.proto` message | buf breaking fails | _pending_ |
-| AC-6 | an error code removed from the catalogue | the catalogue check fails | _pending_ |
-| AC-7 | a fake AWS key in a test file | gitleaks fails | _pending_ |
-| AC-8 | a dependency with a fixed critical CVE | Trivy fails | _pending_ |
-| AC-9 | a string-built SQL query in hello | the Sonar quality gate fails | _pending_ |
-| AC-10 | the first `main` run after PLT-09's merge | image tagged with the commit, attested, smoke on kind passes, `main-green` moves | _pending_ |
-| AC-11 | `rollback.yml` for hello on kind | the previous revision is back, smoke tests pass within 10 minutes | _pending_ |
-| AC-12 | `platform-smoke.sh` check PLT-09 (readiness probe on `/nope`) | the upgrade fails and Helm rolls back by itself | _pending_ |
-| AC-13 | `infra.yml` actionlint on every run | no errors, every action pinned | _pending_ |
+| AC-3 | untested business logic in hello (coverage under 70 %) | ❌ as expected: `lines covered ratio is 0.63, but expected minimum is 0.70` | [#50](https://github.com/thabendra/educational-platform/actions/runs/51778602114/job/160072577674) |
+| AC-4 | `test_a_mutation_without_api_test_is_named` (no service has GraphQL yet; the first real proof is the first one that does) | ✅ `test_a_mutation_without_api_test_is_named ... ok` in the ci-scripts job | [#51](https://github.com/thabendra/educational-platform/actions/runs/51779090622/job/160074139662) |
+| AC-5 | a field removed from a `.proto` message | ❌ as expected: `Contract checks failed: proto (buf) error catalogue` | [#51](https://github.com/thabendra/educational-platform/actions/runs/51779090622/job/160074139766) |
+| AC-6 | an error code removed from the catalogue | ❌ as expected (same job as AC-5) | [#51](https://github.com/thabendra/educational-platform/actions/runs/51779090622/job/160074139766) |
+| AC-7 | a fake AWS key in a test file | ❌ as expected: `leaks found: 1` | [#51](https://github.com/thabendra/educational-platform/actions/runs/51779090622/job/160074051156) |
+| AC-8 | a dependency with a fixed critical CVE | ❌ as expected: commons-text 1.9 (CVE-2022-42889), `1 fixable` | [#51](https://github.com/thabendra/educational-platform/actions/runs/51779090622/job/160074140110) |
+| AC-9 | a string-built SQL query in hello | ❌ as expected: `1 failing finding` (build-test green, so Sonar ran) | [#51](https://github.com/thabendra/educational-platform/actions/runs/51779090622/job/160075006942) |
+| AC-10 | the first `main` run after PLT-09's merge | _after the merge (main only); its link goes in with the next change to this file_ | |
+| AC-11 | `rollback.yml` for hello on kind | _after the merge, once `main-green-prev` exists (main-green has moved twice): Actions → rollback → hello, kind_ | |
+| AC-12 | `platform-smoke.sh` check PLT-09 (readiness probe on `/nope`) | ✅ `PLT-09 a release that never gets Ready rolls back by itself (AC-12)` in the platform smoke | [#47, first run](https://github.com/thabendra/educational-platform/actions/runs/51777165857/job/160067961161) |
+| AC-13 | `infra.yml` actionlint on every run | ✅ `actionlint` and `Every action pinned to a commit` green (on main; again in every run that changes a workflow) | [main](https://github.com/thabendra/educational-platform/actions/runs/51732769213/job/159935610672) |
