@@ -59,6 +59,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     static final String OUTBOX_MIGRATIONS = "db/outbox";
     /** The processed_events migration of libs/platform-listener (PLT-05); present only in services that listen. */
     static final String LISTENER_MIGRATIONS = "db/listener";
+    /** The copy trigger function of libs/platform-copy (PLT-06); present only in services with copy tables. */
+    static final String COPY_MIGRATIONS = "db/copy";
 
     private final Log log;
 
@@ -172,7 +174,7 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     public static List<String> flywayLocations(ClassLoader classLoader) {
         List<String> locations = new ArrayList<>();
         locations.add("classpath:db/common");
-        for (String folder : List.of(OUTBOX_MIGRATIONS, LISTENER_MIGRATIONS, JOBS_MIGRATIONS)) {
+        for (String folder : List.of(OUTBOX_MIGRATIONS, LISTENER_MIGRATIONS, COPY_MIGRATIONS, JOBS_MIGRATIONS)) {
             if (has(classLoader, folder)) {
                 locations.add("classpath:" + folder);
             }
@@ -186,8 +188,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     }
 
     /**
-     * {@code classLoader} tells which optional platform libraries (platform-outbox, platform-listener, platform-jobs)
-     * the service has.
+     * {@code classLoader} tells which optional platform libraries (platform-outbox, platform-listener, platform-copy,
+     * platform-jobs) the service has.
      */
     static Map<String, Object> platformDefaults(ClassLoader classLoader) {
         Map<String, Object> p = new LinkedHashMap<>();
@@ -245,8 +247,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         p.put("spring.jpa.properties.hibernate.jdbc.time_zone", "UTC");
         p.put("spring.flyway.enabled", "false");
         // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then platform-outbox's outbox (PLT-04: V0_2),
-        // platform-listener's processed_events (PLT-05: V0_3) and platform-jobs' job_lock (PLT-07: V0_5) in services
-        // that have them, then the service's own migrations.
+        // platform-listener's processed_events (PLT-05: V0_3), platform-copy's trigger function (PLT-06: V0_4) and
+        // platform-jobs' job_lock (PLT-07: V0_5) in services that have them, then the service's own migrations.
         p.put("spring.flyway.locations", String.join(",", flywayLocations(classLoader)));
 
         // Pool and timeouts

@@ -7,15 +7,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -31,24 +28,14 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.sparta.contracts.account.v1.AccountStatus;
 import com.sparta.contracts.account.v1.AccountSyncItem;
-import com.sparta.contracts.account.v1.AccountSyncPage;
-import com.sparta.contracts.account.v1.AccountSyncServiceGrpc;
 import com.sparta.contracts.common.v1.Role;
-import com.sparta.contracts.common.v1.SyncPageRequest;
 import com.sparta.platform.jobs.JobLock;
 
-import io.grpc.ManagedChannel;
-import io.grpc.Server;
-import io.grpc.Status;
-import io.grpc.inprocess.InProcessChannelBuilder;
-import io.grpc.inprocess.InProcessServerBuilder;
-import io.grpc.stub.StreamObserver;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /**
  * The resync job (PLT-06 AC-7 to AC-10) on a real PostgreSQL, against the owner as an in-process gRPC server built
- * from the real account.proto (A-30). The SyncSource is what ENG-01 will write: ListAccountsForSync, each
- * AccountSyncItem mapped to a copy row (here test_copy's name group: name = username, status).
+ * from the real account.proto (A-30): {@link AccountSyncStub}.
  */
 @Testcontainers
 class ResyncJobTest {
@@ -68,12 +55,9 @@ class ResyncJobTest {
     static JdbcTemplate jdbc;
     static DataSourceTransactionManager transactions;
 
-    final Owner owner = new Owner();
-    Server server;
-    ManagedChannel channel;
+    AccountSyncStub owner;
     SimpleMeterRegistry registry;
     Copies copies;
-    final AtomicInteger calls = new AtomicInteger();
 
     @BeforeAll
     static void migrate() {
@@ -89,20 +73,17 @@ class ResyncJobTest {
     }
 
     @BeforeEach
-    void start() throws Exception {
+    void start() {
         jdbc.update("DELETE FROM test_copy");
         jdbc.update("DELETE FROM job_lock");
-        String name = InProcessServerBuilder.generateName();
-        server = InProcessServerBuilder.forName(name).directExecutor().addService(owner).build().start();
-        channel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        owner = new AccountSyncStub();
         registry = new SimpleMeterRegistry();
         copies = new Copies(jdbc, registry, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @AfterEach
     void stop() {
-        channel.shutdownNow();
-        server.shutdownNow();
+        owner.close();
     }
 
     // ── AC-7: an empty copy is filled in pages ────────────────────────────────────────────────────────────────────
@@ -114,7 +95,7 @@ class ResyncJobTest {
         assertThat(job("pod-a").run("empty")).isEqualTo(ResyncJob.Outcome.FINISHED);
 
         assertThat(rows()).isEqualTo(1234);
-        assertThat(calls).hasValue(3);   // 500, 500, 234
+        assertThat(owner.calls).hasValue(3);   // 500, 500, 234
         assertThat(owner.pageSizes).containsOnly(500);
         assertThat(resyncRows("applied")).isEqualTo(1234);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM test_copy WHERE name LIKE 'user-%' AND status = 'ACTIVE'"
@@ -128,7 +109,7 @@ class ResyncJobTest {
         assertThat(job("pod-a").run("weekly")).isEqualTo(ResyncJob.Outcome.FINISHED);
 
         assertThat(rows()).isEqualTo(500);
-        assertThat(calls).hasValue(2);   // 500, then 0 with next_after_id empty
+        assertThat(owner.calls).hasValue(2);   // 500, then 0 with next_after_id empty
     }
 
     @Test
@@ -219,7 +200,7 @@ class ResyncJobTest {
         SyncSource slow = (afterId, size) -> {
             insidePage.countDown();
             await(release);
-            return source().page(afterId, size);
+            return owner.source().page(afterId, size);
         };
         CompletableFuture<ResyncJob.Outcome> first =
                 CompletableFuture.supplyAsync(() -> job("pod-a", slow, 500).run("weekly"));
@@ -254,7 +235,7 @@ class ResyncJobTest {
         assertThat(lock.tryRunWithContext(job.name(), job::run)).isTrue();   // what JobScheduler does
         assertThat(rows()).isEqualTo(700);
 
-        owner.failOnCall = calls.get() + 1;
+        owner.failOnCall = owner.calls.get() + 1;
         assertThatThrownBy(() -> lock.tryRunWithContext(job.name(), job::run)).hasMessageContaining("UNAVAILABLE");
     }
 
@@ -280,7 +261,7 @@ class ResyncJobTest {
     @Test
     void anOwnerThatNeverMovesOnIsStoppedInsteadOfAskedForever() {
         owner.users(3);
-        SyncSource stuck = (afterId, size) -> new SyncPage(source().page("", size).rows(), owner.ids().get(2).toString());
+        SyncSource stuck = (afterId, size) -> new SyncPage(owner.source().page("", size).rows(), owner.ids().get(2).toString());
 
         assertThat(job("pod-a", stuck, 500).run("weekly")).isEqualTo(ResyncJob.Outcome.FAILED);
 
@@ -314,36 +295,21 @@ class ResyncJobTest {
 
     @Test
     void thePageSizeIsBetween1And1000() {
-        assertThatThrownBy(() -> job("pod-a", source(), 0)).isInstanceOf(IllegalArgumentException.class)
+        assertThatThrownBy(() -> job("pod-a", owner.source(), 0)).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("is not 1 to 1000");
-        assertThatThrownBy(() -> job("pod-a", source(), 1001)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> job("pod-a", owner.source(), 1001)).isInstanceOf(IllegalArgumentException.class);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────────
 
     private ResyncJob job(String pod) {
-        return job(pod, source(), 500);
+        return job(pod, owner.source(), 500);
     }
 
     private ResyncJob job(String pod, SyncSource source, int pageSize) {
         JobLock lock = new JobLock(jdbc, pod, Duration.ofSeconds(5), Duration.ofSeconds(1));
         return new ResyncJob("test", TEST_COPY, source, copies, lock, transactions, jdbc, registry, pageSize,
                 Duration.ofMillis(1), WEEKLY);
-    }
-
-    /** What ENG-01's SyncSource will do: call ListAccountsForSync and map each item to the copy's group. */
-    private SyncSource source() {
-        var stub = AccountSyncServiceGrpc.newBlockingStub(channel);
-        return (afterId, pageSize) -> {
-            AccountSyncPage page = stub.listAccountsForSync(
-                    SyncPageRequest.newBuilder().setAfterId(afterId).setPageSize(pageSize).build());
-            List<SyncPage.Row> rows = page.getItemsList().stream().map(item -> new SyncPage.Row("name",
-                    UUID.fromString(item.getUserId()),
-                    Map.of("name", item.getUsername(),
-                            "status", item.getStatus() == AccountStatus.REMOVED ? Copies.DELETED : item.getStatus().name()),
-                    item.getVersion())).toList();
-            return new SyncPage(rows, page.getNextAfterId());
-        };
     }
 
     private int rows() {
@@ -363,60 +329,6 @@ class ResyncJobTest {
             latch.await(10, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        }
-    }
-
-    /**
-     * Account's sync call as the spec's paging rules describe it: rows in primary-key order, WHERE id > after_id
-     * ORDER BY id LIMIT page_size; next_after_id is the page's last id, or empty when fewer than page_size came back.
-     */
-    final class Owner extends AccountSyncServiceGrpc.AccountSyncServiceImplBase {
-
-        private final List<AccountSyncItem> items = Collections.synchronizedList(new ArrayList<>());
-        final List<Integer> pageSizes = Collections.synchronizedList(new ArrayList<>());
-        volatile int failOnCall;
-
-        void users(int count) {
-            for (int i = 0; i < count; i++) {
-                add(AccountSyncItem.newBuilder().setUserId(UUID.randomUUID().toString()).setRole(Role.CUSTOMER)
-                        .setStatus(AccountStatus.ACTIVE).setUsername("user-" + i).setVersion(3).build());
-            }
-        }
-
-        void add(AccountSyncItem item) {
-            items.add(item);
-        }
-
-        void remove(UUID id) {
-            items.removeIf(i -> i.getUserId().equals(id.toString()));
-        }
-
-        /** The ids in the owner's order (UUIDs compared as text, like PostgreSQL compares uuid columns). */
-        List<UUID> ids() {
-            return sorted().stream().map(i -> UUID.fromString(i.getUserId())).toList();
-        }
-
-        private List<AccountSyncItem> sorted() {
-            synchronized (items) {
-                return items.stream().sorted((a, b) -> a.getUserId().compareTo(b.getUserId())).toList();
-            }
-        }
-
-        @Override
-        public void listAccountsForSync(SyncPageRequest request, StreamObserver<AccountSyncPage> reply) {
-            int call = calls.incrementAndGet();
-            if (call == failOnCall) {
-                reply.onError(Status.UNAVAILABLE.withDescription("account is down").asRuntimeException());
-                return;
-            }
-            pageSizes.add(request.getPageSize());
-            List<AccountSyncItem> page = sorted().stream()
-                    .filter(i -> i.getUserId().compareTo(request.getAfterId()) > 0)
-                    .limit(request.getPageSize())
-                    .toList();
-            String next = page.size() < request.getPageSize() ? "" : page.get(page.size() - 1).getUserId();
-            reply.onNext(AccountSyncPage.newBuilder().addAllItems(page).setNextAfterId(next).build());
-            reply.onCompleted();
         }
     }
 }
