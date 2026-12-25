@@ -30,32 +30,69 @@ jobs:
     outputs:
       services: ${{ steps.services.outputs.list }}
       platform: ${{ steps.filter.outputs.platform }}
+      ci_scripts: ${{ steps.filter.outputs.ci_scripts }}
       contracts: ${{ steps.filter.outputs.contracts }}
-      infra: ${{ steps.filter.outputs.infra }}
       smoke: ${{ steps.filter.outputs.smoke }}
+      infra: ${{ steps.filter.outputs.workflows == 'true' || steps.filter.outputs.charts == 'true' || steps.filter.outputs.terraform == 'true' || steps.filter.outputs.terraform_local == 'true' }}
+      workflows: ${{ steps.filter.outputs.workflows }}
+      charts: ${{ steps.filter.outputs.charts }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+      terraform_local: ${{ steps.filter.outputs.terraform_local }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      # Each job runs only for what it checks: its filter lists its inputs. A workflow file's change runs the jobs it
+      # defines (ci.yml: platform and ci-scripts; infra.yml: every infra job; _service.yml: every service).
       - id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d   # v4.0.3
         with:
-          # A service's pipeline runs when its folder changes or anything it uses (A-25).
-          # A new service on the template adds its own entry here (deploy/scripts/new-service.sh prints it).
+          list-files: json
           filters: |
-            shared: &shared
+            # Every changed path, for affected-services.py (the service pipelines).
+            all:
+              - '**'
+            # build-logic, every library and the local-environment modules, built and scanned by the platform job.
+            platform:
               - 'libs/**'
-              - 'contracts/**'
+              - 'contracts/proto/**'                 # contracts-grpc
+              - 'contracts/asyncapi/**'              # contracts-events, contracts-test, platform-listener, -outbox
+              - 'contracts/errors/**'                # platform-core
+              - 'contracts/config/**'                # platform-starter
+              - 'contracts/openapi/common.yaml'      # platform-starter
               - 'gradle/**'
-              - 'deploy/helm/sparta-service/**'
-              - 'deploy/docker/**'
-              - 'deploy/ci/**'
-              - 'settings.gradle.kts'
               - 'build.gradle.kts'
+              - 'settings.gradle.kts'
               - 'gradle.properties'
               - 'settings-gradle.lockfile'
-              - '.trivyignore'
               - 'gradlew'
+              - '.trivyignore'
+              - 'deploy/local/postgres/**'
+              - 'deploy/platform/jobs/**'            # the db-bootstrap Job and its Testcontainers test (PLT-11 AC-9)
+              - 'deploy/sql/**'
+              - 'deploy/helm/otel-collector/**'      # the agent tests' collector (platform-outbox, PLT-08)
+              - 'deploy/docker/otel-agent.properties'
+              - 'deploy/ci/sonar-gate.sh'
+              - 'deploy/ci/sonar-report.py'
+              - 'deploy/ci/security-scan.sh'
+              - 'deploy/ci/trivy-report.py'
+              - 'deploy/ci/test-summary.py'
+              - 'deploy/ci/log-inspection.txt'
+              - 'deploy/ci/affected-services.py'     # its --verify step
+              - 'services/*/build.gradle.kts'        # what --verify compares
               - '.github/workflows/ci.yml'
-              - '.github/workflows/_service.yml'
+            # The CI scripts' own unit tests (deploy/ci/test_*.py) and the real files they read.
+            ci_scripts:
+              - 'deploy/ci/**'
+              - 'deploy/platform/generate-policies.py'
+              - 'deploy/terraform/**'                # test_terraform_rules; test_gen_messaging reads topology.json
+              - 'contracts/asyncapi/**'
+              - 'contracts/errors/**'
+              - '.github/workflows/**'               # test_actions_pinned
+              - 'services/*/build.gradle.kts'        # test_affected_services reads the real repo
+              - 'services/*/settings.gradle.kts'
+              - 'libs/*/build.gradle.kts'
+              - 'gradle/build-logic/**'
+              - 'build.gradle.kts'
+              - 'settings.gradle.kts'
             contracts:
               - 'contracts/**'
               - 'deploy/ci/contract-checks.sh'
@@ -65,27 +102,34 @@ jobs:
               - 'deploy/ci/proto-inventory.py'                 # CON-02: services and methods of the protos
               - 'deploy/terraform/modules/messaging/**'
               - '.github/workflows/contracts.yml'
-            infra:
-              - 'deploy/helm/**'
-              - 'deploy/terraform/**'
-              - 'deploy/platform/**'                 # allowed-calls.yaml and its generated policies (PLT-11 AC-10)
-              - 'services/*/chart/**'
+            # infra.yml, one filter per job.
+            workflows:
               - '.github/**'
+              - 'deploy/ci/actions-pinned.py'
+            charts:
+              - 'deploy/helm/**'
+              - 'services/*/chart/**'
+              - 'deploy/platform/**'                 # allowed-calls.yaml and its generated policies (PLT-11 AC-10)
               - 'deploy/ci/chart-check.sh'
+              - 'deploy/local/versions.env'          # the Helm of install.sh --template
+              - '.github/workflows/infra.yml'
+            terraform:
+              - 'deploy/terraform/**'
               - 'deploy/ci/terraform-check.sh'
               - 'deploy/ci/terraform-rules.py'
               - 'deploy/ci/plan-summary.py'
+              - 'deploy/ci/security-scan.sh'         # its config mode: trivy config of the Terraform
+              - 'deploy/ci/trivy-report.py'
+              - '.trivyignore'
+              - '.github/workflows/infra.yml'
+            terraform_local:
+              - 'deploy/terraform/envs/local/**'
+              - 'deploy/terraform/modules/**'
               - 'deploy/ci/terraform-local-check.sh'
               - 'deploy/ci/messaging-check.py'       # PLT-12 AC-2 to AC-4 in terraform-local
-              - 'deploy/ci/security-scan.sh'         # its config mode: trivy config of the Terraform
               - 'deploy/local/versions.env'          # Terraform, tflocal and LocalStack of terraform-local
               - 'deploy/local/scripts/lib.sh'
-              - 'deploy/ci/actions-pinned.py'
-            platform:
-              - *shared
-              - 'deploy/local/postgres/**'
-              - 'deploy/platform/jobs/**'            # the db-bootstrap Job and its Testcontainers test (PLT-11 AC-9)
-              - 'deploy/sql/**'
+              - '.github/workflows/infra.yml'
             # The platform smoke on kind (PLT-11, platform-smoke.yml): what the cluster and its sample service are made of.
             smoke:
               - 'deploy/platform/**'
@@ -100,17 +144,18 @@ jobs:
               - 'deploy/ci/smoke/**'
               - 'services/hello/**'
               - '.github/workflows/platform-smoke.yml'
-            hello:
-              - *shared
-              - 'services/hello/**'
-            _template:
-              - *shared
-              - 'services/_template/**'
+      # The service pipelines (A-25): only the services that use what changed; the reasons go to the job summary.
+      # status/specs-done.txt counts only for the services whose IDs it gained or lost, so the base is fetched.
       - id: services
         env:
-          CHANGES: ${{ steps.filter.outputs.changes }}
-        # Only the service filters: drop "shared", "platform", "contracts", "infra" and "smoke".
-        run: echo "list=$(jq -c '[.[] | select(. != "shared" and . != "platform" and . != "contracts" and . != "infra" and . != "smoke")]' <<<"$CHANGES")" >> "$GITHUB_OUTPUT"
+          FILES: ${{ steps.filter.outputs.all_files }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base="$BASE"
+          [ -n "${BASE//0/}" ] || base=""   # a first push has no "before" (all zeros)
+          if [ -n "$base" ]; then git fetch --no-tags --depth=1 origin "$base" 2>/dev/null || true; fi
+          list="$(python3 deploy/ci/affected-services.py --files "${FILES:-[]}" --base "$base" --summary "$GITHUB_STEP_SUMMARY")"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
 
   # A pull request changes developer code or tests/, never both.
   pr-side:
@@ -186,10 +231,10 @@ jobs:
         run: >-
           bash deploy/ci/security-scan.sh deps libs libs/*/gradle.lockfile settings-gradle.lockfile
           deploy/local/postgres/gradle.lockfile deploy/platform/jobs/gradle.lockfile
-      - name: CI scripts' own tests
-        run: |
-          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
-          python3 -m unittest discover -s deploy/ci -p "test_*.py" -v
+      # The service pipelines start from affected-services.py's library graph: Gradle's must not have more in it.
+      - name: Service dependencies match affected-services.py
+        if: ${{ !cancelled() }}
+        run: python3 deploy/ci/affected-services.py --verify
       - name: Test summary
         if: always()
         run: python3 deploy/ci/test-summary.py libs deploy >> "$GITHUB_STEP_SUMMARY"
@@ -205,6 +250,19 @@ jobs:
             deploy/platform/jobs/build/reports/tests/
           retention-days: 7
 
+  # The CI scripts' own unit tests: Python only, no Gradle, so a CI-script change doesn't build the libraries.
+  ci-scripts:
+    needs: changes
+    if: needs.changes.outputs.ci_scripts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: CI scripts' own tests
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --break-system-packages pyyaml==6.0.3
+          python3 -m unittest discover -s deploy/ci -p "test_*.py" -v
+
   # NFR-CO-08: a contract change must break no caller (contracts.yml).
   contracts:
     needs: changes
@@ -214,11 +272,17 @@ jobs:
       # The pull request's base; for a push to main, what main was before it.
       base: ${{ github.event.pull_request.base.sha || github.event.before }}
 
-  # Charts, Terraform, and the workflows themselves (actionlint, actions pinned: AC-13) (infra.yml).
+  # Charts, Terraform, and the workflows themselves (actionlint, actions pinned: AC-13) (infra.yml): each of its jobs
+  # only when its own filter matched.
   infra:
     needs: changes
     if: needs.changes.outputs.infra == 'true'
     uses: ./.github/workflows/infra.yml
+    with:
+      workflows: ${{ needs.changes.outputs.workflows == 'true' }}
+      charts: ${{ needs.changes.outputs.charts == 'true' }}
+      terraform: ${{ needs.changes.outputs.terraform == 'true' }}
+      terraform-local: ${{ needs.changes.outputs.terraform_local == 'true' }}
 
   # PLT-11: the cluster platform on a fresh kind cluster with Linkerd (platform-smoke.yml).
   platform-smoke:
@@ -262,7 +326,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [changes, pr-side, secrets, contracts, infra, platform, platform-smoke, service, tester-tests]
+    needs: [changes, pr-side, secrets, contracts, infra, platform, ci-scripts, platform-smoke, service, tester-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

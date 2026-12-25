@@ -1,6 +1,7 @@
 # Infrastructure and workflow checks (PLT-09), called by ci.yml when charts, Terraform or the workflows change. Not
 # a workflow of its own with a path filter: GitHub never reports a required check for a skipped workflow, so ci.yml
-# calls it and ci-gate waits for it.
+# calls it and ci-gate waits for it. Each job runs only when its input says its own files changed (ci.yml's filters
+# workflows, charts, terraform, terraform_local); a skipped job counts as passed.
 #   workflows: actionlint (with shellcheck on every run: block) and every third-party action pinned to a commit (AC-13)
 #   charts:    every service chart, so a change of the library chart deploy/helm/sparta-service is checked on all;
 #              and its scaling (HPA default, KEDA examples; PLT-11 AC-11), the allowed calls (AC-10), and the platform
@@ -12,6 +13,11 @@ name: infra
 
 on:
   workflow_call:
+    inputs:
+      workflows: {type: boolean, default: true, description: "a workflow or actions-pinned.py changed"}
+      charts: {type: boolean, default: true, description: "a chart, deploy/platform or chart-check.sh changed"}
+      terraform: {type: boolean, default: true, description: "Terraform or its checks changed"}
+      terraform-local: {type: boolean, default: true, description: "envs/local, a module or terraform-local-check.sh"}
 
 permissions:
   contents: read
@@ -19,6 +25,7 @@ permissions:
 jobs:
   workflows:
     name: workflows
+    if: inputs.workflows
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -33,6 +40,7 @@ jobs:
 
   charts:
     name: charts
+    if: inputs.charts
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,6 +83,7 @@ jobs:
   # plans (PLT-10). Nothing is applied.
   terraform:
     name: terraform
+    if: inputs.terraform
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -120,6 +129,7 @@ jobs:
   # LocalStack, never AWS. Terraform, tflocal and the LocalStack image are the versions of deploy/local/versions.env.
   terraform-local:
     name: terraform-local
+    if: inputs.terraform-local
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

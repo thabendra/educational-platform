@@ -44,6 +44,13 @@ jobs:
           SERVICE: ${{ inputs.service }}
         run: ./gradlew --no-daemon --continue -Psparta.upgrade.required=true ":services:${SERVICE}:check" logInspection
 
+      # ci.yml started this pipeline from affected-services.py's library graph: Gradle's must not have more in it.
+      - name: Dependencies match affected-services.py
+        if: ${{ !cancelled() }}
+        env:
+          SERVICE: ${{ inputs.service }}
+        run: python3 deploy/ci/affected-services.py --verify "$SERVICE"
+
       - name: Test summary
         if: always()
         env:

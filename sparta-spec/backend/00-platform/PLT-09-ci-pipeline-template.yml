@@ -44,7 +44,8 @@ postconditions:
   - "Workflows for the shared parts: contracts.yml (contract checks), infra.yml (Helm lint, Terraform validate and plan), security-weekly.yml (full-history secret scan, dependency rescan)."
   - "Branch protection on main: changes only through pull requests; the one required check is ci-gate (see business rules)."
 business_rules:
-  - "A-25 / NFR-MA-08: one pipeline per service. It runs when the service's folder changes, or when something it uses changes: libs/**, contracts/**, deploy/helm/sparta-service/**, gradle/**, build-logic/**."
+  - "A-25 / NFR-MA-08: one pipeline per service. It runs when the service's folder changes, or when something it uses changes: a library it uses (directly or through another library, with the contract files that library's build reads), its specs (and an ID of them in status/specs-done.txt), the shared build (gradle/**, the root Gradle files, deploy/helm/sparta-service/**, deploy/docker/**, _service.yml), and the CI scripts its pipeline runs. deploy/ci/affected-services.py decides from the changed paths; CI checks its library graph against Gradle's. services/_template runs only for its own folder and the shared build."
+  - "Every other check runs only for its own inputs: platform (libraries, build logic), ci-scripts (the CI scripts' unit tests), contracts, the platform smoke, and each job of infra.yml (workflows, charts, terraform, terraform-local) with a filter of its own. Fewer jobs at once also means fewer downloads from Maven Central, which rate-limits CI runners (HTTP 429)."
   - "GitHub never reports a required check for a workflow skipped by its path filter, so per-service checks can't be required directly. One workflow ci.yml always runs: a changes job (dorny/paths-filter, pinned) decides which services are affected and calls _service.yml for each; a final job ci-gate (if: always()) passes only when every called pipeline passed or was not needed. Only ci-gate is a required check."
   - "NFR-MA-04: the pull-request stage finishes within 15 minutes; main is always deployable, so a red main is fixed first (no new merges until it is green)."
   - "NFR-MA-10: business logic line coverage ≥ 70 % (JaCoCo; generated code, configuration and DTO classes excluded); an API test for every operation in the contracts; an access-control test for every operation and role. A coverage check script fails the build when one is missing."
@@ -93,7 +94,7 @@ behaviour:
         - "On kind (a fresh CI cluster has no history) it first deploys the previous main-green digest, then the current one, then runs helm rollback and the smoke tests; only the rollback step itself is timed against the 10 minutes."
     - name: Only a shared library changed
       steps:
-        - "Every service pipeline runs (their paths include libs/**); each deploys alone, in any order."
+        - "Every service pipeline that uses the library runs (affected-services.py follows the libraries' dependencies); each deploys alone, in any order."
   edge_cases:
     - "A pull request changes two services — two pipelines run in parallel, each with its own checks."
     - "A breaking contract change is intended — it must be a new version instead (.v2 event type, new proto package version, new GraphQL field with the old one deprecated); there is no override switch."
@@ -162,7 +163,8 @@ observability:
 configuration: []          # pipeline values live in the workflow files and repository variables (DEPLOY_AWS, AWS_ROLE_ARN), not in the service config catalogue
 files:
   - {path: .github/workflows/_service.yml, contents: "reusable workflow (inputs: service, gradle-path, chart-path)"}
-  - {path: .github/workflows/ci.yml, contents: "always runs; changes job (paths-filter per service) → matrix of _service.yml calls → ci-gate"}
+  - {path: .github/workflows/ci.yml, contents: "always runs; changes job (paths-filter, one filter per check; affected-services.py for the services) → matrix of _service.yml calls → ci-gate"}
+  - {path: deploy/ci/affected-services.py, contents: "the services a change needs, with the reasons in the job summary; --verify compares its library graph with Gradle's"}
   - {path: .github/workflows/contracts.yml, contents: "the contract checks for any change under contracts/**"}
   - {path: .github/workflows/infra.yml, contents: "helm lint for all charts, terraform fmt -check, validate and plan (details PLT-10)"}
   - {path: .github/workflows/rollback.yml, contents: "workflow_dispatch rollback with smoke tests"}

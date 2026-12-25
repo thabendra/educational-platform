@@ -52,7 +52,5 @@ sed -i -e "s/^  name: $name$/  name: $db/" "$dest/chart/values.yaml"   # values.
 
 echo "Created services/$name/. Next: fill in its README.md, add its migrations to src/main/resources/db/migration."
 echo
-echo "Add its pipeline: in .github/workflows/ci.yml, job 'changes', under filters (PLT-09):"
-echo "            $name:"
-echo "              - *shared"
-echo "              - 'services/$name/**'"
+echo "Its pipeline needs no setup: ci.yml finds every service and runs it when its folder, a library it uses or"
+echo "its specs change (deploy/ci/affected-services.py, PLT-09)."
