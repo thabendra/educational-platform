@@ -132,6 +132,23 @@ class HelloApiTest {
     }
 
     @Test
+    void aBodyThatIsNotJsonIs415() {
+        // CON-04 AC-9: text, a form post and JSON in another charset never reach the controller
+        expectError(given().contentType("text/plain").body("{\"note\":\"hi\"}").post("/hello/pings"),
+                415, "UNSUPPORTED_MEDIA_TYPE");
+        expectError(given().contentType("application/x-www-form-urlencoded").body("note=hi").post("/hello/pings"),
+                415, "UNSUPPORTED_MEDIA_TYPE");
+        expectError(given().contentType("application/json; charset=ISO-8859-1").body("{\"note\":\"hi\"}")
+                .post("/hello/pings"), 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+
+    @Test
+    void jsonInUtf8IsAccepted() {
+        given().contentType("application/json; charset=UTF-8").body("{\"note\":\"café\"}").post("/hello/pings")
+                .then().statusCode(201).body("note", equalTo("café"));
+    }
+
+    @Test
     void twoMegabyteBodyIs413() {
         // AC-5
         String big = "{\"note\":\"" + "a".repeat(2 * 1024 * 1024) + "\"}";
