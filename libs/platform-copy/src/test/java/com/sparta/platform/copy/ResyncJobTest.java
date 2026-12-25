@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import org.flywaydb.core.Flyway;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +32,10 @@ import com.sparta.contracts.account.v1.AccountSyncItem;
 import com.sparta.contracts.common.v1.Role;
 import com.sparta.platform.jobs.JobLock;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 /**
@@ -245,10 +250,24 @@ class ResyncJobTest {
     void whenTheOwnerFailsOnPage2Page1StaysAndTheNextRunCompletes() {   // AC-10
         owner.users(1234);
         owner.failOnCall = 2;
-
-        assertThat(job("pod-a").run("weekly")).isEqualTo(ResyncJob.Outcome.FAILED);
+        Logger logger = (Logger) LoggerFactory.getLogger(ResyncJob.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            assertThat(job("pod-a").run("weekly")).isEqualTo(ResyncJob.Outcome.FAILED);
+        } finally {
+            logger.detachAppender(logs);
+        }
 
         assertThat(rows()).isEqualTo(500);   // page 1 stays applied
+        assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.WARN)   // a WARN is logged
+                .singleElement().satisfies(e -> {
+                    assertThat(e.getFormattedMessage()).isEqualTo("copy.resync_failed");
+                    assertThat(e.getKeyValuePairs()).extracting(kv -> kv.key + "=" + kv.value)
+                            .contains("table=test_copy", "page=2", "applied=500")
+                            .anySatisfy(kv -> assertThat(kv).startsWith("error=").contains("UNAVAILABLE"));
+                });
         assertThat(jdbc.queryForObject("SELECT last_error FROM job_lock WHERE name = 'test.resync-test-copy'",
                 String.class)).contains("UNAVAILABLE");
 
