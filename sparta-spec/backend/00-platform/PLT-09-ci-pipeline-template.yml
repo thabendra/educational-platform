@@ -56,7 +56,7 @@ business_rules:
   - "NFR-CO-08 / §7.1: contract checks fail on a breaking change: buf breaking for .proto, graphql-inspector for the GraphQL SDL, oasdiff for OpenAPI, an AsyncAPI diff for events.yaml, and a script for the error catalogue (a removed or renamed code is breaking)."
   - "NFR-MA-06: on main the image is built once, tagged with the commit id, scanned, pushed to ghcr.io and referenced by digest from then on; no stage rebuilds it."
   - "NFR-MA-05 / CR-01: the AWS deploy stage is written but switched off (repository variable DEPLOY_AWS=false); if switched on it deploys the same digest with helm upgrade --atomic. Only the pipeline deploys; no person has deploy rights."
-  - "Rollback: --atomic rolls back by itself when pods never become ready; a later problem uses the rollback workflow (helm rollback) within 10 minutes. The database is never rolled back (expand, then contract, §8.15)."
+  - "Rollback: --atomic (Helm 4: --rollback-on-failure, in deploy.sh) rolls back by itself when pods never become ready; a later problem uses the rollback workflow (helm rollback) within 10 minutes. The database is never rolled back (expand, then contract, §8.15)."
   - "Pipelines never hold long-lived cloud keys: the AWS stage uses GitHub OIDC to assume a role (written in PLT-10); GHCR uses the job's GITHUB_TOKEN."
 
 # ── 2. Traceability ──────────────────────────────────────────────────────────
@@ -78,7 +78,7 @@ behaviour:
     - "  5. The log-inspection test (PLT-08) runs inside build-test over the API tests' log output."
     - "Merge to main:"
     - "  6. image: docker buildx build with the Gradle and layer caches; tag ghcr.io/<owner>/sparta-<svc>:<commit id>; Trivy image scan; push; record the digest; build provenance attestation (actions/attest-build-provenance) and an SBOM (Syft) attached to the image."
-    - "  7. smoke: start kind with scripts/local/up.sh (no observability); deploy every other service at its last green digest (the GHCR tag main-green of each image, resolved to a digest first) and this service at the digest from step 6 (migration Jobs included); run the service's smoke tests (one per flow it takes part in) through the gateway at localhost:8080. When they pass, move this service's main-green tag to the new digest."
+    - "  7. smoke: start kind with scripts/local/up.sh (no observability); deploy every other service at its last green digest (the GHCR tag main-green of each image, resolved to a digest first) and this service at the digest from step 6 (migration Jobs included); run the service's smoke tests (one per flow it takes part in) through the gateway at localhost:8080. When they pass, move this service's main-green tag to the new digest; the digest it had becomes main-green-prev (what rollback.yml goes back to). The image goes into kind unchanged (crane copy into the local registry, deploy.sh --image), so the cluster runs exactly the digest that was scanned and attested. Smoke tests: services/<service>/smoke/smoke.sh; deploy/ci/service-smoke.sh runs the stage. One smoke per service at a time, never cancelled, so main-green only moves forward."
     - "  A service that doesn't exist yet in the registry (early in the build) is replaced by its stub image from the contracts (A-30 stubs), so smoke tests can run from the first service on."
     - "  8. deploy-aws (off): if DEPLOY_AWS is true — OIDC role, helm upgrade --install --atomic --timeout 10m with the digest, then the smoke tests against AWS."
   alternative_flows:
@@ -164,6 +164,8 @@ configuration: []          # pipeline values live in the workflow files and repo
 files:
   - {path: .github/workflows/_service.yml, contents: "reusable workflow (inputs: service, gradle-path, chart-path)"}
   - {path: .github/workflows/ci.yml, contents: "always runs; changes job (paths-filter, one filter per check; affected-services.py for the services) → matrix of _service.yml calls → ci-gate"}
+  - {path: deploy/ci/service-smoke.sh, contents: "the smoke stage on kind: the others at main-green, this digest, the service's smoke tests, main-green and main-green-prev"}
+  - {path: services/<service>/smoke/smoke.sh, contents: "the service's smoke tests through the ingress, one per flow it takes part in"}
   - {path: deploy/ci/affected-services.py, contents: "the services a change needs, with the reasons in the job summary; --verify compares its library graph with Gradle's"}
   - {path: .github/workflows/contracts.yml, contents: "the contract checks for any change under contracts/**"}
   - {path: .github/workflows/infra.yml, contents: "helm lint for all charts, terraform fmt -check, validate and plan (details PLT-10)"}

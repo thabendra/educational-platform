@@ -15,6 +15,7 @@
 #   AC-6   draining the node of one hello pod keeps at least 1 Ready; the second comes back on the other node
 #   AC-7   100 requests/s through ingress-nginx while hello moves to a new digest: no request fails
 #   CON-02 GET /hello/grpc: hello calls its own HelloService through GrpcClients and the mesh; R logged on both sides
+#   PLT-09 AC-12: a chart whose readiness probe fails is rolled back by Helm itself; hello keeps running and answering
 #
 # Every check runs even after one fails; the script exits 1 if any failed. The smoke objects (label sparta.io/smoke)
 # go at the end and a drained node is uncordoned, so it can run on a laptop's cluster too. The smoke pods' calls
@@ -27,7 +28,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --install-log) [ $# -ge 2 ] || fail "--install-log needs a file"; INSTALL_LOG="$2"; shift 2 ;;
     --only) [ $# -ge 2 ] || fail "--only needs check names, e.g. \"AC-3 AC-2\""; ONLY="$2"; shift 2 ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) fail "unknown option $1 (see --help)" ;;
   esac
 done
@@ -365,6 +366,41 @@ con02_grpc() {
   echo "request_id $id logged by the caller and by $(printf '%s\n' "$logs" | grep '"hello.grpc_served"' | cut -d']' -f1 | tr -d '[' | head -n 1)"
 }
 
+# ── PLT-09 AC-12. ─────────────────────────────────────────────────────────────────────────────────────────────
+# A chart change that makes the readiness probe fail (a copy of the library chart with the probe on /nope), deployed
+# the way deploy.sh deploys (helm --rollback-on-failure, Helm 4's --atomic): the upgrade fails, Helm rolls the release
+# back by itself, and hello keeps its image, its Ready pods and its answers.
+plt09_rollback_on_failure() {
+  local lib="$WORK/sparta-service" chart="$WORK/hello-chart" before image_before rc=0 history last prev replicas ready code
+  before="$(h -n sparta status hello -o json | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+  image_before="$(k -n sparta get deployment hello -o jsonpath='{.spec.template.spec.containers[?(@.name=="hello")].image}')"
+  rm -rf "$lib" "$chart"
+  cp -r "$ROOT/deploy/helm/sparta-service" "$lib"
+  sed -i 's#path: /actuator/health/readiness#path: /nope#' "$lib/templates/_deployment.tpl"
+  grep -q 'path: /nope' "$lib/templates/_deployment.tpl" || { echo "the readiness probe is no longer where this check changes it"; return 1; }
+  cp -r "$ROOT/services/hello/chart" "$chart"
+  rm -rf "$chart/charts" "$chart/Chart.lock"
+  sed -i "s#repository: file://.*#repository: file://../sparta-service#" "$chart/Chart.yaml"   # next to it in $WORK
+  h dependency build "$chart" >/dev/null || { echo "helm dependency build of the broken chart failed"; return 1; }
+  h upgrade hello "$chart" -n sparta --reuse-values --rollback-on-failure --wait --timeout 90s >"$WORK/ac12.log" 2>&1 || rc=$?
+  [ "$rc" != 0 ] || { echo "the upgrade with a readiness probe that fails was accepted"; return 1; }
+  history="$(h -n sparta history hello -o json)"
+  last="$(printf '%s' "$history" | "$PY" -c 'import json,sys; h=json.load(sys.stdin); print(h[-1]["status"], "|", h[-1]["description"])')"
+  prev="$(printf '%s' "$history" | "$PY" -c 'import json,sys; h=json.load(sys.stdin); print(h[-2]["status"])')"
+  echo "upgrade failed as it should: $(grep -m1 -io 'error.*' "$WORK/ac12.log" | cut -c1-160)"
+  echo "history: revision before $before; the broken one $prev; now $last"
+  [ "$prev" = failed ] || { echo "the broken revision is '$prev', not failed"; return 1; }
+  case "$last" in "deployed | Rollback to $before"*) ;; *) echo "not rolled back to $before"; return 1 ;; esac
+  [ "$(k -n sparta get deployment hello -o jsonpath='{.spec.template.spec.containers[?(@.name=="hello")].image}')" = "$image_before" ] \
+    || { echo "hello's image changed"; return 1; }
+  k -n sparta rollout status deployment/hello --timeout=120s >/dev/null || { echo "hello is not rolled out again"; return 1; }
+  replicas="$(k -n sparta get deployment hello -o jsonpath='{.spec.replicas}')"
+  ready="$(k -n sparta get deployment hello -o jsonpath='{.status.readyReplicas}')"
+  code="$(curl -sS -o "$WORK/hello.out" -w '%{http_code}' http://localhost:8080/hello)"
+  echo "hello: $ready of $replicas pods Ready, GET /hello $code"
+  [ "$ready" = "$replicas" ] && [ "$code" = 200 ] || return 1
+}
+
 # ── Run. ──────────────────────────────────────────────────────────────────────────────────────────────────────
 say "platform smoke on $CONTEXT"
 check AC-1  "install.sh within 8 minutes, platform Available" ac1_install
@@ -375,6 +411,7 @@ check AC-3  "the mesh refuses an unlisted caller (PERMISSION_DENIED)" ac3_mesh_p
 check AC-2  "mTLS between meshed pods" ac2_mtls
 check AC-4  "NetworkPolicy refuses a pod outside the mesh" ac4_network_policy
 check CON-02 "hello calls its gRPC method through GrpcClients and the mesh" con02_grpc
+check PLT-09 "a release that never gets Ready rolls back by itself (AC-12)" plt09_rollback_on_failure
 check AC-6  "a node drain keeps hello up" ac6_drain
 check AC-7  "no failed request during an upgrade at 100 rps" ac7_upgrade
 

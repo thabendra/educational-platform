@@ -132,6 +132,24 @@ is_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return
 
 cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; }
 
+# crane <args>: go-containerregistry's crane in a container on the kind network (the local registry is
+# sparta-registry:5000 there), with this machine's registry logins as docker login wrote them (CI: ghcr.io). A
+# credential helper (Docker Desktop's credsStore) can't run in the container: then crane gets no logins, which is
+# enough for the local registry. It copies an image byte for byte: same digest.
+crane() {
+  local config="${DOCKER_CONFIG:-$HOME/.docker}"
+  if grep -qs '"credsStore"\|"credHelpers"' "$config/config.json"; then
+    config="$(mktemp -d)"
+    echo '{}' >"$config/config.json"
+  fi
+  is_windows && config="$(cygpath -m "$config")"
+  # Plain HTTP only for the local registry: --insecure also skips TLS checks, never wanted for ghcr.io.
+  local insecure=""
+  case " $* " in *" sparta-registry:5000/"*) insecure="--insecure" ;; esac
+  MSYS_NO_PATHCONV=1 docker run --rm --network kind -v "$config:/docker-config:ro" \
+    -e DOCKER_CONFIG=/docker-config "$CRANE_IMAGE" "$@" $insecure
+}
+
 random_password() {
   if command -v openssl >/dev/null; then openssl rand -hex 16; else od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; fi
 }

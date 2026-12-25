@@ -39,6 +39,7 @@ PIPELINE = [
     "deploy/ci/chart-check.sh", "deploy/ci/security-scan.sh", "deploy/ci/trivy-report.py", "deploy/ci/sonar-gate.sh",
     "deploy/ci/sonar-report.py", "deploy/ci/test-coverage.py", "deploy/ci/test-summary.py",
     "deploy/ci/log-inspection.txt", ".trivyignore",
+    "deploy/ci/service-smoke.sh", "deploy/local/scripts/deploy.sh",   # the smoke stage on main (PLT-09 step 7)
     "deploy/helm/values/",              # chart-check renders each chart with the local values
     "deploy/helm/otel-collector/",      # the agent test's collector configuration (PLT-08)
 ]
