@@ -32,7 +32,7 @@ jobs:
       platform: ${{ steps.filter.outputs.platform }}
       ci_scripts: ${{ steps.filter.outputs.ci_scripts }}
       contracts: ${{ steps.filter.outputs.contracts }}
-      smoke: ${{ steps.filter.outputs.smoke }}
+      smoke: ${{ steps.filter.outputs.smoke == 'true' || (github.event_name == 'push' && steps.filter.outputs.smoke_hello_code == 'true') }}
       infra: ${{ steps.filter.outputs.workflows == 'true' || steps.filter.outputs.charts == 'true' || steps.filter.outputs.terraform == 'true' || steps.filter.outputs.terraform_local == 'true' }}
       workflows: ${{ steps.filter.outputs.workflows }}
       charts: ${{ steps.filter.outputs.charts }}
@@ -142,8 +142,15 @@ jobs:
               - 'deploy/ci/platform-smoke.sh'
               - 'deploy/ci/install-kind-tools.sh'
               - 'deploy/ci/smoke/**'
-              - 'services/hello/**'
+              - 'services/hello/chart/**'
+              - 'services/hello/src/main/resources/**'   # its config and migrations
+              - 'services/hello/build.gradle.kts'
+              - 'services/hello/gradle.lockfile'
               - '.github/workflows/platform-smoke.yml'
+            # hello's Java code: the platform smoke runs for it on main only. On a pull request hello's own pipeline is
+            # enough, and with the smoke (about 19 minutes) a hello-only pull request took longer than 15 (PLT-09 AC-1).
+            smoke_hello_code:
+              - 'services/hello/src/main/java/**'
       # The service pipelines (A-25): only the services that use what changed; the reasons go to the job summary.
       # status/specs-done.txt counts only for the services whose IDs it gained or lost, so the base is fetched.
       - id: services

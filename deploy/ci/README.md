@@ -39,8 +39,8 @@ The failing ones come from throwaway draft pull requests against the PLT-09 bran
 | AC | Shown by | Result | Run |
 |---|---|---|---|
 | AC-1 | a change to `services/hello` only | only hello's pipeline runs, ci-gate green | _pending_ |
-| AC-14 | a change to docs only | no service pipeline runs, ci-gate green | _pending_ |
-| AC-2 | a change to `libs/platform-core` | every service pipeline runs | _pending_ |
+| AC-14 | a change to docs only | ✅ no service pipeline runs (service, platform, contracts, infra, smoke skipped), ci-gate green | [#48](https://github.com/thabendra/educational-platform/actions/runs/51778363932) |
+| AC-2 | a change to `libs/platform-core` | ✅ the platform job and the pipeline of every service that uses it (today hello: build-test, chart, sonar, security) run, ci-gate green | [#49](https://github.com/thabendra/educational-platform/actions/runs/51778437490) |
 | AC-3 | untested business logic in hello (coverage under 70 %) | build-test fails and names the coverage | _pending_ |
 | AC-4 | `test_a_mutation_without_api_test_is_named` (no service has GraphQL yet; the first real proof is the first one that does) | the coverage script names the mutation | _pending_ |
 | AC-5 | a field removed from a `.proto` message | buf breaking fails | _pending_ |
