@@ -172,6 +172,7 @@ files:
   - {path: .github/workflows/rollback.yml, contents: "workflow_dispatch rollback with smoke tests"}
   - {path: deploy/ci/service-rollback.sh, contents: "the rollback drill: on kind main-green-prev then main-green first (--drill), then helm rollback, the digest check and the smoke tests, timed against 10 minutes"}
   - {path: .github/workflows/security-weekly.yml, contents: "gitleaks full history, Trivy rescan of the last main images"}
+  - {path: deploy/ci/rescan-image.sh, contents: "the weekly rescan of one service's main-green image (security-scan.sh image); skipped while it has none"}
   - {path: .github/dependabot.yml, contents: "GitHub Actions and Gradle updates, weekly"}
   - {path: scripts/ci/test-coverage.py, contents: "@ApiTest / @AccessTest coverage against the contracts"}
   - {path: scripts/ci/error-catalogue-breaking.py, contents: "fails when a code is removed or renamed compared with main"}
