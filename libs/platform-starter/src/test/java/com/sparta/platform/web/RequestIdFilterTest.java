@@ -35,11 +35,12 @@ class RequestIdFilterTest {
 
     @Test
     void replacesAnInvalidId() throws Exception {
-        var result = run("abc");
+        // Not hex: a new random UUID can never contain it (it once contained "abc" by chance).
+        var result = run("not-a-uuid!");
         String id = result.response.getHeader("X-Request-Id");
-        assertThat(id).isNotEqualTo("abc");
+        assertThat(id).isNotEqualTo("not-a-uuid!");
         assertThat(RequestIds.isValid(id)).isTrue();
-        assertThat(result.mdcDuringChain).isEqualTo(id).doesNotContain("abc");
+        assertThat(result.mdcDuringChain).isEqualTo(id).doesNotContain("not-a-uuid");
     }
 
     @Test
