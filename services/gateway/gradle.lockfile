@@ -162,6 +162,7 @@ org.springframework:spring-expression:7.0.12=compileClasspath,productionRuntimeC
 org.springframework:spring-test:7.0.12=testCompileClasspath,testRuntimeClasspath
 org.springframework:spring-web:7.0.12=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.springframework:spring-webflux:7.0.12=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+org.wiremock:wiremock-standalone:3.13.3=testCompileClasspath,testRuntimeClasspath
 org.xmlunit:xmlunit-core:2.10.4=testCompileClasspath,testRuntimeClasspath
 org.yaml:snakeyaml:2.5=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 tools.jackson.core:jackson-core:3.1.9=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath

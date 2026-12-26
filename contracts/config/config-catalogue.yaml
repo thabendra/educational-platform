@@ -304,6 +304,31 @@ settings:
       unit: list
       env: SPARTA_GATEWAY_CORS_ALLOWED_ORIGINS
       source: §11.1 (local adds http://localhost:3000, CR-27)
+    targets.account:
+      default: http://account:8080
+      unit: url
+      env: SPARTA_GATEWAY_TARGETS_ACCOUNT
+      source: GW-01 (the service's Kubernetes Service on shared.service.http-port; tests point it at a stub)
+    targets.video:
+      default: http://video:8080
+      unit: url
+      env: SPARTA_GATEWAY_TARGETS_VIDEO
+      source: GW-01 (the service's Kubernetes Service on shared.service.http-port; tests point it at a stub)
+    targets.graphql:
+      default: http://graphql:8080
+      unit: url
+      env: SPARTA_GATEWAY_TARGETS_GRAPHQL
+      source: GW-01 (the service's Kubernetes Service on shared.service.http-port; tests point it at a stub)
+    targets.chat:
+      default: http://chat:8080
+      unit: url
+      env: SPARTA_GATEWAY_TARGETS_CHAT
+      source: GW-01 (the service's Kubernetes Service on shared.service.http-port; tests point it at a stub)
+    targets.notification:
+      default: http://notification:8080
+      unit: url
+      env: SPARTA_GATEWAY_TARGETS_NOTIFICATION
+      source: GW-01 (the service's Kubernetes Service on shared.service.http-port; tests point it at a stub)
     trusted-proxy-hops:
       default: 1
       unit: hops

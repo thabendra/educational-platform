@@ -16,4 +16,11 @@ dependencies {
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.rest.assured)
+    testImplementation(libs.wiremock.standalone)   // one stub server stands in for every target (A-30)
+}
+
+// The route table generated from the contracts (deploy/ci/gen-gateway-routes.py) goes into the jar, so an image
+// always routes what the contracts of its own commit say.
+tasks.named<ProcessResources>("processResources") {
+    from(rootProject.layout.projectDirectory.file("deploy/gateway/routes.generated.yaml")) { into("sparta/gateway") }
 }
