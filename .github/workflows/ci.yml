@@ -105,6 +105,7 @@ jobs:
               - 'deploy/ci/asyncapi-breaking.py'
               - 'deploy/ci/gen-messaging.py'                   # PLT-12: topology.json from events.yaml
               - 'deploy/ci/proto-inventory.py'                 # CON-02: services and methods of the protos
+              - 'deploy/ci/gen-gateway-routes.py'              # GW-01: the gateway's routes from the contracts
               - 'deploy/ci/api-conventions.py'                 # CON-04: naming, paging and idempotency rules
               - 'deploy/terraform/modules/messaging/**'
               - '.github/workflows/contracts.yml'
