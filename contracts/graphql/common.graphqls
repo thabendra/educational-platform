@@ -22,7 +22,7 @@ schema {
   mutation: Mutation
 }
 
-"An ISO-8601 time in UTC ending in Z, e.g. 2026-11-22T04:30:00Z."
+"An ISO-8601 time in UTC with milliseconds, ending in Z, e.g. 2026-11-22T04:30:00.000Z."
 scalar DateTime
 
 "A UUIDv7 string (§8.2)."
