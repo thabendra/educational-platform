@@ -154,7 +154,8 @@ fi
 section "messaging topology (gen-messaging.py)" "$status" "$out"
 
 # GW-01 AC-11: the gateway's routes come only from the contracts; the committed route file is what they make.
-out="$("$py" "$ROOT/deploy/ci/gen-gateway-routes.py" --contracts "$work/head/contracts" \n  --out "$ROOT/deploy/gateway/routes.generated.yaml" --check 2>&1)"; status=$?
+out="$("$py" "$ROOT/deploy/ci/gen-gateway-routes.py" --contracts "$work/head/contracts" \
+  --out "$ROOT/deploy/gateway/routes.generated.yaml" --check 2>&1)"; status=$?
 section "gateway routes (gen-gateway-routes.py)" "$status" "$out"
 
 # errors
