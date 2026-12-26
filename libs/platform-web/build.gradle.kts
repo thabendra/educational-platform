@@ -1,5 +1,5 @@
 // libs/platform-web (CON-04): the shared rules of every external API, on top of platform-starter.
-// Now: the JSON-only check of request bodies. Next: TextNormalizer, CursorCodec and PageArgs, and @Idempotent
+// Now: the JSON-only check of request bodies, TextNormalizer, CursorCodec and PageArgs. Next: @Idempotent
 // with the idempotency_record table (services with idempotent operations add classpath:db/web to Flyway).
 // Every service adds this library; services/_template has it, so a new service starts with it.
 plugins {
