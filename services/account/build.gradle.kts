@@ -21,4 +21,10 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
+    testImplementation(libs.json.schema.validator)      // replies checked against the contract's schemas
+}
+
+// Contract tests read contracts/openapi/*.yaml from the repository.
+tasks.named<Test>("test") {
+    systemProperty("sparta.contracts.dir", rootProject.layout.projectDirectory.dir("contracts").asFile.absolutePath)
 }

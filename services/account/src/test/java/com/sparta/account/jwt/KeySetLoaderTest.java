@@ -25,6 +25,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import com.sparta.account.jwt.AccountJwtProperties.Jwt;
+import com.sparta.account.jwt.AccountJwtProperties.Jwks;
 import com.sparta.account.jwt.AccountJwtProperties.Secrets;
 import com.sparta.account.jwt.AccountJwtProperties.Token;
 
@@ -220,7 +221,7 @@ class KeySetLoaderTest {
     }
 
     private AccountJwtProperties properties(int refreshSec) {
-        return new AccountJwtProperties(new Jwt(file.toString(), 90, 600), new Secrets(refreshSec), new Token(60));
+        return new AccountJwtProperties(new Jwt(file.toString(), 90, 600), new Jwks(300), new Secrets(refreshSec), new Token(60));
     }
 
     private static ObjectProvider<Clock> provider(Clock clock) {

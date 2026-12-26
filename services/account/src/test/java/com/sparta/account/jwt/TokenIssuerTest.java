@@ -24,6 +24,7 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jwt.SignedJWT;
 import com.sparta.account.jwt.AccountJwtProperties.Jwt;
+import com.sparta.account.jwt.AccountJwtProperties.Jwks;
 import com.sparta.account.jwt.AccountJwtProperties.Secrets;
 import com.sparta.account.jwt.AccountJwtProperties.Token;
 
@@ -53,7 +54,7 @@ class TokenIssuerTest {
     void setUp() throws Exception {
         file = dir.resolve("keys.json");
         Files.writeString(file, TestKeys.json(current, next));
-        AccountJwtProperties properties = new AccountJwtProperties(new Jwt(file.toString(), 90, 600), new Secrets(300),
+        AccountJwtProperties properties = new AccountJwtProperties(new Jwt(file.toString(), 90, 600), new Jwks(300), new Secrets(300),
                 new Token(60));
         ObjectProvider<Clock> clock = provider(Clock.fixed(NOW, ZoneOffset.UTC));
         loader = new KeySetLoader(properties, meters, clock);
