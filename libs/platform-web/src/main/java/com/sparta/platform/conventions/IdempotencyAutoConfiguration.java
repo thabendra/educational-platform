@@ -5,7 +5,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.aop.Advisor;
+import org.springframework.aop.support.ComposablePointcut;
 import org.springframework.aop.support.DefaultPointcutAdvisor;
+import org.springframework.aop.support.RootClassFilter;
+import org.springframework.aop.support.annotation.AnnotationMethodMatcher;
 import org.springframework.aop.support.annotation.AnnotationMatchingPointcut;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -25,6 +28,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 
+import io.grpc.BindableService;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
@@ -37,7 +41,8 @@ import tools.jackson.databind.json.JsonMapper;
  *       migrate-only mode (the Flyway Job of PLT-01). The idempotency_record table comes from classpath:db/web, which
  *       the platform starter adds to Flyway's locations. The daily purge is {@link IdempotencyPurgeAutoConfiguration}.
  *   </li>
- *   <li>{@link Idempotent} on REST handlers ({@link RestIdempotency}), outside the handler's own transaction.</li>
+ *   <li>{@link Idempotent} on REST handlers ({@link RestIdempotency}) and gRPC methods ({@link GrpcIdempotency}),
+ *       outside the method's own transaction.</li>
  *   <li>A start-up check of every {@code @Idempotent} method, so a mistake stops the service instead of a request
  *       failing later.</li>
  * </ul>
@@ -84,6 +89,18 @@ public class IdempotencyAutoConfiguration {
         return advisor;
     }
 
+    /** Wraps @Idempotent methods of gRPC service implementations, the same way. */
+    @Bean
+    @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+    static Advisor spartaIdempotentGrpcAdvisor(ObjectProvider<IdempotentRunner> runner,
+            ObjectProvider<JsonMapper> json) {
+        var pointcut = new ComposablePointcut(new RootClassFilter(BindableService.class))
+                .intersection(new AnnotationMethodMatcher(Idempotent.class, true));
+        var advisor = new DefaultPointcutAdvisor(pointcut, new GrpcIdempotency(runner, json));
+        advisor.setOrder(ORDER);
+        return advisor;
+    }
+
     /** Not in migrate-only mode: the Flyway Job starts the service without the store, only to migrate. */
     @Bean
     @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -126,8 +143,11 @@ public class IdempotencyAutoConfiguration {
         if (scope == null || scope.isBlank() || scope.length() > IdempotencyRecord.MAX_SCOPE) {
             return "needs a scope of 1 to " + IdempotencyRecord.MAX_SCOPE + " characters";
         }
-        if (!AnnotatedElementUtils.hasAnnotation(type, Controller.class)) {
-            return "is not a REST handler; @Idempotent works on @RestController methods";
+        boolean rest = AnnotatedElementUtils.hasAnnotation(type, Controller.class);
+        boolean grpc = BindableService.class.isAssignableFrom(type);
+        if (!rest && !grpc) {
+            return "is neither a REST handler nor a gRPC method; @Idempotent works on @RestController methods and "
+                    + "gRPC service implementations";
         }
         if (idempotent.store() == Idempotent.Store.REDIS) {
             return "uses store REDIS, which this service has not set up";
@@ -138,6 +158,6 @@ public class IdempotencyAutoConfiguration {
         if (!purge) {
             return "uses store DATABASE, but the service has no libs/platform-jobs to purge idempotency_record daily";
         }
-        return RestIdempotency.problem(method);
+        return rest ? RestIdempotency.problem(method) : GrpcIdempotency.problem(method);
     }
 }

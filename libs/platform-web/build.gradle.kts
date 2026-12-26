@@ -1,6 +1,6 @@
 // libs/platform-web (CON-04): the shared rules of every external API, on top of platform-starter.
 // Now: the JSON-only check of request bodies, TextNormalizer, CursorCodec and PageArgs, and the idempotency_record
-// store (the platform starter adds classpath:db/web to Flyway). Next: @Idempotent on REST and gRPC.
+// store with @Idempotent on REST and gRPC (the platform starter adds classpath:db/web to Flyway).
 // Every service adds this library; services/_template has it, so a new service starts with it.
 plugins {
     id("sparta.java-library")
@@ -23,5 +23,8 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(project(":libs:platform-jobs"))
     testImplementation(testFixtures(project(":libs:platform-jobs")))   // PurgeChecks
+    // @Idempotent on gRPC: a real generated service (AccountService) on an in-process server.
+    testImplementation(project(":libs:contracts-grpc"))
+    testImplementation(libs.grpc.inprocess)
     testRuntimeOnly(libs.postgresql)
 }

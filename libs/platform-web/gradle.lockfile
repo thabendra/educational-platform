@@ -37,6 +37,7 @@ io.awspring.cloud:spring-cloud-aws-dependencies:4.0.2=annotationProcessor,compil
 io.grpc:grpc-api:1.77.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 io.grpc:grpc-context:1.77.1=runtimeClasspath,testRuntimeClasspath
 io.grpc:grpc-core:1.77.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+io.grpc:grpc-inprocess:1.77.1=testCompileClasspath,testRuntimeClasspath
 io.grpc:grpc-netty:1.77.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 io.grpc:grpc-protobuf-lite:1.77.1=runtimeClasspath,testRuntimeClasspath
 io.grpc:grpc-protobuf:1.77.1=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath

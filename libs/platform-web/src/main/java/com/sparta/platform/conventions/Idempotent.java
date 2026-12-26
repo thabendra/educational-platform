@@ -19,7 +19,9 @@ import java.lang.annotation.Target;
  * }</pre>
  *
  * On a REST handler of a {@code @RestController}: it returns its body (not a ResponseEntity) and states its status
- * with {@code @ResponseStatus}. The handler runs in one transaction with the idempotency record; a business error
+ * with {@code @ResponseStatus}; the key is the Idempotency-Key header. On a unary gRPC method of a service
+ * implementation: the key is the request's {@code idempotency_key} field (GraphQL forwards it), and the method replies
+ * before it returns. The handler runs in one transaction with the idempotency record; a business error
  * (a {@code SpartaException} the client must change something for) is stored and replayed too, while an unexpected
  * error leaves no record, so a retry runs again. Checked at start-up.
  */

@@ -17,10 +17,17 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.sparta.contracts.account.v1.AccountServiceGrpc;
+import com.sparta.contracts.account.v1.CreateVendorRequest;
+import com.sparta.contracts.account.v1.Vendor;
+import com.sparta.contracts.hello.v1.HelloServiceGrpc;
+import com.sparta.contracts.hello.v1.SayHelloRequest;
+import com.sparta.contracts.hello.v1.SayHelloResponse;
 import com.sparta.platform.conventions.Idempotent;
 import com.sparta.platform.conventions.IdempotencyAutoConfiguration;
 import com.sparta.platform.conventions.IdempotencyPurgeAutoConfiguration;
 
+import io.grpc.stub.StreamObserver;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -65,6 +72,25 @@ class IdempotentStartUpCheckTest {
         }
     }
 
+    public static class GrpcFine extends AccountServiceGrpc.AccountServiceImplBase {
+        @Override
+        @Idempotent(scope = "test.createVendor")
+        public void createVendor(CreateVendorRequest request, StreamObserver<Vendor> reply) {
+            reply.onNext(Vendor.getDefaultInstance());
+            reply.onCompleted();
+        }
+    }
+
+    /** SayHelloRequest has no idempotency_key: there is no key to read. */
+    public static class GrpcWithoutKey extends HelloServiceGrpc.HelloServiceImplBase {
+        @Override
+        @Idempotent(scope = "test.sayHello")
+        public void sayHello(SayHelloRequest request, StreamObserver<SayHelloResponse> reply) {
+            reply.onNext(SayHelloResponse.getDefaultInstance());
+            reply.onCompleted();
+        }
+    }
+
     @Component
     public static class NotAController {
         @Idempotent(scope = "test.plain")
@@ -92,6 +118,17 @@ class IdempotentStartUpCheckTest {
     }
 
     @Test
+    void aGrpcMethodWhoseRequestHasAKeyStarts() {
+        withDatabase().withBean(GrpcFine.class).run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void aGrpcMethodWhoseRequestHasNoKeyStopsStartUp() {
+        withDatabase().withBean(GrpcWithoutKey.class).run(context -> assertThat(context).hasFailed().getFailure()
+                .hasMessageContaining("GrpcWithoutKey.sayHello").hasMessageContaining("idempotency_key"));
+    }
+
+    @Test
     void noDatabaseStopsStartUp() {   // e.g. @Idempotent in the BFF
         runner.withBean(Fine.class).run(context -> assertThat(context).hasFailed().getFailure()
                 .hasMessageContaining("Fine.fine").hasMessageContaining("no database"));
@@ -106,23 +143,27 @@ class IdempotentStartUpCheckTest {
 
     @Test
     void theRedisStoreIsNotSetUpYet() {
-        withDatabase().withBean(InRedis.class).run(context -> assertThat(context).hasFailed().getFailure().hasMessageContaining("InRedis.redis").hasMessageContaining("REDIS"));
+        withDatabase().withBean(InRedis.class).run(context -> assertThat(context).hasFailed().getFailure()
+                .hasMessageContaining("InRedis.redis").hasMessageContaining("REDIS"));
     }
 
     @Test
     void aResponseEntityStopsStartUp() {
         withDatabase().withBean(WithResponseEntity.class).run(context -> assertThat(context).hasFailed()
-                .getFailure().hasMessageContaining("@ResponseStatus"));
+                .getFailure()
+                .hasMessageContaining("@ResponseStatus"));
     }
 
     @Test
     void aBlankScopeStopsStartUp() {
-        withDatabase().withBean(BlankScope.class).run(context -> assertThat(context).hasFailed().getFailure().hasMessageContaining("scope"));
+        withDatabase().withBean(BlankScope.class).run(context -> assertThat(context).hasFailed().getFailure()
+                .hasMessageContaining("scope"));
     }
 
     @Test
     void aMethodOutsideAControllerStopsStartUp() {
-        withDatabase().withBean(NotAController.class).run(context -> assertThat(context).hasFailed().getFailure().hasMessageContaining("NotAController.plain").hasMessageContaining("@RestController"));
+        withDatabase().withBean(NotAController.class).run(context -> assertThat(context).hasFailed().getFailure()
+                .hasMessageContaining("NotAController.plain").hasMessageContaining("gRPC"));
     }
 
     @Test
