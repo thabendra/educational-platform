@@ -420,6 +420,11 @@ settings:
       unit: days
       env: SPARTA_ACCOUNT_JWT_KEY_ROTATION_DAYS
       source: §8.5
+    jwt.key-set-file:
+      default: /var/run/secrets/sparta/jwt-keys/keys.json
+      unit: path
+      env: SPARTA_ACCOUNT_JWT_KEY_SET_FILE
+      source: ACC-01 (the secret account-jwt-keys, mounted as a file; the keys themselves never here)
     password.min-length:
       default: 8
       unit: chars

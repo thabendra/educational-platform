@@ -1,5 +1,9 @@
 package com.sparta.account.jwt;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
@@ -20,11 +24,29 @@ import com.sparta.platform.core.id.Ids;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Test key pairs made in the test (ACC-01 test_data) and the key set JSON the secret holds. */
-final class TestKeys {
+public final class TestKeys {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static Path keySetFile;
 
     private TestKeys() {
+    }
+
+    /**
+     * A file with a valid key set (one CURRENT key), for tests that start the whole service:
+     * {@code registry.add("sparta.account.jwt.key-set-file", TestKeys::keySetFile)}.
+     */
+    public static synchronized String keySetFile() {
+        if (keySetFile == null) {
+            try {
+                keySetFile = Files.createTempFile("account-jwt-keys", ".json");
+                keySetFile.toFile().deleteOnExit();
+                Files.writeString(keySetFile, json(entry("CURRENT", pair(2048), true)));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return keySetFile.toString();
     }
 
     static KeyPair pair(int bits) {
