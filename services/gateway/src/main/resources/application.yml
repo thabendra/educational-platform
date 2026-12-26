@@ -14,3 +14,10 @@ spring:
             # it) and then needs grpc-netty. The gateway routes HTTP only (GW-01), so it is off.
             json-to-grpc:
               enabled: false
+sparta:
+  gateway:
+    web-server:
+      # The web server's key (CR-27): the secret sparta/shared/web-gateway-key, only ever from this environment
+      # variable. Written out here because Spring binds a nested setting (web-server.*) from environment variables
+      # alone only when it sees the setting in a file too. Empty: no call is taken as the web server's.
+      key: ${SPARTA_GATEWAY_WEB_SERVER_KEY:}

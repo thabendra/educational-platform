@@ -36,7 +36,7 @@ public class GatewayErrors implements WebExceptionHandler {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(HttpStatusCode.valueOf(code.httpStatus()));
         response.getHeaders().setContentType(new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8));
-        String requestId = exchange.getRequest().getHeaders().getFirst("X-Request-Id");
+        String requestId = RequestIdFilter.of(exchange);
         byte[] body = json.writeValueAsBytes(RestErrorMapper.toReply(code, null, null, requestId));
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
     }
