@@ -1,0 +1,49 @@
+{{- /*
+The one Ingress of the cluster (GW-01, A-20): everything goes to the gateway, which knows the routes.
+secrets.mode decides the environment. local: ingress-nginx; long read and send timeouts and no buffering for the WebSocket and SSE routes (GW-04); a body
+limit above the gateway's own 1 MB, so the gateway answers 413 in the Error shape, not ingress-nginx.
+aws: the ALB (target type ip, HTTPS 443 only, WAF), health check on the management port's readiness, idle timeout
+120 s; ExternalDNS makes the DNS name.
+*/ -}}
+{{- $ing := .Values.ingress | default dict -}}
+{{- if $ing.enabled -}}
+{{- $aws := eq ((.Values.secrets | default dict).mode | default "local") "aws" -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "sparta-service.name" . }}
+  labels:
+    {{- include "sparta-service.labels" . | nindent 4 }}
+  annotations:
+    {{- if $aws }}
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/certificate-arn: {{ required "ingress.aws.certificateArn is required on AWS" $ing.aws.certificateArn | quote }}
+    alb.ingress.kubernetes.io/wafv2-acl-arn: {{ required "ingress.aws.wafAclArn is required on AWS" $ing.aws.wafAclArn | quote }}
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=120
+    alb.ingress.kubernetes.io/healthcheck-port: "8081"
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health/readiness
+    external-dns.alpha.kubernetes.io/hostname: {{ required "ingress.aws.host is required on AWS" $ing.aws.host | quote }}
+    {{- else }}
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: "8m"
+    {{- end }}
+spec:
+  ingressClassName: {{ $aws | ternary "alb" "nginx" }}
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "sparta-service.name" . }}
+                port:
+                  name: http
+      {{- if $aws }}
+      host: {{ $ing.aws.host | quote }}
+      {{- end }}
+{{- end }}

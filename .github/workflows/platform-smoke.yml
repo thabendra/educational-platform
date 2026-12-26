@@ -1,7 +1,7 @@
-# The platform smoke on kind (PLT-11 AC-1 to AC-7, AC-12): a fresh cluster with Linkerd, hello at 2 replicas, then
-# deploy/ci/platform-smoke.sh checks the mesh, the policies, Pod Security, a node drain and an upgrade under load.
-# ci.yml calls it when the platform, the local environment, the library chart or hello change; it can also be run
-# by hand. Nothing here talks to AWS.
+# The platform smoke on kind (PLT-11 AC-1 to AC-7, AC-12; GW-01 AC-10): a fresh cluster with Linkerd, hello and the
+# gateway at 2 replicas, then deploy/ci/platform-smoke.sh checks the mesh, the policies, Pod Security, a node drain
+# and upgrades under load (hello's and the gateway's). ci.yml calls it when the platform, the local environment, the
+# library chart, hello or the gateway change; it can also be run by hand. Nothing here talks to AWS.
 name: platform-smoke
 
 on:
@@ -27,6 +27,8 @@ jobs:
         run: bash deploy/local/scripts/up.sh --with linkerd 2>&1 | tee "$RUNNER_TEMP/up.log"
       - name: hello at 2 replicas (deploy.sh, its migration Job meshed)
         run: bash deploy/local/scripts/deploy.sh hello --set replicas=2
+      - name: gateway at 2 replicas (deploy.sh; the one Ingress, GW-01 AC-10)
+        run: bash deploy/local/scripts/deploy.sh gateway --set replicas=2
       - name: Smoke checks
         run: bash deploy/ci/platform-smoke.sh --install-log "$RUNNER_TEMP/up.log"
       - name: Cluster state

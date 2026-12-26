@@ -33,6 +33,7 @@ mv "$dest/src/main/java/com/sparta/template/TemplateApplication.java" \
    "$dest/src/main/java/com/sparta/$package/${pascal}Application.java"
 mv "$dest/src/test/java/com/sparta/template/TemplateApplicationTest.java" \
    "$dest/src/test/java/com/sparta/$package/${pascal}ApplicationTest.java"
+mv "$dest/src/test/java/com/sparta/template/MigrationUpgradeTest.java" "$dest/src/test/java/com/sparta/$package/"
 rmdir "$dest/src/main/java/com/sparta/template" "$dest/src/test/java/com/sparta/template"
 
 find "$dest" -type f \( -name '*.java' -o -name '*.kts' -o -name '*.yml' -o -name '*.yaml' -o -name '*.md' \) -print0 |

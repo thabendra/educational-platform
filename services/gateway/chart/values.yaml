@@ -1,0 +1,42 @@
+# The gateway on Kubernetes (GW-01). Everything not set here takes the PLT-01 defaults of deploy/helm/sparta-service.
+name: gateway
+
+image:
+  repository: sparta/gateway
+  digest: ""          # set at deploy time: --set image.digest=sha256:...
+
+replicas: 2           # only without an autoscaler (locally: deploy/helm/values/local.yaml turns them off)
+
+# The default HorizontalPodAutoscaler: 2 to 4 pods at 70 % CPU (§9.2, PLT-11).
+priorityClassName: sparta-critical
+
+resources:
+  requests: {cpu: 250m, memory: 512Mi}
+  limits: {cpu: "1", memory: 768Mi}
+
+# Settings (environment variables). Defaults come from contracts/config/config-catalogue.yaml (gateway.*);
+# only values that differ from the catalogue go here.
+env: {}
+
+secretKeys: []
+
+secrets:
+  mode: local         # local (kind) or aws
+
+# No database. Redis (gateway-redis) comes with the rate limits (GW-03).
+redis:
+  enabled: false
+
+otel:
+  endpoint: ""        # the collector address comes with PLT-08
+
+# The one Ingress of the cluster (A-20): every API request enters here. templates/ingress.yaml, by secrets.mode:
+#   local  ingress-nginx, http://localhost:8080 (kind)
+#   aws    the ALB of the AWS Load Balancer Controller, https://<host>, its DNS name from ExternalDNS. The three values
+#          come from terraform output of deploy/terraform/envs/aws at deploy time (chart/ci-aws.yaml: CI stand-ins).
+ingress:
+  enabled: true
+  aws:
+    host: ""            # api.<domain>          (output domain)
+    certificateArn: ""  # ACM certificate       (output alb_certificate_arn)
+    wafAclArn: ""       # WAFv2 web ACL         (output waf_acl_arn)

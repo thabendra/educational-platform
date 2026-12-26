@@ -14,6 +14,8 @@ What must exist in services/<service>/src/test:
     one for a role that is not allowed (when there is one), and one with role = "NONE" (no token);
   - for a REST operation with a security requirement: an @AccessTest with a role and one with role = "NONE"
     (the REST contract does not list its roles).
+An api.external entry with access_by: <spec> needs only the @ApiTest: that spec owns the access tests (GW-01 routes
+every operation; the token checks are GW-02's).
 Operation ids are the specs' own strings: startSignup, Mutation.startUpload, VideoService/GetWatchVideo,
 account.created. A spec naming an operation that is not in its contract fails too.
 Exit code 1 when anything is missing; the report is Markdown (for the GitHub job summary).
@@ -171,6 +173,17 @@ def spec_operations(spec):
     return found
 
 
+def access_by(spec):
+    """{id: spec id} for the operations whose access tests another spec owns: an api.external entry with
+    access_by: <spec> (GW-01 routes the operations; their token checks are GW-02's)."""
+    owners = {}
+    for entry in (spec.get("api") or {}).get("external") or []:
+        if isinstance(entry, dict) and entry.get("access_by") and entry.get("operation"):
+            for op in _split(str(entry["operation"])):
+                owners[op] = str(entry["access_by"])
+    return owners
+
+
 def _split(value):
     """'Svc/A, B' → Svc/A, Svc/B; 'Query.a, b' → Query.a, Query.b; 'a.x / a.y' → a.x, a.y; '(notes)' dropped."""
     while re.search(r"\([^()]*\)", value):
@@ -223,6 +236,7 @@ def check(root, service, all_specs=False):
     for spec_id, file, spec in service_specs(root, service):
         if not all_specs and spec_id not in done:
             continue
+        owners = access_by(spec)
         for contract, op in spec_operations(spec):
             if _part_of_an_operation(contract, op):
                 continue
@@ -241,7 +255,10 @@ def check(root, service, all_specs=False):
                 problems.append(f"{spec_id}: `{op}` has no @ApiTest")
             access_text = "–"
             missing = _missing_access(known[op], access.get(op, set()), contracts.graphql_roles)
-            if known[op] is not None:
+            if known[op] is not None and op in owners:
+                access_text, missing = f"in {owners[op]}", []   # that spec's own tests check the access
+                seen.discard(op)   # so the owner's own listing still asks for its access tests
+            elif known[op] is not None:
                 access_text = "ok" if not missing else "missing " + ", ".join(missing)
             for need in missing:
                 problems.append(f"{spec_id}: `{op}` has no @AccessTest for {need}")

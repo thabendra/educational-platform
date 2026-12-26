@@ -98,13 +98,14 @@ user_messages:
 # ── 4. API (pointers into contracts/) ────────────────────────────────────────
 api:
   external:
-    - {contract: openapi/account-api.yaml, operation: "all 14 operations (routing only)"}
-    - {contract: openapi/video-api.yaml, operation: "all 10 operations (routing only)"}
-    - {contract: openapi/bff-api.yaml, operation: "graphql (POST /v1/graphql)"}
-    - {contract: openapi/common.yaml, operation: "x-transport-policy, Error, headers"}
+    # Routing only: each operation reaches its service unchanged (@ApiTest). Their access tests (a token, none) are
+    # GW-02's, the JWT check: access_by tells deploy/ci/test-coverage.py so.
+    - {contract: openapi/account-api.yaml, access_by: GW-02, operation: "startSignup, verifySignup, resendSignupCode, login, refresh, logout, logoutAll, startPasswordReset, verifyPasswordReset, resendPasswordResetCode, completePasswordReset, inspectInvite, acceptInvite, getJwks (routing only)"}
+    - {contract: openapi/video-api.yaml, access_by: GW-02, operation: "startUpload, getUpload, cancelUpload, getPartUrls, completeUpload, pauseUpload, resumeUpload, deleteVideo, deleteVideoAgain, getStreamAccess (routing only)"}
+    - {contract: openapi/bff-api.yaml, access_by: GW-02, operation: "graphql (POST /v1/graphql)"}
+    - "openapi/common.yaml: x-transport-policy (timeout, body limit, CORS, security headers), the Error shape and the headers apply to every route; no operation of their own"
   realtime:
-    - {contract: asyncapi/chat-websocket.yaml, message: "connection (GW-04)"}
-    - {contract: asyncapi/notification-sse.yaml, message: "stream (GW-04)"}
+    - "asyncapi/chat-websocket.yaml (GET /v1/chat/ws) and asyncapi/notification-sse.yaml (GET /v1/notifications/stream): routed here; their connection and stream messages are GW-04's"
   grpc_serves: []
   grpc_calls: []
 

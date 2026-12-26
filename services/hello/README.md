@@ -66,6 +66,8 @@ helm upgrade --install hello services/hello/chart --set image.digest=<sha256:...
   --set-string secretValues.SPRING_DATASOURCE_PASSWORD=... \
   --set-string secretValues.MIGRATION_DB_USERNAME=... --set-string secretValues.MIGRATION_DB_PASSWORD=...
 kubectl get pods -o wide        # 2 pods, on 2 nodes
+# hello has no route through the gateway (it is in no contract), so reach it directly:
+kubectl port-forward svc/hello 18080:http &  curl localhost:18080/hello
 ```
 
 ## Settings it reads

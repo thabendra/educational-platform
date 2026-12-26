@@ -39,7 +39,7 @@ All on `127.0.0.1` only.
 
 | Port | What | Inside the cluster |
 |---|---|---|
-| 8080 | ingress-nginx (the gateway from GW-01; until then `/hello`) | |
+| 8080 | ingress-nginx: the gateway, the cluster's one Ingress (GW-01) | |
 | 4566 | LocalStack | `http://sparta-localstack:4566` |
 | 5433 | PostgreSQL (not 5432, so it never clashes with a PostgreSQL installed on the computer) | `sparta-postgres:5432` |
 | 6379 – 6384 | Redis: account, gateway, video, chat, notification, web | `sparta-redis-<svc>:6379` |

@@ -1,0 +1,27 @@
+# Settings of the gateway (GW-01).
+# Platform defaults (ports 8080 / 8081, graceful shutdown, probes, JSON logs) and the gateway.* settings of
+# contracts/config/config-catalogue.yaml (as sparta.gateway.*) come from libs/platform-base; environment variables
+# override every value. The gateway has no database and, until GW-03, no Redis.
+spring:
+  application:
+    name: gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            # Connecting to a target (GW-01): past this, 503 SERVICE_UNAVAILABLE. The response time limit is per
+            # route, from the route table (GatewayRoutes).
+            connect-timeout: ${sparta.gateway.connect-timeout-ms}
+          filter:
+            # The JSON-to-gRPC filter starts whenever io.grpc is on the classpath (platform-core's error codes bring
+            # it) and then needs grpc-netty. The gateway routes HTTP only (GW-01), so it is off.
+            json-to-grpc:
+              enabled: false
+sparta:
+  gateway:
+    web-server:
+      # The web server's key (CR-27): the secret sparta/shared/web-gateway-key, only ever from this environment
+      # variable. Written out here because Spring binds a nested setting (web-server.*) from environment variables
+      # alone only when it sees the setting in a file too. Empty: no call is taken as the web server's.
+      key: ${SPARTA_GATEWAY_WEB_SERVER_KEY:}

@@ -163,6 +163,33 @@ class TestCoverageTest(unittest.TestCase):
         self.given_tests(ALL_TESTS.replace('@AccessTest(value = "createUpload", role = "VENDOR")', ""))
         self.assertEqual(["VID-99: `createUpload` has no @AccessTest for an allowed role"], self.problems())
 
+    ROUTING_SPEC = """
+        id: VID-90
+        api:
+          external:
+            - {contract: openapi/video-api.yaml, access_by: VID-99, operation: "createUpload (routing only)"}
+        """
+    NO_CREATE_UPLOAD_ACCESS = ALL_TESTS.replace('@AccessTest(value = "createUpload", role = "VENDOR")', "") \
+        .replace('@AccessTest(value = "createUpload", role = "NONE")', "")
+
+    def test_access_by_needs_only_the_api_test_while_the_owner_is_not_done(self):   # GW-01 routes, GW-02 checks
+        self.write("sparta-spec/backend/04-video/VID-90-routing.yml", self.ROUTING_SPEC)
+        self.write("status/specs-done.txt", "VID-90\n")
+        self.given_tests(self.NO_CREATE_UPLOAD_ACCESS)
+        rows, problems = tc.check(self.root, "video")
+        self.assertEqual([], problems)
+        self.assertEqual([("VID-90", "createUpload", True, "in VID-99")], rows)
+
+        self.given_tests(self.NO_CREATE_UPLOAD_ACCESS.replace('@ApiTest("createUpload")', ""))
+        self.assertEqual(["VID-90: `createUpload` has no @ApiTest"], self.problems())
+
+    def test_the_owner_still_asks_for_the_access_tests_once_done(self):
+        self.write("sparta-spec/backend/04-video/VID-90-routing.yml", self.ROUTING_SPEC)
+        self.write("status/specs-done.txt", "VID-90\nVID-99\n")
+        self.given_tests(self.NO_CREATE_UPLOAD_ACCESS)
+        self.assertEqual(["VID-99: `createUpload` has no @AccessTest for role NONE (no token)",
+                          "VID-99: `createUpload` has no @AccessTest for an allowed role"], self.problems())
+
     def test_public_operations_and_grpc_and_events_need_no_access_test(self):
         self.given_tests(ALL_TESTS)
         access = {row[1]: row[3] for row in tc.check(self.root, "video")[0]}

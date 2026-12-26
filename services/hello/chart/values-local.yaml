@@ -1,6 +1,0 @@
-# hello on kind only (PLT-02). Until the gateway exists (GW-01), ingress-nginx sends /hello straight
-# to hello, so http://localhost:8080/hello works. Remove this Ingress when the gateway arrives.
-ingress:
-  enabled: true
-  paths:
-    - /hello

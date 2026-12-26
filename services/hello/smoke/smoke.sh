@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# hello's smoke tests (PLT-09 step 7): one check per flow hello takes part in, through the ingress like a user.
-# Run by deploy/ci/service-smoke.sh after hello is deployed on kind; exits 1 when a check fails.
+# hello's smoke tests (PLT-09 step 7): one check per flow hello takes part in.
+# Run by deploy/ci/service-smoke.sh after hello is deployed on kind, on hello's own Service through kubectl
+# port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
-#   services/hello/smoke/smoke.sh [base URL]      default http://localhost:8080 (the kind ingress)
+#   kubectl port-forward svc/hello 18080:http &  services/hello/smoke/smoke.sh http://localhost:18080
 set -u
-BASE="${1:-http://localhost:8080}"
+BASE="${1:?usage: smoke.sh <base URL, e.g. http://localhost:18080>}"
 FAILED=0
 ID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || python -c 'import uuid; print(uuid.uuid4())')"
 

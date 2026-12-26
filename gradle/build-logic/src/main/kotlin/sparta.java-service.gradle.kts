@@ -85,25 +85,41 @@ val extractMainMigrations = tasks.register("extractMainMigrations") {
         dir.deleteRecursively()
         val zip = File(dir.parentFile, "main.zip")
         dir.parentFile.mkdirs()
-        val process = ProcessBuilder("git", "archive", "--format=zip", "-o", zip.absolutePath, base.get(), "--",
-            ":(glob)libs/*/src/main/resources/db/**", ":(glob)$serviceDir/src/main/resources/db/**")
-            .directory(repoRoot).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        if (process.waitFor() != 0) {
-            val message = "No migrations of ${base.get()} to upgrade from: ${output.trim()}"
+        fun git(vararg args: String): Pair<Int, String> {
+            val process = ProcessBuilder("git", *args).directory(repoRoot).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            return process.waitFor() to output.trim()
+        }
+        val (found, refOutput) = git("rev-parse", "--verify", "--quiet", "${base.get()}^{commit}")
+        if (found != 0) {
+            val message = "No migrations of ${base.get()} to upgrade from: the ref is missing $refOutput".trim()
             if (required.get()) throw GradleException(message)
             logger.warn("$message. The migration upgrade test is skipped.")
             return@doLast
         }
-        ZipFile(zip).use { archive ->
-            archive.entries().asSequence().filter { !it.isDirectory }.forEach { entry ->
-                val out = File(dir, entry.name)
-                require(out.canonicalPath.startsWith(dir.canonicalPath)) { "Bad path in archive: ${entry.name}" }
-                out.parentFile.mkdirs()
-                archive.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+        // One archive per folder: git fails a pathspec that matches nothing, which here only means main has no
+        // migrations there yet (a new service, or one without a database such as the gateway): nothing to extract.
+        dir.mkdirs()
+        for (pathspec in listOf(":(glob)libs/*/src/main/resources/db/**", ":(glob)$serviceDir/src/main/resources/db/**")) {
+            val (code, output) = git("archive", "--format=zip", "-o", zip.absolutePath, base.get(), "--", pathspec)
+            if (code != 0) {
+                if (output.contains("did not match any files")) continue
+                throw GradleException("Could not read the migrations of ${base.get()} ($pathspec): $output")
             }
+            extractZip(zip, dir)
         }
         zip.delete()
+    }
+}
+
+fun extractZip(zip: File, dir: File) {
+    ZipFile(zip).use { archive ->
+        archive.entries().asSequence().filter { !it.isDirectory }.forEach { entry ->
+            val out = File(dir, entry.name)
+            require(out.canonicalPath.startsWith(dir.canonicalPath)) { "Bad path in archive: ${entry.name}" }
+            out.parentFile.mkdirs()
+            archive.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+        }
     }
 }
 
