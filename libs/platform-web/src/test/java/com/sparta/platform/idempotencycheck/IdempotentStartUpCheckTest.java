@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -142,9 +144,17 @@ class IdempotentStartUpCheckTest {
     }
 
     @Test
-    void theRedisStoreIsNotSetUpYet() {
+    void theRedisStoreNeedsRedis() {
         withDatabase().withBean(InRedis.class).run(context -> assertThat(context).hasFailed().getFailure()
-                .hasMessageContaining("InRedis.redis").hasMessageContaining("REDIS"));
+                .hasMessageContaining("InRedis.redis").hasMessageContaining("no Redis"));
+    }
+
+    @Test
+    void theRedisStoreNeedsNeitherADatabaseNorPlatformJobs() {   // e.g. ACC-03 start sign-up
+        runner.withBean(StringRedisTemplate.class,
+                        () -> new StringRedisTemplate(new LettuceConnectionFactory()))   // never connects here.withBean(InRedis.class)
+                .withClassLoader(new FilteredClassLoader("com.sparta.platform.jobs"))
+                .run(context -> assertThat(context).hasNotFailed());
     }
 
     @Test

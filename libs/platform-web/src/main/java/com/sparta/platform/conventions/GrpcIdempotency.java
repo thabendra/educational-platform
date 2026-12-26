@@ -87,7 +87,7 @@ final class GrpcIdempotency implements MethodInterceptor {
         Class<?> responseType = responseType(method);
         JsonMapper mapper = json.getObject();
 
-        Message reply = runner.getObject().run(record, () -> {
+        Message reply = runner.getObject().run(record, idempotent.store(), () -> {
             var standIn = new Reply();
             arguments[1] = standIn;
             proceed(invocation);

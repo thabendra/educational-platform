@@ -13,6 +13,8 @@ dependencies {
     api(libs.spring.jdbc)                     // the idempotency_record store, in the operation's transaction
     // The daily idempotency purge (PLT-07) is registered only in services that have platform-jobs.
     compileOnly(project(":libs:platform-jobs"))
+    // The Redis idempotency store, in services that have Redis (they add spring-boot-starter-data-redis).
+    compileOnly(libs.spring.boot.starter.data.redis)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
     // A real PostgreSQL migrated by Flyway with db/web, like a service with idempotent operations.
@@ -26,5 +28,7 @@ dependencies {
     // @Idempotent on gRPC: a real generated service (AccountService) on an in-process server.
     testImplementation(project(":libs:contracts-grpc"))
     testImplementation(libs.grpc.inprocess)
+    // @Idempotent(store = REDIS): a real Redis in Testcontainers.
+    testImplementation(libs.spring.boot.starter.data.redis)
     testRuntimeOnly(libs.postgresql)
 }

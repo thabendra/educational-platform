@@ -21,8 +21,8 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Runs an idempotent operation (CON-04 main flow), for any channel: claim the key, run the work, store the reply,
- * all in one transaction; or give back the stored reply. The channel (REST, gRPC) says how its replies are stored
+ * Runs an idempotent operation (CON-04 main flow), for any channel and either store: claim the key, run the work,
+ * store the reply (in the database: all in one transaction); or give back the stored reply. The channel (REST, gRPC) says how its replies are stored
  * and rebuilt ({@link Replies}).
  *
  * <ul>
@@ -55,25 +55,50 @@ public final class IdempotentRunner {
     private final IdempotencyStore store;
     private final TransactionTemplate inTransaction;
     private final TransactionTemplate inNewTransaction;
+    private final RedisIdempotencyStore redis;
     private final JsonMapper json;
     private final MeterRegistry meters;
 
-    public IdempotentRunner(IdempotencyStore store, PlatformTransactionManager transactions, JsonMapper json,
-            MeterRegistry meters) {
+    /**
+     * @param store        the database store, or null in a service without a database (then also no transactions)
+     * @param transactions the database's transactions, or null without a database
+     * @param redis        the Redis store, or null in a service without Redis
+     */
+    public IdempotentRunner(IdempotencyStore store, PlatformTransactionManager transactions,
+            RedisIdempotencyStore redis, JsonMapper json, MeterRegistry meters) {
         this.store = store;
-        this.inTransaction = new TransactionTemplate(transactions);
-        this.inNewTransaction = new TransactionTemplate(transactions);
-        this.inNewTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.inTransaction = transactions == null ? null : new TransactionTemplate(transactions);
+        this.inNewTransaction = transactions == null ? null : new TransactionTemplate(transactions);
+        if (inNewTransaction != null) {
+            inNewTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        }
+        this.redis = redis;
         this.json = json;
         this.meters = meters;
     }
 
-    /** The work's result, done once per key; or the stored result of the first time (a stored error is thrown). */
-    public <T> T run(IdempotencyRecord record, Supplier<T> work, Replies<T> replies) {
+    /**
+     * The work's result, done once per key; or the stored result of the first time (a stored error is thrown).
+     * {@code where} is the annotation's store; start-up has checked that the service has it.
+     */
+    public <T> T run(IdempotencyRecord record, Idempotent.Store where, Supplier<T> work, Replies<T> replies) {
+        if (where == Idempotent.Store.REDIS) {
+            if (redis == null) {
+                throw new IllegalStateException("no Redis idempotency store in this service");
+            }
+            return runInRedis(record, work, replies);
+        }
+        if (store == null || inTransaction == null) {
+            throw new IllegalStateException("no database idempotency store in this service");
+        }
+        return runInDatabase(record, work, replies);
+    }
+
+    private <T> T runInDatabase(IdempotencyRecord record, Supplier<T> work, Replies<T> replies) {
         var failure = new SpartaException[1];
         try {
             return inTransaction.execute(status -> {
-                Optional<StoredReply> earlier = claim(record);
+                Optional<StoredReply> earlier = claim(record, () -> store.claim(record));
                 if (earlier.isPresent()) {
                     count(record, "replayed");
                     return replay(earlier.get(), replies);
@@ -97,9 +122,44 @@ public final class IdempotentRunner {
         }
     }
 
-    private Optional<StoredReply> claim(IdempotencyRecord record) {
+    /**
+     * Redis: the record and the work are separate writes. A business error is stored as the reply; any other error
+     * removes the IN_PROGRESS record, so a retry runs again. If the reply can't be stored after the work, the work
+     * stays done and a retry runs it again: the spec accepts this for operations that write no rows.
+     */
+    private <T> T runInRedis(IdempotencyRecord record, Supplier<T> work, Replies<T> replies) {
+        Optional<StoredReply> earlier = claim(record, () -> redis.claim(record));
+        if (earlier.isPresent()) {
+            count(record, "replayed");
+            return replay(earlier.get(), replies);
+        }
+        T result;
         try {
-            return store.claim(record);
+            result = work.get();
+        } catch (SpartaException e) {
+            if (e.code().retry() == Retry.NO) {
+                redis.complete(record, e.code().httpStatus(), errorBody(e));
+            } else {
+                redis.forget(record);
+            }
+            throw e;
+        } catch (RuntimeException | Error e) {
+            redis.forget(record);
+            throw e;
+        }
+        try {
+            StoredReply reply = replies.store(result);
+            redis.complete(record, reply.status(), reply.body());
+        } catch (RuntimeException e) {
+            redis.forget(record);
+            throw e;
+        }
+        return result;
+    }
+
+    private Optional<StoredReply> claim(IdempotencyRecord record, Supplier<Optional<StoredReply>> claim) {
+        try {
+            return claim.get();
         } catch (SpartaException e) {
             if (e.code() == ErrorCode.IDEMPOTENCY_KEY_REUSED) {
                 count(record, "reused_key");
@@ -125,11 +185,7 @@ public final class IdempotentRunner {
 
     /** Step 6: the business error becomes the stored reply. If another request took the key meanwhile, it wins. */
     private void keepError(IdempotencyRecord record, SpartaException e) {
-        Map<String, Object> error = new LinkedHashMap<>();
-        error.put("code", e.code().name());
-        error.put("field", e.field());
-        error.put("details", e.details());
-        String body = json.writeValueAsString(error);
+        String body = errorBody(e);
         try {
             inNewTransaction.executeWithoutResult(status -> {
                 if (store.claim(record).isEmpty()) {
@@ -139,6 +195,15 @@ public final class IdempotentRunner {
         } catch (SpartaException raced) {
             // Another request with this key is running or was stored first: the client still gets this error now.
         }
+    }
+
+    /** A business error as a stored reply: its code, field and details; replayed as the same SpartaException. */
+    private String errorBody(SpartaException e) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("code", e.code().name());
+        error.put("field", e.field());
+        error.put("details", e.details());
+        return json.writeValueAsString(error);
     }
 
     private void count(IdempotencyRecord record, String result) {

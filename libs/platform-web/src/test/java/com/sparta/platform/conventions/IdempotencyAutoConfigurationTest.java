@@ -15,6 +15,9 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
 import com.sparta.platform.jobs.PurgeRegistration;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -38,8 +41,8 @@ class IdempotencyAutoConfigurationTest {
     @Test
     void noDatabaseMeansNoStore() {   // the gateway and the BFF
         runner.run(context -> assertThat(context).hasNotFailed()
-                .doesNotHaveBean(IdempotencyStore.class).doesNotHaveBean(IdempotentRunner.class)
-                .doesNotHaveBean(PurgeRegistration.class));
+                .doesNotHaveBean(IdempotencyStore.class).doesNotHaveBean(PurgeRegistration.class)
+                .doesNotHaveBean(RedisIdempotencyStore.class));
     }
 
     @Test
@@ -66,6 +69,20 @@ class IdempotencyAutoConfigurationTest {
         withDatabase().withPropertyValues("sparta.idempotency.retention-hours=")
                 .run(context -> assertThat(context).hasFailed().getFailure().rootCause()
                         .hasMessageContaining("sparta.idempotency.retention-hours"));
+    }
+
+    @Test
+    void aServiceWithRedisGetsTheRedisStoreWithTheRetention() {
+        runner.withBean(StringRedisTemplate.class,
+                        () -> new StringRedisTemplate(new LettuceConnectionFactory()))   // never connects here
+                .run(context -> assertThat(context).hasNotFailed().hasSingleBean(RedisIdempotencyStore.class)
+                        .hasSingleBean(IdempotentRunner.class).doesNotHaveBean(IdempotencyStore.class));
+    }
+
+    @Test
+    void withoutSpringDataRedisThereIsNoRedisStore() {
+        runner.withClassLoader(new FilteredClassLoader("org.springframework.data.redis"))
+                .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean("spartaRedisIdempotencyStore"));
     }
 
     @Test

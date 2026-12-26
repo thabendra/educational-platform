@@ -95,17 +95,19 @@ final class RestIdempotency implements MethodInterceptor {
         Type returnType = method.getGenericReturnType();
         int status = status(method);
         try {
-            return runner.getObject().run(record, () -> proceed(invocation), new IdempotentRunner.Replies<>() {
-                @Override
-                public StoredReply store(Object result) {
-                    return new StoredReply(status, result == null ? null : mapper.writeValueAsString(result));
-                }
+            return runner.getObject().run(record, idempotent.store(), () -> proceed(invocation),
+                    new IdempotentRunner.Replies<>() {
+                        @Override
+                        public StoredReply store(Object result) {
+                            return new StoredReply(status, result == null ? null : mapper.writeValueAsString(result));
+                        }
 
-                @Override
-                public Object replay(StoredReply reply) {
-                    return reply.body() == null ? null : mapper.readValue(reply.body(), mapper.constructType(returnType));
-                }
-            });
+                        @Override
+                        public Object replay(StoredReply reply) {
+                            return reply.body() == null ? null
+                                    : mapper.readValue(reply.body(), mapper.constructType(returnType));
+                        }
+                    });
         } catch (CheckedFailure e) {
             throw e.getCause();
         }
