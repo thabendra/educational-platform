@@ -2,8 +2,11 @@
 // The settings defaults from contracts/config/config-catalogue.yaml and the platform rules (ports, shutdown, probes,
 // UTC: SpartaEnvironmentPostProcessor), and the JSON log line with masking (SpartaJsonLogFormatter, LogMasking).
 // MVC services get it through libs/platform-starter; the gateway uses it directly. Its tests are in platform-starter.
+// Test fixtures: @ApiTest and @AccessTest (PLT-09), which deploy/ci/test-coverage.py reads in every service's tests,
+// the gateway's included; plain annotations, so no MVC or WebFlux comes with them.
 plugins {
     id("sparta.java-library")
+    `java-test-fixtures`
 }
 
 description = "SPARTA platform base"

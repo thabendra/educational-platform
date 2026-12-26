@@ -30,6 +30,7 @@ dependencies {
 
     // Test fixtures: ErrorSchema, shared by the tests of every service; OtelCollector and CollectorConfig (PLT-08)
     // for tests with the OpenTelemetry agent (sparta.agent-test).
+    testFixturesApi(testFixtures(project(":libs:platform-base")))   // @ApiTest, @AccessTest (same package)
     testFixturesImplementation(libs.json.schema.validator)
     testFixturesApi(libs.testcontainers.junit)
     testFixturesImplementation(libs.snakeyaml)

@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
 
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(testFixtures(project(":libs:platform-base")))   // @ApiTest (PLT-09 coverage)
     testImplementation(libs.rest.assured)
     testImplementation(libs.wiremock.standalone)   // one stub server stands in for every target (A-30)
 }
