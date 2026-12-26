@@ -74,7 +74,14 @@ class HelloJobsTest {
      * table here, otherwise {@link #everyPurgeHasAnIndexAndKeepsNewerRows} fails.
      */
     private Map<String, Consumer<Duration>> rowWriters() {
-        return Map.of("hello_ping", this::insertPing);
+        return Map.of("hello_ping", this::insertPing, "idempotency_record", this::insertIdempotencyRecord);
+    }
+
+    /** platform-web's idempotency_record (CON-04), purged by hello.purge-idempotency after 24 h. */
+    private void insertIdempotencyRecord(Duration age) {
+        jdbc.update("INSERT INTO idempotency_record (scope, owner, idem_key, request_hash, status, created_at)"
+                + " VALUES ('hello.test', 'owner', ?, ?, 'DONE', now() - make_interval(secs => ?))",
+                UUID.randomUUID(), "0".repeat(64), (double) age.toSeconds());
     }
 
     private void insertPing(Duration age) {
@@ -85,7 +92,7 @@ class HelloJobsTest {
     @BeforeEach
     void setUp() {
         RestAssured.port = managementPort;
-        jdbc.execute("TRUNCATE hello_ping, job_lock");
+        jdbc.execute("TRUNCATE hello_ping, job_lock, idempotency_record");
     }
 
     @Test

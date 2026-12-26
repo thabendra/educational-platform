@@ -132,6 +132,36 @@ class HelloApiTest {
     }
 
     @Test
+    void aBodyThatIsNotJsonIs415() {
+        // CON-04 AC-9: text, a form post and JSON in another charset never reach the controller
+        expectError(given().contentType("text/plain").body("{\"note\":\"hi\"}").post("/hello/pings"),
+                415, "UNSUPPORTED_MEDIA_TYPE");
+        expectError(given().contentType("application/x-www-form-urlencoded").body("note=hi").post("/hello/pings"),
+                415, "UNSUPPORTED_MEDIA_TYPE");
+        expectError(given().contentType("application/json; charset=ISO-8859-1").body("{\"note\":\"hi\"}")
+                .post("/hello/pings"), 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+
+    @Test
+    void jsonInUtf8IsAccepted() {
+        given().contentType("application/json; charset=UTF-8").body("{\"note\":\"café\"}").post("/hello/pings")
+                .then().statusCode(201).body("note", equalTo("café"));
+    }
+
+    @Test
+    void textIsTrimmedAndAControlCharacterIsRefused() {
+        // CON-04 AC-6
+        String id = given().contentType("application/json").body("{\"note\":\"  Ann  \"}").post("/hello/pings")
+                .then().statusCode(201).body("note", equalTo("Ann")).extract().path("id");
+        given().get("/hello/pings/" + id).then().statusCode(200).body("note", equalTo("Ann"));
+
+        Response refused = given().contentType("application/json").body("{\"note\":\"  Ann\\u0007  \"}")
+                .post("/hello/pings");
+        expectError(refused, 400, "FIELD_INVALID");
+        refused.then().body("error.field", equalTo("note"));
+    }
+
+    @Test
     void twoMegabyteBodyIs413() {
         // AC-5
         String big = "{\"note\":\"" + "a".repeat(2 * 1024 * 1024) + "\"}";
@@ -168,6 +198,53 @@ class HelloApiTest {
         given().contentType("application/json").body("{\"note\":\"hi\"}").post("/hello/pings")
                 .then().statusCode(201).body("note", equalTo("hi"));
         given().get("/hello/pings").then().statusCode(200).body("count", equalTo(before + 1));
+    }
+
+    @Test
+    void aPingSentTwiceWithTheSameKeyIsSavedOnceAndAnsweredTheSame() {                    // CON-04 AC-1
+        String key = UUID.randomUUID().toString();
+        int before = given().get("/hello/pings").then().statusCode(200).extract().path("count");
+
+        String first = given().contentType("application/json").header("Idempotency-Key", key)
+                .body("{\"note\":\"once\"}").post("/hello/pings").then().statusCode(201).extract().asString();
+        String second = given().contentType("application/json").header("Idempotency-Key", key)
+                .body("{\"note\":\"once\"}").post("/hello/pings").then().statusCode(201).extract().asString();
+
+        assertThat(second).isEqualTo(first);
+        given().get("/hello/pings").then().statusCode(200).body("count", equalTo(before + 1));
+    }
+
+    @Test
+    void theSameKeyWithAnotherNoteIs409KeyReused() {                                         // CON-04 AC-2
+        String key = UUID.randomUUID().toString();
+        given().contentType("application/json").header("Idempotency-Key", key).body("{\"note\":\"one\"}")
+                .post("/hello/pings").then().statusCode(201);
+        int before = given().get("/hello/pings").then().statusCode(200).extract().path("count");
+
+        expectError(given().contentType("application/json").header("Idempotency-Key", key)
+                .body("{\"note\":\"two\"}").post("/hello/pings"), 409, "IDEMPOTENCY_KEY_REUSED");
+        given().get("/hello/pings").then().statusCode(200).body("count", equalTo(before));
+    }
+
+    @Test
+    void aKeyThatIsNotAUuidIs400FieldInvalid() {
+        Response reply = given().contentType("application/json").header("Idempotency-Key", "abc")
+                .body("{\"note\":\"x\"}").post("/hello/pings");
+
+        expectError(reply, 400, "FIELD_INVALID");
+        reply.then().body("error.field", equalTo("Idempotency-Key"));
+    }
+
+    @Test
+    void withoutAKeyEveryPingIsSavedAsBefore() {         // the key is optional on hello's pings
+        int before = given().get("/hello/pings").then().statusCode(200).extract().path("count");
+
+        for (int i = 0; i < 2; i++) {
+            given().contentType("application/json").body("{\"note\":\"again\"}").post("/hello/pings")
+                    .then().statusCode(201);
+        }
+
+        given().get("/hello/pings").then().statusCode(200).body("count", equalTo(before + 2));
     }
 
     @Test

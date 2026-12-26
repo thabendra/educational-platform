@@ -1,0 +1,4 @@
+com.sparta.platform.conventions.WebConventionsAutoConfiguration
+com.sparta.platform.conventions.CursorAutoConfiguration
+com.sparta.platform.conventions.IdempotencyAutoConfiguration
+com.sparta.platform.conventions.IdempotencyPurgeAutoConfiguration

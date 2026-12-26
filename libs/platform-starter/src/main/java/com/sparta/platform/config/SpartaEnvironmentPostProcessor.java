@@ -61,6 +61,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     static final String LISTENER_MIGRATIONS = "db/listener";
     /** The copy trigger function of libs/platform-copy (PLT-06); present only in services with copy tables. */
     static final String COPY_MIGRATIONS = "db/copy";
+    /** The idempotency_record migration of libs/platform-web (CON-04); present in services with that library. */
+    static final String WEB_MIGRATIONS = "db/web";
 
     private final Log log;
 
@@ -174,7 +176,8 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     public static List<String> flywayLocations(ClassLoader classLoader) {
         List<String> locations = new ArrayList<>();
         locations.add("classpath:db/common");
-        for (String folder : List.of(OUTBOX_MIGRATIONS, LISTENER_MIGRATIONS, COPY_MIGRATIONS, JOBS_MIGRATIONS)) {
+        for (String folder : List.of(OUTBOX_MIGRATIONS, LISTENER_MIGRATIONS, COPY_MIGRATIONS, JOBS_MIGRATIONS,
+                WEB_MIGRATIONS)) {
             if (has(classLoader, folder)) {
                 locations.add("classpath:" + folder);
             }
@@ -189,7 +192,7 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
 
     /**
      * {@code classLoader} tells which optional platform libraries (platform-outbox, platform-listener, platform-copy,
-     * platform-jobs) the service has.
+     * platform-jobs, platform-web) the service has.
      */
     static Map<String, Object> platformDefaults(ClassLoader classLoader) {
         Map<String, Object> p = new LinkedHashMap<>();
@@ -250,8 +253,13 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         p.put("spring.flyway.enabled", "false");
         // The shared SQL of platform-core (PLT-03: V0_1 ...) first, then platform-outbox's outbox (PLT-04: V0_2),
         // platform-listener's processed_events (PLT-05: V0_3), platform-copy's trigger function (PLT-06: V0_4) and
-        // platform-jobs' job_lock (PLT-07: V0_5) in services that have them, then the service's own migrations.
+        // platform-jobs' job_lock (PLT-07: V0_5) and platform-web's idempotency_record (CON-04: V0_6) in services
+        // that have them, then the service's own migrations.
         p.put("spring.flyway.locations", String.join(",", flywayLocations(classLoader)));
+        // A library migration added after a service already ran its own V1, V2 ... (V0_6 in hello) sorts before
+        // them and must still run. Only library migrations (V0_x) may: the upgrade check of every PR (PLT-09,
+        // MigrationUpgrade) fails when a service's own migration would run out of order.
+        p.put("spring.flyway.out-of-order", "true");
 
         // Pool and timeouts
         p.put("spring.datasource.hikari.maximum-pool-size", "${sparta.service.db-pool-size}");

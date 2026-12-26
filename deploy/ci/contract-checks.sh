@@ -186,6 +186,9 @@ section "error catalogue breaking self-test (AC-2)" "$status" "$out"
 # committed catalogue is what deploy/ci/gen-errors.py makes.
 out="$("$py" "$ROOT/deploy/ci/gen-errors.py" --check --contracts "$work/head/contracts" 2>&1)"; status=$?
 section "error catalogue rules (gen-errors.py --check)" "$status" "$out"
+# CON-04 AC-10: names, paths, times, paging and idempotency keys of every OpenAPI, GraphQL and proto file.
+out="$("$py" "$ROOT/deploy/ci/api-conventions.py" --contracts "$work/head/contracts" 2>&1)"; status=$?
+section "API conventions (api-conventions.py)" "$status" "$out"
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo "Contract checks failed: ${failed[*]}" >&2

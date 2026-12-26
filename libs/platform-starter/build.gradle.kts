@@ -44,6 +44,7 @@ dependencies {
     testImplementation(libs.grpc.inprocess)
     testImplementation(libs.graphql.java)       // CON-03 AC-5: one error through a real GraphQL schema
     testImplementation(libs.json.schema.validator)
+    testImplementation(libs.flyway.postgresql)   // plain Flyway: MigrationUpgrade's out-of-order guard (CON-04)
 }
 
 // The shared settings catalogue travels inside the jar, so every service reads the same defaults.

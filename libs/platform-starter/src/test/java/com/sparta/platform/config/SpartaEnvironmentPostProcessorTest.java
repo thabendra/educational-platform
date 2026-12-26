@@ -48,6 +48,7 @@ class SpartaEnvironmentPostProcessorTest {
         assertThat(env.getProperty("spring.jpa.open-in-view")).isEqualTo("false");
         assertThat(env.getProperty("spring.flyway.enabled")).isEqualTo("false");
         assertThat(env.getProperty("spring.flyway.locations")).isEqualTo("classpath:db/common,classpath:db/migration");
+        assertThat(env.getProperty("spring.flyway.out-of-order")).isEqualTo("true");          // CON-04: a late V0_6
         assertThat(env.getProperty("spring.threads.virtual.enabled")).isEqualTo("true");
         assertThat(env.getProperty("spring.jpa.properties.hibernate.jdbc.time_zone")).isEqualTo("UTC");
     }
@@ -120,6 +121,24 @@ class SpartaEnvironmentPostProcessorTest {
             assertThat(SpartaEnvironmentPostProcessor.platformDefaults(all).get("spring.flyway.locations"))
                     .isEqualTo("classpath:db/common,classpath:db/outbox,classpath:db/listener,classpath:db/copy,"
                             + "classpath:db/jobs,classpath:db/migration");
+        }
+    }
+
+    @Test
+    void flywayReadsTheIdempotencyMigrationOnlyInServicesWithTheWebLibrary(@TempDir Path classes) throws Exception {
+        Files.createDirectories(classes.resolve("db/web"));                                     // CON-04
+        try (var withWeb = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(withWeb).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/web,classpath:db/migration");
+        }
+        // Every shared migration, in version order (V0_1 to V0_6), then the service's own.
+        for (String folder : new String[] {"db/outbox", "db/listener", "db/copy", "db/jobs"}) {
+            Files.createDirectories(classes.resolve(folder));
+        }
+        try (var all = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            assertThat(SpartaEnvironmentPostProcessor.platformDefaults(all).get("spring.flyway.locations"))
+                    .isEqualTo("classpath:db/common,classpath:db/outbox,classpath:db/listener,classpath:db/copy,"
+                            + "classpath:db/jobs,classpath:db/web,classpath:db/migration");
         }
     }
 

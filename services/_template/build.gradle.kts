@@ -7,6 +7,7 @@ description = "SPARTA template service"
 
 dependencies {
     implementation(project(":libs:platform-starter"))
+    implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
