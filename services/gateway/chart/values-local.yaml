@@ -1,0 +1,4 @@
+# The gateway on kind (deploy/local/scripts/deploy.sh adds this file after deploy/helm/values/local.yaml).
+env:
+  # CORS (GW-01, CR-27): locally the Next.js dev server on http://localhost:3000 calls the API too.
+  SPARTA_GATEWAY_CORS_ALLOWED_ORIGINS: "https://app.sparta.example,http://localhost:3000"

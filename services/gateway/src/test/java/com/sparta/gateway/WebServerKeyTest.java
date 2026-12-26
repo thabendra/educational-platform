@@ -33,7 +33,7 @@ class WebServerKeyTest {
 
     static ForwardedHeadersFilter filter(String key) {
         return new ForwardedHeadersFilter(new GatewayProperties(Map.of(), 1048576, 2,
-                new GatewayProperties.WebServer(key, "sparta/shared/web-gateway-key")));
+                new GatewayProperties.WebServer(key, "sparta/shared/web-gateway-key"), null));
     }
 
     /** The exchange the next filter gets. */
@@ -117,7 +117,7 @@ class WebServerKeyTest {
     @Test
     void theSettingsNeverPrintTheKey() {
         GatewayProperties properties = new GatewayProperties(Map.of(), 1048576, 1,
-                new GatewayProperties.WebServer("s3cret-key", "sparta/shared/web-gateway-key"));
+                new GatewayProperties.WebServer("s3cret-key", "sparta/shared/web-gateway-key"), null);
 
         assertThat(properties.toString()).doesNotContain("s3cret-key").contains("webServerKey=set");
     }

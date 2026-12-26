@@ -17,7 +17,15 @@ _spec.loader.exec_module(gr)
 
 COMMON = """
 components:
-  x-transport-policy: {timeoutMs: 10000}
+  x-transport-policy:
+    timeoutMs: 10000
+    cors:
+      allowedOrigins: [https://app.example]
+      allowedMethods: [GET, POST, DELETE]
+      allowedHeaders: [Authorization, Content-Type]
+      exposedHeaders: [X-Request-Id]
+      allowCredentials: false
+      maxAgeSec: 600
 """
 VIDEO = """
 paths:
@@ -31,6 +39,8 @@ paths:
     delete: {operationId: cancelUpload, security: [{uploadCredential: []}]}
   /v1/uploads/{uploadId}/complete:
     post: {operationId: completeUpload, security: [{uploadCredential: []}], x-timeout-ms: 30000}
+  /v1/videos/{videoId}/stream-access:
+    post: {operationId: getStreamAccess, security: [{bearerAuth: []}]}
 """
 CHAT = """
 channels:
@@ -114,6 +124,31 @@ class GatewayRoutesTest(unittest.TestCase):
     def test_an_operation_without_operation_id_fails(self):
         self.assertIn("no operationId", self.problems(video=VIDEO.replace("get: {operationId: getUpload, ", "get: {")))
 
+    def test_only_the_stream_access_route_answers_cors_with_credentials(self):
+        r = self.routes()
+
+        self.assertTrue(r["video.getStreamAccess"]["corsCredentials"])
+        self.assertEqual([i for i, route in r.items() if route.get("corsCredentials")], ["video.getStreamAccess"])
+
+    def test_a_credentials_route_that_no_contract_has_fails(self):
+        video = VIDEO.replace("operationId: getStreamAccess", "operationId: streamAccess")
+        self.assertIn("CORS_CREDENTIALS names video.getStreamAccess", self.problems(video=video))
+
+    def test_the_cors_rules_come_from_the_transport_policy_without_origins(self):
+        with tempfile.TemporaryDirectory() as root:
+            cors = gr.cors_policy(self.contracts(root))
+        self.assertEqual(cors, {"methods": ["GET", "POST", "DELETE"], "allowedHeaders": ["Authorization", "Content-Type"],
+                                "exposedHeaders": ["X-Request-Id"], "maxAgeSec": 600})
+
+    def test_a_missing_cors_rule_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            contracts = self.contracts(root)
+            with open(os.path.join(contracts, "openapi", "common.yaml"), "w", encoding="utf-8") as f:
+                f.write("components:\n  x-transport-policy: {timeoutMs: 10000, cors: {allowedMethods: [GET]}}\n")
+            with self.assertRaises(gr.ContractError) as e:
+                gr.cors_policy(contracts)
+        self.assertIn("allowedHeaders", str(e.exception))
+
     def test_check_passes_on_the_written_file_and_fails_on_an_edited_one(self):
         with tempfile.TemporaryDirectory() as root:
             contracts = self.contracts(os.path.join(root, "c"))
@@ -150,6 +185,7 @@ class GatewayRoutesTest(unittest.TestCase):
         self.assertEqual(routes["account.getJwks"]["auth"], "none")
         self.assertEqual({r["target"] for r in routes.values()},
                          {"account", "video", "graphql", "chat", "notification"})
+        self.assertTrue(routes["video.getStreamAccess"]["corsCredentials"])
 
 
 if __name__ == "__main__":

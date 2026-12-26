@@ -24,9 +24,18 @@ public final class RouteTable {
 
     static final String RESOURCE = "sparta/gateway/routes.generated.yaml";
 
-    /** One route. timeoutMs is null for the realtime routes (no timeout); auth is bearer, upload or none. */
+    /**
+     * One route. timeoutMs is null for the realtime routes (no timeout); auth is bearer, upload or none;
+     * corsCredentials is true only where the browser sends a cookie (stream access, A-35).
+     */
     public record Route(String id, String kind, String path, List<String> methods, String target, Integer timeoutMs,
-            String auth, Pattern pattern) {
+            String auth, boolean corsCredentials, Pattern pattern) {
+    }
+
+    /** The CORS rules of common.yaml's x-transport-policy (the allowed origins are a setting, not here). */
+    public record Cors(List<String> methods, List<String> allowedHeaders, List<String> exposedHeaders, int maxAgeSec) {
+
+        static final Cors NONE = new Cors(List.of(), List.of(), List.of(), 0);
     }
 
     /** The outcome of a lookup: the route, or only the methods the path allows (empty: unknown path). */
@@ -42,9 +51,11 @@ public final class RouteTable {
     }
 
     private final List<Route> routes;
+    private final Cors cors;
 
-    RouteTable(List<Route> routes) {
+    RouteTable(List<Route> routes, Cors cors) {
         this.routes = List.copyOf(routes);
+        this.cors = cors;
     }
 
     public static RouteTable load() {
@@ -57,13 +68,19 @@ public final class RouteTable {
 
     @SuppressWarnings("unchecked")
     static RouteTable parse(Object yaml) {
+        Map<String, Object> file = (Map<String, Object>) yaml;
         List<Route> routes = new ArrayList<>();
-        for (Map<String, Object> r : (List<Map<String, Object>>) ((Map<String, Object>) yaml).get("routes")) {
+        for (Map<String, Object> r : (List<Map<String, Object>>) file.get("routes")) {
             String path = (String) r.get("path");
             routes.add(new Route((String) r.get("id"), (String) r.get("kind"), path, (List<String>) r.get("methods"),
-                    (String) r.get("target"), (Integer) r.get("timeoutMs"), (String) r.get("auth"), pattern(path)));
+                    (String) r.get("target"), (Integer) r.get("timeoutMs"), (String) r.get("auth"),
+                    Boolean.TRUE.equals(r.get("corsCredentials")), pattern(path)));
         }
-        return new RouteTable(routes);
+        Map<String, Object> c = (Map<String, Object>) file.get("cors");
+        Cors cors = c == null ? Cors.NONE : new Cors(List.copyOf((List<String>) c.get("methods")),
+                List.copyOf((List<String>) c.get("allowedHeaders")), List.copyOf((List<String>) c.get("exposedHeaders")),
+                (Integer) c.get("maxAgeSec"));
+        return new RouteTable(routes, cors);
     }
 
     /** /v1/uploads/{uploadId}/complete: each {name} is exactly one path segment. */
@@ -77,6 +94,10 @@ public final class RouteTable {
 
     public List<Route> routes() {
         return routes;
+    }
+
+    public Cors cors() {
+        return cors;
     }
 
     /** The route for a normalised path and a method. */
