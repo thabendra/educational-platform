@@ -32,7 +32,7 @@ jobs:
       platform: ${{ steps.filter.outputs.platform }}
       ci_scripts: ${{ steps.filter.outputs.ci_scripts }}
       contracts: ${{ steps.filter.outputs.contracts }}
-      smoke: ${{ steps.filter.outputs.smoke == 'true' || (github.event_name == 'push' && steps.filter.outputs.smoke_hello_code == 'true') }}
+      smoke: ${{ steps.filter.outputs.smoke == 'true' || (github.event_name == 'push' && steps.filter.outputs.smoke_code == 'true') }}
       infra: ${{ steps.filter.outputs.workflows == 'true' || steps.filter.outputs.charts == 'true' || steps.filter.outputs.terraform == 'true' || steps.filter.outputs.terraform_local == 'true' }}
       workflows: ${{ steps.filter.outputs.workflows }}
       charts: ${{ steps.filter.outputs.charts }}
@@ -137,7 +137,8 @@ jobs:
               - 'deploy/local/versions.env'          # Terraform, tflocal and LocalStack of terraform-local
               - 'deploy/local/scripts/lib.sh'
               - '.github/workflows/infra.yml'
-            # The platform smoke on kind (PLT-11, platform-smoke.yml): what the cluster and its sample service are made of.
+            # The platform smoke on kind (PLT-11, platform-smoke.yml): what the cluster, its sample service and the gateway
+            # (GW-01 AC-10, its upgrade under load) are made of.
             smoke:
               - 'deploy/platform/**'
               - 'deploy/local/**'
@@ -153,11 +154,17 @@ jobs:
               - 'services/hello/src/main/resources/**'   # its config and migrations
               - 'services/hello/build.gradle.kts'
               - 'services/hello/gradle.lockfile'
+              - 'services/gateway/chart/**'
+              - 'services/gateway/src/main/resources/**'   # its config (the route table comes in from deploy/gateway)
+              - 'services/gateway/build.gradle.kts'
+              - 'services/gateway/gradle.lockfile'
               - '.github/workflows/platform-smoke.yml'
-            # hello's Java code: the platform smoke runs for it on main only. On a pull request hello's own pipeline is
-            # enough, and with the smoke (about 19 minutes) a hello-only pull request took longer than 15 (PLT-09 AC-1).
-            smoke_hello_code:
+            # hello's and the gateway's Java code: the platform smoke runs for it on main only. On a pull request the
+            # service's own pipeline is enough, and with the smoke (about 19 minutes) a hello-only pull request took
+            # longer than 15 (PLT-09 AC-1).
+            smoke_code:
               - 'services/hello/src/main/java/**'
+              - 'services/gateway/src/main/java/**'
       # The service pipelines (A-25): only the services that use what changed; the reasons go to the job summary.
       # status/specs-done.txt counts only for the services whose IDs it gained or lost, so the base is fetched.
       - id: services

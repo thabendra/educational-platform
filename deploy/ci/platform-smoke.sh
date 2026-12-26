@@ -3,6 +3,7 @@
 # CI (.github/workflows/platform-smoke.yml) runs it on a fresh cluster after
 #   deploy/local/scripts/up.sh --with linkerd            its output saved for --install-log (AC-1)
 #   deploy/local/scripts/deploy.sh hello --set replicas=2
+#   deploy/local/scripts/deploy.sh gateway --set replicas=2
 #
 #   deploy/ci/platform-smoke.sh [--install-log <file with up.sh's output>] [--only "AC-3 AC-2 ..."]
 #
@@ -13,9 +14,13 @@
 #   AC-2   smoke-grpc's proxy saw smoke-caller's calls over mTLS (tls="true" with its mesh identity)
 #   AC-4   a pod in namespace default can't connect to hello; a pod in platform reaches hello's management port
 #   AC-6   draining the node of one hello pod keeps at least 1 Ready; the second comes back on the other node
-#   AC-7   100 requests/s through ingress-nginx while hello moves to a new digest: no request fails
+#   AC-7   100 requests/s to hello's Service from a pod in the cluster while hello moves to a new digest: none fails
+#   AC-10  (GW-01) 100 requests/s through ingress-nginx and the gateway while the gateway moves to a new digest
 #   CON-02 GET /hello/grpc: hello calls its own HelloService through GrpcClients and the mesh; R logged on both sides
 #   PLT-09 AC-12: a chart whose readiness probe fails is rolled back by Helm itself; hello keeps running and answering
+#
+# Since GW-01 the gateway is the only public entry (A-20): hello has no Ingress. Its single calls go through kubectl
+# port-forward (hello_forward), its load from a pod in the cluster (k6_pod).
 #
 # Every check runs even after one fails; the script exits 1 if any failed. The smoke objects (label sparta.io/smoke)
 # go at the end and a drained node is uncordoned, so it can run on a laptop's cluster too. The smoke pods' calls
@@ -50,7 +55,8 @@ MESH_ID="serviceaccount.identity.linkerd.cluster.local"
 cleanup() {
   local node
   [ -f "$WORK/drained" ] && for node in $(cat "$WORK/drained"); do k uncordon "$node" >/dev/null 2>&1 || true; done
-  k delete pods,deployments,services,serviceaccounts,networkpolicies,servers.policy.linkerd.io,authorizationpolicies.policy.linkerd.io,meshtlsauthentications.policy.linkerd.io \
+  [ -n "${HELLO_PF:-}" ] && kill "$HELLO_PF" 2>/dev/null
+  k delete pods,configmaps,deployments,services,serviceaccounts,networkpolicies,servers.policy.linkerd.io,authorizationpolicies.policy.linkerd.io,meshtlsauthentications.policy.linkerd.io \
     -A -l sparta.io/smoke=true --ignore-not-found --wait=false >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -141,6 +147,114 @@ hello_pods() {
   k -n sparta get pods -l app.kubernetes.io/name=hello -o go-template='{{range .items}}{{if not .metadata.deletionTimestamp}}{{.metadata.name}} {{.spec.nodeName}} {{range .status.conditions}}{{if eq .type "Ready"}}{{.status}}{{end}}{{end}}{{"\n"}}{{end}}{{end}}'
 }
 hello_ready() { hello_pods | awk '$3 == "True"' | wc -l | tr -d ' '; }
+
+# hello_forward: kubectl port-forward to hello's Service (no Ingress since GW-01), as deploy/ci/service-smoke.sh does;
+# sets HELLO_URL. hello_forward_stop ends it (cleanup does too).
+HELLO_PORT=18080
+HELLO_PF=""
+hello_forward() {
+  local i
+  k -n sparta port-forward svc/hello "$HELLO_PORT:http" >/dev/null 2>&1 &
+  HELLO_PF=$!
+  HELLO_URL="http://localhost:$HELLO_PORT"
+  for i in $(seq 1 30); do
+    curl -s -o /dev/null "$HELLO_URL/hello" && return 0   # any HTTP answer: the forward is up
+    sleep 1
+  done
+  hello_forward_stop
+  echo "the port-forward to hello's Service did not start"
+  return 1
+}
+hello_forward_stop() { [ -n "$HELLO_PF" ] && { kill "$HELLO_PF" 2>/dev/null; wait "$HELLO_PF" 2>/dev/null; }; HELLO_PF=""; }
+
+# new_digest <service>: the image it runs again with one label more, pushed: a new digest, as a real release has
+# (the same code). Sets NEW_DIGEST.
+NEW_DIGEST=""
+new_digest() {
+  local service="$1" repo="localhost:5001/$1" current
+  current="$(k -n sparta get deployment "$service" -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$service\")].image}")"
+  case "$current" in "$repo@sha256:"*) ;; *) echo "$service runs '$current', not an image of $repo"; return 1 ;; esac
+  docker pull -q "$current" >/dev/null || { echo "could not pull $current"; return 1; }
+  printf 'FROM %s\nLABEL io.sparta.smoke.upgrade="%s"\n' "$current" "$(date +%s)" \
+    | docker build -q -t "$repo:smoke-upgrade" - >/dev/null || return 1
+  docker push -q "$repo:smoke-upgrade" >/dev/null || return 1
+  NEW_DIGEST="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:smoke-upgrade" | grep "^$repo@" | head -n 1 | cut -d@ -f2)"
+  [ -n "$NEW_DIGEST" ] && [ "$repo@$NEW_DIGEST" != "$current" ] || { echo "no new digest"; return 1; }
+  echo "upgrade $service ${current#*@} -> $NEW_DIGEST"
+}
+
+# k6_pod <target> <duration>: deploy/ci/smoke/k6.js in a pod in the cluster, against hello's Service. hello's HTTP port
+# takes only "outside" callers (deploy/platform/allowed-calls.yaml): locally an unmeshed pod in namespace platform
+# with ingress-nginx's name label, which is what this pod is, so no policy changes for the smoke. Its other labels
+# keep it out of ingress-nginx's Service. k6_pod_wait waits for its end: k6's exit code, the log in $WORK/k6.log.
+k6_pod() {
+  local target="$1" duration="$2" script="$SMOKE_DIR/k6.js" i
+  command -v cygpath >/dev/null && script="$(cygpath -m "$script")"
+  k -n platform delete pod smoke-k6 --ignore-not-found --wait >/dev/null 2>&1
+  k -n platform delete configmap smoke-k6 --ignore-not-found >/dev/null 2>&1
+  k -n platform create configmap smoke-k6 --from-file=k6.js="$script" >/dev/null || return 1
+  k -n platform label configmap smoke-k6 sparta.io/smoke=true >/dev/null || return 1
+  k apply -f - >/dev/null <<EOF || return 1
+apiVersion: v1
+kind: Pod
+metadata:
+  name: smoke-k6
+  namespace: platform
+  labels: {app.kubernetes.io/name: ingress-nginx, app.kubernetes.io/component: smoke-load, sparta.io/smoke: "true"}
+  annotations: {linkerd.io/inject: disabled}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+$(pod_security 12345)
+  containers:
+    - name: main
+      image: $K6_IMAGE
+      args: [run, --quiet, -e, "TARGET=$target", -e, "DURATION=$duration", /smoke/k6.js]
+      volumeMounts: [{name: script, mountPath: /smoke, readOnly: true}, {name: tmp, mountPath: /tmp}]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      resources: {requests: {cpu: 200m, memory: 64Mi}, limits: {memory: 256Mi}}
+  volumes:
+    - {name: script, configMap: {name: smoke-k6}}
+    - {name: tmp, emptyDir: {}}
+EOF
+  for i in $(seq 1 60); do
+    [ "$(k -n platform get pod smoke-k6 -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] && return 0
+    sleep 2
+  done
+  echo "the k6 pod did not start: $(k -n platform get pod smoke-k6 --no-headers 2>&1)"
+  return 1
+}
+k6_pod_wait() {
+  local i phase code
+  for i in $(seq 1 300); do   # the load's duration is at most 300 s, then k6 writes its summary
+    phase="$(k -n platform get pod smoke-k6 -o jsonpath='{.status.phase}' 2>/dev/null)"
+    case "$phase" in Succeeded|Failed) break ;; esac
+    sleep 2
+  done
+  k -n platform logs smoke-k6 -c main >"$WORK/k6.log" 2>&1
+  code="$(k -n platform get pod smoke-k6 -o jsonpath='{.status.containerStatuses[?(@.name=="main")].state.terminated.exitCode}' 2>/dev/null)"
+  return "${code:-255}"
+}
+k6_pod_stop() { k -n platform delete pod smoke-k6 --ignore-not-found --wait=false >/dev/null 2>&1; }
+
+# upgrade_under_load <service> <wait> <stop>: with the load running (started by the caller), helm upgrades <service>
+# to NEW_DIGEST; <wait> waits for the load (k6's exit code, its log in $WORK/k6.log), <stop> ends it early. Passes when
+# the rollout ended before the load did, no request failed, and the new digest runs.
+upgrade_under_load() {
+  local service="$1" wait="$2" stop="$3" upgraded_at k6_rc=0 k6_done_at
+  sleep 15   # steady load first; the rollout must end within the load's 300 s
+  h upgrade "$service" "$ROOT/services/$service/chart" -n sparta --reuse-values --set image.digest="$NEW_DIGEST" \
+    --wait --timeout 10m >/dev/null || { echo "helm upgrade failed"; "$stop"; return 1; }
+  upgraded_at=$SECONDS
+  "$wait" || k6_rc=$?
+  k6_done_at=$SECONDS
+  grep -E 'http_reqs|http_req_failed|checks|dropped_iterations|thresholds' "$WORK/k6.log" | sed 's/^ *//' | head -n 8
+  echo "rollout finished $((k6_done_at - upgraded_at))s before the load ended"
+  [ $((k6_done_at - upgraded_at)) -gt 0 ] || { echo "the rollout outlasted the load"; return 1; }
+  [ "$k6_rc" = 0 ] || { echo "k6 exit $k6_rc: a request failed"; tail -n 20 "$WORK/k6.log"; return 1; }
+  [ "$(k -n sparta get deployment "$service" -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$service\")].image}")" \
+    = "localhost:5001/$service@$NEW_DIGEST" ] || { echo "$service does not run the new digest"; return 1; }
+}
 
 # ── AC-1. ─────────────────────────────────────────────────────────────────────────────────────────────────────
 ac1_install() {
@@ -316,47 +430,45 @@ ac6_drain() {
 }
 
 # ── AC-7. ─────────────────────────────────────────────────────────────────────────────────────────────────────
+# hello moves to a new digest under 100 requests/s sent to its Service from inside the cluster (k6_pod): the
+# Service spreads them over the pods while they are replaced (Flyway first, then two pods one by one).
 ac7_upgrade() {
-  local current new k6 k6_rc upgraded_at k6_done_at repo="localhost:5001/hello"
-  current="$(k -n sparta get deployment hello -o jsonpath='{.spec.template.spec.containers[?(@.name=="hello")].image}')"
-  case "$current" in "$repo@sha256:"*) ;; *) echo "hello runs '$current', not an image of $repo"; return 1 ;; esac
-  # The same code as a new image (one label more): a new digest, as a real release has.
-  docker pull -q "$current" >/dev/null || { echo "could not pull $current"; return 1; }
-  printf 'FROM %s\nLABEL io.sparta.smoke.upgrade="%s"\n' "$current" "$(date +%s)" \
-    | docker build -q -t "$repo:smoke-upgrade" - >/dev/null || return 1
-  docker push -q "$repo:smoke-upgrade" >/dev/null || return 1
-  new="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:smoke-upgrade" | grep "^$repo@" | head -n 1 | cut -d@ -f2)"
-  [ -n "$new" ] && [ "$repo@$new" != "$current" ] || { echo "no new digest"; return 1; }
-  echo "upgrade ${current#*@} -> $new"
+  new_digest hello || return 1
+  k6_pod http://hello.sparta.svc.cluster.local:8080 300s || return 1
+  upgrade_under_load hello k6_pod_wait k6_pod_stop
+}
 
-  docker run --rm --network kind -v "$SMOKE_DIR:/smoke:ro" -e TARGET=http://sparta-control-plane -e DURATION=300s \
+# ── AC-10 (GW-01). ────────────────────────────────────────────────────────────────────────────────────────────
+# The gateway moves to a new digest under 100 requests/s through ingress-nginx, as users come in. GET /v1/nothing is
+# the gateway's own 404, so no service needs to run behind it; anything else (nginx's 502 or 503, a dropped
+# connection) is a failed request. Its rolling update, preStop sleep and graceful shutdown are the library chart's.
+K6_DOCKER_PID=""
+k6_docker_wait() { wait "$K6_DOCKER_PID"; }
+k6_docker_stop() { kill "$K6_DOCKER_PID" 2>/dev/null; }
+ac10_gateway_upgrade() {
+  k -n sparta get deployment gateway >/dev/null 2>&1 || { echo "no gateway (deploy.sh gateway --set replicas=2)"; return 1; }
+  new_digest gateway || return 1
+  docker run --rm --network kind -v "$SMOKE_DIR:/smoke:ro" -e TARGET=http://sparta-control-plane \
+    -e REQUEST_PATH=/v1/nothing -e EXPECT_STATUS=404 -e DURATION=300s \
     "$K6_IMAGE" run --quiet /smoke/k6.js >"$WORK/k6.log" 2>&1 &
-  k6=$!
-  sleep 15   # steady load first; the rollout (Flyway, then two pods one by one) must end within the 300 s
-  h upgrade hello "$ROOT/services/hello/chart" -n sparta --reuse-values --set image.digest="$new" --wait --timeout 10m >/dev/null \
-    || { echo "helm upgrade failed"; kill "$k6" 2>/dev/null; return 1; }
-  upgraded_at=$SECONDS
-  k6_rc=0; wait "$k6" || k6_rc=$?
-  k6_done_at=$SECONDS
-  grep -E 'http_reqs|http_req_failed|checks|dropped_iterations|thresholds' "$WORK/k6.log" | sed 's/^ *//' | head -n 8
-  echo "rollout finished $((k6_done_at - upgraded_at))s before the load ended"
-  [ $((k6_done_at - upgraded_at)) -gt 0 ] || { echo "the rollout outlasted the load"; return 1; }
-  [ "$k6_rc" = 0 ] || { echo "k6 exit $k6_rc: a request failed"; tail -n 20 "$WORK/k6.log"; return 1; }
-  [ "$(k -n sparta get deployment hello -o jsonpath='{.spec.template.spec.containers[?(@.name=="hello")].image}')" = "$repo@$new" ] \
-    || { echo "hello does not run the new digest"; return 1; }
+  K6_DOCKER_PID=$!
+  upgrade_under_load gateway k6_docker_wait k6_docker_stop
 }
 
 # ── CON-02. ───────────────────────────────────────────────────────────────────────────────────────────────────
 # hello's GET /hello/grpc calls its own HelloService/SayHello through GrpcClients: the Kubernetes Service hello:9090,
-# Linkerd (its Server hello-grpc lets only hello's identity in) and the policy's deadline. Through ingress-nginx with a
-# request id R: the answer comes back, and hello's logs show R on the calling side and on the serving side.
+# Linkerd (its Server hello-grpc lets only hello's identity in) and the policy's deadline. Through a port-forward to
+# hello's Service with a request id R: the answer comes back, and hello's logs show R on the calling side and on the
+# serving side.
 con02_grpc() {
   local id reply i logs
   id="$("$PY" -c 'import uuid; print(uuid.uuid4())')"
+  hello_forward || return 1
   for i in $(seq 1 10); do   # the first call after a rollout may meet a pod that is still connecting
-    reply="$(curl -fsS -H "X-Request-Id: $id" "http://localhost:8080/hello/grpc?name=smoke" 2>&1)" && break
+    reply="$(curl -fsS -H "X-Request-Id: $id" "$HELLO_URL/hello/grpc?name=smoke" 2>&1)" && break
     sleep 3
   done
+  hello_forward_stop
   echo "reply: $reply"
   case "$reply" in *'"message":"Hello, smoke"'*) ;; *) echo "not Hello, smoke"; return 1 ;; esac
   sleep 2   # the log lines reach kubectl a moment after the reply
@@ -396,7 +508,9 @@ plt09_rollback_on_failure() {
   k -n sparta rollout status deployment/hello --timeout=120s >/dev/null || { echo "hello is not rolled out again"; return 1; }
   replicas="$(k -n sparta get deployment hello -o jsonpath='{.spec.replicas}')"
   ready="$(k -n sparta get deployment hello -o jsonpath='{.status.readyReplicas}')"
-  code="$(curl -sS -o "$WORK/hello.out" -w '%{http_code}' http://localhost:8080/hello)"
+  hello_forward || return 1
+  code="$(curl -sS -o "$WORK/hello.out" -w '%{http_code}' "$HELLO_URL/hello")"
+  hello_forward_stop
   echo "hello: $ready of $replicas pods Ready, GET /hello $code"
   [ "$ready" = "$replicas" ] && [ "$code" = 200 ] || return 1
 }
@@ -414,6 +528,7 @@ check CON-02 "hello calls its gRPC method through GrpcClients and the mesh" con0
 check PLT-09 "a release that never gets Ready rolls back by itself (AC-12)" plt09_rollback_on_failure
 check AC-6  "a node drain keeps hello up" ac6_drain
 check AC-7  "no failed request during an upgrade at 100 rps" ac7_upgrade
+check AC-10 "GW-01: no failed request while the gateway is upgraded at 100 rps" ac10_gateway_upgrade
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   { echo "### Platform smoke on kind (PLT-11)"; echo; echo "| AC | Check | Result | Time |"; echo "|---|---|---|---|"
