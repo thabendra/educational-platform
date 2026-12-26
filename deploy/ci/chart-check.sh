@@ -172,6 +172,8 @@ for chart in "$@"; do
     args=(--set "image.digest=$DIGEST" --set "secrets.mode=$mode")
     [ "$mode" = local ] && args=("${locals[@]}" "${args[@]}")
     [ "$mode" = aws ] && [ -f "$ROOT/$chart/values-aws.yaml" ] && args=(-f values-aws.yaml "${args[@]}")
+    # Stand-ins for values the aws deploy takes from terraform output (the gateway's Ingress), as ci-terraform-outputs.env.
+    [ "$mode" = aws ] && [ -f "$ROOT/$chart/ci-aws.yaml" ] && args=(-f ci-aws.yaml "${args[@]}")
     status=0
     lint="$(docker_in "$chart" "$HELM" lint --strict . "${args[@]}" 2>&1)" || status=1
     rendered="$(docker_in "$chart" "$HELM" template "$name" . --namespace "$name" "${args[@]}" 2>&1)" || status=1

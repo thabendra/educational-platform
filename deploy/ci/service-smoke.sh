@@ -4,7 +4,9 @@
 #      one without main-green yet is skipped (stub images for those come with A-30)
 #   2. this service at exactly the digest the image job pushed (deploy.sh --image: copied unchanged; Helm rolls a
 #      release that never gets ready back by itself, AC-12), then a check that the pods run that digest
-#   3. its smoke tests: services/<service>/smoke/smoke.sh through the ingress at localhost:8080
+#   3. its smoke tests: services/<service>/smoke/smoke.sh. The gateway's through the Ingress at localhost:8080, like
+#      a user; any other service's on its own Service through kubectl port-forward, since only the gateway is
+#      public (A-20, GW-01)
 #   4. with --promote, when they passed: main-green-prev := main-green, main-green := this digest (rollback.yml
 #      goes back to main-green-prev)
 #
@@ -42,7 +44,15 @@ runs_digest "$service" "$digest" || fail "$service does not run $digest"
 echo "| **$service** | this commit \`$digest\` |" >>"$SUMMARY"
 
 # 3. Its smoke tests.
-rc=0; out="$(bash "$smoke" http://localhost:8080 2>&1)" || rc=$?
+base=http://localhost:8080
+if [ "$service" != gateway ]; then
+  kubectl port-forward "svc/$service" 18080:http >/dev/null 2>&1 &
+  forward=$!
+  trap 'kill "$forward" 2>/dev/null' EXIT
+  for _ in $(seq 1 30); do curl -s -o /dev/null -m 2 http://localhost:18080/ && break; sleep 1; done
+  base=http://localhost:18080
+fi
+rc=0; out="$(bash "$smoke" "$base" 2>&1)" || rc=$?
 printf '%s\n' "$out"
 { echo; printf '%s\n' "$out" | sed 's/^/    /'; echo; } >>"$SUMMARY"
 [ "$rc" = 0 ] || fail "the smoke tests of $service failed"

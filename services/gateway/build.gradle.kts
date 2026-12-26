@@ -1,50 +1,19 @@
+// The API gateway (GW-01): the one public entry for API traffic (A-20). Spring Cloud Gateway on WebFlux, so it uses
+// libs/platform-base (settings defaults, platform rules, JSON logs) and platform-core (error codes), not the MVC
+// platform-starter. No database. See README.md.
 plugins {
-	java
-	id("org.springframework.boot") version "4.0.10"
-	id("io.spring.dependency-management") version "1.1.7"
+    id("sparta.java-service")
 }
 
-group = "com.sparta"
-version = "0.0.1-SNAPSHOT"
-description = "SPARTA gateway service"
-
-java {
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(25)
-	}
-}
-
-repositories {
-	mavenCentral()
-}
-
-extra["springCloudVersion"] = "2025.1.5"
+description = "SPARTA gateway"
 
 dependencies {
-	implementation("org.springframework.boot:spring-boot-starter-actuator")
-	implementation("org.springframework.boot:spring-boot-starter-data-redis-reactive")
-	implementation("org.springframework.boot:spring-boot-starter-security")
-	implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
-	implementation("org.springframework.boot:spring-boot-starter-validation")
-	implementation("org.springframework.cloud:spring-cloud-starter-gateway-server-webflux")
-	annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
-	testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-data-redis-reactive-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-security-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
-	testImplementation("org.springframework.boot:spring-boot-testcontainers")
-	testImplementation("io.projectreactor:reactor-test")
-	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
-	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-}
+    implementation(platform(libs.spring.cloud.dependencies))   // only here, so no other build gets Spring Cloud
+    implementation(project(":libs:platform-base"))
+    implementation(project(":libs:platform-core"))
+    implementation(libs.spring.cloud.starter.gateway.server.webflux)
+    implementation(libs.spring.boot.starter.actuator)
 
-dependencyManagement {
-	imports {
-		mavenBom("org.springframework.cloud:spring-cloud-dependencies:${property("springCloudVersion")}")
-	}
-}
-
-tasks.withType<Test> {
-	useJUnitPlatform()
+    testImplementation(libs.spring.boot.starter.test)
+    testImplementation(libs.rest.assured)
 }

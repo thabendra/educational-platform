@@ -1,0 +1,7 @@
+# Stand-ins for the values the aws deploy takes from terraform output of deploy/terraform/envs/aws, for
+# deploy/ci/chart-check.sh only (same idea as deploy/platform/ci-terraform-outputs.env). Never used to deploy.
+ingress:
+  aws:
+    host: api.sparta.example
+    certificateArn: arn:aws:acm:eu-west-1:123456789012:certificate/00000000-0000-0000-0000-000000000000
+    wafAclArn: arn:aws:wafv2:eu-west-1:123456789012:regional/webacl/sparta-alb/00000000-0000-0000-0000-000000000000

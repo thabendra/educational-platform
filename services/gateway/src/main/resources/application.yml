@@ -1,0 +1,16 @@
+# Settings of the gateway (GW-01).
+# Platform defaults (ports 8080 / 8081, graceful shutdown, probes, JSON logs) and the gateway.* settings of
+# contracts/config/config-catalogue.yaml (as sparta.gateway.*) come from libs/platform-base; environment variables
+# override every value. The gateway has no database and, until GW-03, no Redis.
+spring:
+  application:
+    name: gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          filter:
+            # The JSON-to-gRPC filter starts whenever io.grpc is on the classpath (platform-core's error codes bring
+            # it) and then needs grpc-netty. The gateway routes HTTP only (GW-01), so it is off.
+            json-to-grpc:
+              enabled: false

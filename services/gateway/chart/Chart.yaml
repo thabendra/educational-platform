@@ -1,0 +1,10 @@
+apiVersion: v2
+name: gateway
+description: The SPARTA API gateway, the one public entry for API traffic (GW-01).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: sparta-service
+    version: 0.3.0
+    repository: file://../../../deploy/helm/sparta-service

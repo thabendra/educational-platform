@@ -1,6 +1,6 @@
 // libs/platform-starter (PLT-01): what every SPARTA service gets by adding one dependency.
 // Request id, error replies, health groups, JSON mappers, virtual threads, JPA rules, gRPC server,
-// JSON logs, settings defaults from contracts/config/config-catalogue.yaml.
+// and, from libs/platform-base, JSON logs and the settings defaults from contracts/config/config-catalogue.yaml.
 plugins {
     id("sparta.java-library")
     `java-test-fixtures`
@@ -11,6 +11,7 @@ description = "SPARTA platform starter"
 dependencies {
     // Ids, common columns, SpartaException and the error mappers (PLT-03).
     api(project(":libs:platform-core"))
+    api(project(":libs:platform-base"))     // settings defaults, platform rules, JSON logs (shared with the gateway)
 
     api(libs.spring.boot.starter.webmvc)
     api(libs.spring.boot.starter.actuator)
@@ -47,12 +48,8 @@ dependencies {
     testImplementation(libs.flyway.postgresql)   // plain Flyway: MigrationUpgrade's out-of-order guard (CON-04)
 }
 
-// The shared settings catalogue travels inside the jar, so every service reads the same defaults.
-// (Error codes and messages are compiled in: platform-core's generated ErrorCode.)
+// The settings catalogue travels in libs/platform-base's jar. (Error codes are compiled in: platform-core's ErrorCode.)
 val contractsDir = rootProject.layout.projectDirectory.dir("contracts")
-tasks.named<ProcessResources>("processResources") {
-    from(contractsDir.file("config/config-catalogue.yaml")) { into("sparta/contracts") }
-}
 tasks.named<ProcessResources>("processTestFixturesResources") {
     from(contractsDir.file("openapi/common.yaml")) { into("sparta/contracts") }
 }

@@ -5,6 +5,7 @@ spring-boot = "4.0.11"               # Tomcat 11.0.30: 11.0.27 has CVE-2026-1180
 spring-dependency-management = "1.1.7"
 spring-grpc = "1.0.3"
 spring-cloud-aws = "4.0.2"
+spring-cloud = "2025.1.6"            # the gateway only (Spring Cloud Gateway, GW-01); its BOM is imported there
 springdoc = "3.0.3"
 protobuf-plugin = "0.10.1"
 # The code generators of libs/contracts-grpc (CON-02). Each must equal the runtime the Spring gRPC BOM brings
@@ -36,6 +37,7 @@ spring-dependency-management-plugin = { module = "io.spring.gradle:dependency-ma
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-grpc-dependencies = { module = "org.springframework.grpc:spring-grpc-dependencies", version.ref = "spring-grpc" }
 spring-cloud-aws-dependencies = { module = "io.awspring.cloud:spring-cloud-aws-dependencies", version.ref = "spring-cloud-aws" }
+spring-cloud-dependencies = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
 
 # Versions come from the BOMs above
 spring-boot-autoconfigure = { module = "org.springframework.boot:spring-boot-autoconfigure" }
@@ -49,6 +51,7 @@ spring-boot-starter-data-redis = { module = "org.springframework.boot:spring-boo
 spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
 spring-boot-configuration-processor = { module = "org.springframework.boot:spring-boot-configuration-processor" }
 spring-boot-starter-test = { module = "org.springframework.boot:spring-boot-starter-test" }
+spring-cloud-starter-gateway-server-webflux = { module = "org.springframework.cloud:spring-cloud-starter-gateway-server-webflux" }   # spring-cloud-dependencies
 spring-boot-starter-webmvc-test = { module = "org.springframework.boot:spring-boot-starter-webmvc-test" }
 spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-testcontainers" }
 spring-grpc-server-starter = { module = "org.springframework.grpc:spring-grpc-server-spring-boot-starter" }
