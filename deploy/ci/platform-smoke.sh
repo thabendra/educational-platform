@@ -209,7 +209,7 @@ $(pod_security 12345)
   containers:
     - name: main
       image: $K6_IMAGE
-      args: [run, --quiet, -e, "TARGET=$target", -e, "DURATION=$duration", /smoke/k6.js]
+      args: [run, --quiet, -e, "TARGET=$target", -e, "DURATION=$duration", -e, NEW_CONNECTIONS=1, /smoke/k6.js]
       volumeMounts: [{name: script, mountPath: /smoke, readOnly: true}, {name: tmp, mountPath: /tmp}]
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       resources: {requests: {cpu: 200m, memory: 64Mi}, limits: {memory: 256Mi}}
@@ -431,7 +431,10 @@ ac6_drain() {
 
 # ── AC-7. ─────────────────────────────────────────────────────────────────────────────────────────────────────
 # hello moves to a new digest under 100 requests/s sent to its Service from inside the cluster (k6_pod): the
-# Service spreads them over the pods while they are replaced (Flyway first, then two pods one by one).
+# Service spreads them over the pods while they are replaced (Flyway first, then two pods one by one). Each request
+# opens its own connection (k6.js NEW_CONNECTIONS): the Service picks a pod per connection, and kept-alive ones
+# stayed on the pod being stopped (40 of 30 000 failed). So it checks that a stopping pod gets no new requests and a
+# new one only once Ready, as ingress-nginx and Linkerd see it, choosing a pod per request.
 ac7_upgrade() {
   new_digest hello || return 1
   k6_pod http://hello.sparta.svc.cluster.local:8080 300s || return 1
