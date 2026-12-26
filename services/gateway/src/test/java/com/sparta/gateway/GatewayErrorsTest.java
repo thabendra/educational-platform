@@ -2,7 +2,13 @@ package com.sparta.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+
 import org.junit.jupiter.api.Test;
+import org.springframework.cloud.gateway.support.TimeoutException;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.sparta.platform.core.error.ErrorCode;
 
@@ -19,5 +25,20 @@ class GatewayErrorsTest {
         assertThat(GatewayErrors.codeFor(504)).isEqualTo(ErrorCode.GATEWAY_TIMEOUT);
         assertThat(GatewayErrors.codeFor(500)).isEqualTo(ErrorCode.INTERNAL_ERROR);
         assertThat(GatewayErrors.codeFor(418)).isEqualTo(ErrorCode.INTERNAL_ERROR);
+    }
+
+    @Test
+    void aTargetThatWasNotReachedIsAnUpstreamError() {
+        assertThat(GatewayErrors.upstream(new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "slow",
+                new TimeoutException("Response took longer than timeout")))).isEqualTo(GatewayErrors.Upstream.TIMEOUT);
+        assertThat(GatewayErrors.upstream(new RuntimeException(new ConnectException("Connection refused"))))
+                .isEqualTo(GatewayErrors.Upstream.REFUSED);
+        assertThat(GatewayErrors.upstream(new UnknownHostException("chat"))).isEqualTo(GatewayErrors.Upstream.REFUSED);
+    }
+
+    @Test
+    void otherErrorsAreNot() {
+        assertThat(GatewayErrors.upstream(new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE))).isNull();
+        assertThat(GatewayErrors.upstream(new IllegalStateException("bug"))).isNull();
     }
 }

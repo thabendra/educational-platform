@@ -1,7 +1,12 @@
 package com.sparta.gateway;
 
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 
+import org.springframework.cloud.gateway.route.Route;
+import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
+import org.springframework.cloud.gateway.support.TimeoutException;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -14,21 +19,40 @@ import org.springframework.web.server.WebExceptionHandler;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.RestErrorMapper;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The gateway's own error replies (GW-01): the Error shape of common.yaml with a catalogue code (CON-03), never
  * Spring's default body. Errors from the services pass through unchanged; they are not exceptions here.
+ *
+ * <p>A target that could not be reached (GW-01): past the route's time limit 504 GATEWAY_TIMEOUT, a connection refused,
+ * timed out or to an unknown host 503 SERVICE_UNAVAILABLE. Each one counts in
+ * gateway_upstream_errors_total{route, kind=timeout|refused}; other routes are not touched (NFR-RE-05).
  */
 @Component
 @Order(-2)   // before Spring Boot's default error handler (-1)
 public class GatewayErrors implements WebExceptionHandler {
 
-    private final JsonMapper json;
+    static final String UPSTREAM_ERRORS = "gateway.upstream.errors";
 
-    public GatewayErrors(JsonMapper json) {
+    /** Why a target could not be reached; the metric's kind tag. */
+    enum Upstream {
+        TIMEOUT, REFUSED;
+
+        String tag() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
+    private final JsonMapper json;
+    private final MeterRegistry meters;
+
+    public GatewayErrors(JsonMapper json, MeterRegistry meters) {
         this.json = json;
+        this.meters = meters;
     }
 
     /** Writes the error reply; the response must not be committed yet. */
@@ -47,8 +71,29 @@ public class GatewayErrors implements WebExceptionHandler {
         if (exchange.getResponse().isCommitted()) {
             return Mono.error(error);
         }
+        Upstream upstream = upstream(error);
+        if (upstream != null) {
+            Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
+            Counter.builder(UPSTREAM_ERRORS).description("Calls to a service that timed out or could not connect")
+                    .tag("route", route == null ? "unknown" : route.getId()).tag("kind", upstream.tag())
+                    .register(meters).increment();
+            return write(exchange, upstream == Upstream.TIMEOUT ? ErrorCode.GATEWAY_TIMEOUT : ErrorCode.SERVICE_UNAVAILABLE);
+        }
         int status = error instanceof ResponseStatusException e ? e.getStatusCode().value() : 500;
         return write(exchange, codeFor(status));
+    }
+
+    /** TIMEOUT or REFUSED when the error, or one of its causes, says the target was not reached; else null. */
+    static Upstream upstream(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof TimeoutException) {
+                return Upstream.TIMEOUT;   // Spring Cloud Gateway's response timeout (then a 504 ResponseStatusException)
+            }
+            if (t instanceof ConnectException || t instanceof UnknownHostException) {
+                return Upstream.REFUSED;   // Netty's connect timeout is a ConnectException too
+            }
+        }
+        return null;
     }
 
     static ErrorCode codeFor(int status) {

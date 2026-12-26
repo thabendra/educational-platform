@@ -64,4 +64,14 @@ class RouteTableTest {
         assertThat(table.match("/v1/graphql", "POST").route().target()).isEqualTo("graphql");
         assertThat(table.match("/v1/chat/ws", "GET").route().timeoutMs()).isNull();
     }
+
+    @Test
+    void eachRouteGetsItsTimeLimitAndTheRealtimeRoutesNone() {   // AC-5
+        RouteTable table = RouteTable.load();
+
+        assertThat(GatewayRoutes.responseTimeout(table.match("/v1/auth/login", "POST").route())).isEqualTo(10_000);
+        assertThat(GatewayRoutes.responseTimeout(table.match("/v1/uploads/x/complete", "POST").route())).isEqualTo(30_000);
+        assertThat(GatewayRoutes.responseTimeout(table.match("/v1/chat/ws", "GET").route())).isEqualTo(-1);
+        assertThat(GatewayRoutes.responseTimeout(table.match("/v1/notifications/stream", "GET").route())).isEqualTo(-1);
+    }
 }

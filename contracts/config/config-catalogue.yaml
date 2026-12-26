@@ -304,6 +304,11 @@ settings:
       unit: list
       env: SPARTA_GATEWAY_CORS_ALLOWED_ORIGINS
       source: §11.1 (local adds http://localhost:3000, CR-27)
+    connect-timeout-ms:
+      default: 2000
+      unit: ms
+      env: SPARTA_GATEWAY_CONNECT_TIMEOUT_MS
+      source: GW-01 (a target that takes no connection is 503 SERVICE_UNAVAILABLE after this, not after 45 s)
     targets.account:
       default: http://account:8080
       unit: url

@@ -9,6 +9,10 @@ spring:
     gateway:
       server:
         webflux:
+          httpclient:
+            # Connecting to a target (GW-01): past this, 503 SERVICE_UNAVAILABLE. The response time limit is per
+            # route, from the route table (GatewayRoutes).
+            connect-timeout: ${sparta.gateway.connect-timeout-ms}
           filter:
             # The JSON-to-gRPC filter starts whenever io.grpc is on the classpath (platform-core's error codes bring
             # it) and then needs grpc-netty. The gateway routes HTTP only (GW-01), so it is off.
