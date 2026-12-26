@@ -25,7 +25,9 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.json.JsonMapper;
 
 /** platform-web in a running service: request bodies follow the text rules, nothing else does (CON-04). */
-@SpringBootTest(classes = WebConventionsTest.App.class, properties = "spring.grpc.server.port=0")
+@SpringBootTest(classes = WebConventionsTest.App.class, properties = {"spring.grpc.server.port=0",
+        // No database here: JDBC is on the test classpath only for the idempotency store tests.
+        "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"})
 @AutoConfigureMockMvc
 class WebConventionsTest {
 

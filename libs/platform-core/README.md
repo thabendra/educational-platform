@@ -42,10 +42,12 @@ Every service follows these (PLT-03 `sql_conventions`, §8.2, §8.3, A-29).
 - **Case-insensitive unique values**: a unique index on `lower(col)`, named `<table>_<col>_uk`.
 - **Browser retry ids**: a column `client_id uuid` plus `UNIQUE (<owner>_id, client_id)`.
 - **Migration numbers**: a spec names a migration by purpose (`V3__users_password_changed_at.sql`); the
-  number in the spec is a suggestion. Take the next free number in that service (Flyway `outOfOrder`
-  stays off, so a file may never get a number lower than one already applied). Never edit a migration
-  that has run anywhere: add a new one (see `services/hello`, V2). Library migrations (`V0_1` … `V0_6`)
-  always come first; Flyway reads `classpath:db/common`, then `classpath:db/migration`.
+  number in the spec is a suggestion. Take the next free number in that service: a service's own file
+  may never get a number lower than one already applied (the migration upgrade check of every PR fails).
+  Never edit a migration that has run anywhere: add a new one (see `services/hello`, V2). Library
+  migrations (`V0_1` … `V0_6`) come first; Flyway reads `classpath:db/common`, then `classpath:db/migration`.
+  A library migration added later (V0_6 in a service that already ran V1–V3) still runs: Flyway
+  `outOfOrder` is on, and only `V0_x` files may use it.
 - **Times**: `timestamptz`, UTC. Java type `Instant`.
 
 Example table:
