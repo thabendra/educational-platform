@@ -12,6 +12,7 @@ dependencies {
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
+    implementation(libs.nimbus.jose.jwt)                // signs access tokens, reads and publishes the JWKs (ACC-01)
     runtimeOnly(libs.postgresql)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
