@@ -17,13 +17,16 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import com.sparta.platform.jobs.PurgeRegistration;
 
+import tools.jackson.databind.json.JsonMapper;
+
 /** Which services get the store and the purge (no database is touched: the beans are only made). */
 class IdempotencyAutoConfigurationTest {
 
     final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(IdempotencyAutoConfiguration.class,
                     IdempotencyPurgeAutoConfiguration.class))
-            .withPropertyValues("spring.application.name=video", "sparta.idempotency.retention-hours=24");
+            .withPropertyValues("spring.application.name=video", "sparta.idempotency.retention-hours=24")
+            .withBean(JsonMapper.class, () -> JsonMapper.builder().build());
 
     ApplicationContextRunner withDatabase() {
         DataSource dataSource = new DriverManagerDataSource("jdbc:postgresql://localhost:1/none");
@@ -35,13 +38,14 @@ class IdempotencyAutoConfigurationTest {
     @Test
     void noDatabaseMeansNoStore() {   // the gateway and the BFF
         runner.run(context -> assertThat(context).hasNotFailed()
-                .doesNotHaveBean(IdempotencyStore.class).doesNotHaveBean(PurgeRegistration.class));
+                .doesNotHaveBean(IdempotencyStore.class).doesNotHaveBean(IdempotentRunner.class)
+                .doesNotHaveBean(PurgeRegistration.class));
     }
 
     @Test
     void aServiceWithADatabaseAndJobsGetsTheStoreAndTheDailyPurge() {
         withDatabase().run(context -> {
-            assertThat(context).hasSingleBean(IdempotencyStore.class);
+            assertThat(context).hasSingleBean(IdempotencyStore.class).hasSingleBean(IdempotentRunner.class);
             PurgeRegistration purge = context.getBean(PurgeRegistration.class);
             assertThat(purge.name()).isEqualTo("video.purge-idempotency");
             assertThat(purge.table()).isEqualTo("idempotency_record");

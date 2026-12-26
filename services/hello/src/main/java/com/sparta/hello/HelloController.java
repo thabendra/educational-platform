@@ -11,6 +11,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import com.sparta.platform.config.SpartaServiceProperties;
+import com.sparta.platform.conventions.Idempotent;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 import com.sparta.platform.core.id.Ids;
@@ -77,8 +78,13 @@ public class HelloController {
         return new PingCount(pings.count());
     }
 
+    /**
+     * With an Idempotency-Key, a retry gets the same 201 and the same ping, and no second ping is saved (CON-04).
+     * Without one it works as before: the key is optional here, so earlier clients keep working.
+     */
     @PostMapping("/pings")
     @ResponseStatus(HttpStatus.CREATED)
+    @Idempotent(scope = "hello.addPing", required = false)
     public Ping addPing(@Valid @RequestBody NewPing body) {
         return Ping.of(pings.save(new HelloPing(Ids.newId(), body.note())));
     }

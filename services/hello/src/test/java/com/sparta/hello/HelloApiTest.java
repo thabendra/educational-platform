@@ -201,6 +201,53 @@ class HelloApiTest {
     }
 
     @Test
+    void aPingSentTwiceWithTheSameKeyIsSavedOnceAndAnsweredTheSame() {                    // CON-04 AC-1
+        String key = UUID.randomUUID().toString();
+        int before = given().get("/hello/pings").then().statusCode(200).extract().path("count");
+
+        String first = given().contentType("application/json").header("Idempotency-Key", key)
+                .body("{\"note\":\"once\"}").post("/hello/pings").then().statusCode(201).extract().asString();
+        String second = given().contentType("application/json").header("Idempotency-Key", key)
+                .body("{\"note\":\"once\"}").post("/hello/pings").then().statusCode(201).extract().asString();
+
+        assertThat(second).isEqualTo(first);
+        given().get("/hello/pings").then().statusCode(200).body("count", equalTo(before + 1));
+    }
+
+    @Test
+    void theSameKeyWithAnotherNoteIs409KeyReused() {                                         // CON-04 AC-2
+        String key = UUID.randomUUID().toString();
+        given().contentType("application/json").header("Idempotency-Key", key).body("{\"note\":\"one\"}")
+                .post("/hello/pings").then().statusCode(201);
+        int before = given().get("/hello/pings").then().statusCode(200).extract().path("count");
+
+        expectError(given().contentType("application/json").header("Idempotency-Key", key)
+                .body("{\"note\":\"two\"}").post("/hello/pings"), 409, "IDEMPOTENCY_KEY_REUSED");
+        given().get("/hello/pings").then().statusCode(200).body("count", equalTo(before));
+    }
+
+    @Test
+    void aKeyThatIsNotAUuidIs400FieldInvalid() {
+        Response reply = given().contentType("application/json").header("Idempotency-Key", "abc")
+                .body("{\"note\":\"x\"}").post("/hello/pings");
+
+        expectError(reply, 400, "FIELD_INVALID");
+        reply.then().body("error.field", equalTo("Idempotency-Key"));
+    }
+
+    @Test
+    void withoutAKeyEveryPingIsSavedAsBefore() {         // the key is optional on hello's pings
+        int before = given().get("/hello/pings").then().statusCode(200).extract().path("count");
+
+        for (int i = 0; i < 2; i++) {
+            given().contentType("application/json").body("{\"note\":\"again\"}").post("/hello/pings")
+                    .then().statusCode(201);
+        }
+
+        given().get("/hello/pings").then().statusCode(200).body("count", equalTo(before + 2));
+    }
+
+    @Test
     void probesAndInfoAreOnTheManagementPortOnly() {
         given().port(managementPort).get("/actuator/health/liveness").then().statusCode(200).body("status", equalTo("UP"));
         given().port(managementPort).get("/actuator/health/readiness").then().statusCode(200).body("status", equalTo("UP"));
