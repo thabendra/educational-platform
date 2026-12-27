@@ -2,7 +2,6 @@ package com.sparta.gateway;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
-import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static io.restassured.RestAssured.given;
@@ -137,7 +136,7 @@ class GatewayApiTest {
         request.when().request(method, concrete)
                 .then().statusCode(201).header("X-Request-Id", ID).body("from", equalTo("the service"));
 
-        List<LoggedRequest> seen = STUB.findAll(anyRequestedFor(anyUrl()));
+        List<LoggedRequest> seen = StubCalls.requests(STUB);
         assertThat(seen).as(operationId).singleElement().satisfies(r -> {
             assertThat(r.getMethod().getName()).isEqualTo(method);
             assertThat(r.getUrl()).isEqualTo(concrete);

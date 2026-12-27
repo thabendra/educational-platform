@@ -86,7 +86,7 @@ class GatewayRequestFiltersTest {
     }
 
     LoggedRequest onlyRequestTheServiceSaw() {
-        List<LoggedRequest> seen = STUB.findAll(com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor(anyUrl()));
+        List<LoggedRequest> seen = StubCalls.requests(STUB);
         assertThat(seen).hasSize(1);
         return seen.getFirst();
     }
@@ -165,7 +165,7 @@ class GatewayRequestFiltersTest {
 
         assertThat(reply.statusCode()).isEqualTo(413);
         assertThat(error(reply)).containsEntry("code", "PAYLOAD_TOO_LARGE");
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test
@@ -200,7 +200,7 @@ class GatewayRequestFiltersTest {
 
         assertThat(reply.statusCode()).isEqualTo(415);
         assertThat(error(reply)).containsEntry("code", "UNSUPPORTED_MEDIA_TYPE");
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test

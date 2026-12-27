@@ -129,7 +129,7 @@ class GatewayRepliesTest {
         assertThat(reply.statusCode()).isEqualTo(403);
         assertThat(reply.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
         assertSecurityHeaders(reply.headers());
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test
@@ -145,7 +145,7 @@ class GatewayRepliesTest {
                 .hasValue("Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Upload-Token");
         assertThat(headers.firstValue("Access-Control-Max-Age")).hasValue("600");
         assertThat(headers.firstValue("Access-Control-Allow-Credentials")).isEmpty();
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test
