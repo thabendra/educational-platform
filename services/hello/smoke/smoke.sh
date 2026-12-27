@@ -3,7 +3,7 @@
 # Run by deploy/ci/service-smoke.sh after hello is deployed on kind, on hello's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
-#   kubectl port-forward svc/hello 18080:http &  services/hello/smoke/smoke.sh http://localhost:18080
+#   kubectl -n sparta port-forward svc/hello 18080:http &  services/hello/smoke/smoke.sh http://localhost:18080
 set -u
 BASE="${1:?usage: smoke.sh <base URL, e.g. http://localhost:18080>}"
 FAILED=0

@@ -26,7 +26,8 @@ check() {
   fi
 }
 
-# ingress-nginx's own 404 is an HTML page; the gateway's is JSON, so this shows the Ingress reaches the gateway.
-check "the Ingress sends requests to the gateway" 404 '"status":404' "$BASE/v1/nothing"
+# ingress-nginx's own 404 is an HTML page; the gateway's is the JSON error body of CON-03, so this shows the Ingress
+# reaches the gateway.
+check "the Ingress sends requests to the gateway" 404 '"code":"NOT_FOUND"' "$BASE/v1/nothing"
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }
