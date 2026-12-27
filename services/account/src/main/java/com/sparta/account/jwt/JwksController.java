@@ -1,5 +1,6 @@
 package com.sparta.account.jwt;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -16,9 +17,10 @@ import com.nimbusds.jose.util.JSONObjectUtils;
  * <p>The document is built once per {@link KeySet} and then served from memory, so a flood of requests costs nothing
  * and the first request after a refresh already shows the new set. Readers may cache it for account.jwks.max-age-sec
  * (Cache-Control: public, max-age=300), the only cacheable reply of the API. The security headers of the contract are
- * the gateway's (GW-01), on every public reply.
+ * the gateway's (GW-01), on every public reply. Off in migrate-only mode, like {@link KeySetLoader}.
  */
 @RestController
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public final class JwksController {
 
     static final MediaType JWK_SET = MediaType.parseMediaType("application/jwk-set+json");   // RFC 7517

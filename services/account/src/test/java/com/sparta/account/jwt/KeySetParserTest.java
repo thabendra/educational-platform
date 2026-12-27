@@ -3,6 +3,8 @@ package com.sparta.account.jwt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.time.Instant;
 import java.util.Base64;
@@ -58,6 +60,22 @@ class KeySetParserTest {
 
         assertThat(set.previous()).get().satisfies(key -> assertThat(key.hasPrivateKey()).isTrue());
         assertThat(set.publicJwks().getKeys()).noneMatch(JWK::isPrivate);
+    }
+
+    @Test
+    void aSetMadeByTheKeyScriptIsAccepted() throws Exception {   // scripts/ops/jwt-keys.py, used by up.sh and rotation
+        String python = System.getProperty("os.name").toLowerCase().startsWith("windows") ? "python" : "python3";
+        Path script = Path.of(System.getProperty("sparta.repo.dir"), "scripts", "ops", "jwt-keys.py");
+        Process process = new ProcessBuilder(python, script.toString(), "init").redirectErrorStream(false).start();
+        String json = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String errors = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor()).as(errors).isZero();
+
+        KeySet set = KeySetParser.parse(json);
+
+        assertThat(set.current().hasPrivateKey()).isTrue();
+        assertThat(set.current().kid().version()).isEqualTo(7);
+        assertThat(set.keys()).hasSize(1);
     }
 
     @Test

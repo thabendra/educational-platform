@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Component;
@@ -34,8 +35,12 @@ import io.micrometer.core.instrument.MeterRegistry;
  *
  * <p>Metrics: account_jwt_keys{state} (1 when the set has a key in that state), account_jwt_current_key_age_days (for
  * the key-age reminder, PLT-17) and account_jwt_keys_invalid_total. Logs name kids only, never key material.
+ *
+ * <p>Off in migrate-only mode: the Flyway Job of the chart starts Account only to migrate, and the key set is mounted
+ * into Account's pods only, never into that Job.
  */
 @Component
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public final class KeySetLoader implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(KeySetLoader.class);

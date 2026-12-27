@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import com.nimbusds.jose.JOSEException;
@@ -26,8 +27,10 @@ import io.micrometer.core.instrument.MeterRegistry;
  * exp = now + account.token.access-ttl-sec. Always with the CURRENT key of the key set in use, read for each token,
  * so the first token after a refresh already carries the new key; NEXT and PREVIOUS never sign.
  * Used by login and refresh (ACC-02, ACC-06). Counts account_tokens_issued_total; a token is never logged.
+ * Off in migrate-only mode, like {@link KeySetLoader}.
  */
 @Component
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public final class TokenIssuer {
 
     private final KeySetLoader keys;

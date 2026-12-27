@@ -82,6 +82,54 @@ stringData:
 {{- end -}}
 {{- end -}}
 
+{{/*
+Secrets mounted as files (values.secretFiles), for a value the service reads again while it runs (ACC-01: the
+signing key set, re-read every account.secrets.refresh-sec). Kubernetes updates a mounted Secret in a running pod;
+an environment variable stays as it was at start. Each entry:
+  secret          the Kubernetes Secret, e.g. account-jwt-keys
+  file            its key, which becomes the file name, e.g. keys.json
+  mountPath       the folder, e.g. /var/run/secrets/sparta/jwt-keys (the whole folder: a subPath file never updates)
+  remoteKey       aws: the Secrets Manager secret whose whole value is the file, e.g. sparta/account/jwt-keys
+  refreshInterval aws: how often External Secrets reads it again (default 1h)
+local: the Secret already exists (deploy/local/scripts/up.sh makes it). aws: the chart makes the ExternalSecret.
+*/}}
+{{- define "sparta-service.secretFilesCheck" -}}
+{{- range (.Values.secretFiles | default list) }}
+{{- $_ := required "secretFiles[].secret is required" .secret -}}
+{{- $_ := required (printf "secretFiles[%s].file is required" .secret) .file -}}
+{{- $_ := required (printf "secretFiles[%s].mountPath is required" .secret) .mountPath -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "sparta-service.fileSecrets" -}}
+{{- include "sparta-service.secretFilesCheck" . -}}
+{{- if eq (include "sparta-service.secretMode" .) "aws" -}}
+{{- $root := . -}}
+{{- range $i, $f := (.Values.secretFiles | default list) }}
+{{- if $i }}
+---
+{{- end }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $f.secret }}
+  labels:
+    {{- include "sparta-service.labels" $root | nindent 4 }}
+spec:
+  refreshInterval: {{ $f.refreshInterval | default "1h" }}
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ ($root.Values.secrets | default dict).store | default "aws-secrets-manager" }}
+  target:
+    name: {{ $f.secret }}
+  data:
+    - secretKey: {{ $f.file }}
+      remoteRef:
+        key: {{ required (printf "secretFiles[%s].remoteKey is required in aws mode" $f.secret) $f.remoteKey }}
+{{- end }}
+{{- end -}}
+{{- end -}}
+
 {{/* Database and Redis credentials: created by the chart on AWS only. */}}
 {{- define "sparta-service.storeSecrets" -}}
 {{- if eq (include "sparta-service.secretMode" .) "aws" -}}

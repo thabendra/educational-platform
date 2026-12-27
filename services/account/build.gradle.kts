@@ -24,7 +24,8 @@ dependencies {
     testImplementation(libs.json.schema.validator)      // replies checked against the contract's schemas
 }
 
-// Contract tests read contracts/openapi/*.yaml from the repository.
+// Contract tests read contracts/openapi/*.yaml; one key set test runs scripts/ops/jwt-keys.py (Python 3, openssl).
 tasks.named<Test>("test") {
     systemProperty("sparta.contracts.dir", rootProject.layout.projectDirectory.dir("contracts").asFile.absolutePath)
+    systemProperty("sparta.repo.dir", rootProject.layout.projectDirectory.asFile.absolutePath)
 }

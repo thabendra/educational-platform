@@ -27,6 +27,16 @@ env: {}
 # External Secrets on AWS). Other secrets: list their names here; values never go in a file.
 secretKeys: []
 
+# The signing key set (ACC-01), mounted as a file: Account reads it again every account.secrets.refresh-sec, so a
+# rotation needs no restart. Locally up.sh makes the Secret; on AWS External Secrets copies sparta/account/jwt-keys
+# every minute (the rotation waits for it). The path is account.jwt.key-set-file's default.
+secretFiles:
+  - secret: account-jwt-keys
+    file: keys.json
+    mountPath: /var/run/secrets/sparta/jwt-keys
+    remoteKey: sparta/account/jwt-keys
+    refreshInterval: 1m
+
 secrets:
   mode: local         # local (kind) or aws
 
