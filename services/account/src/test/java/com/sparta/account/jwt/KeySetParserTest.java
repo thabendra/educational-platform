@@ -64,18 +64,52 @@ class KeySetParserTest {
 
     @Test
     void aSetMadeByTheKeyScriptIsAccepted() throws Exception {   // scripts/ops/jwt-keys.py, used by up.sh and rotation
-        String python = System.getProperty("os.name").toLowerCase().startsWith("windows") ? "python" : "python3";
-        Path script = Path.of(System.getProperty("sparta.repo.dir"), "scripts", "ops", "jwt-keys.py");
-        Process process = new ProcessBuilder(python, script.toString(), "init").redirectErrorStream(false).start();
-        String json = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        String errors = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(process.waitFor()).as(errors).isZero();
-
-        KeySet set = KeySetParser.parse(json);
+        KeySet set = KeySetParser.parse(keyScript(null, "init"));
 
         assertThat(set.current().hasPrivateKey()).isTrue();
         assertThat(set.current().kid().version()).isEqualTo(7);
         assertThat(set.keys()).hasSize(1);
+    }
+
+    @Test
+    void everyRotationStepOfTheKeyScriptGivesASetAccountAccepts() throws Exception {   // rotate-jwt-key.sh's steps
+        String one = keyScript(null, "init");
+        String two = keyScript(one, "add-next");
+        KeySet step1 = KeySetParser.parse(two);
+        assertThat(step1.next().orElseThrow().kid()).isNotEqualTo(step1.current().kid());
+
+        String three = keyScript(two, "promote", "--min-next-age-sec", "0");
+        KeySet step2 = KeySetParser.parse(three);
+        assertThat(step2.current().kid()).isEqualTo(step1.next().orElseThrow().kid());
+        assertThat(step2.previous().orElseThrow().kid()).isEqualTo(step1.current().kid());
+        assertThat(step2.previous().orElseThrow().hasPrivateKey()).isTrue();
+
+        KeySet step3 = KeySetParser.parse(keyScript(three, "retire", "--promoted-at", Instant.now().toString(),
+                "--min-wait-sec", "0"));
+        assertThat(step3.previous().orElseThrow().hasPrivateKey()).isFalse();
+        assertThat(step3.publicJwks().getKeys()).extracting(JWK::getKeyID)
+                .containsExactlyInAnyOrder(step2.current().kid().toString(), step2.previous().orElseThrow().kid().toString());
+
+        KeySet emergency = KeySetParser.parse(keyScript(null, "emergency"));
+        assertThat(emergency.keys()).hasSize(1);
+    }
+
+    /** Runs scripts/ops/jwt-keys.py with the set on stdin (or none) and returns the set it prints. */
+    private static String keyScript(String input, String... args) throws Exception {
+        String python = System.getProperty("os.name").toLowerCase().startsWith("windows") ? "python" : "python3";
+        Path script = Path.of(System.getProperty("sparta.repo.dir"), "scripts", "ops", "jwt-keys.py");
+        java.util.List<String> command = new java.util.ArrayList<>(java.util.List.of(python, script.toString()));
+        command.addAll(java.util.List.of(args));
+        Process process = new ProcessBuilder(command).start();
+        try (var stdin = process.getOutputStream()) {
+            if (input != null) {
+                stdin.write(input.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        String json = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String errors = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor()).as(errors).isZero();
+        return json;
     }
 
     @Test
