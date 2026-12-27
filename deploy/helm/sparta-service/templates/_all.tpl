@@ -8,6 +8,7 @@ Everything a service deploys. A service chart's only template is:
       (include "sparta-service.configMap" .)
       (include "sparta-service.secret" .)
       (include "sparta-service.storeSecrets" .)
+      (include "sparta-service.fileSecrets" .)
       (include "sparta-service.migrationJob" .)
       (include "sparta-service.deployment" .)
       (include "sparta-service.service" .)

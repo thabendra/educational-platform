@@ -1,0 +1,6 @@
+# Findings of gitleaks (deploy/ci/security-scan.sh secrets) checked by hand and accepted. One line each: the
+# finding's fingerprint (commit:file:rule:line), so it covers only that line of that commit. Say why above it.
+
+# ACC-01 step 6: no key, a test asserting the PEM markers ("-----BEGIN ...-----" and "-----END ...-----"); the
+# keys it checks are made in memory. The test now builds the markers (PEM_BEGIN, PEM_END), so this commit only.
+235a1b947339aca6268b61f008fb05abef13dac6:deploy/ci/test_jwt_keys.py:private-key:55

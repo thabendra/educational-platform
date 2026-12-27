@@ -1178,7 +1178,7 @@ paths:
             Content-Security-Policy:
               $ref: ./common.yaml#/components/headers/Content-Security-Policy
           content:
-            application/json:
+            application/jwk-set+json:   # RFC 7517 (ACC-01)
               schema: {$ref: '#/components/schemas/Jwks'}
         '504':
           $ref: ./common.yaml#/components/responses/GatewayTimeout

@@ -83,6 +83,7 @@ jobs:
             # The CI scripts' own unit tests (deploy/ci/test_*.py) and the real files they read.
             ci_scripts:
               - 'deploy/ci/**'
+              - 'scripts/ops/**'   # the owner's scripts (ACC-01 jwt-keys.py); their tests are in deploy/ci
               - 'deploy/platform/generate-policies.py'
               - 'deploy/terraform/**'                # test_terraform_rules; test_gen_messaging reads topology.json
               - 'contracts/asyncapi/**'

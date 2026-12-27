@@ -420,6 +420,16 @@ settings:
       unit: days
       env: SPARTA_ACCOUNT_JWT_KEY_ROTATION_DAYS
       source: §8.5
+    jwt.key-set-file:
+      default: /var/run/secrets/sparta/jwt-keys/keys.json
+      unit: path
+      env: SPARTA_ACCOUNT_JWT_KEY_SET_FILE
+      source: ACC-01 (the secret account-jwt-keys, mounted as a file; the keys themselves never here)
+    jwks.max-age-sec:
+      default: 300
+      unit: s
+      env: SPARTA_ACCOUNT_JWKS_MAX_AGE_SEC
+      source: ACC-01 (Cache-Control of GET /.well-known/jwks.json)
     password.min-length:
       default: 8
       unit: chars

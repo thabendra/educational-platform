@@ -1,0 +1,44 @@
+# Monthly reminder to rotate Account's signing key (ACC-01, §8.5: every account.jwt.key-rotation-days, 90), like
+# PLT-14's restore-drill reminder. GitHub never reads the key set itself: the rotation log docs/ops/jwt-rotation-log.md
+# (a row per new CURRENT key, written by scripts/ops/rotate-jwt-key.sh aws) says how old the key is. When it turns
+# 90 days old before the next run, an issue is opened (once: not while one is still open). The key's real age is
+# also the metric account_jwt_current_key_age_days, for PLT-17's alert.
+name: jwt-rotation-reminder
+
+on:
+  schedule:
+    - cron: "23 6 1 * *"     # the 1st of every month, 06:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write          # open the reminder issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - name: Rotation due?
+        id: due
+        run: python3 deploy/ci/jwt-rotation-reminder.py docs/ops/jwt-rotation-log.md | tee -a "$GITHUB_OUTPUT"
+      - name: Open the reminder issue
+        if: steps.due.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REASON: ${{ steps.due.outputs.reason }}
+        run: |
+          title="Rotate the JWT signing key (ACC-01)"
+          open="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$open" ]; then
+            echo "Issue #$open is still open: no new one."
+            exit 0
+          fi
+          gh issue create --title "$title" --body "$(printf '%s\n' \
+            "$REASON." "" \
+            "Run the three steps of \`scripts/ops/rotate-jwt-key.sh aws\` (step1; step2 once it allows, at least 10 minutes" \
+            "later; step3 at least 1 hour after step 2), then commit the new row of \`docs/ops/jwt-rotation-log.md\`." \
+            "" "_Opened by .github/workflows/jwt-rotation-reminder.yml._")"

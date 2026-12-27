@@ -116,7 +116,20 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- range (.Values.secretFiles | default list) }}
+            - name: {{ printf "file-%s" .secret }}
+              mountPath: {{ .mountPath }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- range (.Values.secretFiles | default list) }}
+        - name: {{ printf "file-%s" .secret }}
+          secret:
+            secretName: {{ .secret }}
+            defaultMode: 0440   # read by the service's group only (fsGroup)
+            items:
+              - {key: {{ .file }}, path: {{ .file }}}
+        {{- end }}
 {{- end -}}
