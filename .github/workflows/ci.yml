@@ -52,7 +52,7 @@ jobs:
               - '**'
             # build-logic, every library and the local-environment modules, built and scanned by the platform job.
             platform:
-              - 'libs/**'
+              - 'libs/**/!(*.md)'                    # a library's README changes no build
               - 'contracts/proto/**'                 # contracts-grpc
               - 'contracts/asyncapi/**'              # contracts-events, contracts-test, platform-listener, -outbox
               - 'contracts/errors/**'                # platform-core

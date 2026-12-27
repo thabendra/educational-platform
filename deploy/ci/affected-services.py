@@ -15,7 +15,9 @@ A service (services/<name>/ with a build.gradle.kts and no settings file of its 
   - contracts/openapi or contracts/graphql when it has specs (the @ApiTest coverage reads them, test-coverage.py)
   - any library's migrations: the migration upgrade test copies every libs/*/src/main/resources/db
 services/_template is the starting point of new services, not a deployed one: it runs only for its own folder and BUILD.
-Anything else (a CI script no service pipeline runs, deploy/platform, deploy/terraform, docs) starts no service.
+Anything else (a CI script no service pipeline runs, deploy/platform, deploy/terraform, docs) starts no service; nor
+does a Markdown file (.md) anywhere, a README in a service's folder or a library included: no build, test or check
+reads one.
 """
 import argparse
 import glob
@@ -106,6 +108,8 @@ class Repo:
 
     def why(self, service, path, done_ids):
         """Why the change of path needs the service's pipeline, or None."""
+        if path.endswith(".md"):   # documentation: nothing in a pipeline reads it
+            return None
         own = f"services/{service}/"
         if path.startswith(own):
             return "its folder"
