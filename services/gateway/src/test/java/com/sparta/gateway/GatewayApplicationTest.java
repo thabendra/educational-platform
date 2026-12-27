@@ -57,6 +57,15 @@ class GatewayApplicationTest {
     }
 
     @Test
+    void theCatalogueGivesTheTokenCheckSettings() {   // GW-02
+        JwtProperties jwt = context.getBean(JwtProperties.class);
+        assertThat(jwt.jwt().clockSkewSec()).isEqualTo(5);
+        assertThat(jwt.jwt().maxLifetimeSec()).isEqualTo(900);
+        assertThat(jwt.jwks().cacheSec()).isEqualTo(300);
+        assertThat(jwt.jwks().refreshMinIntervalSec()).isEqualTo(30);
+    }
+
+    @Test
     void logsAreTheSharedJsonLine(CapturedOutput output) {
         org.slf4j.LoggerFactory.getLogger(GatewayApplicationTest.class).info("gateway.test_line");
 

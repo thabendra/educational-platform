@@ -13,6 +13,7 @@ dependencies {
     implementation(project(":libs:platform-core"))
     implementation(libs.spring.cloud.starter.gateway.server.webflux)
     implementation(libs.spring.boot.starter.actuator)
+    implementation(libs.nimbus.jose.jwt)                // checks the access tokens with Account's JWKS (GW-02)
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(testFixtures(project(":libs:platform-base")))   // @ApiTest (PLT-09 coverage)

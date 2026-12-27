@@ -22,7 +22,7 @@ import org.springframework.http.HttpMethod;
  * routes have none (GW-04).
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(GatewayProperties.class)
+@EnableConfigurationProperties({GatewayProperties.class, JwtProperties.class})
 public class GatewayRoutes {
 
     @Bean
