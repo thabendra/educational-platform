@@ -46,10 +46,13 @@ echo "| **$service** | this commit \`$digest\` |" >>"$SUMMARY"
 # 3. Its smoke tests.
 base=http://localhost:8080
 if [ "$service" != gateway ]; then
-  kubectl port-forward "svc/$service" 18080:http >/dev/null 2>&1 &
+  forward_log="$(mktemp)"
+  k -n sparta port-forward "svc/$service" 18080:http >"$forward_log" 2>&1 &
   forward=$!
   trap 'kill "$forward" 2>/dev/null' EXIT
-  for _ in $(seq 1 30); do curl -s -o /dev/null -m 2 http://localhost:18080/ && break; sleep 1; done
+  up=""
+  for _ in $(seq 1 30); do curl -s -o /dev/null -m 2 http://localhost:18080/ && { up=1; break; }; sleep 1; done
+  [ -n "$up" ] || fail "the port-forward to svc/$service in namespace sparta did not start: $(cat "$forward_log")"
   base=http://localhost:18080
 fi
 rc=0; out="$(bash "$smoke" "$base" 2>&1)" || rc=$?
