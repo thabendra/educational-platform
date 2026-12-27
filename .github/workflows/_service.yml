@@ -236,10 +236,21 @@ jobs:
         env:
           IMAGE: ${{ steps.name.outputs.image }}
           TAG: ${{ github.sha }}
+        # The digest comes from the push itself (Docker keeps it as the image's RepoDigests): asking GHCR right after
+        # the push can come too soon and get "not found" (main, PR #60). Then the step waits until GHCR serves that
+        # digest, so the smoke job, which copies it from GHCR, never starts before it can.
         run: |
           docker push --quiet "$IMAGE:$TAG"
-          echo "digest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)" \
-            >> "$GITHUB_OUTPUT"
+          ref="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$TAG" | grep -m1 "^$IMAGE@" || true)"
+          digest="${ref#*@}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::docker push gave no digest for $IMAGE:$TAG"; exit 1; }
+          for try in $(seq 1 60); do
+            docker buildx imagetools inspect "$IMAGE@$digest" >/dev/null 2>&1 && break
+            [ "$try" -lt 60 ] || { echo "::error::GHCR does not serve $IMAGE@$digest 120 s after the push"; exit 1; }
+            echo "GHCR does not serve $IMAGE@$digest yet (try $try): waiting 2 s"
+            sleep 2
+          done
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Digest
         id: digest
         env:
