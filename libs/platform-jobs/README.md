@@ -77,7 +77,7 @@ One pod at a time outside a schedule (the resync of PLT-06): `jobLock.tryRun("en
 ## Running a job by hand
 
 ```bash
-kubectl port-forward deploy/hello 8081
+kubectl -n sparta port-forward deploy/hello 8081
 curl localhost:8081/actuator/jobs                                 # every job: cron, last success/failure, runningOn
 curl -X POST localhost:8081/actuator/jobs/hello.purge-test/run    # 202 started · 409 JOB_RUNNING · 404 NOT_FOUND
 ```

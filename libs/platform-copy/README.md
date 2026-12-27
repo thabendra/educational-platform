@@ -121,7 +121,7 @@ The stub uses the client policy of `contracts/proto/client-policies.yaml` (deadl
 ## Running a resync by hand
 
 ```bash
-kubectl port-forward deploy/engagement 8081
+kubectl -n sparta port-forward deploy/engagement 8081
 curl -X POST localhost:8081/actuator/resync/user_copy   # 202 started · 409 JOB_RUNNING · 404 NOT_FOUND · 503
 curl localhost:8081/actuator/jobs                       # engagement.resync-user-copy: cron, last success/failure
 ```

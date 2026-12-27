@@ -67,7 +67,7 @@ class AffectedTest(unittest.TestCase):
         self.assertEqual([], self.run_for("contracts/asyncapi/events.yaml"))
 
     def test_the_template_runs_for_its_folder_and_the_shared_build_only(self):
-        self.assertEqual(["_template"], self.run_for("services/_template/README.md"))
+        self.assertEqual(["_template"], self.run_for("services/_template/src/main/java/App.java"))
         self.assertEqual(["_template", "shop"], self.run_for("gradle/libs.versions.toml"))
         self.assertEqual(["_template", "shop"], self.run_for(".github/workflows/_service.yml"))
         self.assertEqual(["shop"], self.run_for("libs/core/build.gradle.kts"))   # the template uses core, but no
@@ -76,6 +76,12 @@ class AffectedTest(unittest.TestCase):
         self.assertEqual(["shop"], self.run_for("deploy/ci/sonar-gate.sh"))
         self.assertEqual([], self.run_for("deploy/ci/platform-smoke.sh"))
         self.assertEqual([], self.run_for("deploy/ci/test_generate_policies.py"))
+
+    def test_a_markdown_file_starts_no_service_wherever_it_is(self):
+        self.assertEqual([], self.run_for("services/shop/README.md", "services/_template/README.md",
+                                          "libs/core/README.md", "libs/web/docs/guide.md",
+                                          "sparta-spec/backend/03-shop/notes.md"))
+        self.assertEqual(["shop"], self.run_for("services/shop/README.md", "services/shop/smoke/smoke.sh"))
 
     def test_platform_terraform_and_docs_start_no_service(self):
         self.assertEqual([], self.run_for("deploy/platform/allowed-calls.yaml", "deploy/terraform/envs/aws/main.tf",
