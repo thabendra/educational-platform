@@ -15,8 +15,8 @@ public final class TestSignupSettings {
                 new AccountSignupProperties.Argon2(19456, 2, 1)), nameMax, usernamePattern, CODE);
     }
 
-    /** The catalogue's code settings: 6 digits, 600 s, a 60 s cooldown, 5 per email per hour. */
-    public static final AccountSignupProperties.Code CODE = new AccountSignupProperties.Code(6, 600, 60, 5);
+    /** The catalogue's code settings: 6 digits, 600 s, a 60 s cooldown, 5 per email per hour, 5 resends. */
+    public static final AccountSignupProperties.Code CODE = new AccountSignupProperties.Code(6, 600, 60, 5, 5);
 
     /** 24 h pending, a 600 s username hold. */
     public static final AccountSignupProperties.Signup SIGNUP = new AccountSignupProperties.Signup(24, 600);

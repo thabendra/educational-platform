@@ -36,7 +36,8 @@ class SignupCodesTest {
 
     @Test
     void theLengthIsTheSetting() {
-        SignupCodes eight = new SignupCodes(TestSignupSettings.withCode(new AccountSignupProperties.Code(8, 600, 60, 5)));
+        SignupCodes eight = new SignupCodes(
+                TestSignupSettings.withCode(new AccountSignupProperties.Code(8, 600, 60, 5, 5)));
         assertThat(eight.newCode()).matches("[0-9]{8}");
     }
 

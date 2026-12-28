@@ -113,7 +113,7 @@ class SignupStoreTest {
 
     @Test
     void theLimitsAreTheSettings() {
-        store = storeWith(TestSignupSettings.withCode(new AccountSignupProperties.Code(6, 300, 10, 2)));
+        store = storeWith(TestSignupSettings.withCode(new AccountSignupProperties.Code(6, 300, 10, 2, 5)));
         PendingSignup mia = pending("mia@example.test", "mia_k");
         store.sendCode(mia, "h1");
         assertThat(ttl("code_cooldown:{mia@example.test}")).isBetween(5L, 10L);

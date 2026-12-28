@@ -41,6 +41,7 @@ public record AccountSignupProperties(Password password, Name name, Username use
         positive(code.ttlSec(), "sparta.account.code.ttl-sec");
         positive(code.resendCooldownSec(), "sparta.account.code.resend-cooldown-sec");
         positive(code.perEmailPerHour(), "sparta.account.code.per-email-per-hour");
+        positive(code.resendsPerSignup(), "sparta.account.code.resends-per-signup");
         positive(signup == null ? null : signup.pendingTtlHours(), "sparta.account.signup.pending-ttl-hours");
         positive(signup.usernameHoldSec(), "sparta.account.signup.username-hold-sec");
     }
@@ -61,8 +62,12 @@ public record AccountSignupProperties(Password password, Name name, Username use
     public record Username(String pattern) {
     }
 
-    /** code.*: the emailed code (FR-SU-06) and how often an email may get one (FR-SU-07, FR-SU-14). */
-    public record Code(Integer length, Integer ttlSec, Integer resendCooldownSec, Integer perEmailPerHour) {
+    /**
+     * code.*: the emailed code (FR-SU-06), how often an email may get one (FR-SU-07, FR-SU-14), and the resends of
+     * one sign-up (FR-SU-15; the 202 reply tells how many are left).
+     */
+    public record Code(Integer length, Integer ttlSec, Integer resendCooldownSec, Integer perEmailPerHour,
+            Integer resendsPerSignup) {
     }
 
     /** signup.*: how long a pending sign-up and its username hold last (FR-SU-10, §5.8). */
