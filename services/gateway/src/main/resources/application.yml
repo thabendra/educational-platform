@@ -17,11 +17,8 @@ spring:
             websocket:
               # The chat socket (GW-04): frames up to 64 KB on both sides of the gateway, the browser's and Chat's.
               # Chat's own limit is 8 KB (close 1009); the gateway's is higher so that Chat answers with its code.
+              # The chat socket goes through ChatSocketProxy, which passes the Origin on: Chat checks it (1008).
               max-frame-payload-length: 65536
-          websocket:
-            # Spring Cloud Gateway refuses a WebSocket upgrade from another origin with 403. Chat checks the Origin
-            # itself and closes with 1008 (GW-04, CHT-08): the gateway passes every upgrade and its Origin on.
-            allowed-origin-patterns: "*"
           # Spring Cloud Gateway's own Redis rate limiter (one token bucket per route) starts whenever reactive Redis
           # is on the classpath. The gateway has its own (GW-03: every bucket of a request in one Lua call, a sliding
           # window, nothing counted when refused), so it is off.

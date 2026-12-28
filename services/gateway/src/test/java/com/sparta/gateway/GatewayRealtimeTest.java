@@ -28,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -38,6 +39,8 @@ import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClien
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -69,13 +72,19 @@ class GatewayRealtimeTest {
     static final AtomicReference<io.netty.handler.codec.http.HttpHeaders> STREAM_HEADERS = new AtomicReference<>();
     static volatile int events = 1;
 
-    /** Chat: echoes every text frame; its own frame limit is high, so a too-big frame is the gateway's to refuse. */
+    /**
+     * Chat: echoes every text frame, except "close N", on which it closes the socket with code N. Its own frame limit
+     * is high, so a too-big frame is the gateway's to refuse.
+     */
     static final DisposableServer CHAT = HttpServer.create().port(0).route(routes -> routes.get("/v1/chat/ws",
             (request, response) -> {
                 UPGRADES.incrementAndGet();
                 UPGRADE_HEADERS.set(request.requestHeaders());
-                return response.sendWebsocket((in, out) -> out.sendString(in.aggregateFrames().receive().asString()),
-                        WebsocketServerSpec.builder().maxFramePayloadLength(1 << 20).build());
+                return response.sendWebsocket((in, out) -> in.aggregateFrames().receive().asString()
+                        .concatMap(text -> text.startsWith("close ")
+                                ? out.sendClose(Integer.parseInt(text.substring(6)), "test")
+                                : out.sendString(Mono.just(text)).then())
+                        .then(), WebsocketServerSpec.builder().maxFramePayloadLength(1 << 20).build());
             })).bindNow();
 
     /** Notification: `events` events, one every 30 s from the start, each with the time it was sent. */
@@ -176,7 +185,7 @@ class GatewayRealtimeTest {
     void aTokenInTheSocketsUrlIsRefusedBeforeTheUpgrade() throws Exception {   // AC-3
         int before = UPGRADES.get();
 
-        RawReply reply = rawUpgrade("/v1/chat/ws?token=abc");
+        RawReply reply = rawUpgrade(port, "/v1/chat/ws?token=abc");
 
         assertThat(reply.status()).isEqualTo(400);
         assertThat(error(reply.body())).containsEntry("code", "FIELD_INVALID").containsEntry("field", "token");
@@ -249,6 +258,123 @@ class GatewayRealtimeTest {
         assertThat(reply.headers().firstValue("Content-Encoding")).isEmpty();
     }
 
+    // ── Step 2: close codes, counting, shutdown ─────────────────────────────────────────────────────────────────
+
+    @Autowired
+    MeterRegistry meters;
+
+    @Autowired
+    RealtimeStreams streams;
+
+    double closed(String route, String reason) {
+        Counter counter = meters.find(RealtimeStreams.CLOSED).tags("route", route, "reason", reason).counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    double open(String gauge) {
+        return meters.find(gauge).gauge().value();
+    }
+
+    static void await(String what, java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!condition.getAsBoolean()) {
+            assertThat(System.nanoTime()).as(what).isLessThan(until);
+            Thread.sleep(20);
+        }
+    }
+
+    /** The close status the browser gets after it asked the test Chat to close with code. */
+    CloseStatus closedByChatWith(int code) {
+        AtomicReference<CloseStatus> status = new AtomicReference<>();
+        sockets.execute(socket(), origin(), session -> session.send(Mono.just(session.textMessage("close " + code)))
+                .then(session.closeStatus().doOnNext(status::set)).then()).block(Duration.ofSeconds(10));
+        return status.get();
+    }
+
+    @Test
+    void chatsCloseCodesReachTheBrowserAsTheyAre() {   // 1012 too: Chat restarting (CHT, §9.2)
+        for (int code : new int[] {1000, 1008, 1011, 1012, 1013, 4001, 4029}) {
+            assertThat(closedByChatWith(code).getCode()).as("close %d", code).isEqualTo(code);
+        }
+    }
+
+    @Test
+    void aSocketIsCountedWhileOpenAndByWhoEndedIt() throws Exception {   // observability
+        await("the sockets of other tests are gone", () -> open(RealtimeStreams.OPEN_WEBSOCKETS) == 0);
+        double byClient = closed("chat.socket", "client");
+        double byChat = closed("chat.socket", "upstream");
+        AtomicReference<Double> whileOpen = new AtomicReference<>();
+
+        sockets.execute(socket(), origin(), session -> session.send(Mono.just(session.textMessage("hello")))
+                .thenMany(session.receive().take(1))
+                .then(Mono.fromRunnable(() -> whileOpen.set(open(RealtimeStreams.OPEN_WEBSOCKETS))))
+                .then(session.close())).block(Duration.ofSeconds(10));
+        await("closed by the client", () -> closed("chat.socket", "client") == byClient + 1);
+        closedByChatWith(1000);
+        await("closed by Chat", () -> closed("chat.socket", "upstream") == byChat + 1);
+
+        assertThat(whileOpen.get()).isEqualTo(1);
+        assertThat(open(RealtimeStreams.OPEN_WEBSOCKETS)).isZero();
+    }
+
+    @Test
+    void aStreamIsCountedWhileItFlowsAndByWhoEndedIt() throws Exception {   // observability
+        await("the streams of other tests are gone", () -> open(RealtimeStreams.OPEN_SSE) == 0);
+        double byNotification = closed("notification.stream", "upstream");
+        double byClient = closed("notification.stream", "client");
+
+        http.send(stream("").header("Authorization", TestTokens.bearer()).build(), HttpResponse.BodyHandlers.ofString());
+        await("ended by Notification", () -> closed("notification.stream", "upstream") == byNotification + 1);
+
+        events = 1000;   // one every 30 s: the browser leaves first
+        HttpResponse<InputStream> open = http.send(stream("").header("Authorization", TestTokens.bearer()).build(),
+                HttpResponse.BodyHandlers.ofInputStream());
+        assertThat(open.body().read()).isPositive();   // the first event came
+        assertThat(open(RealtimeStreams.OPEN_SSE)).isEqualTo(1);
+        open.body().close();
+        await("ended by the browser", () -> closed("notification.stream", "client") == byClient + 1);
+        assertThat(open(RealtimeStreams.OPEN_SSE)).isZero();
+    }
+
+    @Test
+    void onShutdownSocketsGet1001StreamsEndAndNewOnesAreRefused() throws Exception {   // AC-7 (rolling update), in CI
+        await("the sockets and streams of other tests are gone",
+                () -> open(RealtimeStreams.OPEN_WEBSOCKETS) == 0 && open(RealtimeStreams.OPEN_SSE) == 0);
+        double byShutdown = closed("chat.socket", "shutdown") + closed("notification.stream", "shutdown");
+        events = 1000;
+        AtomicReference<CloseStatus> status = new AtomicReference<>();
+        CompletableFuture<Void> socketDone = sockets.execute(socket(), origin(),
+                session -> session.closeStatus().doOnNext(status::set).then()).toFuture();
+        HttpResponse<InputStream> stream = http.send(stream("").header("Authorization", TestTokens.bearer()).build(),
+                HttpResponse.BodyHandlers.ofInputStream());
+        await("both open", () -> open(RealtimeStreams.OPEN_WEBSOCKETS) == 1 && open(RealtimeStreams.OPEN_SSE) == 1);
+
+        streams.stop();   // what Spring calls when the pod stops, before the web server's graceful shutdown
+        try {
+            socketDone.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            String rest = new String(stream.body().readAllBytes(), StandardCharsets.UTF_8);   // ends, not cut
+            RawReply upgrade = rawUpgrade(port, "/v1/chat/ws");
+            HttpResponse<String> again = http.send(stream("").header("Authorization", TestTokens.bearer()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+
+            assertThat(status.get().getCode()).isEqualTo(1001);
+            assertThat(rest).startsWith("id: 0\ndata: ").doesNotContain("id: 1");
+            await("counted as shutdown", () -> closed("chat.socket", "shutdown")
+                    + closed("notification.stream", "shutdown") == byShutdown + 2);
+            assertThat(upgrade.status()).isEqualTo(503);
+            assertThat(error(upgrade.body())).containsEntry("code", "SERVICE_UNAVAILABLE");
+            assertThat(again.statusCode()).isEqualTo(503);
+            assertThat(error(again.body())).containsEntry("code", "SERVICE_UNAVAILABLE");
+        } finally {
+            streams.start();
+        }
+    }
+
+    @Test
+    void theLongConnectionsEndBeforeTheWebServerWaitsForItsRequests() {
+        assertThat(streams.getPhase()).isGreaterThan(WebServerApplicationContext.GRACEFUL_SHUTDOWN_PHASE);
+    }
+
     @SuppressWarnings("unchecked")
     static Map<String, Object> error(String body) {
         return (Map<String, Object>) JSON.readValue(body, new TypeReference<Map<String, Object>>() {
@@ -259,7 +385,7 @@ class GatewayRealtimeTest {
     }
 
     /** A WebSocket upgrade by hand: Java's HttpClient refuses the Upgrade header, and a socket client hides a 400. */
-    RawReply rawUpgrade(String target) throws IOException {
+    static RawReply rawUpgrade(int port, String target) throws IOException {
         try (Socket socket = new Socket("localhost", port)) {
             socket.setSoTimeout(10_000);
             OutputStream out = socket.getOutputStream();

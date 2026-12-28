@@ -96,7 +96,12 @@ class GatewayUpstreamTest {
 
     @SuppressWarnings("unchecked")
     static String code(HttpResponse<String> reply) {
-        return (String) ((Map<String, Object>) JSON.readValue(reply.body(), new TypeReference<Map<String, Object>>() {
+        return code(reply.body());
+    }
+
+    @SuppressWarnings("unchecked")
+    static String code(String body) {
+        return (String) ((Map<String, Object>) JSON.readValue(body, new TypeReference<Map<String, Object>>() {
         }).get("error")).get("code");
     }
 
@@ -149,6 +154,18 @@ class GatewayUpstreamTest {
         assertThat(upstreamErrors("chat.socket", "refused")).isEqualTo(before + 1);
         assertThat(send("POST", "/v1/auth/login").statusCode()).isEqualTo(200);
         assertThat(send("POST", "/v1/graphql").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void aSocketUpgradeWhileChatIsDownIsUnavailableBeforeAnyUpgrade() throws Exception {   // GW-04 alternative flow
+        double before = upstreamErrors("chat.socket", "refused");
+
+        GatewayRealtimeTest.RawReply reply = GatewayRealtimeTest.rawUpgrade(port, "/v1/chat/ws");
+
+        assertThat(reply.status()).isEqualTo(503);
+        assertThat(code(reply.body())).isEqualTo("SERVICE_UNAVAILABLE");
+        assertThat(reply.headers()).doesNotContainKey("upgrade");
+        assertThat(upstreamErrors("chat.socket", "refused")).isEqualTo(before + 1);
     }
 
     @Test
