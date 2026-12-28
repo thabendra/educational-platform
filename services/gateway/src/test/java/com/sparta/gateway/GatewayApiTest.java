@@ -2,7 +2,6 @@ package com.sparta.gateway;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
-import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static io.restassured.RestAssured.given;
@@ -61,11 +60,15 @@ class GatewayApiTest {
     @LocalServerPort
     int port;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    JwksKeys keys;
+
     @BeforeEach
     void reset() {
         STUB.resetAll();
         STUB.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(201)
                 .withHeader("Content-Type", "application/json").withBody("{\"from\":\"the service\"}")));
+        TestTokens.serveKeys(STUB, keys);
     }
 
     @ApiTest("getJwks")
@@ -128,8 +131,9 @@ class GatewayApiTest {
         if (body != null) {
             request.contentType("application/json").body(body);
         }
-        switch (auth) {   // credentials pass through untouched; GW-02 will check the bearer token first
-            case "bearer" -> request.header("Authorization", "Bearer a-token");
+        String bearer = TestTokens.bearer();
+        switch (auth) {   // credentials pass through untouched; GW-02 checks the bearer token first
+            case "bearer" -> request.header("Authorization", bearer);
             case "upload" -> request.header("X-Upload-Token", "an-upload-token");
             default -> { }
         }
@@ -137,14 +141,18 @@ class GatewayApiTest {
         request.when().request(method, concrete)
                 .then().statusCode(201).header("X-Request-Id", ID).body("from", equalTo("the service"));
 
-        List<LoggedRequest> seen = STUB.findAll(anyRequestedFor(anyUrl()));
+        List<LoggedRequest> seen = StubCalls.requests(STUB);
         assertThat(seen).as(operationId).singleElement().satisfies(r -> {
             assertThat(r.getMethod().getName()).isEqualTo(method);
             assertThat(r.getUrl()).isEqualTo(concrete);
             assertThat(r.getBodyAsString()).isEqualTo(body == null ? "" : body);
             assertThat(r.getHeader("X-Request-Id")).isEqualTo(ID);
             if (auth.equals("bearer")) {
-                assertThat(r.getHeader("Authorization")).isEqualTo("Bearer a-token");
+                assertThat(r.getHeader("Authorization")).isEqualTo(bearer);
+                assertThat(r.getHeader("X-User-Id")).isEqualTo(TestTokens.USER.toString());
+                assertThat(r.getHeader("X-Role")).isEqualTo("CUSTOMER");
+            } else {
+                assertThat(r.containsHeader("X-User-Id")).isFalse();
             }
             if (auth.equals("upload")) {
                 assertThat(r.getHeader("X-Upload-Token")).isEqualTo("an-upload-token");

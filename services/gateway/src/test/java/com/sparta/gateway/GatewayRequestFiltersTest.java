@@ -66,11 +66,17 @@ class GatewayRequestFiltersTest {
     void reset() {
         STUB.resetAll();
         STUB.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("from the stub")));
+        TestTokens.serveKeys(STUB, keys);
     }
 
     HttpRequest.Builder request(String method, String path, HttpRequest.BodyPublisher body) {
-        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).method(method, body);
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).method(method, body)
+                .header("Authorization", TestTokens.bearer());   // GW-02: what reaches a bearer route
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    JwksKeys keys;
+
 
     HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
@@ -86,7 +92,7 @@ class GatewayRequestFiltersTest {
     }
 
     LoggedRequest onlyRequestTheServiceSaw() {
-        List<LoggedRequest> seen = STUB.findAll(com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor(anyUrl()));
+        List<LoggedRequest> seen = StubCalls.requests(STUB);
         assertThat(seen).hasSize(1);
         return seen.getFirst();
     }
@@ -165,7 +171,7 @@ class GatewayRequestFiltersTest {
 
         assertThat(reply.statusCode()).isEqualTo(413);
         assertThat(error(reply)).containsEntry("code", "PAYLOAD_TOO_LARGE");
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test
@@ -200,7 +206,7 @@ class GatewayRequestFiltersTest {
 
         assertThat(reply.statusCode()).isEqualTo(415);
         assertThat(error(reply)).containsEntry("code", "UNSUPPORTED_MEDIA_TYPE");
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test

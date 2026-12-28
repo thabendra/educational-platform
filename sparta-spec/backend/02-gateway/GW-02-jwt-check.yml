@@ -89,7 +89,7 @@ api:
     - {contract: openapi/common.yaml, operation: "securitySchemes.bearerAuth"}
     - {contract: openapi/account-api.yaml, operation: "getJwks (read by the gateway)"}
   realtime:
-    - {contract: asyncapi/notification-sse.yaml, message: "stream opening (bearer at the gateway)"}
+    - {contract: asyncapi/notification-sse.yaml, message: "stream (its opening: bearer at the gateway)"}
   grpc_serves: []
   grpc_calls: []
   forwarded_headers:

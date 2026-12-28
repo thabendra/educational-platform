@@ -4,3 +4,7 @@
 # ACC-01 step 6: no key, a test asserting the PEM markers ("-----BEGIN ...-----" and "-----END ...-----"); the
 # keys it checks are made in memory. The test now builds the markers (PEM_BEGIN, PEM_END), so this commit only.
 235a1b947339aca6268b61f008fb05abef13dac6:deploy/ci/test_jwt_keys.py:private-key:55
+
+# GW-02 step 5: no token, a made-up one for the smoke check "a bad token is 401 invalid_token": its payload is {}
+# and its signature the word "sig", so it can't pass any key. This commit only.
+49ab11acf52ec267062bb5c8a114d5e226a1e58e:services/gateway/smoke/smoke.sh:curl-auth-header:35

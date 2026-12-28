@@ -68,13 +68,18 @@ class GatewayRoutingTest {
     void reset() {
         STUB.resetAll();
         STUB.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("from the stub")));
+        TestTokens.serveKeys(STUB, keys);
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    JwksKeys keys;
 
     HttpResponse<String> send(String method, String rawPath, String body) throws Exception {
         HttpRequest.BodyPublisher publisher = body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body);
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + rawPath))
-                .method(method, publisher);
+                .method(method, publisher)
+                .header("Authorization", TestTokens.bearer());   // GW-02: what reaches a bearer route; others ignore it
         if (body != null) {
             request.header("Content-Type", "application/json");
         }
@@ -101,7 +106,7 @@ class GatewayRoutingTest {
 
             assertThat(reply.statusCode()).as(route.id()).isEqualTo(200);
             assertThat(reply.body()).as(route.id()).isEqualTo("from the stub");
-            List<LoggedRequest> seen = STUB.findAll(com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor(anyUrl()));
+            List<LoggedRequest> seen = StubCalls.requests(STUB);
             assertThat(seen).as(route.id()).singleElement().satisfies(r -> {
                 assertThat(r.getMethod().getName()).isEqualTo(method);
                 assertThat(r.getUrl()).isEqualTo(path);
@@ -118,7 +123,7 @@ class GatewayRoutingTest {
         assertThat(reply.headers().firstValue("Content-Type")).hasValueSatisfying(
                 type -> assertThat(type).startsWith("application/json"));
         assertThat(error(reply)).containsEntry("code", "NOT_FOUND").containsKey("message").containsKey("field");
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test
@@ -128,7 +133,7 @@ class GatewayRoutingTest {
         assertThat(reply.statusCode()).isEqualTo(405);
         assertThat(reply.headers().firstValue("Allow")).hasValue("POST");
         assertThat(error(reply)).containsEntry("code", "METHOD_NOT_ALLOWED");
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @ParameterizedTest
@@ -138,7 +143,7 @@ class GatewayRoutingTest {
 
         assertThat(reply.statusCode()).isEqualTo(404);
         assertThat(error(reply)).containsEntry("code", "NOT_FOUND");
-        assertThat(STUB.getAllServeEvents()).isEmpty();
+        assertThat(StubCalls.events(STUB)).isEmpty();
     }
 
     @Test
@@ -146,7 +151,7 @@ class GatewayRoutingTest {
         HttpResponse<String> reply = send("POST", "//v1/auth//login", "{}");
 
         assertThat(reply.statusCode()).isEqualTo(200);
-        assertThat(STUB.getAllServeEvents()).singleElement()
+        assertThat(StubCalls.events(STUB)).singleElement()
                 .satisfies(e -> assertThat(e.getRequest().getUrl()).isEqualTo("/v1/auth/login"));
     }
 }

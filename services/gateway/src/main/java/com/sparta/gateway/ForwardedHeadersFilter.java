@@ -115,7 +115,10 @@ public class ForwardedHeadersFilter implements WebFilter {
         return isIp(chosen) ? chosen : connection;
     }
 
-    /** The last header filter of the proxied request: X-Forwarded-For is the client IP alone. */
+    /**
+     * The last header filter of the proxied request: X-Forwarded-For is the client IP alone, and the identity
+     * headers are only those of a token GW-02 checked ({@link JwtFilter#IDENTITY}), set after the client's are gone.
+     */
     @Component
     static class ToService implements HttpHeadersFilter, Ordered {
 
@@ -125,6 +128,11 @@ public class ForwardedHeadersFilter implements WebFilter {
             HttpHeaders headers = new HttpHeaders();
             headers.putAll(input);
             clean(headers, clientIp);
+            JwtFilter.identity(exchange).ifPresent(identity -> {
+                headers.set("X-User-Id", identity.userId().toString());
+                headers.set("X-Role", identity.role());
+                headers.set("X-Token-Exp", Long.toString(identity.exp()));
+            });
             return headers;
         }
 
