@@ -17,7 +17,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.util.ClassUtils;
 
 /** The gateway starts as a WebFlux app with the platform's settings, probes and JSON logs, and no database. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// No Redis at all on port 1: the gateway still starts and is healthy (GW-03: the limits then run in memory).
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "spring.data.redis.port=1")
 @ExtendWith(OutputCaptureExtension.class)
 class GatewayApplicationTest {
 
@@ -36,6 +37,29 @@ class GatewayApplicationTest {
                 .body("status", equalTo("UP"));
         given().port(managementPort).get("/actuator/health/liveness").then().statusCode(200)
                 .body("status", equalTo("UP"));
+    }
+
+    @Test
+    void gatewayRedisDownLeavesTheGatewayHealthy() {   // GW-03, NFR-RE-05: no Redis health check
+        given().port(managementPort).get("/actuator/health").then().statusCode(200).body("status", equalTo("UP"));
+        assertThat(environment.getProperty("management.health.redis.enabled", Boolean.class)).isFalse();
+    }
+
+    @Test
+    void onlyTheGatewaysOwnRateLimiterRuns() {   // Spring Cloud Gateway's per-route token bucket is off
+        assertThat(context.getBeansOfType(RedisRateLimiter.class)).hasSize(1);
+        assertThat(context.getBeanNamesForType(
+                org.springframework.cloud.gateway.filter.ratelimit.RateLimiter.class)).isEmpty();
+    }
+
+    @Test
+    void theCatalogueGivesTheRateLimitSettings() {   // GW-03
+        assertThat(environment.getProperty("sparta.gateway.rate-limit.per-user-per-min", Integer.class)).isEqualTo(100);
+        assertThat(environment.getProperty("sparta.gateway.rate-limit.per-ip-public-per-min", Integer.class))
+                .isEqualTo(60);
+        assertThat(environment.getProperty("sparta.gateway.rate-limit.redis-timeout-ms", Integer.class)).isEqualTo(50);
+        assertThat(environment.getProperty("sparta.account.signup.per-ip-per-min", Integer.class)).isEqualTo(10);
+        assertThat(environment.getProperty("sparta.video.stream.per-user-per-min", Integer.class)).isEqualTo(10);
     }
 
     @Test

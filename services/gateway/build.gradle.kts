@@ -14,11 +14,13 @@ dependencies {
     implementation(libs.spring.cloud.starter.gateway.server.webflux)
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.nimbus.jose.jwt)                // checks the access tokens with Account's JWKS (GW-02)
+    implementation(libs.spring.boot.starter.data.redis.reactive)   // the rate-limit counters in Gateway Redis (GW-03)
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(testFixtures(project(":libs:platform-base")))   // @ApiTest (PLT-09 coverage)
     testImplementation(libs.rest.assured)
     testImplementation(libs.wiremock.standalone)   // one stub server stands in for every target (A-30)
+    testImplementation(libs.testcontainers.junit)  // a real Gateway Redis for the rate_limit script (GW-03)
 }
 
 // The route table generated from the contracts (deploy/ci/gen-gateway-routes.py) goes into the jar, so an image
