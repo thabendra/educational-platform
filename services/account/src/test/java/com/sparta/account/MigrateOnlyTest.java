@@ -12,6 +12,9 @@ import com.sparta.account.jwt.TokenIssuer;
 import com.sparta.account.signup.CodeEmail;
 import com.sparta.account.signup.SignupController;
 import com.sparta.account.signup.SignupService;
+import com.sparta.account.session.RefreshController;
+import com.sparta.account.session.SessionGauge;
+import com.sparta.account.session.SessionService;
 import com.sparta.account.session.SessionStore;
 import com.sparta.account.signup.SignupStore;
 
@@ -48,7 +51,7 @@ class MigrateOnlyTest {
         app.addListeners((ApplicationStartedEvent started) -> {   // before the migrate-only runner closes the context
             for (Class<?> type : List.of(KeySetLoader.class, TokenIssuer.class, JwksController.class,
                     SignupController.class, SignupService.class, CodeEmail.class, SignupStore.class, SesClient.class,
-                    SessionStore.class)) {
+                    SessionStore.class, SessionService.class, SessionGauge.class, RefreshController.class)) {
                 if (started.getApplicationContext().getBeanNamesForType(type).length > 0) {
                     appBeans.add(type);
                 }

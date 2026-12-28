@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
-# start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566).
+# start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
+# ACC-02 refresh).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -126,6 +127,37 @@ if [ "$STATUS" = 202 ] && [ -n "$FIRST" ] && [ "$BODY" = "$FIRST" ] && [ "$SENT"
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, same body: $([ "$BODY" = "$FIRST" ] && echo yes || echo no), $SENT emails"
+fi
+
+# 8-9. Refresh (ACC-02): the endpoint, Account Redis and the error format together. Login comes with ACC-06, so no
+#      real session exists here: a well-formed token no session has is an ended session, a short one a bad field.
+# refresh <body>: sets STATUS and BODY.
+refresh() {
+  local _
+  for _ in 1 2 3 4 5; do
+    STATUS="$(curl -sS -m 10 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' -d "$1" -o "$TMP/body" \
+      -w '%{http_code}' "$BASE/v1/auth/refresh" 2>"$TMP/error")"
+    [ "$STATUS" != 000 ] && [ "${STATUS:0:1}" != 5 ] && break
+    sleep 3
+  done
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+refresh '{"refreshToken":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","active":false}'
+name="a refresh token no session has is 401 SESSION_EXPIRED"
+if [ "$STATUS" = 401 ] && [[ "$BODY" == *'"code":"SESSION_EXPIRED"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 401 with '\"code\":\"SESSION_EXPIRED\"'; body: ${BODY:0:300}"
+fi
+
+refresh '{"refreshToken":"too-short1","active":true}'
+name="a refresh token that is not 43 base64url characters is 400 FIELD_INVALID"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"FIELD_INVALID"'* ]] && [[ "$BODY" == *'"field":"refreshToken"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 400 FIELD_INVALID on refreshToken; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }
