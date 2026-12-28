@@ -1,7 +1,8 @@
 # Settings of the gateway (GW-01).
 # Platform defaults (ports 8080 / 8081, graceful shutdown, probes, JSON logs) and the gateway.* settings of
 # contracts/config/config-catalogue.yaml (as sparta.gateway.*) come from libs/platform-base; environment variables
-# override every value. The gateway has no database and, until GW-03, no Redis.
+# override every value. The gateway has no database; Gateway Redis holds the rate-limit counters (GW-03), its host and
+# password from the chart (SPRING_DATA_REDIS_HOST, _PASSWORD).
 spring:
   application:
     name: gateway
@@ -13,11 +14,22 @@ spring:
             # Connecting to a target (GW-01): past this, 503 SERVICE_UNAVAILABLE. The response time limit is per
             # route, from the route table (GatewayRoutes).
             connect-timeout: ${sparta.gateway.connect-timeout-ms}
+          # Spring Cloud Gateway's own Redis rate limiter (one token bucket per route) starts whenever reactive Redis
+          # is on the classpath. The gateway has its own (GW-03: every bucket of a request in one Lua call, a sliding
+          # window, nothing counted when refused), so it is off.
+          redis:
+            enabled: false
           filter:
             # The JSON-to-gRPC filter starts whenever io.grpc is on the classpath (platform-core's error codes bring
             # it) and then needs grpc-netty. The gateway routes HTTP only (GW-01), so it is off.
             json-to-grpc:
               enabled: false
+management:
+  health:
+    redis:
+      # Gateway Redis down must not make the gateway unready or unhealthy: the rate limits then run in memory, per
+      # pod (GW-03, NFR-RE-05). Its state is the metric gateway_rate_limit_fallback.
+      enabled: false
 sparta:
   gateway:
     web-server:

@@ -2,6 +2,7 @@ package com.sparta.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,6 +52,20 @@ class RouteTableTest {
     }
 
     @Test
+    void aRoutesLimitsAreReadInOrderAndARouteWithoutAnyHasNone() {   // GW-03
+        Map<String, Object> signup = new HashMap<>(route("account.startSignup", "/v1/signups", "POST"));
+        signup.put("limits", List.of(
+                Map.of("bucket", "ip", "setting", "gateway.rate-limit.per-ip-public-per-min"),
+                Map.of("bucket", "op", "subject", "ip", "setting", "account.signup.per-ip-per-min")));
+        RouteTable table = RouteTable.parse(Map.of("routes", List.of(signup, route("account.getJwks", "/j", "GET"))));
+
+        assertThat(table.match("/v1/signups", "POST").route().limits()).containsExactly(
+                new RouteTable.Limit("ip", null, "gateway.rate-limit.per-ip-public-per-min"),
+                new RouteTable.Limit("op", "ip", "account.signup.per-ip-per-min"));
+        assertThat(table.match("/j", "GET").route().limits()).isEmpty();
+    }
+
+    @Test
     void literalSegmentsAreMatchedAsText() {
         assertThat(RouteTable.pattern("/.well-known/jwks.json").matcher("/.well-known/jwksXjson").matches()).isFalse();
         assertThat(RouteTable.pattern("/.well-known/jwks.json").matcher("/.well-known/jwks.json").matches()).isTrue();
@@ -63,6 +78,9 @@ class RouteTableTest {
         assertThat(table.routes()).hasSize(27);
         assertThat(table.match("/v1/graphql", "POST").route().target()).isEqualTo("graphql");
         assertThat(table.match("/v1/chat/ws", "GET").route().timeoutMs()).isNull();
+        assertThat(table.match("/v1/signups", "POST").route().limits())   // GW-03 AC-2: 10 per IP over 60 per IP
+                .extracting(RouteTable.Limit::setting)
+                .containsExactly("gateway.rate-limit.per-ip-public-per-min", "account.signup.per-ip-per-min");
     }
 
     @Test

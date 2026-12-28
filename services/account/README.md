@@ -8,8 +8,8 @@ check tokens without calling it (§8.5).
 
 ## Its specs
 
-- `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-03
-  (start sign-up), ACC-05 (resend the code).
+- `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
+  (sessions and refresh), ACC-03 (start sign-up), ACC-05 (resend the code).
 
 ## How to run it locally
 
@@ -36,7 +36,9 @@ same catalogue and are read with `@ConfigurationProperties("sparta.account")`.
 The catalogue names each one and its environment variable. Sign-up (ACC-03) reads `sparta.account.password.*`
 (lengths, Argon2id cost), `name.max-length`, `username.pattern`, `code.*` (length, life, cooldown, per hour,
 resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMAIL_FROM`, the verified SES sender
-of the code emails: without it Account does not start.
+of the code emails: without it Account does not start. Sessions (ACC-02) read `sparta.account.session.*`:
+`idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
+reply), and `token.access-ttl-sec` (60 s) for the access tokens.
 
 Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`,
 `SPRING_DATA_REDIS_PASSWORD`.
@@ -44,10 +46,29 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 ## Contracts it serves and calls
 
 - Serves: `grpc.health.v1` Health/Check; `GET /.well-known/jwks.json` (ACC-01); `POST /v1/signups` (ACC-03,
-  `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/signups/{signupId}/resend` (ACC-05,
-  `#resendSignupCode`).
-- Uses: its PostgreSQL (`users`), its own Redis (pending sign-ups, codes, username holds: the Lua scripts in
-  `src/main/resources/redis/`) and SES (the code email; LocalStack on kind).
+  `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
+  `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`).
+- Uses: its PostgreSQL (`users`), its own Redis (pending sign-ups, codes, username holds and sessions: the Lua
+  scripts in `src/main/resources/redis/`) and SES (the code email; LocalStack on kind).
+
+## Sessions and refresh (ACC-02)
+
+```
+POST /v1/auth/refresh {refreshToken: T1, active}
+  rotate_refresh (one Lua call):  T1 working          → T2 is the session's one working token, T1 kept as used
+                                  T1 used ≤ 30 s ago, its replacement unused, not repeated → once more (CR-17)
+                                  T1 used otherwise   → reuse: every session of the user ends, 401
+                                  no session          → 401 SESSION_EXPIRED
+  then the user's status and role from PostgreSQL (500 ms): SUSPENDED → 403, REMOVED → 401, else the current role
+```
+
+- Redis keys: `session:{sid}` (hash), `rt:{hash}` → sid, `rt_used:{hash}` (reuse and the one repeat),
+  `user_sessions:{userId}`. Only SHA-256 hashes of refresh tokens are stored; tokens and hashes are never logged.
+- A session's life is its key's TTL: an active refresh (or any refresh of a Remember me session) sets it again.
+- `SessionService` (create, refresh, endOne, endAll, endAllExcept) is what login, logout, password changes and
+  suspensions use.
+- Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended}`; `account_sessions_active`, every
+  pod's SCAN count of `session:*` each 60 s (take the max). Logs: `session.created` INFO, `session.reuse` WARN.
 - Calls: no other service.
 
 ## Resend the sign-up code (ACC-05)
