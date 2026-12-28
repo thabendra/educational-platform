@@ -72,9 +72,9 @@ class RedisRateLimiterTest {
     void theLimitPassesThenTheNextIsRefusedWithRetryAfter() {
         Bucket ip = new Bucket(unique("ip"), 3);
 
-        assertThat(check(AT_45_S, ip)).isEqualTo(new Decision(true, 3, 2, 0));
-        assertThat(check(AT_45_S, ip)).isEqualTo(new Decision(true, 3, 1, 0));
-        assertThat(check(AT_45_S, ip)).isEqualTo(new Decision(true, 3, 0, 0));
+        assertThat(check(AT_45_S, ip)).isEqualTo(new Decision(true, 3, 2, 0, 0));
+        assertThat(check(AT_45_S, ip)).isEqualTo(new Decision(true, 3, 1, 0, 0));
+        assertThat(check(AT_45_S, ip)).isEqualTo(new Decision(true, 3, 0, 0, 0));
         Decision refused = check(AT_45_S, ip);
 
         assertThat(refused.allowed()).isFalse();
@@ -87,7 +87,10 @@ class RedisRateLimiterTest {
         Bucket signup = new Bucket(unique("op:account.startSignup"), 1);
         check(AT_45_S, general, signup);
 
-        assertThat(check(AT_45_S, general, signup).allowed()).isFalse();
+        Decision refused = check(AT_45_S, general, signup);
+
+        assertThat(refused.allowed()).isFalse();
+        assertThat(refused.bucket()).as("the sign-up bucket refused").isEqualTo(1);
         assertThat(counter(general, AT_45_S)).isEqualTo("1");
         assertThat(counter(signup, AT_45_S)).isEqualTo("1");
     }
@@ -97,7 +100,7 @@ class RedisRateLimiterTest {
         Bucket general = new Bucket(unique("ip"), 60);
         Bucket signup = new Bucket(unique("op:account.startSignup"), 10);
 
-        assertThat(check(AT_45_S, general, signup)).isEqualTo(new Decision(true, 10, 9, 0));
+        assertThat(check(AT_45_S, general, signup)).isEqualTo(new Decision(true, 10, 9, 0, 1));
     }
 
     @Test
@@ -107,10 +110,13 @@ class RedisRateLimiterTest {
         set(a, AT_45_S, 1);
         set(b, AT_45_S, 2);
 
-        assertThat(check(AT_45_S, a, b).retryAfterSec())
+        Decision refused = check(AT_45_S, a, b);
+
+        assertThat(refused.retryAfterSec())
                 .isEqualTo(Math.max(SlidingWindow.retryAfterSec(0, 1, 1, AT_45_S),
                         SlidingWindow.retryAfterSec(0, 2, 2, AT_45_S)))
                 .isEqualTo(75);
+        assertThat(refused.bucket()).as("the full bucket with the longest wait decides").isZero();
     }
 
     @Test

@@ -31,8 +31,10 @@ public final class RateLimits {
      * @param limit         the tightest bucket's limit (RateLimit-Limit)
      * @param remaining     how many more that bucket allows (RateLimit-Remaining)
      * @param retryAfterSec when refused: the largest wait of the full buckets (Retry-After); else 0
+     * @param bucket        the deciding bucket's place in the request's list: refused, the full one with the
+     *                      largest wait (the metric's bucket tag); allowed, the tightest
      */
-    public record Decision(boolean allowed, int limit, long remaining, long retryAfterSec) {
+    public record Decision(boolean allowed, int limit, long remaining, long retryAfterSec, int bucket) {
     }
 
     /**

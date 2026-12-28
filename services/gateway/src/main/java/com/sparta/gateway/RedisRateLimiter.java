@@ -63,7 +63,8 @@ public class RedisRateLimiter {
 
     @SuppressWarnings("rawtypes")
     private static Decision decision(List reply) {
-        return new Decision(number(reply, 0) == 1, (int) number(reply, 1), number(reply, 2), number(reply, 3));
+        return new Decision(number(reply, 0) == 1, (int) number(reply, 1), number(reply, 2), number(reply, 3),
+                (int) number(reply, 4) - 1);
     }
 
     @SuppressWarnings("rawtypes")
