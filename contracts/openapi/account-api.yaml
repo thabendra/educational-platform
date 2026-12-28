@@ -493,6 +493,7 @@ paths:
         "400": [FIELD_INVALID]
         "401": [SESSION_EXPIRED, REFRESH_TOKEN_REUSED]
         "403": [ACCOUNT_SUSPENDED]
+        "503": [SERVICE_UNAVAILABLE]
       parameters:
         - $ref: './common.yaml#/components/parameters/RequestId'
       requestBody:
@@ -540,6 +541,24 @@ paths:
               $ref: ./common.yaml#/components/headers/Content-Security-Policy
         "403":
           description: ACCOUNT_SUSPENDED (FR-LI-11).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis or the database is down or too slow, so the session can't be checked; no token is given without one (ACC-02). A refresh whose rotation went through but whose reply was lost may be sent again within 30 s (CR-17).
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}
