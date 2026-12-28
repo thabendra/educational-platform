@@ -222,12 +222,16 @@ class TestCoverageTest(unittest.TestCase):
             "VID-98: contract openapi/missing.yaml does not exist (sparta-spec/backend/04-video/VID-98-typo.yml)",
         ], self.problems())
 
-    def test_a_security_scheme_or_a_channel_must_exist_but_needs_no_test(self):   # GW-02's pointers
+    def test_a_security_scheme_header_response_or_channel_must_exist_but_needs_no_test(self):   # GW-02, GW-03
         self.write("contracts/openapi/common.yaml", """
             openapi: 3.1.0
             components:
               securitySchemes:
                 bearerAuth: {type: http, scheme: bearer}
+              headers:
+                Retry-After: {schema: {type: integer}}
+              responses:
+                RateLimited: {description: Too many requests.}
             """)
         self.write("contracts/asyncapi/notification-sse.yaml", """
             asyncapi: 3.0.0
@@ -240,6 +244,8 @@ class TestCoverageTest(unittest.TestCase):
               external:
                 - {contract: openapi/common.yaml, operation: "securitySchemes.bearerAuth"}
                 - {contract: openapi/common.yaml, operation: "securitySchemes.bearerAuht"}
+                - {contract: openapi/common.yaml, operation: "headers.Retry-After, responses.RateLimited"}
+                - {contract: openapi/common.yaml, operation: "headers.Retry-Aftr"}
               realtime:
                 - {contract: asyncapi/notification-sse.yaml, message: "stream (its opening: bearer at the gateway)"}
                 - {contract: asyncapi/notification-sse.yaml, message: "streem"}
@@ -250,6 +256,8 @@ class TestCoverageTest(unittest.TestCase):
         self.assertEqual([], rows)   # no row: a part is not an operation of its own
         self.assertEqual([
             "VID-97: `securitySchemes.bearerAuht` is not in contracts/openapi/common.yaml "
+            "(sparta-spec/backend/04-video/VID-97-parts.yml)",
+            "VID-97: `headers.Retry-Aftr` is not in contracts/openapi/common.yaml "
             "(sparta-spec/backend/04-video/VID-97-parts.yml)",
             "VID-97: `streem` is not in contracts/asyncapi/notification-sse.yaml "
             "(sparta-spec/backend/04-video/VID-97-parts.yml)",
