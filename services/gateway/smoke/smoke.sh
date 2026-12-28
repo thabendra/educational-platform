@@ -10,9 +10,9 @@ FAILED=0
 
 # check <name> <expected status> <text the body contains> <curl args...>
 check() {
-  local name="$1" want="$2" text="$3" body status i
+  local name="$1" want="$2" text="$3" body status
   shift 3
-  for i in 1 2 3 4 5; do   # the first requests after a rollout may still meet a pod that is warming up
+  for _ in 1 2 3 4 5; do   # the first requests after a rollout may still meet a pod that is warming up
     body="$(curl -sS -m 10 -w '\n%{http_code}' "$@" 2>&1)"
     status="${body##*$'\n'}"; body="${body%$'\n'*}"
     [ "$status" = "$want" ] && [[ "$body" == *"$text"* ]] && break
@@ -29,5 +29,16 @@ check() {
 # ingress-nginx's own 404 is an HTML page; the gateway's is the JSON error body of CON-03, so this shows the Ingress
 # reaches the gateway.
 check "the Ingress sends requests to the gateway" 404 '"code":"NOT_FOUND"' "$BASE/v1/nothing"
+
+# GW-02: a bearer route checks the token. A 401 also shows the gateway holds Account's public keys (fetched through
+# the mesh, deploy/platform/allowed-calls.yaml): with none it would answer 503 before reading any token.
+# The whole header line (curl -i ends each with \r): "Bearer" alone, not the invalid_token one.
+check "a bearer route without a token is 401, WWW-Authenticate: Bearer" 401 $'WWW-Authenticate: Bearer\r' \
+  -i -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/graphql"
+check "a bearer route with a bad token is 401 invalid_token" 401 'WWW-Authenticate: Bearer error="invalid_token"' \
+  -i -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6Im5vIn0.e30.c2ln' \
+  -d '{}' "$BASE/v1/graphql"
+check "the refusal is the shared error format" 401 '"code":"AUTH_REQUIRED"' \
+  -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/graphql"
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }
