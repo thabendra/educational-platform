@@ -79,8 +79,10 @@ class AccountApplicationTest {
     }
 
     @Test
-    void redisCommandsGiveUpAfterTheSharedTimeout() {   // service.redis-command-timeout-ms: 503, never a long wait
-        assertThat(environment.getProperty("spring.data.redis.timeout", Duration.class)).hasMillis(200);
-        assertThat(environment.getProperty("spring.data.redis.connect-timeout", Duration.class)).hasMillis(200);
+    void gettingARedisConnectionMayTakeTheConnectTimeout() {   // service.redis-connect-timeout-ms
+        // Getting the connection may take longer (ACC-03 on kind: the first sign-up after start-up got 503); each
+        // command still gives up after 200 ms, through Lettuce's TimeoutOptions (SignupApiTest checks it on Redis).
+        assertThat(environment.getProperty("spring.data.redis.timeout", Duration.class)).hasMillis(2000);
+        assertThat(environment.getProperty("spring.data.redis.connect-timeout", Duration.class)).hasMillis(2000);
     }
 }

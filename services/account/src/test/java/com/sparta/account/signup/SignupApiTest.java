@@ -2,6 +2,7 @@ package com.sparta.account.signup;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -84,6 +88,16 @@ class SignupApiTest {
     }
 
     @BeforeAll
+    static void connectRedis() {
+        redis = TestRedis.template(redisContainer);
+    }
+
+    @AfterAll
+    static void disconnectRedis() {
+        ((LettuceConnectionFactory) redis.getConnectionFactory()).destroy();
+    }
+
+    @BeforeAll
     static void verifySender() {   // PLT-02 does this on kind
         try (SesClient ses = SesClient.builder().endpointOverride(aws.getEndpoint()).region(Region.of(aws.getRegion()))
                 .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("test", "test")))
@@ -95,8 +109,8 @@ class SignupApiTest {
     @LocalServerPort
     int port;
 
-    @Autowired
-    StringRedisTemplate redis;
+    /** The test's own connection: the app's gives up after 200 ms (its setting), too short for a busy test machine. */
+    static StringRedisTemplate redis;
 
     @Autowired
     JdbcTemplate sql;
@@ -373,6 +387,25 @@ class SignupApiTest {
                 }
             }
             return mine;
+        }
+    }
+
+    /**
+     * The platform's Redis timeouts on a real Redis: getting the connection may take 2 s (a cold JVM needs about one,
+     * ACC-03 on kind), but each command still gives up after about 200 ms when Redis stops answering: 503, never a
+     * long wait.
+     */
+    @Test
+    void aRedisCommandStillGivesUpAfterAbout200Ms(@Autowired StringRedisTemplate appRedis) {
+        appRedis.hasKey("warm-up");   // the connection exists, so only the command is timed
+        pause(redisContainer);
+        try {
+            long start = System.nanoTime();
+            assertThatThrownBy(() -> appRedis.hasKey("any")).isInstanceOf(QueryTimeoutException.class);
+            long ms = Duration.ofNanos(System.nanoTime() - start).toMillis();
+            assertThat(ms).as("the command timeout, not the 2 s connect timeout").isBetween(150L, 1500L);
+        } finally {
+            unpause(redisContainer);
         }
     }
 

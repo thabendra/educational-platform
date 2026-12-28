@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -31,6 +32,7 @@ import software.amazon.awssdk.services.ses.model.SendEmailRequest;
  * </ul>
  */
 @Component
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class CodeEmail {
 
     /** The setting with the verified sender address (SPARTA_EMAIL_FROM), also used by the outbox's emails. */

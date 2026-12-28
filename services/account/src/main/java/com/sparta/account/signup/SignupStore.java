@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Component;
  * 503 SERVICE_UNAVAILABLE (nothing is saved then).
  */
 @Component
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class SignupStore {
 
     /** code_count:{email} counts the codes of one hour (FR-SU-14). */

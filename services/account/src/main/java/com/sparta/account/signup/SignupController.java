@@ -1,5 +1,6 @@
 package com.sparta.account.signup;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,6 +15,7 @@ import com.sparta.platform.conventions.Idempotent;
  * second email (AC-7). The record is in Redis, as start sign-up writes no database rows (CON-04).
  */
 @RestController
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class SignupController {
 
     private final SignupService signups;

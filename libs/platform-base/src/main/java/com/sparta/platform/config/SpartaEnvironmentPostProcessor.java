@@ -53,6 +53,9 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     static final String PLATFORM_SOURCE = "spartaPlatformDefaults";
     static final String MIGRATE_SOURCE = "spartaMigrateOnly";
     public static final String MIGRATE_ONLY = "sparta.migrate-only";
+
+    /** The Spring Cloud AWS clients the services use; none is built in migrate-only mode. */
+    static final List<String> AWS_CLIENTS = List.of("ses", "sns", "sqs", "s3");
     /** The job_lock migration of libs/platform-jobs (PLT-07); present only in services with that library. */
     static final String JOBS_MIGRATIONS = "db/jobs";
     /** The outbox migration of libs/platform-outbox (PLT-04); present only in services that send events. */
@@ -266,7 +269,12 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         p.put("spring.datasource.hikari.connection-timeout", "${sparta.service.db-connect-timeout-ms}");
         p.put("spring.datasource.hikari.connection-init-sql",
                 "SET statement_timeout = ${sparta.service.db-statement-timeout-ms}");
-        p.put("spring.data.redis.timeout", "${sparta.service.redis-command-timeout-ms}ms");
+        // Lettuce gives the whole "get a connection" step spring.data.redis.timeout, and on a cold JVM Netty alone
+        // takes about a second there (ACC-03 on kind: the first call after start-up got 503). So that one is the
+        // connect timeout; each command keeps redis-command-timeout-ms through Lettuce's TimeoutOptions
+        // (SpartaDataConfiguration in platform-starter).
+        p.put("spring.data.redis.timeout", "${sparta.service.redis-connect-timeout-ms}ms");
+        p.put("spring.data.redis.connect-timeout", "${sparta.service.redis-connect-timeout-ms}ms");
 
         // One JSON object per line on stdout (PLT-01 observability; masking comes with PLT-08).
         p.put("spring.main.banner-mode", "off");
@@ -274,11 +282,18 @@ public class SpartaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         return p;
     }
 
-    /** Settings forced in the Flyway Job: no web or gRPC server, Flyway on, no mapping check. */
+    /**
+     * Settings forced in the Flyway Job: no web or gRPC server, no AWS client, Flyway on, no mapping check. The Job
+     * gets only the database settings (the chart's migration Job), so a client that needs an AWS region or endpoint
+     * would stop it after the migration (ACC-03, found on kind: "Unable to load region").
+     */
     static Map<String, Object> migrateOnly() {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("spring.main.web-application-type", "none");
         p.put("spring.grpc.server.enabled", "false");
+        for (String client : AWS_CLIENTS) {
+            p.put("spring.cloud.aws." + client + ".enabled", "false");
+        }
         p.put("spring.flyway.enabled", "true");
         p.put("spring.jpa.hibernate.ddl-auto", "none");
         p.put("spring.datasource.hikari.connection-init-sql", "SET statement_timeout = 0");

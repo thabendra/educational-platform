@@ -46,7 +46,7 @@ database:
   host: postgres
 
 redis:
-  enabled: false
+  enabled: true       # pending sign-ups, codes and username holds (ACC-03); sessions next (ACC-02)
 
 otel:
   endpoint: ""        # the collector address comes with PLT-08

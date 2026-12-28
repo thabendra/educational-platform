@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import com.sparta.account.password.PasswordHasher;
@@ -26,6 +27,7 @@ import io.micrometer.core.instrument.MeterRegistry;
  * to the limits (undo_send), so AC-5's hourly count is unchanged.
  */
 @Service
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class SignupService {
 
     static final String METRIC = "signup.started";

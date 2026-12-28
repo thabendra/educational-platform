@@ -24,5 +24,6 @@ public record SpartaServiceProperties(
         @NotNull @Positive Long dbConnectTimeoutMs,
         @NotNull @Positive Long dbStatementTimeoutMs,
         @NotNull @Positive Long jobStatementTimeoutMs,
-        @NotNull @Positive Long redisCommandTimeoutMs) {
+        @NotNull @Positive Long redisCommandTimeoutMs,
+        @NotNull @Positive Long redisConnectTimeoutMs) {
 }
