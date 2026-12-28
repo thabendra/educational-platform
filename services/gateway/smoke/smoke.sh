@@ -38,7 +38,7 @@ check "a bearer route without a token is 401, WWW-Authenticate: Bearer" 401 $'WW
 check "a bearer route with a bad token is 401 invalid_token" 401 'WWW-Authenticate: Bearer error="invalid_token"' \
   -i -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6Im5vIn0.e30.c2ln' \
   -d '{}' "$BASE/v1/graphql"
-check "the refusal is the shared error format" 401 '"code":"AUTH_REQUIRED"' \
+check "the refusal is the shared error format" 401 '"code":"UNAUTHENTICATED"' \
   -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/graphql"
 
 # GW-03: the rate limits. Login's limit is 20 per IP a minute (account.login.per-ip-per-min); the gateway says it on

@@ -30,8 +30,8 @@ import reactor.core.publisher.Mono;
  * pass untouched (Video checks X-Upload-Token itself, A-12). Right after the route check and before the body limit,
  * so a bad token is refused before a body is read, and the rate limits (GW-03) see the user.
  *
- * <p>The rules are {@link TokenChecker}'s, the keys {@link JwksKeys}'. A refused token is 401 AUTH_REQUIRED (the
- * catalogue's code for gRPC UNAUTHENTICATED, "Please log in again.", retry REFRESH) with WWW-Authenticate: Bearer
+ * <p>The rules are {@link TokenChecker}'s, the keys {@link JwksKeys}'. A refused token is 401 UNAUTHENTICATED
+ * (common.yaml's Unauthenticated, "Please log in again.", retry REFRESH) with WWW-Authenticate: Bearer
  * when there was no usable header, Bearer error="invalid_token" for any bad token; the reply never says why, only
  * gateway_jwt_rejected_total{reason} does. With no keys at all (a cold start while Account is down) bearer routes
  * are 503 SERVICE_UNAVAILABLE.
@@ -114,7 +114,7 @@ public class JwtFilter implements WebFilter {
                 .description("Access tokens the gateway refused").register(meters)).increment();
         exchange.getResponse().getHeaders().set(HttpHeaders.WWW_AUTHENTICATE,
                 reason.invalidToken() ? "Bearer error=\"invalid_token\"" : "Bearer");
-        return errors.write(exchange, ErrorCode.AUTH_REQUIRED);
+        return errors.write(exchange, ErrorCode.UNAUTHENTICATED);
     }
 
     /** The identity of a request this filter accepted, if any. */

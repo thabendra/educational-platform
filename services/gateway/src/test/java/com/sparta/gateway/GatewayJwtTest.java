@@ -117,7 +117,7 @@ class GatewayJwtTest {
 
             assertThat(reply.statusCode()).as(path).isEqualTo(401);
             assertThat(reply.headers().firstValue("WWW-Authenticate")).as(path).hasValue("Bearer");
-            assertThat(reply.body()).contains("\"code\":\"AUTH_REQUIRED\"").contains("Please log in again.");
+            assertThat(reply.body()).contains("\"code\":\"UNAUTHENTICATED\"").contains("Please log in again.");
         }
         assertThat(StubCalls.requests(SERVICES)).isEmpty();
     }

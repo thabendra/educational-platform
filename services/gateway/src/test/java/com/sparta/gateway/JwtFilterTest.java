@@ -93,7 +93,7 @@ class JwtFilterTest {
         assertThat(passed.get()).as("the service was called").isNull();
         assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(401);
         assertThat(exchange.getResponse().getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE)).isEqualTo("Bearer");
-        assertThat(body(exchange)).contains("\"code\":\"AUTH_REQUIRED\"").contains("Please log in again.")
+        assertThat(body(exchange)).contains("\"code\":\"UNAUTHENTICATED\"").contains("Please log in again.")
                 .doesNotContain("missing");
         assertThat(rejected("missing")).isEqualTo(1);
     }
