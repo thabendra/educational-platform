@@ -78,11 +78,16 @@ class GatewayUpstreamTest {
     void reset() {
         STUB.resetAll();
         STUB.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("from the stub")));
+        TestTokens.serveKeys(STUB, keys);
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    JwksKeys keys;
 
     HttpResponse<String> send(String method, String path) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .timeout(Duration.ofSeconds(60));
+                .timeout(Duration.ofSeconds(60))
+                .header("Authorization", TestTokens.bearer());   // GW-02: what reaches a bearer route
         request = method.equals("POST")
                 ? request.POST(HttpRequest.BodyPublishers.ofString("{}")).header("Content-Type", "application/json")
                 : request.GET();

@@ -178,6 +178,18 @@ class JwksKeysTest {
     }
 
     @Test
+    void aFinishedFetchIsNeverJoined() {   // its result out means it's gone: the next caller fetches anew
+        publish(K1);
+        keys = loaded(300);
+
+        for (int i = 0; i < 200; i++) {
+            Mono<Boolean> done = keys.fetch();
+            assertThat(done.block()).isTrue();
+            assertThat(keys.fetch()).as("try " + i).isNotSameAs(done);
+        }
+    }
+
+    @Test
     void whenAccountGoesDownTheKeysThereAreStay() {   // AC-7
         publish(K1);
         keys = loaded(300);

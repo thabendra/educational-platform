@@ -151,8 +151,11 @@ public final class JwksKeys implements SmartLifecycle {   // final: the gauge ho
                 return running;
             }
             AtomicReference<Mono<Boolean>> self = new AtomicReference<>();
+            // Done: no longer the fetch to join, before its result reaches anyone (doFinally would be after), so
+            // whoever comes next starts a fetch of their own. load() never fails: it gives false instead.
             Mono<Boolean> fresh = Mono.defer(this::load)
-                    .doFinally(signal -> fetching.compareAndSet(self.get(), null))   // the next one fetches anew
+                    .doOnSuccess(ok -> fetching.compareAndSet(self.get(), null))
+                    .doOnCancel(() -> fetching.compareAndSet(self.get(), null))
                     .cache();
             self.set(fresh);
             if (fetching.compareAndSet(null, fresh)) {

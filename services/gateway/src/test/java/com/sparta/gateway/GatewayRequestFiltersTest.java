@@ -66,11 +66,17 @@ class GatewayRequestFiltersTest {
     void reset() {
         STUB.resetAll();
         STUB.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("from the stub")));
+        TestTokens.serveKeys(STUB, keys);
     }
 
     HttpRequest.Builder request(String method, String path, HttpRequest.BodyPublisher body) {
-        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).method(method, body);
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).method(method, body)
+                .header("Authorization", TestTokens.bearer());   // GW-02: what reaches a bearer route
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    JwksKeys keys;
+
 
     HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());

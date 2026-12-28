@@ -68,13 +68,18 @@ class GatewayRoutingTest {
     void reset() {
         STUB.resetAll();
         STUB.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(200).withBody("from the stub")));
+        TestTokens.serveKeys(STUB, keys);
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    JwksKeys keys;
 
     HttpResponse<String> send(String method, String rawPath, String body) throws Exception {
         HttpRequest.BodyPublisher publisher = body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body);
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + rawPath))
-                .method(method, publisher);
+                .method(method, publisher)
+                .header("Authorization", TestTokens.bearer());   // GW-02: what reaches a bearer route; others ignore it
         if (body != null) {
             request.header("Content-Type", "application/json");
         }
