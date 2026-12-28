@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -34,6 +35,9 @@ public class SignupStore {
     private static final RedisScript<Long> UNDO_SEND = script("undo_send", Long.class);
     private static final RedisScript<String> HOLD_USERNAME = script("hold_username", String.class);
     private static final RedisScript<Long> RELEASE_USERNAME = script("release_username", Long.class);
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> RESEND_CODE = script("resend_code", List.class);
+    private static final RedisScript<Long> UNDO_RESEND = script("undo_resend", Long.class);
 
     private final StringRedisTemplate redis;
     private final Clock clock;
@@ -96,6 +100,64 @@ public class SignupStore {
         redis.execute(UNDO_SEND, sendKeys(signupId, email), signupId.toString());
     }
 
+    // ── resend (ACC-05) ──────────────────────────────────────────────────────
+
+    /** The parts of a pending sign-up a resend needs; replaced: a newer sign-up of the email took over. */
+    public record Pending(String username, String email, boolean replaced) {
+    }
+
+    /** The pending sign-up, if it is still there (its 24 h not over). */
+    public Optional<Pending> pending(UUID signupId) {
+        List<Object> parts = redis.opsForHash().multiGet(signupKey(signupId), List.of("username", "email",
+                "replacedBy"));
+        if (parts == null || parts.get(0) == null || parts.get(1) == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new Pending(parts.get(0).toString(), parts.get(1).toString(), parts.get(2) != null));
+    }
+
+    /**
+     * resend_code: checks the sign-up again, the username hold, the email's cooldown and hourly limit and the
+     * sign-up's resends; then the new code's hash replaces the old one (10 minutes, 5 tries) and the hold is renewed.
+     * Nothing changes unless the answer is Sent.
+     */
+    public ResendResult resendCode(UUID signupId, Pending pending, String codeHash) {
+        Instant codeExpiresAt = clock.instant().plusSeconds(code.ttlSec());
+        String e = lower(pending.email());
+        List<?> answer = redis.execute(RESEND_CODE, List.of(signupKey(signupId), usernameKey(pending.username()),
+                cooldownKey(e), countKey(e)), signupId.toString(), String.valueOf(code.resendCooldownSec()),
+                String.valueOf(code.perEmailPerHour()), String.valueOf(COUNT_WINDOW.toSeconds()),
+                String.valueOf(code.resendsPerSignup()), String.valueOf(signup.usernameHoldSec()), codeHash,
+                String.valueOf(codeExpiresAt.toEpochMilli()));
+        if (answer == null || answer.isEmpty()) {
+            throw new IllegalStateException("resend_code gave no answer");
+        }
+        String result = String.valueOf(answer.get(0));
+        return switch (result) {
+            case "OK" -> new ResendResult.Sent(number(answer));
+            case "NOT_FOUND" -> new ResendResult.NotFound();
+            case "REPLACED" -> new ResendResult.Replaced();
+            case "TAKEN" -> new ResendResult.UsernameTaken();
+            case "COOLDOWN" -> new ResendResult.TooSoon(number(answer));
+            case "LIMIT" -> new ResendResult.Limit(number(answer));
+            case "RESENDS_USED" -> new ResendResult.ResendsUsed();
+            default -> throw new IllegalStateException("resend_code answered " + result);
+        };
+    }
+
+    /** undo_resend: the email could not be sent; the cooldown, the hour's count and the resend are given back. */
+    public void undoResend(UUID signupId, String email) {
+        String e = lower(email);
+        redis.execute(UNDO_RESEND, List.of(signupKey(signupId), cooldownKey(e), countKey(e)));
+    }
+
+    private static int number(List<?> answer) {
+        if (answer.size() != 2) {
+            throw new IllegalStateException("resend_code answered " + answer);
+        }
+        return ((Number) answer.get(1)).intValue();
+    }
+
     // ── keys ─────────────────────────────────────────────────────────────────
 
     static String signupKey(UUID signupId) {
@@ -112,7 +174,15 @@ public class SignupStore {
 
     private static List<String> sendKeys(UUID signupId, String email) {
         String e = lower(email);
-        return List.of(signupKey(signupId), emailKey(email), "code_cooldown:{" + e + "}", "code_count:{" + e + "}");
+        return List.of(signupKey(signupId), emailKey(email), cooldownKey(e), countKey(e));
+    }
+
+    private static String cooldownKey(String lowerEmail) {
+        return "code_cooldown:{" + lowerEmail + "}";
+    }
+
+    private static String countKey(String lowerEmail) {
+        return "code_count:{" + lowerEmail + "}";
     }
 
     private static String lower(String text) {
