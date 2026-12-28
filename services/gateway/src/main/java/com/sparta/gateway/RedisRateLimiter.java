@@ -57,6 +57,16 @@ public class RedisRateLimiter {
         return redis.execute(SCRIPT, keys, args).next().map(RedisRateLimiter::decision).timeout(timeout);
     }
 
+    /**
+     * Connects and loads the script before the first request (a cold JVM needs longer than the 50 ms timeout for
+     * that): the script with no bucket counts nothing.
+     */
+    public Mono<Decision> warmUp(Duration wait) {
+        long now = System.currentTimeMillis();
+        return redis.execute(SCRIPT, List.of(), List.of(Long.toString(now), Long.toString(SlidingWindow.WINDOW_MS),
+                Long.toString(KEY_TTL_MS))).next().map(RedisRateLimiter::decision).timeout(wait);
+    }
+
     static String key(Bucket bucket, long minute) {
         return PREFIX + bucket.name() + ":" + minute;
     }

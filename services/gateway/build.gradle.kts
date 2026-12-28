@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.nimbus.jose.jwt)                // checks the access tokens with Account's JWKS (GW-02)
     implementation(libs.spring.boot.starter.data.redis.reactive)   // the rate-limit counters in Gateway Redis (GW-03)
+    implementation(libs.resilience4j.circuitbreaker)   // stops trying Gateway Redis during an outage (GW-03)
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(testFixtures(project(":libs:platform-base")))   // @ApiTest (PLT-09 coverage)

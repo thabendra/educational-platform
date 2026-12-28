@@ -134,6 +134,29 @@ class RedisRateLimiterTest {
     }
 
     @Test
+    void theInMemoryFallbackAnswersExactlyAsTheScript() {   // the same replies during an outage
+        Bucket general = new Bucket(unique("ip"), 6);
+        Bucket signup = new Bucket(unique("op:account.startSignup"), 4);
+        InMemoryRateLimiter memory = new InMemoryRateLimiter();
+        long before = AT_45_S - SlidingWindow.WINDOW_MS;
+        for (int i = 0; i < 3; i++) {   // the same history in the previous minute
+            check(before, general, signup);
+            memory.check(List.of(general, signup), before);
+        }
+
+        for (int i = 0; i < 8; i++) {
+            long now = AT_45_S + i * 1_000;
+            assertThat(memory.check(List.of(general, signup), now)).as("request %d", i)
+                    .isEqualTo(check(now, general, signup));
+        }
+    }
+
+    @Test
+    void theWarmUpLoadsTheScriptAndCountsNothing() {
+        assertThat(limiter.warmUp(Duration.ofSeconds(5)).block(Duration.ofSeconds(6)).allowed()).isTrue();
+    }
+
+    @Test
     void underABurstExactlyTheLimitPasses() {   // AC-3: 30 at the same moment, limit 20
         Bucket login = new Bucket(unique("op:account.login"), 20);
 

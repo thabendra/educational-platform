@@ -60,7 +60,7 @@ class GatewayRateLimitTest {
         }
         registry.add("spring.data.redis.host", redisContainer::getHost);
         registry.add("spring.data.redis.port", () -> redisContainer.getMappedPort(6379));
-        // A test machine's first calls can take longer than 50 ms; the timeout itself is RedisRateLimiterTest's.
+        // A busy test machine may answer slower than 50 ms; the timeout itself is RedisRateLimiterTest's.
         registry.add("sparta.gateway.rate-limit.redis-timeout-ms", () -> 2_000);
     }
 
@@ -150,6 +150,18 @@ class GatewayRateLimitTest {
         assertThat(error.get("details").get("retryAfterSec").asLong()).isEqualTo(retryAfter);
         assertThat(error.get("requestId").asString()).isNotBlank();
         assertThat(reached("/v1/graphql")).isEqualTo(100);
+    }
+
+    @Test
+    void aWarmedUpGatewayCountsInRedisFromTheStart() throws Exception {   // the warm-up: no fallback at start
+        String ip = newIp();
+
+        send("POST", "/v1/auth/login", ip, null);
+
+        assertThat(meters.get(ResilientRateLimiter.FALLBACK_GAUGE).gauge().value()).isZero();
+        String general = RedisRateLimiter.key(new RateLimits.Bucket("ip:" + ip, 60),
+                SlidingWindow.minute(System.currentTimeMillis()));
+        assertThat(redis.hasKey(general).block()).isTrue();
     }
 
     @Test

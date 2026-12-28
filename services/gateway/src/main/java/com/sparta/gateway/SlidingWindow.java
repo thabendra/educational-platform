@@ -39,12 +39,17 @@ public final class SlidingWindow {
         if (allows(previous, current, limit, nowMs)) {
             return 0;
         }
+        return Math.max(1, (long) Math.ceil(waitMs(previous, current, limit, nowMs) / 1000));
+    }
+
+    /** Milliseconds until one more request fits if no other arrives (as rate_limit.lua's wait_ms). */
+    public static double waitMs(long previous, long current, int limit, long nowMs) {
         long left = WINDOW_MS - elapsed(nowMs);
         long room = limit - 1 - current;
-        double waitMs = room >= 0
-                ? Math.max(0, left - room * (double) WINDOW_MS / previous)
-                : left + WINDOW_MS * (1 - (limit - 1) / (double) current);   // into the next minute
-        return Math.max(1, (long) Math.ceil(waitMs / 1000));
+        if (room >= 0) {
+            return previous <= 0 ? 0 : Math.max(0, left - room * (double) WINDOW_MS / previous);
+        }
+        return left + WINDOW_MS * (1 - (limit - 1) / (double) current);   // into the next minute
     }
 
     private static long elapsed(long nowMs) {

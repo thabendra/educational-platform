@@ -36,8 +36,8 @@ import reactor.core.publisher.Mono;
  * gateway.rate_limited log, at most once per bucket per minute, with userId or clientIpHash, never the IP itself.
  * Routes without limits (the JWKS, upload routes but part URLs) pass untouched; CORS preflights are answered before.
  *
- * <p>Gateway Redis unreachable: for now the request is allowed and a WARN logged; step 4 puts the in-memory
- * limiter there (never unlimited).
+ * <p>Gateway Redis unreachable: this pod's memory decides with the same numbers (ResilientRateLimiter); the limits
+ * are never off.
  */
 @Component
 @Order(RateLimitFilter.ORDER)
@@ -55,7 +55,7 @@ public class RateLimitFilter implements WebFilter {
 
     private final RouteTable routes;
     private final RateLimitSettings settings;
-    private final RedisRateLimiter limiter;
+    private final ResilientRateLimiter limiter;
     private final GatewayErrors errors;
     private final ApplicationContext apiContext;
     private final MeterRegistry meters;
@@ -63,12 +63,12 @@ public class RateLimitFilter implements WebFilter {
     private final Map<String, Long> lastLogged = new ConcurrentHashMap<>();
 
     @Autowired
-    public RateLimitFilter(RouteTable routes, RateLimitSettings settings, RedisRateLimiter limiter,
+    public RateLimitFilter(RouteTable routes, RateLimitSettings settings, ResilientRateLimiter limiter,
             GatewayErrors errors, ApplicationContext apiContext, MeterRegistry meters) {
         this(routes, settings, limiter, errors, apiContext, meters, Clock.systemUTC());
     }
 
-    RateLimitFilter(RouteTable routes, RateLimitSettings settings, RedisRateLimiter limiter, GatewayErrors errors,
+    RateLimitFilter(RouteTable routes, RateLimitSettings settings, ResilientRateLimiter limiter, GatewayErrors errors,
             ApplicationContext apiContext, MeterRegistry meters, Clock clock) {
         this.routes = routes;
         this.settings = settings;
@@ -94,15 +94,7 @@ public class RateLimitFilter implements WebFilter {
         List<Bucket> buckets = buckets(route, path, exchange);
         long now = clock.millis();
         return limiter.check(buckets, now)
-                .map(Optional::of)
-                .onErrorResume(e -> {
-                    log.atWarn().addKeyValue("event", "gateway.rate_limit_unavailable")
-                            .addKeyValue("routeId", route.id()).addKeyValue("error", e.getClass().getSimpleName())
-                            .log("gateway.rate_limit_unavailable");
-                    return Mono.just(Optional.empty());   // step 4: the in-memory limiter decides
-                })
-                .flatMap(decision -> decision.isEmpty() ? chain.filter(exchange)
-                        : reply(exchange, chain, route, limits, buckets, decision.get(), now));
+                .flatMap(decision -> reply(exchange, chain, route, limits, buckets, decision, now));
     }
 
     private Mono<Void> reply(ServerWebExchange exchange, WebFilterChain chain, RouteTable.Route route,
