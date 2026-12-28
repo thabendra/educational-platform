@@ -69,16 +69,18 @@ class Contracts:
         return self._cache[contract]
 
     def parts(self, contract):
-        """The names of a contract's parts that are no operation: securitySchemes.<name> of an OpenAPI file, the
-        channels of an AsyncAPI file. Empty for other contracts and for a file that doesn't exist."""
+        """The names of a contract's parts that are no operation: securitySchemes.<name>, headers.<name> and
+        responses.<name> of an OpenAPI file's components, the channels of an AsyncAPI file. Empty for other contracts
+        and for a file that doesn't exist."""
         if contract not in self._parts:
             path = os.path.join(self.root, contract)
             found = set()
             if os.path.isfile(path) and contract.startswith(("openapi/", "asyncapi/")):
                 doc = yaml.safe_load(_read(path)) or {}
                 if contract.startswith("openapi/"):
-                    schemes = (doc.get("components") or {}).get("securitySchemes") or {}
-                    found = {"securitySchemes." + name for name in schemes}
+                    components = doc.get("components") or {}
+                    found = {kind + "." + name for kind in ("securitySchemes", "headers", "responses")
+                             for name in (components.get(kind) or {})}
                 else:
                     found = set(doc.get("channels") or {})
             self._parts[contract] = found

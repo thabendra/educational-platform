@@ -26,10 +26,23 @@ public final class RouteTable {
 
     /**
      * One route. timeoutMs is null for the realtime routes (no timeout); auth is bearer, upload or none;
-     * corsCredentials is true only where the browser sends a cookie (stream access, A-35).
+     * corsCredentials is true only where the browser sends a cookie (stream access, A-35); limits are the request's
+     * rate-limit buckets (GW-03), empty when none.
      */
     public record Route(String id, String kind, String path, List<String> methods, String target, Integer timeoutMs,
-            String auth, boolean corsCredentials, Pattern pattern) {
+            String auth, boolean corsCredentials, List<Limit> limits, Pattern pattern) {
+
+        public Route {
+            limits = List.copyOf(limits);
+        }
+    }
+
+    /**
+     * One rate-limit bucket of a route (GW-03): bucket user or ip (the general limits) or op (the route's own);
+     * subject (op only) is ip, user, user:{param} or {param}; setting names the limit in the settings catalogue,
+     * e.g. account.signup.per-ip-per-min (read as sparta.account.signup.per-ip-per-min).
+     */
+    public record Limit(String bucket, String subject, String setting) {
     }
 
     /** The CORS rules of common.yaml's x-transport-policy (the allowed origins are a setting, not here). */
@@ -72,9 +85,13 @@ public final class RouteTable {
         List<Route> routes = new ArrayList<>();
         for (Map<String, Object> r : (List<Map<String, Object>>) file.get("routes")) {
             String path = (String) r.get("path");
+            List<Limit> limits = new ArrayList<>();
+            for (Map<String, Object> l : (List<Map<String, Object>>) r.getOrDefault("limits", List.of())) {
+                limits.add(new Limit((String) l.get("bucket"), (String) l.get("subject"), (String) l.get("setting")));
+            }
             routes.add(new Route((String) r.get("id"), (String) r.get("kind"), path, (List<String>) r.get("methods"),
                     (String) r.get("target"), (Integer) r.get("timeoutMs"), (String) r.get("auth"),
-                    Boolean.TRUE.equals(r.get("corsCredentials")), pattern(path)));
+                    Boolean.TRUE.equals(r.get("corsCredentials")), limits, pattern(path)));
         }
         Map<String, Object> c = (Map<String, Object>) file.get("cors");
         Cors cors = c == null ? Cors.NONE : new Cors(List.copyOf((List<String>) c.get("methods")),

@@ -16,7 +16,10 @@ One route per operation, sorted by path, then method:
   timeoutMs  the operation's x-timeout-ms, else common.yaml's x-transport-policy timeoutMs; null for the realtime
              routes (no timeout, GW-04)
   auth       the operation's security: bearer (bearerAuth), upload (uploadCredential) or none
-  rateLimit  the operation's x-rate-limit, when it has one (GW-03)
+  limits     the request's rate-limit buckets (GW-03), each {bucket, subject, setting}: first the general one (user
+             on bearer routes, ip on public ones; none on upload routes and JWKS), then the route's own from its
+             x-rate-limit (bucket op). subject is ip, user, user:{param} or {param}; setting names the number in
+             contracts/config/config-catalogue.yaml, so the file holds no numbers (NFR-MA-09). No limits: no key.
   corsCredentials  true on the routes of CORS_CREDENTIALS only
 
 Before the routes, cors: the CORS rules of common.yaml's x-transport-policy (methods, allowed and exposed headers,
@@ -26,13 +29,17 @@ preflight cache), so the gateway keeps no copy. The allowed origins are not here
 The two AsyncAPI files say how they authenticate only in prose, so REALTIME says it here, with its source.
 Fails (exit 1, every problem listed) on a path no prefix of TARGETS covers, a security scheme the gateway doesn't know,
 two routes for one path and method, an operation without operationId, a CORS_CREDENTIALS route that does not exist,
-or a CORS rule missing from x-transport-policy. With --check it writes nothing and fails
-when the committed file differs from what the contracts make.
+a CORS rule missing from x-transport-policy, or a rate limit the gateway can't enforce: an x-rate-limit key that
+RATE_LIMITS doesn't map and NOT_GATEWAY doesn't skip, a RATE_LIMITS operation no contract has, a setting the catalogue
+lacks, a subject's {param} the path lacks, a user subject on a route without a user, or a contract number that differs
+from the setting's default. With --check it writes nothing and fails when the committed file differs from what the
+contracts make.
 """
 import argparse
 import difflib
 import glob
 import os
+import re
 import sys
 
 try:
@@ -74,6 +81,33 @@ REALTIME = {
 # The routes that answer CORS with Access-Control-Allow-Credentials: true (GW-01 CORS rule): the browser sends the
 # stream cookie there (A-35, VID-10). Every other route: no credentials (x-transport-policy allowCredentials false).
 CORS_CREDENTIALS = {"video.getStreamAccess": "A-35, VID-10: the stream-access cookie"}
+
+# The general limits (NFR-SE-06, common.yaml x-transport-policy.generalRateLimits) by the route's auth. Upload routes
+# have none: one vendor's uploads would share the per-IP bucket, and AC-7 says another upload is not affected; their
+# per-upload bucket limits them (GW-03 decision D2).
+GENERAL = {"bearer": ("user", "gateway.rate-limit.per-user-per-min"),
+           "none": ("ip", "gateway.rate-limit.per-ip-public-per-min")}
+# Routes with no bucket at all (GW-03 business rules: "Not counted").
+NOT_COUNTED = {"account.getJwks": "the JWKS: the gateway and Chat fetch it"}
+# The x-rate-limit keys the gateway enforces: route -> {key: (subject, setting)}. subject None: the key restates the
+# general limit (only its number is checked). The numbers live in the catalogue, the contract's text must match.
+RATE_LIMITS = {
+    "account.startSignup": {"perIp": ("ip", "account.signup.per-ip-per-min")},
+    "account.verifySignup": {"perIp": ("ip", "account.signup.per-ip-per-min")},
+    "account.login": {"perIp": ("ip", "account.login.per-ip-per-min")},
+    "account.startPasswordReset": {"perIp": ("ip", "gateway.rate-limit.public-form-per-ip-per-min")},
+    "account.verifyPasswordReset": {"perIp": ("ip", "gateway.rate-limit.public-form-per-ip-per-min")},
+    "account.inspectInvite": {"perIp": ("ip", "gateway.rate-limit.public-form-per-ip-per-min")},
+    "account.acceptInvite": {"perIp": ("ip", "gateway.rate-limit.public-form-per-ip-per-min")},
+    "video.startUpload": {"perUser": ("user", "gateway.rate-limit.vendor-action-per-user-per-min")},
+    "video.deleteVideo": {"perUser": ("user", "gateway.rate-limit.vendor-action-per-user-per-min")},
+    "video.getStreamAccess": {"perUser": ("user:{videoId}", "video.stream.per-user-per-min")},
+    "video.getPartUrls": {"perUpload": ("{uploadId}", "gateway.rate-limit.part-urls-per-upload-per-min")},
+    "graphql.graphql": {"perUser": (None, "gateway.rate-limit.per-user-per-min")},
+}
+# x-rate-limit keys enforced elsewhere (GW-03 "Not here"): Account's Redis Lua and BFF-01's @rateLimit.
+NOT_GATEWAY = {"perEmail", "perAccount", "perSignup", "perReset", "perField"}
+CATALOGUE = os.path.join("config", "config-catalogue.yaml")
 
 # x-transport-policy.cors key -> the route file's cors key
 CORS_RULES = {"allowedMethods": "methods", "allowedHeaders": "allowedHeaders", "exposedHeaders": "exposedHeaders",
@@ -136,7 +170,7 @@ def rest_routes(contracts, problems):
                          "methods": [method.upper()], "target": target,
                          "timeoutMs": op.get("x-timeout-ms", default_timeout), "auth": auth}
                 if op.get("x-rate-limit"):
-                    route["rateLimit"] = op["x-rate-limit"]
+                    route["x-rate-limit"] = op["x-rate-limit"]   # read by add_limits, never written out
                 routes.append(route)
     return routes
 
@@ -162,6 +196,74 @@ def realtime_routes(contracts, problems):
     return routes
 
 
+def settings_of(contracts, problems):
+    """The catalogue's settings as {"<section>.<key>": default}."""
+    path = os.path.join(contracts, CATALOGUE)
+    if not os.path.exists(path):
+        problems.append(f"{CATALOGUE}: missing (the rate limits' numbers live there)")
+        return {}
+    sections = load_yaml(path).get("settings") or {}
+    return {f"{section}.{key}": (body or {}).get("default")
+            for section, keys in sections.items() for key, body in (keys or {}).items()}
+
+
+def per_minute(text):
+    """10 from "10 per minute" or "10 per minute per video"; None when the text is not a number per minute."""
+    m = re.match(r"\s*(\d+) per minute\b", str(text))
+    return int(m.group(1)) if m else None
+
+
+def add_limits(routes, settings, problems):
+    """Each route's limits (see the module text) from GENERAL, NOT_COUNTED and RATE_LIMITS."""
+    rate_limits = RATE_LIMITS
+    ids = {r["id"] for r in routes}
+    for route_id in sorted(set(rate_limits) - ids):
+        problems.append(f"RATE_LIMITS names {route_id}, which no contract has")
+    for route_id in sorted(set(NOT_COUNTED) - ids):
+        problems.append(f"NOT_COUNTED names {route_id}, which no contract has")
+
+    def setting(name, where):
+        if name not in settings:
+            problems.append(f"{where}: setting {name} is not in {CATALOGUE}")
+        return name
+
+    for r in routes:
+        declared = r.pop("x-rate-limit", None) or {}
+        if r["id"] in NOT_COUNTED:
+            continue
+        limits = []
+        if r["auth"] in GENERAL:
+            bucket, name = GENERAL[r["auth"]]
+            limits.append({"bucket": bucket, "setting": setting(name, r["id"])})
+        mapped = rate_limits.get(r["id"], {})
+        for key, text in declared.items():
+            where = f"{r['id']} x-rate-limit {key}"
+            if key in NOT_GATEWAY:
+                continue
+            if key not in mapped:
+                problems.append(f"{where}: the gateway has no bucket for it (add it to RATE_LIMITS or NOT_GATEWAY)")
+                continue
+            subject, name = mapped[key]
+            setting(name, where)
+            number = per_minute(text)
+            if number is None:
+                problems.append(f"{where}: '{text}' is not '<n> per minute' (the gateway's window is a minute)")
+            elif name in settings and settings[name] != number:
+                problems.append(f"{where}: the contract says {number}, {name} defaults to {settings[name]}")
+            if subject is None:
+                continue
+            if subject.startswith("user") and r["auth"] != "bearer":
+                problems.append(f"{where}: subject {subject} needs a user, but the route's auth is {r['auth']}")
+            for param in re.findall(r"\{([^}]+)}", subject):
+                if "{" + param + "}" not in r["path"]:
+                    problems.append(f"{where}: subject {subject} needs {{{param}}}, which {r['path']} lacks")
+            limits.append({"bucket": "op", "subject": subject, "setting": name})
+        for key in sorted(set(mapped) - set(declared)):
+            problems.append(f"{r['id']}: RATE_LIMITS maps {key}, which its x-rate-limit lacks")
+        if limits:
+            r["limits"] = limits
+
+
 def route_table(contracts):
     """The sorted routes; ContractError lists every problem."""
     problems = []
@@ -181,6 +283,7 @@ def route_table(contracts):
     for r in routes:
         if r["id"] in CORS_CREDENTIALS:
             r["corsCredentials"] = True
+    add_limits(routes, settings_of(contracts, problems), problems)
     if problems:
         raise ContractError("\n".join(f"  - {p}" for p in problems))
     return sorted(routes, key=lambda r: (r["path"], r["methods"][0]))

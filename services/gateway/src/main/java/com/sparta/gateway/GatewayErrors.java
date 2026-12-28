@@ -3,6 +3,7 @@ package com.sparta.gateway;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
@@ -57,11 +58,16 @@ public class GatewayErrors implements WebExceptionHandler {
 
     /** Writes the error reply; the response must not be committed yet. */
     public Mono<Void> write(ServerWebExchange exchange, ErrorCode code) {
+        return write(exchange, code, null);
+    }
+
+    /** Writes the error reply with its details (e.g. RATE_LIMITED's retryAfterSec). */
+    public Mono<Void> write(ServerWebExchange exchange, ErrorCode code, Map<String, ?> details) {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(HttpStatusCode.valueOf(code.httpStatus()));
         response.getHeaders().setContentType(new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8));
         String requestId = RequestIdFilter.of(exchange);
-        byte[] body = json.writeValueAsBytes(RestErrorMapper.toReply(code, null, null, requestId));
+        byte[] body = json.writeValueAsBytes(RestErrorMapper.toReply(code, null, details, requestId));
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
     }
 

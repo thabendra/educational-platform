@@ -78,8 +78,11 @@ user_messages:
 # ── 4. API (pointers into contracts/) ────────────────────────────────────────
 api:
   external:
-    - {contract: openapi/common.yaml, operation: "x-transport-policy.generalRateLimits; headers RateLimit-Limit, RateLimit-Remaining, Retry-After"}
-    - {contract: "openapi/account-api.yaml, openapi/video-api.yaml", operation: "x-rate-limit on each operation"}
+    - {contract: openapi/common.yaml, operation: "headers.RateLimit-Limit, headers.RateLimit-Remaining, headers.Retry-After, responses.RateLimited"}
+    # The operations whose x-rate-limit names their own buckets; the general limits are settings (configuration
+    # below). GW-03 counts them; their token checks are GW-02's: access_by tells deploy/ci/test-coverage.py so.
+    - {contract: openapi/account-api.yaml, access_by: GW-02, operation: "startSignup, verifySignup, resendSignupCode, login, startPasswordReset, verifyPasswordReset, resendPasswordResetCode, inspectInvite, acceptInvite"}
+    - {contract: openapi/video-api.yaml, access_by: GW-02, operation: "startUpload, getPartUrls, deleteVideo, getStreamAccess"}
   realtime: []
   grpc_serves: []
   grpc_calls: []
