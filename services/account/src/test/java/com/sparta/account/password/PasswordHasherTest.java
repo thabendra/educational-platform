@@ -44,9 +44,9 @@ class PasswordHasherTest {
     @Test
     void aHashMadeWithAnOlderCostStillMatches() {   // the cost is in the string, so a raised setting breaks no login
         String old = hasher.hash("Secret12");
-        PasswordHasher costlier = new PasswordHasher(new AccountSignupProperties(
-                new AccountSignupProperties.Password(8, 128, new AccountSignupProperties.Argon2(32768, 3, 1)),
-                new AccountSignupProperties.Name(50), new AccountSignupProperties.Username("^[a-z]+$")));
+        PasswordHasher costlier = new PasswordHasher(TestSignupSettings.with(
+                new AccountSignupProperties.Password(8, 128, new AccountSignupProperties.Argon2(32768, 3, 1)), 50,
+                "^[a-z]+$", TestSignupSettings.CODE));
 
         assertThat(costlier.hash("Secret12")).startsWith("$argon2id$v=19$m=32768,t=3,p=1$");
         assertThat(costlier.matches("Secret12", old)).isTrue();

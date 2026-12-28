@@ -9,3 +9,9 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/account}
     username: ${SPRING_DATASOURCE_USERNAME:account_app}
     password: ${SPRING_DATASOURCE_PASSWORD}
+  # Account Redis (ACC-03): its host and password come from the chart (SPRING_DATA_REDIS_HOST, _PASSWORD). A command
+  # slower than the shared service.redis-command-timeout-ms fails, and the reply is 503 SERVICE_UNAVAILABLE.
+  data:
+    redis:
+      timeout: ${sparta.service.redis-command-timeout-ms}ms
+      connect-timeout: ${sparta.service.redis-command-timeout-ms}ms

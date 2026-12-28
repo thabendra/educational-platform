@@ -6,12 +6,13 @@ import java.util.regex.PatternSyntaxException;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * The field and password settings of contracts/config/config-catalogue.yaml (account.password.*, account.name.*,
- * account.username.*; ACC-03). No value is written here: defaults come from the catalogue, environment variables
- * override them. A missing or wrong value stops start-up with a message naming the setting.
+ * The sign-up settings of contracts/config/config-catalogue.yaml (account.password.*, account.name.*,
+ * account.username.*, account.code.*, account.signup.*; ACC-03). No value is written here: defaults come from the
+ * catalogue, environment variables override them. A missing or wrong value stops start-up with a message naming the
+ * setting.
  */
 @ConfigurationProperties("sparta.account")
-public record AccountSignupProperties(Password password, Name name, Username username) {
+public record AccountSignupProperties(Password password, Name name, Username username, Code code, Signup signup) {
 
     public AccountSignupProperties {
         Integer min = password == null ? null : password.minLength();
@@ -36,6 +37,12 @@ public record AccountSignupProperties(Password password, Name name, Username use
             throw new IllegalArgumentException("setting sparta.account.username.pattern is no regular expression: "
                     + e.getDescription());
         }
+        positive(code == null ? null : code.length(), "sparta.account.code.length");
+        positive(code.ttlSec(), "sparta.account.code.ttl-sec");
+        positive(code.resendCooldownSec(), "sparta.account.code.resend-cooldown-sec");
+        positive(code.perEmailPerHour(), "sparta.account.code.per-email-per-hour");
+        positive(signup == null ? null : signup.pendingTtlHours(), "sparta.account.signup.pending-ttl-hours");
+        positive(signup.usernameHoldSec(), "sparta.account.signup.username-hold-sec");
     }
 
     /** password.*: its length (FR-SU-04, at most 128 so hashing stays cheap) and the Argon2id cost (NFR-SE-01). */
@@ -52,6 +59,14 @@ public record AccountSignupProperties(Password password, Name name, Username use
 
     /** username.*: the whole rule as a regular expression (FR-SU-02). */
     public record Username(String pattern) {
+    }
+
+    /** code.*: the emailed code (FR-SU-06) and how often an email may get one (FR-SU-07, FR-SU-14). */
+    public record Code(Integer length, Integer ttlSec, Integer resendCooldownSec, Integer perEmailPerHour) {
+    }
+
+    /** signup.*: how long a pending sign-up and its username hold last (FR-SU-10, §5.8). */
+    public record Signup(Integer pendingTtlHours, Integer usernameHoldSec) {
     }
 
     /** The username rule, compiled. */

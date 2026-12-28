@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.spring.boot.starter.data.redis) // Account Redis: pending sign-ups and codes (ACC-03)
     implementation(libs.flyway.postgresql)
     implementation(libs.nimbus.jose.jwt)                // signs access tokens, reads and publishes the JWKs (ACC-01)
     implementation(libs.spring.security.crypto)         // Argon2id password hashes (ACC-03): the encoder only,
