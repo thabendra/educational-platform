@@ -46,10 +46,11 @@ resource "aws_secretsmanager_secret_version" "redis" {
   secret_string = jsonencode({ password = var.redis_tokens[each.key] })
 }
 
-# A container only: ACC-01 puts the JWT signing key in it (no value from Terraform).
+# A container only: Account's signing key set (ACC-01), written by scripts/ops/rotate-jwt-key.sh aws, never by
+# Terraform. External Secrets copies it into the Secret account-jwt-keys, mounted into Account's pods.
 resource "aws_secretsmanager_secret" "jwt" {
-  name                    = "sparta/account/jwt-signing-key"
-  description             = "account JWT signing key (written by ACC-01)"
+  name                    = "sparta/account/jwt-keys"
+  description             = "account JWT signing key set (ACC-01, rotate-jwt-key.sh)"
   kms_key_id              = var.data_key_arn
   recovery_window_in_days = var.recovery_window_days
 }

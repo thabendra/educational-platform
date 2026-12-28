@@ -28,13 +28,19 @@ pascal="$(echo "$name" | sed -E 's/(^|-)([a-z0-9])/\U\2/g')"   # VideoIndex
 cp -R "$src" "$dest"
 rm -rf "$dest/build" "$dest/chart/charts" "$dest/chart/Chart.lock"
 
-mkdir -p "$dest/src/main/java/com/sparta/$package" "$dest/src/test/java/com/sparta/$package"
-mv "$dest/src/main/java/com/sparta/template/TemplateApplication.java" \
-   "$dest/src/main/java/com/sparta/$package/${pascal}Application.java"
-mv "$dest/src/test/java/com/sparta/template/TemplateApplicationTest.java" \
-   "$dest/src/test/java/com/sparta/$package/${pascal}ApplicationTest.java"
-mv "$dest/src/test/java/com/sparta/template/MigrationUpgradeTest.java" "$dest/src/test/java/com/sparta/$package/"
-rmdir "$dest/src/main/java/com/sparta/template" "$dest/src/test/java/com/sparta/template"
+# Every file of the template's package moves, not only the ones named here: a test the template gains later
+# (MigrationUpgradeTest, PLT-09) comes along too. Template<X>.java becomes <Pascal><X>.java.
+for set in main test; do
+  from="$dest/src/$set/java/com/sparta/template"
+  to="$dest/src/$set/java/com/sparta/$package"
+  [[ -d "$from" ]] || continue
+  mkdir -p "$to"
+  for file in "$from"/*; do
+    base="$(basename "$file")"
+    mv "$file" "$to/${base/#Template/$pascal}"
+  done
+  rmdir "$from"
+done
 
 find "$dest" -type f \( -name '*.java' -o -name '*.kts' -o -name '*.yml' -o -name '*.yaml' -o -name '*.md' \) -print0 |
   while IFS= read -r -d '' file; do
@@ -47,6 +53,9 @@ find "$dest" -type f \( -name '*.java' -o -name '*.kts' -o -name '*.yml' -o -nam
       -e "s#localhost:5432/template#localhost:5432/$db#g" \
       -e "s/^\( *\)name: template$/\1name: $name/" \
       -e "s/SPARTA template service/SPARTA $name service/g" \
+      -e "s/sparta\.template/sparta.$package/g" \
+      -e "s/install template /install $name /g" \
+      -e "s/withDatabaseName(\"template\")/withDatabaseName(\"$db\")/g" \
       "$file"
   done
 sed -i -e "s/^  name: $name$/  name: $db/" "$dest/chart/values.yaml"   # values.database.name uses _ not -

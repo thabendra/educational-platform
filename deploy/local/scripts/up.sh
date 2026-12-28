@@ -201,6 +201,22 @@ service_secrets() {
 }
 step "service secrets" service_secrets
 
+# Account's signing key set (ACC-01), mounted into its pods as a file. Made once by scripts/ops/jwt-keys.py and never
+# overwritten here, so tokens stay valid across reruns; scripts/ops/rotate-jwt-key.sh local rotates it. The key goes
+# from the script to the Secret through a file only this user can read, deleted at once.
+jwt_keys() {
+  k -n sparta get secret account-jwt-keys >/dev/null 2>&1 && return $SKIP
+  local py=python3 file
+  is_windows && py=python
+  file="$(umask 077 && mktemp)"
+  if ! "$py" "$ROOT/scripts/ops/jwt-keys.py" init >"$file"; then rm -f "$file"; return 1; fi
+  k -n sparta create secret generic account-jwt-keys --from-file=keys.json="$(is_windows && cygpath -m "$file" || echo "$file")" >/dev/null
+  local rc=$?
+  rm -f "$file"
+  [ "$rc" = 0 ] && k -n sparta label secret account-jwt-keys app.kubernetes.io/part-of=sparta >/dev/null
+}
+step "account signing keys" jwt_keys
+
 # ── 9. Local registry: pods pull localhost:5001/<svc>@sha256:... from sparta-registry. ──────────
 connect_registry() {
   local node changed=0 dir=/etc/containerd/certs.d/localhost:5001
