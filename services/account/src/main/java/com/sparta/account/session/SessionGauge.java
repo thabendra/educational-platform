@@ -30,25 +30,25 @@ import org.springframework.stereotype.Component;
 public class SessionGauge implements SmartLifecycle {
 
     static final String GAUGE = "account.sessions.active";
-    static final Duration EVERY = Duration.ofSeconds(60);
+    static final Duration COUNT_PERIOD = Duration.ofSeconds(60);
     /** SCAN's batch size: a hint to Redis of how many keys to look at per call. */
     static final int BATCH = 1000;
 
     private static final Logger log = LoggerFactory.getLogger(SessionGauge.class);
 
     private final StringRedisTemplate redis;
-    private final Duration every;
+    private final Duration period;
     private final AtomicLong sessions = new AtomicLong();
     private ScheduledExecutorService timer;
 
     @Autowired
     public SessionGauge(StringRedisTemplate redis, MeterRegistry meters) {
-        this(redis, meters, EVERY);
+        this(redis, meters, COUNT_PERIOD);
     }
 
-    SessionGauge(StringRedisTemplate redis, MeterRegistry meters, Duration every) {
+    SessionGauge(StringRedisTemplate redis, MeterRegistry meters, Duration period) {
         this.redis = redis;
-        this.every = every;
+        this.period = period;
         Gauge.builder(GAUGE, sessions, AtomicLong::get)
                 .description("Sessions in Account Redis, counted every 60 s (approximate)").register(meters);
     }
@@ -75,7 +75,7 @@ public class SessionGauge implements SmartLifecycle {
     public synchronized void start() {
         timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("session-gauge")
                 .factory());
-        timer.scheduleWithFixedDelay(this::count, 0, every.toMillis(), TimeUnit.MILLISECONDS);
+        timer.scheduleWithFixedDelay(this::count, 0, period.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     @Override
