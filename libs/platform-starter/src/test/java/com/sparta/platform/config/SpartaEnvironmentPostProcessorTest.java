@@ -174,6 +174,22 @@ class SpartaEnvironmentPostProcessorTest {
         assertThat(env.getProperty("spring.grpc.server.enabled")).isEqualTo("false");
         assertThat(env.getProperty("spring.flyway.enabled")).isEqualTo("true");
         assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("none");
+        for (String client : List.of("ses", "sns", "sqs", "s3")) {   // the Job has no AWS settings (ACC-03)
+            assertThat(env.getProperty("spring.cloud.aws." + client + ".enabled")).as(client).isEqualTo("false");
+        }
+    }
+
+    @Test
+    void gettingARedisConnectionHasTheConnectTimeout() {   // each command's 200 ms: SpartaDataConfiguration
+        var env = environment(Map.of());
+        assertThat(env.getProperty("spring.data.redis.timeout")).isEqualTo("2000ms");
+        assertThat(env.getProperty("spring.data.redis.connect-timeout")).isEqualTo("2000ms");
+    }
+
+    @Test
+    void outsideMigrateOnlyModeTheAwsClientsAreLeftAlone() {
+        var env = environment(Map.of());
+        assertThat(env.getProperty("spring.cloud.aws.ses.enabled")).isNull();
     }
 
     @Test

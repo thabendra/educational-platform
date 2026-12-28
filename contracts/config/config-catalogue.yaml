@@ -93,6 +93,11 @@ settings:
       unit: ms
       env: SPARTA_SERVICE_REDIS_COMMAND_TIMEOUT_MS
       source: PLT-01, §6.2
+    service.redis-connect-timeout-ms:
+      default: 2000
+      unit: ms
+      env: SPARTA_SERVICE_REDIS_CONNECT_TIMEOUT_MS
+      source: PLT-01 (as db-connect-timeout-ms); ACC-03, found on kind (the first connection, with its password, took over 200 ms)
     outbox.poll-interval-ms:
       default: 200
       unit: ms

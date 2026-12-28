@@ -32,16 +32,21 @@ Every service reads the shared `sparta.service.*` settings (ports, timeouts, poo
 `contracts/config/config-catalogue.yaml`. Its own settings live under `sparta.account.*` in the
 same catalogue and are read with `@ConfigurationProperties("sparta.account")`.
 
-| Setting | Environment variable | Default | Used for |
-|---------|----------------------|---------|----------|
-| —       | —                    | —       | —        |
+The catalogue names each one and its environment variable. Sign-up (ACC-03) reads `sparta.account.password.*`
+(lengths, Argon2id cost), `name.max-length`, `username.pattern`, `code.*` (length, life, cooldown, per hour,
+resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMAIL_FROM`, the verified SES sender
+of the code emails: without it Account does not start.
 
-Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`.
+Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`,
+`SPRING_DATA_REDIS_PASSWORD`.
 
 ## Contracts it serves and calls
 
-- Serves: `grpc.health.v1` Health/Check; add the REST, gRPC and event contracts from `contracts/`.
-- Calls: none yet.
+- Serves: `grpc.health.v1` Health/Check; `GET /.well-known/jwks.json` (ACC-01); `POST /v1/signups` (ACC-03,
+  `contracts/openapi/account-api.yaml#startSignup`).
+- Uses: its PostgreSQL (`users`), its own Redis (pending sign-ups, codes, username holds: the Lua scripts in
+  `src/main/resources/redis/`) and SES (the code email; LocalStack on kind).
+- Calls: no other service.
 
 ## Owner
 

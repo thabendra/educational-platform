@@ -1,10 +1,13 @@
 package com.sparta.platform.data;
 
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 import com.sparta.platform.config.SpartaEnvironmentPostProcessor;
 import com.sparta.platform.config.SpartaServiceProperties;
 import com.zaxxer.hikari.HikariDataSource;
+
+import io.lettuce.core.TimeoutOptions;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,12 +18,13 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.data.redis.autoconfigure.LettuceClientOptionsBuilderCustomizer;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Database rules for services that have a database (PLT-01). The pool size, connect timeout and
+ * Database and Redis rules for services that have them (PLT-01). The pool size, connect timeouts and
  * statement timeout themselves are set as properties by SpartaEnvironmentPostProcessor.
  */
 @AutoConfiguration
@@ -59,6 +63,23 @@ public class SpartaDataConfiguration {
                     return bean;
                 }
             };
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({TimeoutOptions.class, LettuceClientOptionsBuilderCustomizer.class})
+    static class Redis {
+
+        /**
+         * Every Redis command gives up after shared.service.redis-command-timeout-ms (503, never a long wait).
+         * Getting the connection has the longer spring.data.redis.timeout (the connect timeout), so a cold start
+         * does not fail the first request.
+         */
+        @Bean
+        LettuceClientOptionsBuilderCustomizer spartaRedisCommandTimeout(
+                ObjectProvider<SpartaServiceProperties> settings) {
+            return options -> options.timeoutOptions(
+                    TimeoutOptions.enabled(Duration.ofMillis(settings.getObject().redisCommandTimeoutMs())));
         }
     }
 

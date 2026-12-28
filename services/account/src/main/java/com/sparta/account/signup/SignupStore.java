@@ -1,0 +1,125 @@
+package com.sparta.account.signup;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.stereotype.Component;
+
+/**
+ * The pending sign-ups in Account Redis (ACC-03, §8.6), through the Lua scripts in resources/redis: each is one
+ * atomic step. Keys put the shared part in braces (signup_email:{mia@example.test}), the hash tag of §6.2; emails
+ * and usernames are in lower case there. Nothing here logs a key: they hold emails.
+ *
+ * <p>A Redis that is down or slower than service.redis-command-timeout-ms throws, and the error handler answers
+ * 503 SERVICE_UNAVAILABLE (nothing is saved then).
+ */
+@Component
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
+public class SignupStore {
+
+    /** code_count:{email} counts the codes of one hour (FR-SU-14). */
+    static final Duration COUNT_WINDOW = Duration.ofHours(1);
+
+    @SuppressWarnings("rawtypes")   // a Lua table comes back as a List of Long and String
+    private static final RedisScript<List> SEND_CODE = script("send_code", List.class);
+    private static final RedisScript<Long> UNDO_SEND = script("undo_send", Long.class);
+    private static final RedisScript<String> HOLD_USERNAME = script("hold_username", String.class);
+    private static final RedisScript<Long> RELEASE_USERNAME = script("release_username", Long.class);
+
+    private final StringRedisTemplate redis;
+    private final Clock clock;
+    private final AccountSignupProperties.Code code;
+    private final AccountSignupProperties.Signup signup;
+
+    public SignupStore(StringRedisTemplate redis, AccountSignupProperties settings, ObjectProvider<Clock> clock) {
+        this.redis = redis;
+        this.clock = clock.getIfAvailable(Clock::systemUTC);
+        this.code = settings.code();
+        this.signup = settings.signup();
+    }
+
+    // ── the username hold (step 6) ───────────────────────────────────────────
+
+    /**
+     * Holds the username for this sign-up for signup.username-hold-sec. True when it is now held by it: it was free,
+     * or held by the current sign-up of the same email, which this one replaces. False: another sign-up holds it.
+     */
+    public boolean holdUsername(String username, String email, UUID signupId) {
+        String answer = redis.execute(HOLD_USERNAME, List.of(usernameKey(username), emailKey(email)),
+                signupId.toString(), String.valueOf(signup.usernameHoldSec()));
+        return "HELD".equals(answer);
+    }
+
+    /** Lets the hold go if this sign-up still has it; a newer holder keeps it. */
+    public void releaseUsername(String username, UUID signupId) {
+        redis.execute(RELEASE_USERNAME, List.of(usernameKey(username)), signupId.toString());
+    }
+
+    // ── the code (step 7) and its undo ───────────────────────────────────────
+
+    /**
+     * send_code: checks the cooldown and the hourly limit of the email, replaces an older sign-up of it, and stores
+     * this one with the code's hash for signup.pending-ttl-hours. Nothing changes unless the answer is Sent.
+     */
+    public SendResult sendCode(PendingSignup pending, String codeHash) {
+        Instant now = clock.instant();
+        Instant codeExpiresAt = now.plusSeconds(code.ttlSec());
+        List<?> answer = redis.execute(SEND_CODE, sendKeys(pending.signupId(), pending.email()),
+                pending.signupId().toString(), String.valueOf(Duration.ofHours(signup.pendingTtlHours()).toSeconds()),
+                String.valueOf(code.resendCooldownSec()), String.valueOf(code.perEmailPerHour()),
+                String.valueOf(COUNT_WINDOW.toSeconds()), pending.firstName(), pending.lastName(), pending.username(),
+                pending.email(), pending.passwordHash(), codeHash, String.valueOf(codeExpiresAt.toEpochMilli()),
+                String.valueOf(now.toEpochMilli()));
+        if (answer == null || answer.size() != 2) {
+            throw new IllegalStateException("send_code gave no answer");
+        }
+        int number = ((Number) answer.get(1)).intValue();
+        return switch (String.valueOf(answer.get(0))) {
+            case "OK" -> new SendResult.Sent(number);
+            case "COOLDOWN" -> new SendResult.TooSoon(number);
+            case "LIMIT" -> new SendResult.Limit(number);
+            default -> throw new IllegalStateException("send_code answered " + answer.get(0));
+        };
+    }
+
+    /** undo_send: the email could not be sent; the new sign-up goes and the send is given back to the limits. */
+    public void undoSend(UUID signupId, String email) {
+        redis.execute(UNDO_SEND, sendKeys(signupId, email), signupId.toString());
+    }
+
+    // ── keys ─────────────────────────────────────────────────────────────────
+
+    static String signupKey(UUID signupId) {
+        return "signup:{" + signupId + "}";
+    }
+
+    static String emailKey(String email) {
+        return "signup_email:{" + lower(email) + "}";
+    }
+
+    static String usernameKey(String username) {
+        return "username:{" + lower(username) + "}";
+    }
+
+    private static List<String> sendKeys(UUID signupId, String email) {
+        String e = lower(email);
+        return List.of(signupKey(signupId), emailKey(email), "code_cooldown:{" + e + "}", "code_count:{" + e + "}");
+    }
+
+    private static String lower(String text) {
+        return text.toLowerCase(Locale.ROOT);
+    }
+
+    private static <T> RedisScript<T> script(String name, Class<T> type) {
+        return RedisScript.of(new ClassPathResource("redis/" + name + ".lua"), type);
+    }
+}

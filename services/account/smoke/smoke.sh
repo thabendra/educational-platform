@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01, the JWKS).
+# Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
+# start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -68,6 +69,63 @@ if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"NOT_FOUND"'* ]]; then
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 404 with '\"code\":\"NOT_FOUND\"'; body: ${BODY:0:300}"
+fi
+
+# 5-7. Start sign-up (ACC-03): Account Redis, the users table (V1, V2) and SES in LocalStack together. A new
+#      address each run, so runs never share a cooldown; the pending sign-up simply ends after 24 h.
+EMAIL="smoke-${ID:0:8}@example.test"
+KEY="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || python -c 'import uuid; print(uuid.uuid4())')"
+SIGNUP="{\"firstName\":\"Smoke\",\"lastName\":\"Test\",\"username\":\"smoke_${ID:0:8}\",\"email\":\"$EMAIL\",
+\"password\":\"Smoke1234\",\"passwordConfirm\":\"Smoke1234\"}"
+SES="${LOCALSTACK_URL:-http://localhost:4566}/_aws/ses"   # up.sh publishes LocalStack there
+
+# post_signup: sets STATUS and BODY for POST /v1/signups with the same body and Idempotency-Key.
+post_signup() {
+  STATUS="$(curl -sS -m 15 -X POST -H "X-Request-Id: $ID" -H "Idempotency-Key: $KEY" \
+    -H 'Content-Type: application/json' -d "$SIGNUP" -o "$TMP/body" -w '%{http_code}' "$BASE/v1/signups" \
+    2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+# emails_to: how many emails LocalStack's SES has sent to $EMAIL, and the last code (6 digits) in them.
+emails_to() {
+  local all
+  all="$(curl -sS -m 10 "$SES" 2>/dev/null)"
+  SENT="$(grep -o "\"ToAddresses\": *\[\"$EMAIL\"\]" <<<"$all" | wc -l | tr -d ' ')"
+  CODE="$(tr -d '\n' <<<"$all" | grep -o "\"ToAddresses\": *\[\"$EMAIL\"\][^}]*}[^}]*code is [0-9]\{6\}" \
+    | grep -o 'code is [0-9]\{6\}' | tail -1 | grep -o '[0-9]\{6\}')"
+}
+
+post_signup
+name="POST /v1/signups is 202 with a signupId and the masked email"
+if [ "$STATUS" = 202 ] && [[ "$BODY" == *'"signupId":"'* && "$BODY" == *'"emailMasked":"s****@example.test"'* ]]; then
+  ok "$name"
+  FIRST="$BODY"
+else
+  bad "$name" "HTTP $STATUS, wanted 202; body: ${BODY:0:300}"
+  FIRST=""
+fi
+
+name="the code arrives in LocalStack SES: one email with a 6-digit code"
+for _ in 1 2 3 4 5; do
+  emails_to
+  [ "$SENT" -ge 1 ] && break
+  sleep 2
+done
+if [ "$SENT" = 1 ] && [ -n "$CODE" ]; then
+  ok "$name"
+else
+  bad "$name" "$SENT emails to the smoke address, code '${CODE}'; is SES at $SES?"
+fi
+
+post_signup
+emails_to
+name="the same Idempotency-Key again: the same 202 and still one email"
+if [ "$STATUS" = 202 ] && [ -n "$FIRST" ] && [ "$BODY" = "$FIRST" ] && [ "$SENT" = 1 ]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, same body: $([ "$BODY" = "$FIRST" ] && echo yes || echo no), $SENT emails"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }

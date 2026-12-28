@@ -11,14 +11,22 @@ dependencies {
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.spring.boot.starter.data.redis) // Account Redis: pending sign-ups and codes (ACC-03)
     implementation(libs.flyway.postgresql)
     implementation(libs.nimbus.jose.jwt)                // signs access tokens, reads and publishes the JWKs (ACC-01)
+    implementation(libs.spring.cloud.aws.starter.ses)   // the code email (ACC-03); LocalStack on kind
+    implementation(libs.resilience4j.circuitbreaker)    //   and its circuit breaker
+    implementation(libs.spring.security.crypto)         // Argon2id password hashes (ACC-03): the encoder only,
+    runtimeOnly(libs.bcprov)                            //   not Spring Security's web filters; BouncyCastle computes it
+    compileOnly(libs.lombok)                            // getters made while compiling; not in the image
+    annotationProcessor(libs.lombok)
     runtimeOnly(libs.postgresql)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
     testImplementation(libs.spring.boot.testcontainers)
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
+    testImplementation(libs.testcontainers.localstack)  // SES
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
     testImplementation(libs.json.schema.validator)      // replies checked against the contract's schemas

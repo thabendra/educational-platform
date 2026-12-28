@@ -1,16 +1,22 @@
 package com.sparta.account;
 
 import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.equalTo;
 
+import java.time.Duration;
+
 import com.sparta.account.jwt.TestKeys;
+import com.sparta.account.signup.AccountSignupProperties;
 import com.sparta.platform.testing.ErrorSchema;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -41,6 +47,12 @@ class AccountApplicationTest {
     @LocalManagementPort
     int managementPort;
 
+    @Autowired
+    AccountSignupProperties signup;
+
+    @Autowired
+    Environment environment;
+
     @Test
     void startsAndIsReady() {
         given().port(managementPort).get("/actuator/health/readiness").then().statusCode(200)
@@ -53,5 +65,24 @@ class AccountApplicationTest {
                 .header("Cache-Control", "no-store")
                 .body("error.code", equalTo("NOT_FOUND")).extract().asString();
         ErrorSchema.assertValid(body);
+    }
+
+    @Test
+    void theSignupSettingsAreTheCataloguesDefaults() {   // contracts/config/config-catalogue.yaml, ACC-03
+        assertThat(signup.password().minLength()).isEqualTo(8);
+        assertThat(signup.password().maxLength()).isEqualTo(128);
+        assertThat(signup.password().argon2()).isEqualTo(new AccountSignupProperties.Argon2(19456, 2, 1));
+        assertThat(signup.name().maxLength()).isEqualTo(50);
+        assertThat(signup.username().pattern()).isEqualTo("^[A-Za-z0-9_]{3,30}$");
+        assertThat(signup.code()).isEqualTo(new AccountSignupProperties.Code(6, 600, 60, 5, 5));
+        assertThat(signup.signup()).isEqualTo(new AccountSignupProperties.Signup(24, 600));
+    }
+
+    @Test
+    void gettingARedisConnectionMayTakeTheConnectTimeout() {   // service.redis-connect-timeout-ms
+        // Getting the connection may take longer (ACC-03 on kind: the first sign-up after start-up got 503); each
+        // command still gives up after 200 ms, through Lettuce's TimeoutOptions (SignupApiTest checks it on Redis).
+        assertThat(environment.getProperty("spring.data.redis.timeout", Duration.class)).hasMillis(2000);
+        assertThat(environment.getProperty("spring.data.redis.connect-timeout", Duration.class)).hasMillis(2000);
     }
 }

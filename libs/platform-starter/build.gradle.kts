@@ -44,6 +44,7 @@ dependencies {
     testImplementation(libs.jakarta.persistence.api)
     testImplementation(libs.postgresql)
     testImplementation(libs.grpc.inprocess)
+    testImplementation(libs.spring.boot.starter.data.redis)   // the Redis command timeout (ACC-03)
     testImplementation(libs.graphql.java)       // CON-03 AC-5: one error through a real GraphQL schema
     testImplementation(libs.json.schema.validator)
     testImplementation(libs.flyway.postgresql)   // plain Flyway: MigrationUpgrade's out-of-order guard (CON-04)

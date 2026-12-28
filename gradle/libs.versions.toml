@@ -28,6 +28,8 @@ junit = "6.0.3"                       # build-logic tests; same as Spring Boot's
 sonarqube-plugin = "7.6.0.18749"           # SonarQube scan (PLT-09, NFR-MA-11, A-33)
 jacoco = "0.8.16"                     # coverage gate (PLT-09, NFR-MA-10); 0.8.14+ reads Java 25 classes
 nimbus-jose-jwt = "10.11.1"            # Account signs access tokens (ACC-01); not in the Spring Boot BOM
+lombok = "1.18.48"                     # Account's entity getters (ACC-03); 1.18.40+ reads Java 25
+bouncycastle = "1.87"                  # Argon2id for Account's password hashes (ACC-03); not in the Spring Boot BOM
 
 [libraries]
 # Gradle plugins, used by build-logic
@@ -98,6 +100,9 @@ httpcore5 = { module = "org.apache.httpcomponents.core5:httpcore5", version.ref 
 httpcore5-h2 = { module = "org.apache.httpcomponents.core5:httpcore5-h2", version.ref = "httpcore5" }
 uuid-creator = { module = "com.github.f4b6a3:uuid-creator", version.ref = "uuid-creator" }
 nimbus-jose-jwt = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbus-jose-jwt" }
+lombok = { module = "org.projectlombok:lombok", version.ref = "lombok" }
+spring-security-crypto = { module = "org.springframework.security:spring-security-crypto" }
+bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
 resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker", version.ref = "resilience4j" }
 resilience4j-bulkhead = { module = "io.github.resilience4j:resilience4j-bulkhead", version.ref = "resilience4j" }

@@ -9,6 +9,10 @@ import java.util.List;
 import com.sparta.account.jwt.JwksController;
 import com.sparta.account.jwt.KeySetLoader;
 import com.sparta.account.jwt.TokenIssuer;
+import com.sparta.account.signup.CodeEmail;
+import com.sparta.account.signup.SignupController;
+import com.sparta.account.signup.SignupService;
+import com.sparta.account.signup.SignupStore;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,10 +22,14 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import software.amazon.awssdk.services.ses.SesClient;
+
 /**
  * The chart's Flyway Job (SPARTA_MIGRATE_ONLY=true) starts Account without the signing key set: it is mounted into
  * Account's pods only. The migration runs and the process exits, with none of the JWT parts (ACC-01; found on kind,
- * where the Job failed with "the signing key set ... can't be read").
+ * where the Job failed with "the signing key set ... can't be read"), and none of sign-up's parts or AWS clients either
+ * (ACC-03; found on kind, where the Job failed with "Unable to load region"): the Job has no AWS settings and never
+ * calls AWS. The test-only AWS region and email sender are blanked here, so this starts like the real Job.
  */
 @Testcontainers
 class MigrateOnlyTest {
@@ -33,13 +41,14 @@ class MigrateOnlyTest {
     Path dir;
 
     @Test
-    void theFlywayJobRunsWithoutTheSigningKeys() {
-        List<Class<?>> jwtBeans = new ArrayList<>();
+    void theFlywayJobRunsWithoutTheSigningKeysOrAws() {
+        List<Class<?>> appBeans = new ArrayList<>();
         SpringApplication app = new SpringApplication(AccountApplication.class);
         app.addListeners((ApplicationStartedEvent started) -> {   // before the migrate-only runner closes the context
-            for (Class<?> type : List.of(KeySetLoader.class, TokenIssuer.class, JwksController.class)) {
+            for (Class<?> type : List.of(KeySetLoader.class, TokenIssuer.class, JwksController.class,
+                    SignupController.class, SignupService.class, CodeEmail.class, SignupStore.class, SesClient.class)) {
                 if (started.getApplicationContext().getBeanNamesForType(type).length > 0) {
-                    jwtBeans.add(type);
+                    appBeans.add(type);
                 }
             }
         });
@@ -47,11 +56,14 @@ class MigrateOnlyTest {
         var context = app.run(
                 "--sparta.migrate-only=true",
                 "--sparta.account.jwt.key-set-file=" + dir.resolve("no-such-keys.json"),
+                "--spring.cloud.aws.region.static=",   // the Job has no AWS settings
+                "--spring.cloud.aws.endpoint=",
+                "--sparta.email.from=",
                 "--spring.datasource.url=" + db.getJdbcUrl(),
                 "--spring.datasource.username=" + db.getUsername(),
                 "--SPRING_DATASOURCE_PASSWORD=" + db.getPassword());
 
-        assertThat(jwtBeans).isEmpty();
+        assertThat(appBeans).isEmpty();
         assertThat(context.isActive()).as("the process exits after the migration").isFalse();
     }
 }
