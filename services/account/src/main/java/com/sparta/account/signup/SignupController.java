@@ -2,6 +2,7 @@ package com.sparta.account.signup;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -19,9 +20,11 @@ import com.sparta.platform.conventions.Idempotent;
 public class SignupController {
 
     private final SignupService signups;
+    private final ResendService resends;
 
-    public SignupController(SignupService signups) {
+    public SignupController(SignupService signups, ResendService resends) {
         this.signups = signups;
+        this.resends = resends;
     }
 
     @PostMapping("/v1/signups")
@@ -29,5 +32,12 @@ public class SignupController {
     @Idempotent(scope = "account.startSignup", store = Idempotent.Store.REDIS)
     public CodeSent startSignup(@RequestBody SignupRequest body) {
         return signups.start(body);
+    }
+
+    /** No body; not idempotent: each accepted resend sends a code, and the 60 s cooldown limits them (ACC-05). */
+    @PostMapping("/v1/signups/{signupId}/resend")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public CodeSent resendSignupCode(@PathVariable String signupId) {
+        return resends.resend(signupId);
     }
 }
