@@ -222,6 +222,39 @@ class TestCoverageTest(unittest.TestCase):
             "VID-98: contract openapi/missing.yaml does not exist (sparta-spec/backend/04-video/VID-98-typo.yml)",
         ], self.problems())
 
+    def test_a_security_scheme_or_a_channel_must_exist_but_needs_no_test(self):   # GW-02's pointers
+        self.write("contracts/openapi/common.yaml", """
+            openapi: 3.1.0
+            components:
+              securitySchemes:
+                bearerAuth: {type: http, scheme: bearer}
+            """)
+        self.write("contracts/asyncapi/notification-sse.yaml", """
+            asyncapi: 3.0.0
+            channels:
+              stream: {address: /v1/notifications/stream}
+            """)
+        self.write("sparta-spec/backend/04-video/VID-97-parts.yml", """
+            id: VID-97
+            api:
+              external:
+                - {contract: openapi/common.yaml, operation: "securitySchemes.bearerAuth"}
+                - {contract: openapi/common.yaml, operation: "securitySchemes.bearerAuht"}
+              realtime:
+                - {contract: asyncapi/notification-sse.yaml, message: "stream (its opening: bearer at the gateway)"}
+                - {contract: asyncapi/notification-sse.yaml, message: "streem"}
+            """)
+        self.write("status/specs-done.txt", "VID-97\n")
+        self.given_tests("")
+        rows, problems = tc.check(self.root, "video")
+        self.assertEqual([], rows)   # no row: a part is not an operation of its own
+        self.assertEqual([
+            "VID-97: `securitySchemes.bearerAuht` is not in contracts/openapi/common.yaml "
+            "(sparta-spec/backend/04-video/VID-97-parts.yml)",
+            "VID-97: `streem` is not in contracts/asyncapi/notification-sse.yaml "
+            "(sparta-spec/backend/04-video/VID-97-parts.yml)",
+        ], problems)
+
     def test_a_service_without_specs_has_nothing_to_check(self):
         self.assertEqual(([], []), tc.check(self.root, "hello"))
         self.assertIn("No contract operations", tc.report("hello", [], [], False))

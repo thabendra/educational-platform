@@ -17,7 +17,9 @@ What must exist in services/<service>/src/test:
 An api.external entry with access_by: <spec> needs only the @ApiTest: that spec owns the access tests (GW-01 routes
 every operation; the token checks are GW-02's).
 Operation ids are the specs' own strings: startSignup, Mutation.startUpload, VideoService/GetWatchVideo,
-account.created. A spec naming an operation that is not in its contract fails too.
+account.created. A spec naming an operation that is not in its contract fails too. A spec may also point at a part of
+a contract that is no operation: an OpenAPI security scheme (securitySchemes.bearerAuth) or an AsyncAPI channel
+(stream). It must exist, and needs no test of its own (the operations that use it have theirs).
 Exit code 1 when anything is missing; the report is Markdown (for the GitHub job summary).
 """
 import argparse
@@ -42,6 +44,7 @@ class Contracts:
     def __init__(self, root):
         self.root = os.path.join(root, "contracts")
         self._cache = {}
+        self._parts = {}
         self.graphql_roles = self._graphql_role_enum()
 
     def operations(self, contract):
@@ -64,6 +67,22 @@ class Contracts:
             else:
                 self._cache[contract] = self._openapi(path)
         return self._cache[contract]
+
+    def parts(self, contract):
+        """The names of a contract's parts that are no operation: securitySchemes.<name> of an OpenAPI file, the
+        channels of an AsyncAPI file. Empty for other contracts and for a file that doesn't exist."""
+        if contract not in self._parts:
+            path = os.path.join(self.root, contract)
+            found = set()
+            if os.path.isfile(path) and contract.startswith(("openapi/", "asyncapi/")):
+                doc = yaml.safe_load(_read(path)) or {}
+                if contract.startswith("openapi/"):
+                    schemes = (doc.get("components") or {}).get("securitySchemes") or {}
+                    found = {"securitySchemes." + name for name in schemes}
+                else:
+                    found = set(doc.get("channels") or {})
+            self._parts[contract] = found
+        return self._parts[contract]
 
     @staticmethod
     def _openapi(path):
@@ -244,6 +263,8 @@ def check(root, service, all_specs=False):
             if known is None:
                 problems.append(f"{spec_id}: contract {contract} does not exist ({file})")
                 continue
+            if op not in known and op in contracts.parts(contract):
+                continue   # a security scheme or a channel: it exists, and the operations using it are tested
             if op not in known:
                 problems.append(f"{spec_id}: `{op}` is not in contracts/{contract} ({file})")
                 continue
