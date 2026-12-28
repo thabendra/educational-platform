@@ -23,9 +23,10 @@ secretKeys: []
 secrets:
   mode: local         # local (kind) or aws
 
-# No database. Redis (gateway-redis) comes with the rate limits (GW-03).
+# No database. Gateway Redis holds the rate-limit counters of every pod (GW-03): sparta-redis-gateway on kind,
+# its Secret gateway-redis (deploy/local/scripts/up.sh). Unreachable, each pod limits in its own memory.
 redis:
-  enabled: false
+  enabled: true
 
 otel:
   endpoint: ""        # the collector address comes with PLT-08

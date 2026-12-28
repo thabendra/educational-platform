@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The gateway's smoke tests (PLT-09 step 7), through the cluster's one Ingress like a user (GW-01).
 # Run by deploy/ci/service-smoke.sh after the gateway is deployed on kind; exits 1 when a check fails.
-# The routes and their checks come with GW-01's next steps; this checks the way in.
+# The way in (GW-01), the token check (GW-02) and the rate limits (GW-03).
 #
 #   services/gateway/smoke/smoke.sh [base URL]      default http://localhost:8080 (the kind ingress)
 set -u
@@ -40,5 +40,24 @@ check "a bearer route with a bad token is 401 invalid_token" 401 'WWW-Authentica
   -d '{}' "$BASE/v1/graphql"
 check "the refusal is the shared error format" 401 '"code":"AUTH_REQUIRED"' \
   -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/graphql"
+
+# GW-03: the rate limits. Login's limit is 20 per IP a minute (account.login.per-ip-per-min); the gateway says it on
+# whatever Account answers an empty body, so only the headers are checked.
+headers="$(curl -sS -m 10 -o /dev/null -D - -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/auth/login")"
+if [[ "$headers" == *$'RateLimit-Limit: 20\r'* ]] && [[ "$headers" == *'RateLimit-Remaining: '* ]]; then
+  echo "✅ a limited route says its limit and what is left"
+else
+  echo "❌ a limited route says its limit and what is left: headers: ${headers:0:500}"
+  FAILED=$((FAILED + 1))
+fi
+# 10 sign-up starts from one IP a minute (account.signup.per-ip-per-min); the 11th never reaches Account. An empty
+# body: Account refuses it, no email is sent. A rerun within the minute is refused from the first: the same result.
+for _ in $(seq 10); do
+  curl -sS -m 10 -o /dev/null -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/signups" || true
+done
+check "the 11th sign-up start from one IP in a minute is 429, Retry-After" 429 'Retry-After:' \
+  -i -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/signups"
+check "the refusal is RATE_LIMITED" 429 '"code":"RATE_LIMITED"' \
+  -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/signups"
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }
