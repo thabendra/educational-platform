@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
     implementation(libs.nimbus.jose.jwt)                // signs access tokens, reads and publishes the JWKs (ACC-01)
+    compileOnly(libs.lombok)                            // getters made while compiling; not in the image
+    annotationProcessor(libs.lombok)
     runtimeOnly(libs.postgresql)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)

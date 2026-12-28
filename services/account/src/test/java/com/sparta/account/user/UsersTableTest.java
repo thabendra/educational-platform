@@ -1,0 +1,210 @@
+package com.sparta.account.user;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.sql.Timestamp;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import com.sparta.account.jwt.Role;
+import com.sparta.account.jwt.TestKeys;
+import com.sparta.platform.core.id.Ids;
+
+/** ACC-03's users table (V1, V2) on a real PostgreSQL, and the lookups sign-up makes. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
+        "spring.flyway.enabled=true",   // stands in for the migration Job
+        "spring.grpc.server.port=0",
+        "SPRING_DATASOURCE_PASSWORD=set-by-service-connection",
+})
+@Testcontainers
+class UsersTableTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer db = new PostgreSQLContainer("postgres:17-alpine");
+
+    @DynamicPropertySource
+    static void signingKeys(DynamicPropertyRegistry registry) {
+        registry.add("sparta.account.jwt.key-set-file", TestKeys::keySetFile);
+    }
+
+    @Autowired
+    JdbcTemplate sql;
+
+    @Autowired
+    UserRepository users;
+
+    @BeforeEach
+    void empty() {
+        sql.update("DELETE FROM users");
+    }
+
+    // ── the lookups of sign-up ────────────────────────────────────────────────
+
+    @Test
+    void anEmailIsTakenIgnoringCapitalLetters() {
+        customer("John.Smith@Example.test", "john_1");
+
+        assertThat(users.emailTaken("john.smith@example.test")).isTrue();
+        assertThat(users.emailTaken("JOHN.SMITH@EXAMPLE.TEST")).isTrue();
+        assertThat(users.emailTaken("other@example.test")).isFalse();
+    }
+
+    @Test
+    void aUsernameIsTakenIgnoringCapitalLetters() {   // AC-2's lookup: "john_1" exists, "John_1" is taken
+        customer("a@example.test", "john_1");
+
+        assertThat(users.usernameTaken("John_1")).isTrue();
+        assertThat(users.usernameTaken("JOHN_1")).isTrue();
+        assertThat(users.usernameTaken("john_2")).isFalse();
+    }
+
+    @Test
+    void aRemovedAccountsEmailStaysTaken() {   // CR-10: a removed vendor's email is still reserved
+        insert(Ids.newId(), "VENDOR", "REMOVED", "gone@example.test", null, null, null, "Gone Films");
+
+        assertThat(users.emailTaken("Gone@Example.test")).isTrue();
+    }
+
+    @Test
+    void theLookupsUseTheUniqueIndexes() {   // not a scan of every account
+        for (int i = 0; i < 50; i++) {
+            customer("user" + i + "@example.test", "user_" + i);
+        }
+        sql.execute("ANALYZE users");
+        sql.execute("SET enable_seqscan = off");
+        try {
+            assertThat(plan("SELECT 1 FROM users WHERE lower(email) = lower('USER7@example.test')"))
+                    .contains("users_email_uk");
+            assertThat(plan("SELECT 1 FROM users WHERE lower(username) = lower('User_7')"))
+                    .contains("users_username_uk");
+        } finally {
+            sql.execute("RESET enable_seqscan");
+        }
+    }
+
+    @Test
+    void aRowLoadsWithItsRoleStatusAndFields() {
+        UUID id = customer("Mia@Example.test", "Mia_K");
+
+        User user = users.findById(id).orElseThrow();
+
+        assertThat(user.getRole()).isEqualTo(Role.CUSTOMER);
+        assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(user.getEmail()).isEqualTo("Mia@Example.test");   // kept as typed
+        assertThat(user.getUsername()).isEqualTo("Mia_K");
+        assertThat(user.getFirstName()).isEqualTo("Mia");
+        assertThat(user.getCreatedAt()).isNotNull();
+        assertThat(user.getVersion()).isZero();
+        assertThat(user.toString()).doesNotContain("Mia@Example.test").doesNotContain("argon2");
+    }
+
+    // ── what the table refuses ────────────────────────────────────────────────
+
+    @Test
+    void twoAccountsCantShareAnEmailEvenInOtherCapitals() {   // NFR-DI-01
+        customer("same@example.test", "first_one");
+
+        assertThatThrownBy(() -> customer("SAME@example.test", "second_one"))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("users_email_uk");
+    }
+
+    @Test
+    void twoAccountsCantShareAUsernameEvenInOtherCapitals() {
+        customer("a@example.test", "john_1");
+
+        assertThatThrownBy(() -> customer("b@example.test", "John_1"))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("users_username_uk");
+    }
+
+    @Test
+    void twoVendorsCantShareAVendorNameButManyAccountsHaveNoUsername() {
+        insert(Ids.newId(), "VENDOR", "ACTIVE", "v1@example.test", null, null, null, "Blue Films");
+        insert(Ids.newId(), "SUPER_ADMIN", "ACTIVE", "admin@example.test", null, null, null, null);
+
+        assertThatThrownBy(() -> insert(Ids.newId(), "VENDOR", "ACTIVE", "v2@example.test", null, null, null,
+                "BLUE films")).isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("users_vendor_name_uk");
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "ADMIN,       ACTIVE,  u1, Ann, Lee, -,     users_role_ck",
+            "CUSTOMER,    DELETED, u1, Ann, Lee, -,     users_status_ck",
+            "CUSTOMER,    ACTIVE,  -,  Ann, Lee, -,     users_customer_fields_ck",
+            "CUSTOMER,    ACTIVE,  u1, -,   Lee, -,     users_customer_fields_ck",
+            "CUSTOMER,    ACTIVE,  u1, Ann, -,   -,     users_customer_fields_ck",
+            "VENDOR,      ACTIVE,  -,  -,   -,   -,     users_vendor_fields_ck",
+    })
+    void theChecksRefuseABadRow(String role, String status, String username, String first, String last, String vendor,
+            String check) {
+        assertThatThrownBy(() -> insert(Ids.newId(), role, status, "x@example.test", username, first, last, vendor))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining(check);
+    }
+
+    @Test
+    void aNegativeVersionIsRefused() {
+        assertThatThrownBy(() -> sql.update("INSERT INTO users (id, role, status, email, vendor_name, version) "
+                + "VALUES (?, 'VENDOR', 'ACTIVE', 'v@example.test', 'V', -1)", Ids.newId()))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("users_version_ck");
+    }
+
+    @Test
+    void theColumnLengthsAreTheSpecs() {
+        assertThat(sql.queryForList("SELECT column_name || ':' || coalesce(character_maximum_length, 0) "
+                + "FROM information_schema.columns WHERE table_name = 'users' AND data_type = 'character varying' "
+                + "ORDER BY column_name", String.class)).containsExactly("email:254", "first_name:50", "last_name:50",
+                "password_hash:255", "role:16", "status:16", "suspension_reason:500", "username:30", "vendor_name:50");
+    }
+
+    // ── the trigger (V2) ──────────────────────────────────────────────────────
+
+    @Test
+    void anUpdateMustRaiseTheVersionAndSetsUpdatedAt() {
+        UUID id = customer("t@example.test", "trigger_1");
+        Timestamp before = sql.queryForObject("SELECT updated_at FROM users WHERE id = ?", Timestamp.class, id);
+
+        assertThatThrownBy(() -> sql.update("UPDATE users SET last_login_at = now() WHERE id = ?", id))
+                .hasMessageContaining("version not raised on users");
+
+        sql.update("UPDATE users SET last_login_at = now(), version = version + 1 WHERE id = ?", id);
+        Timestamp after = sql.queryForObject("SELECT updated_at FROM users WHERE id = ?", Timestamp.class, id);
+        assertThat(after).isAfter(before);
+    }
+
+    // ── helpers ───────────────────────────────────────────────────────────────
+
+    private UUID customer(String email, String username) {
+        UUID id = Ids.newId();
+        insert(id, "CUSTOMER", "ACTIVE", email, username, "Mia", "Kim", null);
+        return id;
+    }
+
+    private void insert(UUID id, String role, String status, String email, String username, String first,
+            String last, String vendor) {
+        sql.update("INSERT INTO users (id, role, status, email, username, first_name, last_name, vendor_name, "
+                + "password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", id, role, status, email, username, first, last,
+                vendor, "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA");   // a made-up hash: only its form matters
+    }
+
+    private String plan(String query) {
+        List<String> lines = sql.queryForList("EXPLAIN " + query, String.class);
+        return String.join("\n", lines);
+    }
+}
