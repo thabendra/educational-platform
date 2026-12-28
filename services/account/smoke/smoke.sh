@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh).
+# ACC-02 refresh, ACC-05 resend).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -158,6 +158,35 @@ if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"FIELD_INVALID"'* ]] && [[ "$BO
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 400 FIELD_INVALID on refreshToken; body: ${BODY:0:300}"
+fi
+
+# 10-11. Resend the code (ACC-05): resend_code in Account Redis, the users table and the error format together. Right
+#        after the start the 60 s cooldown runs, so the answer is 429 and no second email goes out.
+# post_resend <signupId>: sets STATUS and BODY for POST /v1/signups/<signupId>/resend.
+post_resend() {
+  STATUS="$(curl -sS -m 15 -X POST -H "X-Request-Id: $ID" -o "$TMP/body" -w '%{http_code}' \
+    "$BASE/v1/signups/$1/resend" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+SIGNUP_ID="$(grep -o '"signupId":"[^"]*"' <<<"$FIRST" | cut -d'"' -f4)"
+post_resend "${SIGNUP_ID:-none}"
+emails_to
+name="a resend right after the start is 429 RESEND_TOO_SOON with retryAfterSec, and no second email"
+if [ "$STATUS" = 429 ] && [[ "$BODY" == *'"code":"RESEND_TOO_SOON"'* && "$BODY" == *'"retryAfterSec":'* ]] \
+  && [ "$SENT" = 1 ]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS for sign-up '${SIGNUP_ID}', $SENT emails; body: ${BODY:0:300}"
+fi
+
+post_resend "$(cat /proc/sys/kernel/random/uuid 2>/dev/null || python -c 'import uuid; print(uuid.uuid4())')"
+name="a resend for a sign-up that does not exist is 404 SIGNUP_NOT_FOUND"
+if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"SIGNUP_NOT_FOUND"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 404 with '\"code\":\"SIGNUP_NOT_FOUND\"'; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }

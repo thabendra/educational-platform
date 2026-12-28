@@ -9,7 +9,7 @@ check tokens without calling it (§8.5).
 ## Its specs
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
-  (sessions and refresh), ACC-03 (start sign-up).
+  (sessions and refresh), ACC-03 (start sign-up), ACC-05 (resend the code).
 
 ## How to run it locally
 
@@ -46,7 +46,8 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 ## Contracts it serves and calls
 
 - Serves: `grpc.health.v1` Health/Check; `GET /.well-known/jwks.json` (ACC-01); `POST /v1/signups` (ACC-03,
-  `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`).
+  `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
+  `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`).
 - Uses: its PostgreSQL (`users`), its own Redis (pending sign-ups, codes, username holds and sessions: the Lua
   scripts in `src/main/resources/redis/`) and SES (the code email; LocalStack on kind).
 
@@ -69,6 +70,23 @@ POST /v1/auth/refresh {refreshToken: T1, active}
 - Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended}`; `account_sessions_active`, every
   pod's SCAN count of `session:*` each 60 s (take the max). Logs: `session.created` INFO, `session.reuse` WARN.
 - Calls: no other service.
+
+## Resend the sign-up code (ACC-05)
+
+```
+POST /v1/signups/{signupId}/resend   (no body, no Idempotency-Key: the 60 s cooldown limits it)
+  not a UUID / no sign-up → 404 SIGNUP_NOT_FOUND     replaced by a newer one → 410 SIGNUP_REPLACED
+  username in users → 409 USERNAME_TAKEN
+  resend_code (one Lua call): the hold held by another sign-up → 409; cooldown → 429 RESEND_TOO_SOON;
+     5 codes this hour (shared with password reset) → 429 CODE_LIMIT (retryAfterSec);
+     5 resends used → 429 CODE_LIMIT (no wait: only a new sign-up helps);
+     else the new code (only it works, 10 min, 5 tries) and the username hold renewed for 10 min
+  the email; SES down → undo_resend gives back the cooldown and the counts → 503 EMAIL_UNAVAILABLE
+  202 CodeSent {…, resendsLeft}
+```
+
+- Metric `account_signup_resend_total{result=ok|not_found|replaced|username_taken|too_soon|limited|email_down}`;
+  log `signup.code_resent` INFO (signupId, emailDomain; never the email or the code).
 
 ## Owner
 
