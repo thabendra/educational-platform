@@ -121,6 +121,9 @@ class JwksKeysTest {
         publish(K1, K2);
         await(() -> ACCOUNT.findAll(getRequestedFor(urlEqualTo(JwksKeys.PATH))).size() >= 2);
         await(() -> keys.find(K2.getKeyID()).block().isPresent());
+
+        assertThat(ACCOUNT.findAll(getRequestedFor(urlEqualTo(JwksKeys.PATH)))).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(keys.find(K2.getKeyID()).block()).isPresent();
     }
 
     @Test
