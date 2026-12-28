@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
     implementation(libs.nimbus.jose.jwt)                // signs access tokens, reads and publishes the JWKs (ACC-01)
+    implementation(libs.spring.security.crypto)         // Argon2id password hashes (ACC-03): the encoder only,
+    runtimeOnly(libs.bcprov)                            //   not Spring Security's web filters; BouncyCastle computes it
     compileOnly(libs.lombok)                            // getters made while compiling; not in the image
     annotationProcessor(libs.lombok)
     runtimeOnly(libs.postgresql)
