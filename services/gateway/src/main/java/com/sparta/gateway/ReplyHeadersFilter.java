@@ -5,6 +5,8 @@ import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.InvalidMediaTypeException;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
@@ -20,6 +22,8 @@ import reactor.core.publisher.Mono;
  *   <li>Strict-Transport-Security, X-Content-Type-Options, Referrer-Policy and Content-Security-Policy;</li>
  *   <li>no Server header. Hop-by-hop headers of a service's reply are removed by Spring Cloud Gateway
  *       (RemoveHopByHopHeadersFilter).</li>
+ *   <li>an SSE reply (text/event-stream) also gets X-Accel-Buffering: no (GW-04). Spring Cloud Gateway flushes each
+ *       event of a streaming type at once, and the reply is never compressed (server.compression is off).</li>
  * </ul>
  * X-Request-Id comes from {@link RequestIdFilter}.
  */
@@ -34,6 +38,8 @@ public class ReplyHeadersFilter implements WebFilter {
     static final String JWKS_CACHE = "public, max-age=300";
     static final String HSTS = "max-age=31536000; includeSubDomains";
     static final String CSP = "default-src 'none'; frame-ancestors 'none'";
+    /** ingress-nginx reads it from the gateway's reply and then sends each SSE event on at once (GW-04). */
+    static final String NO_BUFFERING = "X-Accel-Buffering";
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -54,5 +60,19 @@ public class ReplyHeadersFilter implements WebFilter {
         headers.set("X-Content-Type-Options", "nosniff");
         headers.set("Referrer-Policy", "no-referrer");
         headers.set("Content-Security-Policy", CSP);
+        if (isEventStream(headers)) {
+            headers.set(NO_BUFFERING, "no");
+        }
+    }
+
+    /** A Server-Sent Events reply (the notification stream): text/event-stream, whatever its parameters. */
+    static boolean isEventStream(HttpHeaders headers) {
+        MediaType type;
+        try {
+            type = headers.getContentType();
+        } catch (InvalidMediaTypeException e) {
+            return false;
+        }
+        return type != null && MediaType.TEXT_EVENT_STREAM.isCompatibleWith(type);
     }
 }

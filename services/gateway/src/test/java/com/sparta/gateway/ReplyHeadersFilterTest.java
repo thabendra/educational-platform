@@ -34,4 +34,25 @@ class ReplyHeadersFilterTest {
         assertThat(set("account.getJwks", false).getFirst("Cache-Control")).isEqualTo("no-store");
         assertThat(set(null, true).getFirst("Cache-Control")).isEqualTo("no-store");
     }
+
+    @Test
+    void anEventStreamIsNotBufferedByIngressNginxNorCached() {   // GW-04
+        for (String type : new String[] {"text/event-stream", "text/event-stream;charset=UTF-8"}) {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("Content-Type", type);
+            ReplyHeadersFilter.set(headers, "notification.stream", true);
+
+            assertThat(headers.getFirst("X-Accel-Buffering")).isEqualTo("no");
+            assertThat(headers.getFirst("Cache-Control")).isEqualTo("no-store");
+        }
+    }
+
+    @Test
+    void otherRepliesKeepTheirBuffering() {
+        assertThat(set("account.login", true).containsHeader("X-Accel-Buffering")).isFalse();
+        HttpHeaders broken = new HttpHeaders();
+        broken.set("Content-Type", "not a type");
+        ReplyHeadersFilter.set(broken, "notification.stream", true);
+        assertThat(broken.containsHeader("X-Accel-Buffering")).isFalse();
+    }
 }

@@ -3,6 +3,7 @@ package com.sparta.gateway;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Set;
 
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.Ordered;
@@ -26,6 +27,9 @@ import reactor.core.publisher.Mono;
  * encoded slashes or backslashes (%2F, %5C) are refused with 404, never resolved: /v1/auth/../graphql must not reach
  * GraphQL by a side door.
  *
+ * <p>The chat socket and the notification stream take no query string (GW-04): 400 FIELD_INVALID, before the JWT
+ * check, the limits and any upgrade.
+ *
  * <p>Only requests to the API port: the management server (8081, health probes) runs the same web filters, and its
  * requests carry its own application context.
  */
@@ -35,6 +39,8 @@ public class ContractRouteFilter implements WebFilter {
 
     /** Early, but after the filters later steps put first (request id, client IP). */
     static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 100;
+    /** The route kinds (route file) of the long connections: the chat socket and the notification stream. */
+    static final Set<String> REALTIME = Set.of("websocket", "sse");
 
     private final RouteTable routes;
     private final GatewayErrors errors;
@@ -64,10 +70,39 @@ public class ContractRouteFilter implements WebFilter {
             exchange.getResponse().getHeaders().set(HttpHeaders.ALLOW, String.join(", ", match.allowed()));
             return errors.write(exchange, ErrorCode.METHOD_NOT_ALLOWED);
         }
+        String field = queryField(match.route(), exchange.getRequest().getURI().getRawQuery());
+        if (field != null) {
+            return errors.write(exchange, ErrorCode.FIELD_INVALID, field, null);
+        }
         if (!path.equals(raw)) {
             exchange = exchange.mutate().request(r -> r.path(path)).build();
         }
         return chain.filter(exchange);
+    }
+
+    /**
+     * No query string on the realtime routes (GW-04, NFR-SE-18): a token must never travel in a URL, where logs and
+     * browser history keep it. Null when the request may go on; else the error's field, the name of the first
+     * parameter (?token=abc is token), or "query" when it has none (a bare ? or ?=x).
+     */
+    static String queryField(RouteTable.Route route, String rawQuery) {
+        if (rawQuery == null || !REALTIME.contains(route.kind())) {
+            return null;
+        }
+        int end = rawQuery.length();
+        for (char stop : new char[] {'=', '&'}) {
+            int at = rawQuery.indexOf(stop);
+            if (at >= 0 && at < end) {
+                end = at;
+            }
+        }
+        String name;
+        try {
+            name = URLDecoder.decode(rawQuery.substring(0, end), StandardCharsets.UTF_8).strip();
+        } catch (IllegalArgumentException e) {
+            name = "";   // a broken %-escape
+        }
+        return name.isEmpty() ? "query" : name;
     }
 
     /** The path with repeated slashes folded, or null when it must be refused (dot segments, encoded slashes). */

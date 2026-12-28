@@ -63,11 +63,16 @@ public class GatewayErrors implements WebExceptionHandler {
 
     /** Writes the error reply with its details (e.g. RATE_LIMITED's retryAfterSec). */
     public Mono<Void> write(ServerWebExchange exchange, ErrorCode code, Map<String, ?> details) {
+        return write(exchange, code, null, details);
+    }
+
+    /** Writes the error reply about one field of the request (e.g. FIELD_INVALID's query parameter, GW-04). */
+    public Mono<Void> write(ServerWebExchange exchange, ErrorCode code, String field, Map<String, ?> details) {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(HttpStatusCode.valueOf(code.httpStatus()));
         response.getHeaders().setContentType(new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8));
         String requestId = RequestIdFilter.of(exchange);
-        byte[] body = json.writeValueAsBytes(RestErrorMapper.toReply(code, null, details, requestId));
+        byte[] body = json.writeValueAsBytes(RestErrorMapper.toReply(code, field, details, requestId));
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
     }
 

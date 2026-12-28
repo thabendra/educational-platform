@@ -89,7 +89,7 @@ user_messages:
 api:
   external: []
   realtime:
-    - {contract: asyncapi/chat-websocket.yaml, message: "connection (routing and lifetime only; messages are CHT-08 to CHT-16)"}
+    - {contract: asyncapi/chat-websocket.yaml, message: "chat (routing and lifetime only; messages are CHT-08 to CHT-16)"}
     - {contract: asyncapi/notification-sse.yaml, message: "stream (routing and lifetime only; events are NTF-02)"}
   grpc_serves: []
   grpc_calls: []
