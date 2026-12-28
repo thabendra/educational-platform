@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The gateway's smoke tests (PLT-09 step 7), through the cluster's one Ingress like a user (GW-01).
 # Run by deploy/ci/service-smoke.sh after the gateway is deployed on kind; exits 1 when a check fails.
-# The way in (GW-01), the token check (GW-02) and the rate limits (GW-03).
+# The way in (GW-01), the token check (GW-02), the rate limits (GW-03) and no token in a socket's URL (GW-04).
 #
 #   services/gateway/smoke/smoke.sh [base URL]      default http://localhost:8080 (the kind ingress)
 set -u
@@ -59,5 +59,13 @@ check "the 11th sign-up start from one IP in a minute is 429, Retry-After" 429 '
   -i -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/signups"
 check "the refusal is RATE_LIMITED" 429 '"code":"RATE_LIMITED"' \
   -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/v1/signups"
+
+# GW-04: no token in a URL. The gateway refuses a query string on the chat socket and the notification stream before
+# the token check and any upgrade, so this holds whether Chat and Notification run yet or not.
+check "a WebSocket upgrade with ?token= is 400 FIELD_INVALID, no upgrade" 400 '"field":"token"' \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$BASE/v1/chat/ws?token=abc"
+check "the notification stream with ?token= is 400 FIELD_INVALID" 400 '"code":"FIELD_INVALID"' \
+  -H 'Accept: text/event-stream' "$BASE/v1/notifications/stream?token=abc"
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }

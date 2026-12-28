@@ -10,7 +10,7 @@ WebFlux; no database.
 ## Its specs
 
 - `sparta-spec/backend/02-gateway/GW-01-routing.yml` (routing, headers, limits, the Ingress)
-- GW-02 (JWT check) and GW-03 (rate limits); GW-04 (WebSocket and SSE): later.
+- GW-02 (JWT check), GW-03 (rate limits) and GW-04 (the chat WebSocket and the notification stream).
 
 ## How to run it locally
 
@@ -62,6 +62,42 @@ request → token check → RateLimitFilter → route
 - A refusal counts in `gateway_rate_limited_total{routeId, bucket}` and logs `gateway.rate_limited`, at most once per
   bucket a minute, with the userId or `clientIpHash`, never the IP.
 
+## The chat socket and the notification stream (GW-04)
+
+```
+GET /v1/chat/ws (Upgrade: websocket, public)      GET /v1/notifications/stream (text/event-stream, bearer)
+  any query string → 400 FIELD_INVALID (no token in a URL), before the token check, the limits and any upgrade
+  ChatSocketProxy: connect to Chat, then          EventStreamFilter: count the stream while it flows
+  upgrade the browser; frames both ways           events pass at once (X-Accel-Buffering: no, never gzip)
+  no time limit on either; the ALB idle timeout is 120 s, and Chat (25 s) and Notification (20 s) ping within it
+```
+
+- The chat socket carries no token: Chat reads it in the first message (CHT-08). The Origin header goes on to Chat,
+  which closes other origins with 1008. Frames up to 64 KB pass; Chat's own limit is 8 KB (close 1009).
+- Chat's close codes pass as they are (1012 restarting too). Chat with no ready pod is 503 SERVICE_UNAVAILABLE before
+  any upgrade.
+- The stream gets X-User-Id, X-Role, X-Token-Exp and Last-Event-ID; Notification ends it at X-Token-Exp.
+- Shutdown (a rolling update, after the preStop wait): new sockets and streams get 503, open sockets get 1001 (going
+  away) on both sides, and streams end. The browsers reconnect through another pod and catch up.
+- Metrics: `gateway_open_websockets`, `gateway_open_sse`, `gateway_stream_closed_total{route,
+  reason=client|upstream|shutdown}`. Logs: `gateway.stream_opened` DEBUG, `gateway.stream_closed` INFO (route,
+  requestId, durationSec, reason); never a frame, an event or a token.
+- `GatewayRealtimeTest` holds a socket and a stream 70 s; `GW04_HOLD_SEC=600 ./gradlew :services:gateway:test
+  --tests '*GatewayRealtimeTest'` holds them the spec's 10 minutes.
+
+Load tests on kind (AC-7, AC-8), run by hand, never by CI. They need the gateway on kind, kubectl and Node 22+:
+
+```bash
+services/gateway/load/realtime-load.sh restart   # 200 sockets, kubectl rollout restart: each gets 1001, back in ≤ 30 s
+services/gateway/load/realtime-load.sh idle      # 5,000 sockets for 10 min, ping every 25 s: no error, memory in limit
+```
+
+Chat isn't built yet, so the script puts an echo server (`load/echo.mjs` on `node:24-alpine`, `load/echo-chat.yaml`)
+in its place as the Deployment and Service `chat`, under Chat's mesh and network rules. It refuses to run when a real
+`chat` Deployment exists. It raises the gateway's per-IP public limit for the test, because every socket comes from
+one machine. On exit, also after a failure or Ctrl-C, it deletes the echo and puts the limit back. Without
+metrics-server, the memory check is "no gateway container restarted or was OOMKilled".
+
 ## The Ingress
 
 `chart/templates/ingress.yaml` is the cluster's only Ingress: ingress-nginx on kind (`secrets.mode: local`), the ALB
@@ -71,7 +107,8 @@ refuses to render without them). `chart/ci-aws.yaml` holds stand-ins for them, f
 ## Contracts it serves and calls
 
 - Serves: every operation of `contracts/openapi/*.yaml`, `POST /v1/graphql`, the chat WebSocket and the notification
-  stream, by routing them (the route table comes with GW-01's next step).
+  stream (`contracts/asyncapi/chat-websocket.yaml`, `notification-sse.yaml`), by routing them
+  (`deploy/gateway/routes.generated.yaml`).
 - Calls: account, video, graphql, chat and notification on their HTTP port (`deploy/platform/allowed-calls.yaml`).
 
 ## Owner
