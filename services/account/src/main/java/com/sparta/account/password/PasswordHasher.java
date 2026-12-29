@@ -24,7 +24,7 @@ public class PasswordHasher {
     static final int HASH_BYTES = 32;
 
     /** $argon2id$v=19$m=19456,t=2,p=1$salt$hash: group 1 is the cost. */
-    private static final Pattern COST = Pattern.compile("\\$argon2id\\$v=\\d+\\$(m=\\d+,t=\\d+,p=\\d+)\\$[^$]+\\$[^$]+");
+    private static final Pattern HASH_FORMAT = Pattern.compile("\\$argon2id\\$v=\\d+\\$(m=\\d+,t=\\d+,p=\\d+)\\$[^$]+\\$[^$]+");
 
     private final Argon2PasswordEncoder encoder;
     /** "m=19456,t=2,p=1": the cost part a hash made now has. */
@@ -65,7 +65,7 @@ public class PasswordHasher {
      * is left alone (false): matches already refused it.
      */
     public boolean needsRehash(String hash) {
-        Matcher parts = COST.matcher(hash == null ? "" : hash);
+        Matcher parts = HASH_FORMAT.matcher(hash == null ? "" : hash);
         return parts.matches() && !parts.group(1).equals(cost);
     }
 }

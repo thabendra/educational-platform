@@ -81,6 +81,19 @@ public class AccountListQueries {
             + "FROM users u LEFT JOIN LATERAL (SELECT v.status, v.expires_at FROM vendor_invites v "
             + "WHERE v.user_id = u.id ORDER BY v.created_at DESC, v.id DESC LIMIT 1) i ON true";
 
+    /**
+     * The count and page statements of one list for each filter shape, built once from the fixed SQL above: the
+     * search and the status only ever go in as parameters. Index: 2 when a status is given, + 1 when a search is.
+     */
+    private record Statements(String count, String page) {
+    }
+
+    private static final List<Statements> CUSTOMERS = statements("SELECT " + CUSTOMER_COLUMNS + " FROM users",
+            "FROM users", " WHERE role = 'CUSTOMER'", "status", CUSTOMER_SEARCH, " ORDER BY created_at DESC, id DESC");
+
+    private static final List<Statements> VENDORS = statements(VENDOR_SELECT, "FROM users u",
+            " WHERE u.role = 'VENDOR'", "u.status", VENDOR_SEARCH, " ORDER BY u.created_at DESC, u.id DESC");
+
     private final NamedParameterJdbcTemplate sql;
 
     public AccountListQueries(NamedParameterJdbcTemplate sql) {
@@ -94,16 +107,11 @@ public class AccountListQueries {
      * @param status the one status, or null for every one but REMOVED
      */
     public Page<CustomerRow> customers(String search, UserStatus status, int page, int pageSize) {
-        MapSqlParameterSource args = new MapSqlParameterSource();
-        String where = " WHERE role = 'CUSTOMER'" + statusFilter("status", status, args)
-                + (search == null ? "" : CUSTOMER_SEARCH);
-        if (search != null) {
-            args.addValue("pattern", SearchText.contains(search));
-        }
-        long total = count("SELECT count(*) FROM users" + where, args);
+        MapSqlParameterSource args = filterArgs(search, status);
+        Statements statements = CUSTOMERS.get(shape(search, status));
+        long total = count(statements.count(), args);
         pageArgs(args, page, pageSize);
-        List<CustomerRow> items = sql.query("SELECT " + CUSTOMER_COLUMNS + " FROM users" + where
-                + " ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset", args, AccountListQueries::customer);
+        List<CustomerRow> items = sql.query(statements.page(), args, AccountListQueries::customer);
         return new Page<>(items, total);
     }
 
@@ -121,26 +129,38 @@ public class AccountListQueries {
      * @param status the one status (REMOVED shows the removed ones, CR-25), or null for every one but REMOVED
      */
     public Page<VendorRow> vendors(String search, UserStatus status, int page, int pageSize) {
-        MapSqlParameterSource args = new MapSqlParameterSource();
-        String where = " WHERE u.role = 'VENDOR'" + statusFilter("u.status", status, args)
-                + (search == null ? "" : VENDOR_SEARCH);
-        if (search != null) {
-            args.addValue("pattern", SearchText.contains(search));
-        }
-        long total = count("SELECT count(*) FROM users u" + where, args);
+        MapSqlParameterSource args = filterArgs(search, status);
+        Statements statements = VENDORS.get(shape(search, status));
+        long total = count(statements.count(), args);
         pageArgs(args, page, pageSize);
-        List<VendorRow> items = sql.query(VENDOR_SELECT + where
-                + " ORDER BY u.created_at DESC, u.id DESC LIMIT :limit OFFSET :offset", args,
-                AccountListQueries::vendor);
+        List<VendorRow> items = sql.query(statements.page(), args, AccountListQueries::vendor);
         return new Page<>(items, total);
     }
 
-    private static String statusFilter(String column, UserStatus status, MapSqlParameterSource args) {
-        if (status == null) {
-            return " AND " + column + " <> 'REMOVED'";
+    /** The four shapes of one list, in the order of {@link #shape}. */
+    private static List<Statements> statements(String select, String from, String role, String statusColumn,
+            String search, String order) {
+        String allButRemoved = role + " AND " + statusColumn + " <> 'REMOVED'";
+        String oneStatus = role + " AND " + statusColumn + " = :status";
+        return List.of(allButRemoved, allButRemoved + search, oneStatus, oneStatus + search).stream()
+                .map(where -> new Statements("SELECT count(*) " + from + where,
+                        select + where + order + " LIMIT :limit OFFSET :offset"))
+                .toList();
+    }
+
+    private static int shape(String search, UserStatus status) {
+        return (status == null ? 0 : 2) + (search == null ? 0 : 1);
+    }
+
+    private static MapSqlParameterSource filterArgs(String search, UserStatus status) {
+        MapSqlParameterSource args = new MapSqlParameterSource();
+        if (status != null) {
+            args.addValue("status", status.name());
         }
-        args.addValue("status", status.name());
-        return " AND " + column + " = :status";
+        if (search != null) {
+            args.addValue("pattern", SearchText.contains(search));
+        }
+        return args;
     }
 
     private static void pageArgs(MapSqlParameterSource args, int page, int pageSize) {
