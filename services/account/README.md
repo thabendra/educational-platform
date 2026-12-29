@@ -13,7 +13,8 @@ check tokens without calling it (§8.5).
   code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 to ACC-10 (password reset: the request, verify the
   code, set the new password),
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
-  lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link).
+  lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link), ACC-16 (rename,
+  suspend and reactivate a vendor).
 
 ## How to run it locally
 
@@ -72,8 +73,9 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `POST /v1/password-resets/{resetId}/complete` (ACC-10, `#completePasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
-  `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14, customers; GraphQL `suspendCustomer`,
-  `reactivateCustomer`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
+  `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
+  `renameVendor`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
   `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
   `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -378,7 +380,7 @@ GraphQL customers / customer / vendors (@auth SUPER_ADMIN) ─ gRPC ─▶ Accou
 ```
 GraphQL suspendCustomer / reactivateCustomer (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/SuspendAccount | Reactivate
   caller not SUPER_ADMIN → FORBIDDEN · reason trimmed, 1–500 characters → FIELD_INVALID reason
-  expected_role CUSTOMER · VENDOR → UNIMPLEMENTED until ACC-16 · any other → NOT_FOUND (never the Super Admin)
+  expected_role CUSTOMER or VENDOR (ACC-16, below) · any other → NOT_FOUND (never the Super Admin)
   one transaction:
     UPDATE users … WHERE id AND role = expected_role AND status = 'ACTIVE'   (reactivate: from 'SUSPENDED')
     1 row → action_log SUSPEND | REACTIVATE · outbox email:account_suspended | _reactivated {to, {name}}
@@ -435,6 +437,33 @@ POST /v1/invites/accept {token, password, passwordConfirm}: the same checks + FR
   only). Never logged: the token, its hash, the link, the password, the email.
 - Smoke check 23: inspect with a made-up token of the right shape is 404 INVITE_NOT_FOUND (the lookup and the error
   format). Create and accept are gRPC behind GraphQL and a real email: not on kind's smoke.
+
+## Rename, suspend and reactivate a vendor (ACC-16)
+
+```
+GraphQL suspendVendor / reactivateVendor ─ gRPC ─▶ SuspendAccount | ReactivateAccount, expected_role VENDOR
+  as ACC-14 above, with role VENDOR in the log, the event and the reply's vendor
+  suspend: from ACTIVE or INVITED · users.status_before_suspension keeps which (V10)
+  reactivate: back to it (ACTIVE when unknown) · already ACTIVE or INVITED → changed false
+  reply vendor: suspensionReason and suspendedAt while SUSPENDED, both unset after reactivate (CR-25)
+GraphQL renameVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/RenameVendor {accountId, newName}
+  name trimmed, 2–50 characters (CreateVendor's rule) → FIELD_INVALID newName
+  not a vendor, REMOVED → NOT_FOUND · the same name after the trim → changed false, nothing written
+  one transaction: vendor_name + version + 1 · action_log RENAME_VENDOR details {oldName, newName}
+                   · outbox account.renamed {vendorName, role VENDOR}
+  taken in any case, removed vendors too → VENDOR_NAME_TAKEN newName (CR-12)
+  reply Vendor {…, changed}
+```
+
+- An INVITED vendor who is suspended can't use the link (ACC-15 asks for INVITED: INVITE_EXPIRED). After the
+  reactivate they are INVITED again, and a link still inside its 48 hours works.
+- A new case ("code club" → "Code Club") is a rename: the channel shows the name as typed.
+- Every copy of the name (Video, Engagement, Chat) follows account.renamed within a minute, by its version (PLT-06).
+  Their videos staying listed and their uploads stopping on account.suspended are Video's (VID-18, VID-02).
+- `changed` on the proto `Vendor` is set only in RenameVendor's reply (decision D63 a).
+- Metric `account_admin_actions_total{action=rename}` too (real changes only); log `vendor.renamed` INFO (actorId,
+  vendorId, changed).
+- No smoke check: gRPC behind GraphQL.
 
 ## Owner
 
