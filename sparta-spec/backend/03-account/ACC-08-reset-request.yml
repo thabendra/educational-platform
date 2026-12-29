@@ -49,7 +49,7 @@ traceability:
   use_cases: [UC-03]
   stories: [ST-11]
   journeys: []
-  decisions: ["§5.16 Flow 16 notes (reply first, same answer)", "§5.8 send_code reused", "§6.2 Lua"]
+  decisions: ["§5.16 Flow 16 notes (reply first, same answer)", "§5.8 send_code reused", "§6.2 Lua", "send_code's reset mode is built as its own scripts start_reset, resend_reset and undo_reset, on the same shared limit keys (decided 2026-12-29): send_code is written around the sign-up's keys"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:
