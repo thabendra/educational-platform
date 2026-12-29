@@ -13,7 +13,7 @@ check tokens without calling it (§8.5).
   code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 to ACC-10 (password reset: the request, verify the
   code, set the new password),
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
-  lists).
+  lists), ACC-14 (suspend and reactivate a customer).
 
 ## How to run it locally
 
@@ -49,7 +49,8 @@ setting the new password (ACC-10) reads `password.*`, the sign-up's rule. Change
 `password.*` and the login's `login.max-failures` and `login.lock-sec`: a wrong current password counts as a failed
 login. The
 profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
-sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
+sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). Suspend (ACC-14) reads
+`suspension.reason-max-length` (500, from 1 to 500: the columns' size). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -68,7 +69,8 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `POST /v1/password-resets/{resetId}/complete` (ACC-10, `#completePasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
-  `changePassword`); `ListCustomers`, `GetCustomer` and
+  `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14, customers; GraphQL `suspendCustomer`,
+  `reactivateCustomer`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
   UNIMPLEMENTED until their specs are built.
 - Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07 and ACC-12, `contracts/proto/sparta/video/v1/video.proto`), with
@@ -365,6 +367,33 @@ GraphQL customers / customer / vendors (@auth SUPER_ADMIN) ─ gRPC ─▶ Accou
   UNAUTHENTICATED. Measured: a page among 10,000 customers well under the 2 s target (NFR-PE-08).
 - The vendors' video counts are GraphQL's, from Video (BFF-05). Never logged: the search text and emails.
 - No smoke check: gRPC behind GraphQL, as for the profile.
+
+## Suspend and reactivate a customer (ACC-14)
+
+```
+GraphQL suspendCustomer / reactivateCustomer (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/SuspendAccount | Reactivate
+  caller not SUPER_ADMIN → FORBIDDEN · reason trimmed, 1–500 characters → FIELD_INVALID reason
+  expected_role CUSTOMER · VENDOR → UNIMPLEMENTED until ACC-16 · any other → NOT_FOUND (never the Super Admin)
+  one transaction:
+    UPDATE users … WHERE id AND role = expected_role AND status = 'ACTIVE'   (reactivate: from 'SUSPENDED')
+    1 row → action_log SUSPEND | REACTIVATE · outbox email:account_suspended | _reactivated {to, {name}}
+            · outbox account.suspended | account.reactivated {userId, role}
+    0 rows → no account, other role, REMOVED → NOT_FOUND · already in that state → changed false, nothing written
+  after a real suspend: endAll, 3 tries (100 ms, 200 ms); still failing → ERROR account.sessions_not_ended, reply OK
+  AccountChanged {accountId, role, status, customer, changed}
+```
+
+- Access ends within 1 minute whatever happens to the events: the sessions end at once, and refresh (ACC-02)
+  refuses a SUSPENDED user even when that clean-up was missed. The last access token works up to 60 s (accepted).
+- A double click or two admins at once: the conditional update lets one through, so one log row, one email and one
+  event; the other reply is changed false.
+- `action_log` (V9, the spec's V5: the next free number) is append-only: the migration revokes UPDATE from
+  `<database>_app` where that role exists (kind; not the test databases). ACC-15 to ACC-18 write to it too.
+- The reason is the Super Admin's only: in `users.suspension_reason` and `action_log.reason`, never in a log or the
+  email. The SES templates `account_suspended` and `account_reactivated` are not made here (as `password_changed`).
+- Metric `account_admin_actions_total{action=suspend|reactivate}` (real changes only); logs `account.suspended`,
+  `account.reactivated` INFO (actorId, targetId, role, changed).
+- No smoke check: gRPC behind GraphQL.
 
 ## Owner
 
