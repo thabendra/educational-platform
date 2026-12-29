@@ -15,7 +15,7 @@ check tokens without calling it (§8.5).
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
   lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link), ACC-16 (rename,
   suspend and reactivate a vendor), ACC-17 (remove a vendor), ACC-18 (the action
-  log).
+  log), ACC-19 (submit feedback).
 
 ## How to run it locally
 
@@ -55,7 +55,11 @@ sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100
 `suspension.reason-max-length` (500, from 1 to 500: the columns' size). Vendors (ACC-15) read
 `vendor-name.min-length` and `max-length` (2 and 50; at most 50, the column's size), `vendor-invite.ttl-hours` (48)
 and `vendor-invite.link-url` (`https://app.sparta.example/invite`: the web page of the emailed link, an absolute
-http(s) address without a `#` part). The
+http(s) address without a `#` part). Feedback (ACC-19) reads `feedback.per-day` (5),
+`feedback.title-length` (`5-100`) and `feedback.description-length` (`20-2000`: only narrower than the table's
+checks), and the CR-15 lists `feedback.problem-categories`, `improvement-categories`, `severities` and
+`priorities` (only the proto's names, without its prefix: `UPLOAD` for `CATEGORY_UPLOAD`). A wrong one stops
+start-up, naming it. The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -77,7 +81,7 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
   `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
   `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`);
-  `ListActionLog` (ACC-18; GraphQL `actionLog`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `ListActionLog` (ACC-18; GraphQL `actionLog`); `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
   `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
   `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -512,6 +516,34 @@ GraphQL actionLog(targetId?, page, pageSize) (@auth SUPER_ADMIN) ─ gRPC ─▶
 - The indexes of V9 fit both reads: (target_id, created_at) for one account's log, (created_at) for the whole log.
 - Kept 1 year: the purge (ACC-23) reads `retention.action-log-days`; this read shows what the table holds.
 - The reasons are private: never logged. No metric or log line of its own (a read).
+- No smoke check: gRPC behind GraphQL.
+
+## Submit feedback (ACC-19)
+
+```
+GraphQL submitFeedback (@auth CUSTOMER, 5 / min) ─ gRPC ─▶ AccountService/SubmitFeedback
+  {idempotency_key, type, category, severity, priority, title, description, rating?}
+  caller not CUSTOMER → FORBIDDEN · the rules → FIELD_INVALID <field>:
+    idempotencyKey a UUID · type PROBLEM | IMPROVEMENT · category from that type's list (CR-15)
+    a problem: severity, no priority · an improvement: priority, no severity
+    title trimmed, one line, 5–100 · description trimmed, line breaks allowed, 20–2000 · rating none or 1–5
+  one transaction:
+    pg_advisory_xact_lock(hashtext('feedback:' || customer_id))       one customer's submits in a line
+    INSERT … ON CONFLICT (customer_id, client_request_id) DO NOTHING  nothing → a repeat: the first id
+    the customer's other rows of the last 24 hours ≥ 5 → roll back, FEEDBACK_LIMIT (429)
+  reply {feedback_id}: the web app says "Thank you for your feedback"
+```
+
+- `feedback` (V11, the spec's V9: the next free number) keeps the customer, the time, status NEW and the
+  idempotencyKey as `client_request_id`. Its checks repeat the lengths, the rating and the type's own fields; the
+  category lists are the settings', so CR-15 can change without a migration.
+- 6 submits at the same moment: the lock lines them up, so exactly 5 are stored. The 24 hours are rolling: no time
+  zone question.
+- A double click stores one item. A repeat of a submit refused for the limit finds no row and is checked again.
+- Feedback is private (the customer's and the Super Admin's, ACC-20): the title and description are never logged.
+  Kept 1 year: the purge is ACC-23's.
+- Metric `account_feedback_submitted_total{type=problem|improvement, result=created|repeat|limit}`; log
+  `feedback.submitted` INFO (feedbackId, customerId, type, category, repeat).
 - No smoke check: gRPC behind GraphQL.
 
 ## Owner
