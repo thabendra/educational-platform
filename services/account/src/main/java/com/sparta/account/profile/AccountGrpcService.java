@@ -14,10 +14,12 @@ import com.sparta.account.jwt.Role;
 import com.sparta.account.password.PasswordChangeService;
 import com.sparta.account.password.PasswordChangeService.PasswordChanged;
 import com.sparta.account.user.User;
+import com.sparta.account.vendor.VendorService;
 import com.sparta.contracts.account.v1.AccountChanged;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
 import com.sparta.contracts.account.v1.ChangePasswordRequest;
 import com.sparta.contracts.account.v1.ChangePasswordResponse;
+import com.sparta.contracts.account.v1.CreateVendorRequest;
 import com.sparta.contracts.account.v1.Customer;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
 import com.sparta.contracts.account.v1.ListCustomersResponse;
@@ -26,8 +28,10 @@ import com.sparta.contracts.account.v1.Me;
 import com.sparta.contracts.account.v1.ReactivateAccountRequest;
 import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
+import com.sparta.contracts.account.v1.Vendor;
 import com.sparta.contracts.common.v1.Empty;
 import com.sparta.contracts.common.v1.IdRequest;
+import com.sparta.platform.conventions.Idempotent;
 
 import io.grpc.stub.StreamObserver;
 
@@ -42,6 +46,9 @@ import io.grpc.stub.StreamObserver;
  *   <li>ChangePassword (ACC-12, GraphQL changePassword): any role, their own password; FIELD_INVALID,
  *       PASSWORD_MISMATCH, INVALID_CURRENT_PASSWORD, ACCOUNT_LOCKED, PASSWORD_SAME_AS_CURRENT, UPLOAD_IN_PROGRESS
  *       ({@link PasswordChangeService}).</li>
+ *   <li>CreateVendor, ResendVendorInvite (ACC-15, GraphQL createVendor, resendVendorInvite): SUPER_ADMIN only;
+ *       CreateVendor is idempotent by its idempotency_key, kept in Account Redis (decision D58 a); the link is emailed
+ *       at once ({@link VendorService}).</li>
  *   <li>SuspendAccount, ReactivateAccount (ACC-14, GraphQL suspendCustomer, reactivateCustomer): SUPER_ADMIN only;
  *       FIELD_INVALID, NOT_FOUND; expected_role VENDOR waits for ACC-16 ({@link AccountStatusService}).</li>
  *   <li>ListCustomers, GetCustomer, ListVendors (ACC-13, GraphQL customers, customer, vendors): SUPER_ADMIN only;
@@ -59,13 +66,15 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     private final AdminListService admin;
     private final PasswordChangeService passwords;
     private final AccountStatusService statuses;
+    private final VendorService vendors;
 
     public AccountGrpcService(ProfileService profiles, AdminListService admin, PasswordChangeService passwords,
-            AccountStatusService statuses) {
+            AccountStatusService statuses, VendorService vendors) {
         this.profiles = profiles;
         this.admin = admin;
         this.passwords = passwords;
         this.statuses = statuses;
+        this.vendors = vendors;
     }
 
     @Override
@@ -93,6 +102,23 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
                 .setAccessToken(changed.tokens().access().token())
                 .setRefreshToken(changed.tokens().refreshToken())
                 .build());
+        reply.onCompleted();
+    }
+
+    /**
+     * The same idempotency_key again gives the first reply (AC-7). Redis, not the database, keeps the key: the vendor
+     * is committed before the email goes out, and a failed email must not undo the vendor (AC-3).
+     */
+    @Override
+    @Idempotent(scope = "account.createVendor", store = Idempotent.Store.REDIS)
+    public void createVendor(CreateVendorRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.create(Callers.user(Role.SUPER_ADMIN), request.getVendorName(), request.getEmail()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void resendVendorInvite(IdRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.resend(Callers.user(Role.SUPER_ADMIN), request.getId()));
         reply.onCompleted();
     }
 

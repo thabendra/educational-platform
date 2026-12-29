@@ -39,6 +39,7 @@ import com.sparta.account.reset.ResetVerifyService;
 import com.sparta.account.signup.SignupStore;
 import com.sparta.account.signup.VerifyService;
 import com.sparta.account.vendor.VendorInvites;
+import com.sparta.account.vendor.VendorService;
 import com.sparta.account.video.ActiveUploads;
 
 import org.junit.jupiter.api.Test;
@@ -79,7 +80,7 @@ class MigrateOnlyTest {
                     ProfileService.class, AccountGrpcService.class, AdminListService.class,
                     AccountListQueries.class, ActionLog.class, AccountStatusService.class,
                     CodeEmail.class, SignupStore.class, ResetStore.class, ResetService.class, ResetController.class,
-                    VendorInvites.class,
+                    VendorInvites.class, VendorService.class,
                     ResetVerifyService.class, ResetCompleteService.class, PasswordChanger.class,
                     PasswordChangeService.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,

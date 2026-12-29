@@ -89,6 +89,19 @@ public class User extends BaseEntity {
         return user;
     }
 
+    /**
+     * A new vendor created by the Super Admin (ACC-15, FR-VM-03): always VENDOR and INVITED, no password until the
+     * invite link is accepted.
+     *
+     * @param id a new {@link com.sparta.platform.core.id.Ids#newId()}, also the account.created aggregateId
+     */
+    public static User vendor(UUID id, String vendorName, String email) {
+        User user = new User(id, Role.VENDOR, UserStatus.INVITED);
+        user.vendorName = vendorName;
+        user.email = email;
+        return user;
+    }
+
     @Override
     public String toString() {   // never the email or the password hash (NFR-PR-01)
         return "User[id=" + getId() + ", role=" + role + ", status=" + status + "]";
