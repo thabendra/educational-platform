@@ -11,7 +11,8 @@ import com.sparta.account.admin.AccountAdminProperties;
 import com.sparta.account.login.AccountLoginProperties;
 import com.sparta.account.reset.AccountResetProperties;
 import com.sparta.account.session.AccountSessionProperties;
-import com.sparta.account.signup.AccountSignupProperties;
+import com.sparta.account.signup.AccountSignupProperties;
+import com.sparta.account.vendor.AccountVendorProperties;
 import com.sparta.platform.testing.ErrorSchema;
 
 import org.junit.jupiter.api.Test;
@@ -117,6 +118,16 @@ class AccountApplicationTest {
     @Test
     void theSuspensionReasonSettingIsTheCataloguesDefault() {   // ACC-14: reasons of 1 to 500 characters
         assertThat(admin.suspension()).isEqualTo(new AccountAdminProperties.Suspension(500));
+    }
+
+    @Autowired
+    AccountVendorProperties vendors;
+
+    @Test
+    void theVendorSettingsAreTheCataloguesDefaults() {   // ACC-15
+        assertThat(vendors.vendorName()).isEqualTo(new AccountVendorProperties.VendorName(2, 50));
+        assertThat(vendors.vendorInvite()).isEqualTo(new AccountVendorProperties.VendorInvite(48,
+                "https://app.sparta.example/invite"));
     }
 
     @Test

@@ -19,9 +19,10 @@ import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.ses.model.SendEmailRequest;
 
 /**
- * Sends a code by email through SES, right away: the sign-up code (ACC-03 step 8) or the password reset code
- * (ACC-08, decision D38 a), each a plain text email of its own {@link Kind}, no template. One SES, so one retry policy
- * and one breaker for both.
+ * Sends an email through SES, right away: the sign-up code (ACC-03 step 8), the password reset code (ACC-08, decision
+ * D38 a) or a set-password link ({@link #sendInvite}, ACC-15, decision D59 a), each a plain text email of its own, no
+ * template. One SES, so one retry policy and one breaker for all. (The invite link never goes through the outbox: its
+ * token would wait there in plain text, and the Super Admin must know at once that the email failed.)
  *
  * <ul>
  *   <li>About 3 s in all (resilience: "about 3 s with one retry"): at most {@value #TRIES} tries of
@@ -29,7 +30,7 @@ import software.amazon.awssdk.services.ses.model.SendEmailRequest;
  *       timeout, a lost connection, SES 5xx or throttling. A refusal (MessageRejected, 4xx) is not.</li>
  *   <li>A circuit breaker with the §5.9 defaults of every other client: after {@value #BREAKER_IN_A_ROW} failures
  *       of SES in a row it stays open {@link #BREAKER_OPEN}, and no call is made then.</li>
- *   <li>The address and the code are private: a failure keeps only SES's error code or the exception's class, never
+ *   <li>The address, the code and the link are private: a failure keeps only SES's error code or the exception's class, never
  *       a message (SES's messages can quote the address). {@code ses_send_seconds} times each send.</li>
  * </ul>
  */
@@ -48,6 +49,7 @@ public class CodeEmail {
 
     static final String SUBJECT = "Your SPARTA sign-up code";
     static final String RESET_SUBJECT = "Your SPARTA password reset code";
+    static final String INVITE_SUBJECT = "Set your SPARTA password";
 
     /** Which code an email carries: its subject and its text. */
     public enum Kind {
@@ -88,6 +90,23 @@ public class CodeEmail {
 
     /** Sends the code to the address. Empty when SES took it; otherwise why not (never the address or the code). */
     public Optional<String> send(Kind kind, String to, String code) {
+        boolean reset = kind == Kind.RESET;
+        return deliver(to, reset ? RESET_SUBJECT : SUBJECT, reset ? resetText(code) : text(code));
+    }
+
+    /**
+     * Sends a set-password link (ACC-15, ACC-21). Empty when SES took it; otherwise why not (never the address or the
+     * link).
+     *
+     * @param channel    the vendor's channel name, or null (the Super Admin's own link)
+     * @param link       the page with the token in its fragment
+     * @param validHours account.vendor-invite.ttl-hours
+     */
+    public Optional<String> sendInvite(String to, String channel, String link, int validHours) {
+        return deliver(to, INVITE_SUBJECT, inviteText(channel, link, validHours));
+    }
+
+    private Optional<String> deliver(String to, String subject, String body) {
         if (!breaker.tryAcquirePermission()) {
             return Optional.of(CallNotPermittedException.class.getSimpleName());
         }
@@ -96,7 +115,7 @@ public class CodeEmail {
         boolean sesDown = false;
         try {
             for (int attempt = 1; attempt <= TRIES; attempt++) {
-                Problem problem = tryOnce(kind, to, code);
+                Problem problem = tryOnce(to, subject, body);
                 if (problem == null) {
                     failure = Optional.empty();
                     sesDown = false;
@@ -124,15 +143,13 @@ public class CodeEmail {
     private record Problem(String reason, boolean retryable) {
     }
 
-    private Problem tryOnce(Kind kind, String to, String code) {
+    private Problem tryOnce(String to, String subject, String body) {
         try {
             ses.sendEmail(SendEmailRequest.builder()
                     .source(from)
                     .destination(d -> d.toAddresses(to))
-                    .message(m -> m.subject(s -> s.data(kind == Kind.RESET ? RESET_SUBJECT : SUBJECT)
-                                    .charset("UTF-8"))
-                            .body(b -> b.text(t -> t.data(kind == Kind.RESET ? resetText(code) : text(code))
-                                    .charset("UTF-8"))))
+                    .message(m -> m.subject(s -> s.data(subject).charset("UTF-8"))
+                            .body(b -> b.text(t -> t.data(body).charset("UTF-8"))))
                     .overrideConfiguration(o -> o.apiCallAttemptTimeout(TRY_TIMEOUT).apiCallTimeout(TRY_TIMEOUT))
                     .build());
             return null;
@@ -158,6 +175,16 @@ public class CodeEmail {
                 + "password.\n\n"
                 + "If you didn't ask to reset your password, you can ignore this email: your password stays the "
                 + "same.\n";
+    }
+
+    static String inviteText(String channel, String link, int validHours) {
+        String what = channel == null ? "A SPARTA account has been created for you."
+                : "A SPARTA channel has been created for you: " + channel + ".";
+        return what + "\n\n"
+                + "Open this link to set your password and log in:\n" + link + "\n\n"
+                + "The link works once, for " + validHours + " hours. If it has expired, ask the SPARTA team for a new "
+                + "one.\n\n"
+                + "If you didn't expect this email, you can ignore it.\n";
     }
 
     private static void pause() {
