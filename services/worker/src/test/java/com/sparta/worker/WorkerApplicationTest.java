@@ -1,0 +1,47 @@
+package com.sparta.worker;
+
+import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.equalTo;
+
+import javax.sql.DataSource;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
+import org.springframework.context.ApplicationContext;
+
+/**
+ * The Worker starts from the template without a database, Redis or an API (WRK-01): one web server, the management
+ * port, for the probes; the worker.* settings are the catalogue's.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class WorkerApplicationTest {
+
+    @LocalManagementPort
+    int managementPort;
+
+    @Autowired
+    ApplicationContext context;
+
+    @Autowired
+    WorkerProperties settings;
+
+    @Test
+    void startsAndIsReadyAndLive() {
+        given().port(managementPort).get("/actuator/health/readiness").then().statusCode(200)
+                .body("status", equalTo("UP"));
+        given().port(managementPort).get("/actuator/health/liveness").then().statusCode(200);
+    }
+
+    @Test
+    void itHasNoDatabase() {
+        assertThat(context.getBeanNamesForType(DataSource.class)).isEmpty();
+    }
+
+    @Test
+    void theJobSettingsAreTheCataloguesDefaults() {
+        assertThat(settings).isEqualTo(new WorkerProperties(1, 300, 3));
+    }
+}

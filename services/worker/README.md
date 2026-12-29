@@ -1,0 +1,58 @@
+# worker
+
+## What the service does
+
+The processing Worker. It takes `process.video` jobs from the SQS queue `sparta-jobs` one at a time and turns a
+vendor's raw upload into streams that can be played: the thumbnail, the renditions and the manifests in
+`sparta-media`, then a DONE or FAILED result for Video. It has no database, no Redis and no API of its own; its one
+web server is the management port (health for the probes, metrics). FFmpeg is in its image.
+
+## Its specs
+
+- `sparta-spec/backend/05-worker/WRK-01-job-consumer.yml` (taking and keeping a job): this step is the service itself.
+- WRK-02 (probe), WRK-03 (encode), WRK-04 (thumbnail), WRK-05 (upload), WRK-06 (the result): later.
+
+## How to run it locally
+
+```bash
+./gradlew :services:worker:bootRun
+curl localhost:8081/actuator/health/readiness
+```
+
+Tests: `./gradlew :services:worker:check` (tests, coverage ≥ 70 %, locked versions).
+
+Image (with FFmpeg): `docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=worker --build-arg EXTRA_PACKAGES=ffmpeg --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t sparta/worker:$(git rev-parse HEAD) .`
+
+On kind: `helm dependency build services/worker/chart && helm upgrade --install worker services/worker/chart --set image.digest=<digest>`
+
+On Kubernetes (`chart/values.yaml`):
+- one job per pod, on the worker nodes (`sparta-batch`); no CPU autoscaler. On AWS, KEDA runs 0 to 10 pods on the
+  queue's length (`deploy/helm/sparta-service/examples/worker-aws.yaml`, PLT-11);
+- `/tmp` holds the job's files (raw ≤ 4 GB plus the renditions): an emptyDir of `tmp.sizeLimit` 20Gi, with the
+  same `ephemeral-storage` request so the pod lands on a node with room.
+
+## Settings it reads
+
+The shared `sparta.service.*` settings and the `worker.*` settings of `contracts/config/config-catalogue.yaml`
+(read as `sparta.worker.*`), with their defaults there. A missing or wrong value stops the start, naming the setting.
+
+| Setting | Environment variable | Default | Used for |
+|---------|----------------------|---------|----------|
+| worker.concurrency | SPARTA_WORKER_CONCURRENCY | 1 | jobs per pod; only 1 is allowed (more work means more pods) |
+| worker.visibility-heartbeat-sec | SPARTA_WORKER_VISIBILITY_HEARTBEAT_SEC | 300 | how often a running job's message is hidden again |
+| worker.max-attempts | SPARTA_WORKER_MAX_ATTEMPTS | 3 | receives before a job is reported FAILED without work |
+
+The encode, thumbnail and upload settings (`worker.ladder`, `worker.encode.*`, `worker.thumbnail.*`, ...) are read
+by their own specs.
+
+Secrets: none yet.
+
+## Contracts it serves and calls
+
+- Serves: nothing (no API).
+- Consumes: `process.video` from `sparta-jobs` (`contracts/events/events.yaml`), from WRK-01's next step.
+- Calls: S3 (`sparta-raw`, `sparta-media`) and the result to Video (WRK-06), later.
+
+## Owner
+
+The media team.

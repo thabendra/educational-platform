@@ -1,46 +1,20 @@
+// The processing Worker (WRK specs): takes process.video jobs from SQS sparta-jobs and prepares the streams with FFmpeg.
+// Made from services/_template (PLT-01), without its database: the Worker has no database, no Redis and no API of
+// its own, only the management port (health, metrics). Like the gateway it uses libs/platform-base (settings
+// defaults, platform rules, JSON logs), not the MVC platform-starter. See README.md.
 plugins {
-	java
-	id("org.springframework.boot") version "4.0.10"
-	id("io.spring.dependency-management") version "1.1.7"
+    id("sparta.java-service")
 }
 
-group = "com.sparta"
-version = "0.0.1-SNAPSHOT"
 description = "SPARTA worker service"
 
-java {
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(25)
-	}
-}
-
-repositories {
-	mavenCentral()
-}
-
-extra["springCloudAwsVersion"] = "4.0.2"
-
 dependencies {
-	implementation("io.awspring.cloud:spring-cloud-aws-starter-sqs")
-	implementation("io.awspring.cloud:spring-cloud-aws-starter-s3")
-	implementation("org.springframework.boot:spring-boot-starter-actuator")
-	implementation("org.springframework.boot:spring-boot-starter-validation")
-	implementation("org.springframework.boot:spring-boot-starter-webmvc")
-	annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
-	testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
-	testImplementation("org.springframework.boot:spring-boot-testcontainers")
-	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
-	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-}
+    implementation(project(":libs:platform-base"))
+    implementation(libs.spring.boot.starter.actuator)
+    implementation(libs.spring.boot.starter.webmvc)     // only the web server of the management port
 
-dependencyManagement {
-	imports {
-		mavenBom("io.awspring.cloud:spring-cloud-aws-dependencies:${property("springCloudAwsVersion")}")
-	}
-}
+    annotationProcessor(libs.spring.boot.configuration.processor)
 
-tasks.withType<Test> {
-	useJUnitPlatform()
+    testImplementation(libs.spring.boot.starter.test)
+    testImplementation(libs.rest.assured)
 }
