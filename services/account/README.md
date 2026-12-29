@@ -11,7 +11,7 @@ check tokens without calling it (§8.5).
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
   code), ACC-06 (login and lockout), ACC-07 (logout),
-  ACC-11 (profile view and edit).
+  ACC-11 (profile view and edit), ACC-13 (the Super Admin's Customers and Vendors lists).
 
 ## How to run it locally
 
@@ -42,7 +42,7 @@ of the code emails: without it Account does not start. Sessions (ACC-02) read `s
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
 reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
 `login.lock-sec` (900). The profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
-sign-up. The
+sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -57,14 +57,15 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
   `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
-  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`). The other AccountService methods answer
+  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ListCustomers`, `GetCustomer` and
+  `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
   UNIMPLEMENTED until their specs are built.
 - Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07, `contracts/proto/sparta/video/v1/video.proto`), with
   caller account's policy in `contracts/proto/client-policies.yaml` (1 s, 2 tries, the breaker of video, fail open),
   through `libs/platform-grpc-client`.
 - Sends: `account.created` (ACC-04) and `account.renamed` (ACC-11), `contracts/asyncapi/events.yaml`, through the outbox (`libs/platform-outbox`) to
   the SNS topic `sparta-account-events`.
-- Uses: its PostgreSQL (`users`, `outbox`), its own Redis (pending sign-ups, codes, username holds, sessions and
+- Uses: its PostgreSQL (`users`, `outbox`, `vendor_invites`), its own Redis (pending sign-ups, codes, username holds, sessions and
   login lockouts: the Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
 
 ## Sessions and refresh (ACC-02)
@@ -216,6 +217,32 @@ GraphQL (@auth checks the role first) ─ gRPC + x-user-id, x-user-role ─▶ A
 - Metric `account_profile_updated_total{renamed=true|false}` (true: the username changed; an unchanged save counts
   nothing); log `profile.updated` INFO (userId, usernameChanged). Never names or email.
 - No smoke check: AccountService is gRPC behind GraphQL; GraphQL's smoke checks (BFF-06) cover it end to end.
+
+## Customers and Vendors lists (ACC-13)
+
+```
+GraphQL customers / customer / vendors (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService (SUPER_ADMIN only, again)
+  search   CON-04 rules, ≤ 100 characters; \ % _ match themselves; empty = all
+  status   unset = all but REMOVED · customers ACTIVE | SUSPENDED · vendors any (REMOVED only when asked, CR-25)
+  paging   page from 1; pageSize 1–100 (above 100 is 100); unset = page 1 of admin-list.page-size
+  SELECT the profile and status columns only (NFR-PR-04) … ORDER BY created_at DESC, id DESC LIMIT … OFFSET …
+         + COUNT(*) with the same filter → totalItems, totalPages
+  vendors: + LEFT JOIN LATERAL the latest vendor_invites row → inviteStatus while INVITED:
+           SENT, USED, or EXPIRED (a SENT link past its expires_at)
+  GetCustomer: a customer who isn't removed, else NOT_FOUND
+```
+
+- Search: `lower(column) LIKE lower('%term%') ESCAPE '\'` on the full name, username or email (customers), or the
+  vendor name or email (vendors). The GIN trigram indexes of `V4__users_search_indexes.sql` (`pg_trgm`) are on the
+  same `lower(...)` expressions.
+- `V7__create_vendor_invites.sql` is ACC-15's table, made early here because the Vendors list reads it (decided
+  2026-12-29, noted in both specs). Nothing writes to it until ACC-15. Flyway runs versions out of order, so V3, V5
+  and V6 can still come later.
+- The count and the page are two statements: an account changing between them may make the page differ by one row.
+- Errors: FIELD_INVALID naming the GraphQL argument (search, status, page, pageSize, id), NOT_FOUND, FORBIDDEN,
+  UNAUTHENTICATED. Measured: a page among 10,000 customers well under the 2 s target (NFR-PE-08).
+- The vendors' video counts are GraphQL's, from Video (BFF-05). Never logged: the search text and emails.
+- No smoke check: gRPC behind GraphQL, as for the profile.
 
 ## Owner
 
