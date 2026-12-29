@@ -57,9 +57,6 @@ public class AccountStatusService {
     static final String SUSPENDED_EMAIL = "email:account_suspended";
     static final String REACTIVATED_EMAIL = "email:account_reactivated";
 
-    /** The waits before the second and third try of ending the sessions. */
-    static final long[] END_SESSIONS_BACKOFF_MS = {100, 200};
-
     private static final Logger log = LoggerFactory.getLogger(AccountStatusService.class);
 
     /**
@@ -110,7 +107,7 @@ public class AccountStatusService {
                 })
                 .orElse(false)));
         if (changed) {
-            endSessions(id);
+            sessions.endAllOrLog(id);   // 3 tries, then an ERROR log (SessionService)
         } else {
             alreadyOrNotFound(id, expectedRole, Set.of(UserStatus.SUSPENDED));
         }
@@ -159,31 +156,6 @@ public class AccountStatusService {
         Optional<User> now = users.findById(id);
         if (now.isEmpty() || now.get().getRole() != expectedRole || !wanted.contains(now.get().getStatus())) {
             throw new SpartaException(ErrorCode.NOT_FOUND);
-        }
-    }
-
-    /** Every session ends now: the last access token dies within 60 s (FR-LI-11), whatever happens to the events. */
-    private void endSessions(UUID id) {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                sessions.endAll(id);
-                return;
-            } catch (RuntimeException e) {
-                if (attempt == END_SESSIONS_BACKOFF_MS.length) {
-                    log.atError().addKeyValue("event", "account.sessions_not_ended").addKeyValue("userId", id)
-                            .addKeyValue("error", e.getClass().getSimpleName()).log("account.sessions_not_ended");
-                    return;   // refresh refuses a SUSPENDED user (ACC-02): the 1-minute rule still holds
-                }
-                pause(END_SESSIONS_BACKOFF_MS[attempt]);
-            }
-        }
-    }
-
-    private static void pause(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
         }
     }
 

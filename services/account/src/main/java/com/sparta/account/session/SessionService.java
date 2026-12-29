@@ -43,6 +43,9 @@ public class SessionService {
 
     static final String METRIC = "account.refresh";
 
+    /** The waits before the second and third try of endAllOrLog. */
+    static final long[] END_ALL_BACKOFF_MS = {100, 200};
+
     private static final Logger log = LoggerFactory.getLogger(SessionService.class);
 
     private final SessionStore store;
@@ -145,6 +148,35 @@ public class SessionService {
     /** Every session of the user ends (logout everywhere, suspension, removal); access tokens die within 60 s. */
     public void endAll(UUID userId) {
         store.endAll(userId);
+    }
+
+    /**
+     * Every session of the user ends, after a change that is already committed (a suspension, ACC-14; a removal,
+     * ACC-17): tried 3 times (100 ms, 200 ms, decision D54 a). If Redis still fails, an ERROR log and no exception:
+     * refresh refuses a user who is not ACTIVE anyway, so access still ends within 60 s (FR-LI-11).
+     */
+    public void endAllOrLog(UUID userId) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                store.endAll(userId);
+                return;
+            } catch (RuntimeException e) {
+                if (attempt == END_ALL_BACKOFF_MS.length) {
+                    log.atError().addKeyValue("event", "account.sessions_not_ended").addKeyValue("userId", userId)
+                            .addKeyValue("error", e.getClass().getSimpleName()).log("account.sessions_not_ended");
+                    return;
+                }
+                pause(END_ALL_BACKOFF_MS[attempt]);
+            }
+        }
+    }
+
+    private static void pause(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Every session of the user but the one of this refresh token (a password change keeps the current one). */

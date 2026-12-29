@@ -26,6 +26,7 @@ import com.sparta.contracts.account.v1.ListCustomersResponse;
 import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
 import com.sparta.contracts.account.v1.ReactivateAccountRequest;
+import com.sparta.contracts.account.v1.RemoveVendorRequest;
 import com.sparta.contracts.account.v1.RenameVendorRequest;
 import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
@@ -49,6 +50,8 @@ import io.grpc.stub.StreamObserver;
  *       ({@link PasswordChangeService}).</li>
  *   <li>RenameVendor (ACC-16, GraphQL renameVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND, VENDOR_NAME_TAKEN;
  *       the reply's changed is false for the same name ({@link VendorService}).</li>
+ *   <li>RemoveVendor (ACC-17, GraphQL removeVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND,
+ *       NAME_CONFIRMATION_MISMATCH; already removed → changed false ({@link VendorService}).</li>
  *   <li>CreateVendor, ResendVendorInvite (ACC-15, GraphQL createVendor, resendVendorInvite): SUPER_ADMIN only;
  *       CreateVendor is idempotent by its idempotency_key, kept in Account Redis (decision D58 a); the link is emailed
  *       at once ({@link VendorService}).</li>
@@ -123,6 +126,13 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     @Override
     public void renameVendor(RenameVendorRequest request, StreamObserver<Vendor> reply) {
         reply.onNext(vendors.rename(Callers.user(Role.SUPER_ADMIN), request.getAccountId(), request.getNewName()));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: a removed vendor gives changed false (FR-VM-10). */
+    @Override
+    public void removeVendor(RemoveVendorRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.remove(Callers.user(Role.SUPER_ADMIN), request.getAccountId(), request.getTypedName()));
         reply.onCompleted();
     }
 

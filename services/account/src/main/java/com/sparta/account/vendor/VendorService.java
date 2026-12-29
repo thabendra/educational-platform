@@ -25,6 +25,7 @@ import com.sparta.account.admin.AdminListService;
 import com.sparta.account.grpc.Callers.Caller;
 import com.sparta.account.jwt.Role;
 import com.sparta.account.session.RefreshTokens;
+import com.sparta.account.session.SessionService;
 import com.sparta.account.signup.AccountCreator;
 import com.sparta.account.signup.CodeEmail;
 import com.sparta.account.signup.SignupRules;
@@ -35,6 +36,7 @@ import com.sparta.contracts.account.v1.AccountStatus;
 import com.sparta.contracts.account.v1.InviteStatus;
 import com.sparta.contracts.account.v1.Vendor;
 import com.sparta.contracts.events.AccountCreated;
+import com.sparta.contracts.events.AccountRemoved;
 import com.sparta.contracts.events.AccountRenamed;
 import com.sparta.contracts.events.EventTypes;
 import com.sparta.platform.core.error.ErrorCode;
@@ -45,9 +47,9 @@ import com.sparta.platform.outbox.Outbox;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * Create a vendor and (re)send their set-password link (ACC-15, FR-VM-03, FR-VM-10, CR-12), and rename them (ACC-16,
- * FR-VM-04, decision D65 a). The caller is the Super Admin (checked by the gRPC method; CreateVendor's idempotency
- * too, decision D58 a).
+ * Create a vendor and (re)send their set-password link (ACC-15, FR-VM-03, FR-VM-10, CR-12), rename them (ACC-16,
+ * FR-VM-04, decision D65 a) and remove them (ACC-17, FR-VM-07, CR-10). The caller is the Super Admin (checked by the
+ * gRPC method; CreateVendor's idempotency too, decision D58 a).
  *
  * <ol>
  *   <li>Create: the channel name trimmed, 2 to 50 characters, no control characters; the email by FR-SU-03, kept in
@@ -62,6 +64,12 @@ import io.micrometer.core.instrument.MeterRegistry;
  *       ignored: a new case is a rename) → changed false, nothing written (AC-5). Else one transaction: the name,
  *       version + 1, action_log RENAME_VENDOR {oldName, newName} and account.renamed, which every copy of the name
  *       follows within a minute (PLT-06; Video also clears its home feed key). A taken name is VENDOR_NAME_TAKEN.</li>
+ *   <li>Remove: the typed name, trimmed, must equal the channel name exactly (capital letters too), else
+ *       NAME_CONFIRMATION_MISMATCH. One transaction with the row locked (decision D66 a), so a rename at the same
+ *       moment either went first (the typed name is now wrong) or waits and finds REMOVED: the tombstone (REMOVED, no
+ *       password; the email and name stay reserved), every SENT link EXPIRED, action_log REMOVE_VENDOR and
+ *       account.removed, on which Video, Engagement and Notification delete the vendor's things. Then every session
+ *       ends. Already REMOVED → changed false, nothing written. Cannot be undone.</li>
  * </ol>
  * The link is {@code <vendor-invite.link-url>#token=<43 characters>}: only the token's SHA-256 is stored, and neither
  * the token, the link nor the email is ever logged.
@@ -73,10 +81,14 @@ public class VendorService {
     /** account_vendor_invites_total{result=sent|email_failed|accepted|expired}. */
     static final String METRIC = "account.vendor.invites";
 
+    /** A typed name longer than any channel name can't match (decision D67 a): no compare, MISMATCH. */
+    static final int TYPED_NAME_MAX = 50;
+
     private static final Logger log = LoggerFactory.getLogger(VendorService.class);
 
     private final UserRepository users;
     private final AdminListService lists;
+    private final SessionService sessions;
     private final VendorInvites invites;
     private final ActionLog actions;
     private final Outbox outbox;
@@ -90,11 +102,12 @@ public class VendorService {
     private final int ttlHours;
     private final String linkUrl;
 
-    public VendorService(UserRepository users, AdminListService lists, VendorInvites invites, ActionLog actions,
-            Outbox outbox, TransactionTemplate transaction, RefreshTokens tokens, CodeEmail email,
+    public VendorService(UserRepository users, AdminListService lists, SessionService sessions, VendorInvites invites,
+            ActionLog actions, Outbox outbox, TransactionTemplate transaction, RefreshTokens tokens, CodeEmail email,
             AccountVendorProperties settings, MeterRegistry meters, ObjectProvider<Clock> clock) {
         this.users = users;
         this.lists = lists;
+        this.sessions = sessions;
         this.invites = invites;
         this.actions = actions;
         this.outbox = outbox;
@@ -141,12 +154,7 @@ public class VendorService {
     /** RenameVendor: the vendor as the Vendors page shows them, with changed (D63 a). */
     public Vendor rename(Caller admin, String accountId, String newNameText) {
         String newName = channelName(newNameText, "newName");
-        UUID id;
-        try {
-            id = UUID.fromString(accountId);
-        } catch (IllegalArgumentException e) {
-            throw new SpartaException(ErrorCode.FIELD_INVALID, "accountId");
-        }
+        UUID id = idOf(accountId);
         User user = users.findById(id).filter(u -> u.getRole() == Role.VENDOR && u.getStatus() != UserStatus.REMOVED)
                 .orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));
         String oldName = user.getVendorName();
@@ -172,6 +180,42 @@ public class VendorService {
         log.atInfo().addKeyValue("event", "vendor.renamed").addKeyValue("actorId", admin.userId())
                 .addKeyValue("vendorId", id).addKeyValue("changed", changed).log("vendor.renamed");
         return lists.vendor(id).toBuilder().setChanged(changed).build();
+    }
+
+    /** RemoveVendor: the vendor as the Vendors page shows them (status REMOVED), with changed (D69). */
+    public Vendor remove(Caller admin, String accountId, String typedNameText) {
+        UUID id = idOf(accountId);
+        String typed = typedNameText == null ? "" : typedNameText.strip();
+        boolean changed = Boolean.TRUE.equals(transaction.execute(tx -> {
+            User user = users.lockById(id).filter(u -> u.getRole() == Role.VENDOR)
+                    .orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));
+            if (user.getStatus() == UserStatus.REMOVED) {
+                return false;   // a repeat (FR-VM-10)
+            }
+            if (typed.codePointCount(0, typed.length()) > TYPED_NAME_MAX || !typed.equals(user.getVendorName())) {
+                throw new SpartaException(ErrorCode.NAME_CONFIRMATION_MISMATCH, "typedName");
+            }
+            long version = users.removeVendor(id).orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));
+            invites.expireSent(id);
+            actions.add(admin.userId(), id, Role.VENDOR, Action.REMOVE_VENDOR, null);
+            outbox.add(EventTypes.ACCOUNT_REMOVED, id, version, new AccountRemoved(id, Role.VENDOR.name()));
+            return true;
+        }));
+        if (changed) {
+            sessions.endAllOrLog(id);
+            meters.counter(AccountStatusService.METRIC, "action", "remove").increment();
+        }
+        log.atInfo().addKeyValue("event", "vendor.removed").addKeyValue("actorId", admin.userId())
+                .addKeyValue("vendorId", id).addKeyValue("changed", changed).log("vendor.removed");
+        return lists.vendor(id).toBuilder().setChanged(changed).build();
+    }
+
+    private static UUID idOf(String accountId) {
+        try {
+            return UUID.fromString(accountId);
+        } catch (IllegalArgumentException e) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "accountId");
+        }
     }
 
     /** A channel name as typed: trimmed, 2 to 50 characters (FR-VM-03), no control characters; else FIELD_INVALID. */

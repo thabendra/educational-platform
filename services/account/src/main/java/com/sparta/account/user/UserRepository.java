@@ -5,11 +5,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -114,6 +118,28 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query(value = "UPDATE users SET vendor_name = :name, version = version + 1 "
             + "WHERE id = :id AND role = 'VENDOR' AND status <> 'REMOVED' RETURNING version", nativeQuery = true)
     Optional<Long> renameVendor(@Param("id") UUID id, @Param("name") String name);
+
+    /**
+     * The vendor's row, locked until the caller's transaction ends (ACC-17, decision D66 a): the removal compares the
+     * typed name with the name it then removes, and a rename at the same moment waits (or went first).
+     *
+     * @return the user (SELECT … FOR UPDATE), or empty when there is no such id; the caller checks the role
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    Optional<User> lockById(@Param("id") UUID id);
+
+    /**
+     * Remove a vendor (ACC-17, FR-VM-07, CR-10, CR-12): REMOVED, the password hash cleared, version + 1. The row stays
+     * as a tombstone: the email and the channel name stay, so the unique indexes keep them reserved.
+     *
+     * @return the new version, or empty when there is no such vendor or it is already removed
+     */
+    @Query(value = "UPDATE users SET status = 'REMOVED', password_hash = NULL, version = version + 1 WHERE id = :id "
+            + "AND role = 'VENDOR' AND status IN ('ACTIVE', 'SUSPENDED', 'INVITED') RETURNING version",
+            nativeQuery = true)
+    Optional<Long> removeVendor(@Param("id") UUID id);
 
     /**
      * One page of the resync (ACC-04, PLT-06): every account after {@code after}, of every role and status (removed
