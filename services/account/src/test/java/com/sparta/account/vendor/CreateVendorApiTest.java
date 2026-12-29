@@ -44,12 +44,16 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sparta.account.jwt.TestKeys;
 import com.sparta.account.session.RefreshTokens;
 import com.sparta.account.signup.TestRedis;
+import com.sparta.contracts.account.v1.AccountChanged;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
 import com.sparta.contracts.account.v1.AccountStatus;
 import com.sparta.contracts.account.v1.CreateVendorRequest;
 import com.sparta.contracts.account.v1.InviteStatus;
+import com.sparta.contracts.account.v1.ReactivateAccountRequest;
+import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.Vendor;
 import com.sparta.contracts.common.v1.IdRequest;
+import com.sparta.contracts.common.v1.Role;
 import com.sparta.contracts.test.EventContract;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.GrpcErrorMapper;
@@ -130,6 +134,9 @@ class CreateVendorApiTest {
 
     @Autowired
     MeterRegistry meters;
+
+    @Autowired
+    InviteService invites;
 
     ManagedChannel channel;
     UUID admin;
@@ -282,6 +289,42 @@ class CreateVendorApiTest {
                 .isEqualTo("SENT");
         assertThat(sql.queryForList("SELECT action FROM action_log ORDER BY created_at", String.class))
                 .containsExactly("CREATE_VENDOR", "RESEND_INVITE");
+    }
+
+    // ── ACC-16 AC-4: an INVITED vendor suspended, then reactivated, is INVITED and a new link works ──
+
+    @Test
+    @ApiTest("AccountService/ResendVendorInvite")
+    @ApiTest("AccountService/SuspendAccount")
+    @ApiTest("AccountService/ReactivateAccount")
+    void acc16Ac4_aSuspendedInvitedVendorReactivatedIsInvitedAndANewLinkSetsThePassword() throws Exception {
+        String email = unique("acc16ac4");
+        Vendor vendor = asAdmin().createVendor(create(Ids.newId(), "Four Club " + Ids.newId().toString()
+                .substring(0, 8), email));
+        String first = tokenIn(onlyEmailTo(email));
+        asAdmin().suspendAccount(SuspendAccountRequest.newBuilder().setAccountId(vendor.getId())
+                .setReason("checking the films").setExpectedRole(Role.VENDOR).build());
+        assertThat(catchThrowableOfType(SpartaException.class, () -> invites.inspect(first)).code())
+                .isEqualTo(ErrorCode.INVITE_EXPIRED);   // no link while suspended
+        assertThat(error(() -> resend(vendor.getId())).code()).isEqualTo(ErrorCode.INVALID_STATE);
+
+        AccountChanged back = asAdmin().reactivateAccount(ReactivateAccountRequest.newBuilder()
+                .setAccountId(vendor.getId()).setExpectedRole(Role.VENDOR).build());
+        assertThat(back.getStatus()).isEqualTo(AccountStatus.INVITED);
+        Vendor resent = resend(vendor.getId());
+
+        assertThat(resent.getStatus()).isEqualTo(AccountStatus.INVITED);
+        assertThat(resent.getInviteStatus()).isEqualTo(InviteStatus.SENT);
+        List<JsonNode> emails = emailsTo(email);
+        assertThat(emails).hasSize(2);
+        String second = tokenIn(emails.get(1));
+        assertThat(catchThrowableOfType(SpartaException.class, () -> invites.inspect(first)).code())
+                .isEqualTo(ErrorCode.INVITE_EXPIRED);   // the resend ended the old link
+        assertThat(invites.accept(second, "Secret12", "Secret12").refreshToken()).isNotBlank();
+        assertThat(sql.queryForObject("SELECT status FROM users WHERE id = ?::uuid", String.class, vendor.getId()))
+                .isEqualTo("ACTIVE");
+        assertThat(sql.queryForList("SELECT action FROM action_log ORDER BY created_at", String.class))
+                .containsExactly("CREATE_VENDOR", "SUSPEND", "REACTIVATE", "RESEND_INVITE");
     }
 
     @Test
