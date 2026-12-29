@@ -80,26 +80,40 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     Optional<Long> acceptInvite(@Param("id") UUID id, @Param("hash") String hash);
 
     /**
-     * Suspend (ACC-14, §5.6): ACTIVE → SUSPENDED with the reason and suspended_at = now(), version + 1, only for an
-     * account of the expected role. Runs in the caller's transaction.
+     * Suspend (ACC-14, ACC-16, §5.6): ACTIVE or INVITED → SUSPENDED with the reason and suspended_at = now(), the
+     * status it came from kept in status_before_suspension, version + 1, only for an account of the expected role
+     * (customers are never INVITED). Runs in the caller's transaction.
      *
-     * @return the new version, or empty when nothing changed (no such account, another role, or not ACTIVE)
+     * @return the new version, or empty when nothing changed (no such account, another role, or not ACTIVE or INVITED)
      */
-    @Query(value = "UPDATE users SET status = 'SUSPENDED', suspension_reason = :reason, suspended_at = now(), "
-            + "version = version + 1 WHERE id = :id AND role = :role AND status = 'ACTIVE' RETURNING version",
+    @Query(value = "UPDATE users SET status_before_suspension = status, status = 'SUSPENDED', "
+            + "suspension_reason = :reason, suspended_at = now(), version = version + 1 "
+            + "WHERE id = :id AND role = :role AND status IN ('ACTIVE', 'INVITED') RETURNING version",
             nativeQuery = true)
     Optional<Long> suspend(@Param("id") UUID id, @Param("role") String role, @Param("reason") String reason);
 
     /**
-     * Reactivate (ACC-14, FR-CM-05): the mirror, SUSPENDED → ACTIVE with the reason and suspended_at cleared,
-     * version + 1, only for an account of the expected role. Runs in the caller's transaction.
+     * Reactivate (ACC-14, ACC-16, FR-CM-05, FR-VM-06): the mirror, SUSPENDED → the status before the suspension
+     * (ACTIVE, or INVITED for a vendor who had not set a password; ACTIVE when unknown), with the reason, the time and
+     * that status cleared, version + 1, only for an account of the expected role. Runs in the caller's transaction.
      *
      * @return the new version, or empty when nothing changed (no such account, another role, or not SUSPENDED)
      */
-    @Query(value = "UPDATE users SET status = 'ACTIVE', suspension_reason = NULL, suspended_at = NULL, "
-            + "version = version + 1 WHERE id = :id AND role = :role AND status = 'SUSPENDED' RETURNING version",
-            nativeQuery = true)
+    @Query(value = "UPDATE users SET status = COALESCE(status_before_suspension, 'ACTIVE'), "
+            + "status_before_suspension = NULL, suspension_reason = NULL, suspended_at = NULL, version = version + 1 "
+            + "WHERE id = :id AND role = :role AND status = 'SUSPENDED' RETURNING version", nativeQuery = true)
     Optional<Long> reactivate(@Param("id") UUID id, @Param("role") String role);
+
+    /**
+     * Rename a vendor (ACC-16, FR-VM-04): the channel name, version + 1, for a VENDOR that is not REMOVED. Runs in the
+     * caller's transaction. The unique index users_vendor_name_uk refuses a name taken in any case, removed vendors'
+     * names included (CR-12).
+     *
+     * @return the new version, or empty when there is no such vendor (or it is removed)
+     */
+    @Query(value = "UPDATE users SET vendor_name = :name, version = version + 1 "
+            + "WHERE id = :id AND role = 'VENDOR' AND status <> 'REMOVED' RETURNING version", nativeQuery = true)
+    Optional<Long> renameVendor(@Param("id") UUID id, @Param("name") String name);
 
     /**
      * One page of the resync (ACC-04, PLT-06): every account after {@code after}, of every role and status (removed

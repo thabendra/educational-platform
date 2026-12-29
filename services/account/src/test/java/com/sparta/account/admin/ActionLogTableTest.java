@@ -85,6 +85,24 @@ class ActionLogTableTest {
     }
 
     @Test
+    void aRenamesRowKeepsTheOldAndTheNewNameAsDetails() throws Exception {   // ACC-16 AC-1, shown by ACC-18
+        UUID vendor = Ids.newId();
+        sql.update("INSERT INTO users (id, role, status, email, vendor_name) VALUES (?, 'VENDOR', 'ACTIVE', ?, ?)",
+                vendor, "club@example.test", "New \"Club\"");
+
+        UUID id = inTransaction(() -> log.add(admin, vendor, Role.VENDOR, Action.RENAME_VENDOR, null,
+                Map.of("oldName", "Old Club", "newName", "New \"Club\"")));
+
+        assertThat(sql.queryForObject("SELECT details ->> 'oldName' FROM action_log WHERE id = ?", String.class, id))
+                .isEqualTo("Old Club");
+        assertThat(sql.queryForObject("SELECT details ->> 'newName' FROM action_log WHERE id = ?", String.class, id))
+                .isEqualTo("New \"Club\"");   // JSON, so quotes in a name are kept
+        UUID plain = inTransaction(() -> log.add(admin, customer, Role.CUSTOMER, Action.SUSPEND, "spam"));
+        assertThat(sql.queryForObject("SELECT details IS NULL FROM action_log WHERE id = ?", Boolean.class, plain))
+                .isTrue();
+    }
+
+    @Test
     void aRowIsWrittenOnlyInTheChangesTransaction() {
         assertThatThrownBy(() -> log.add(admin, customer, Role.CUSTOMER, Action.REACTIVATE, null))
                 .isInstanceOf(IllegalTransactionStateException.class);

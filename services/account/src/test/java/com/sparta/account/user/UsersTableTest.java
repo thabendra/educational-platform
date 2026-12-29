@@ -170,7 +170,8 @@ class UsersTableTest {
         assertThat(sql.queryForList("SELECT column_name || ':' || coalesce(character_maximum_length, 0) "
                 + "FROM information_schema.columns WHERE table_name = 'users' AND data_type = 'character varying' "
                 + "ORDER BY column_name", String.class)).containsExactly("email:254", "first_name:50", "last_name:50",
-                "password_hash:255", "role:16", "status:16", "suspension_reason:500", "username:30", "vendor_name:50");
+                "password_hash:255", "role:16", "status:16", "status_before_suspension:16", "suspension_reason:500",
+                "username:30", "vendor_name:50");
     }
 
     // ── the trigger (V2) ──────────────────────────────────────────────────────
@@ -260,6 +261,80 @@ class UsersTableTest {
                 .containsEntry("status", "ACTIVE").containsEntry("suspension_reason", null)
                 .containsEntry("suspended_at", null);
         assertThat(inTransaction(() -> users.reactivate(id, "CUSTOMER"))).isEmpty();
+    }
+
+    // ── vendors: the status before the suspension, and rename (ACC-16) ──────────
+
+    @Test
+    void anInvitedVendorSuspendedIsInvitedAgainAfterReactivate() {   // AC-4, FR-VM-06
+        UUID id = vendor("Invited Club", "INVITED");
+
+        assertThat(inTransaction(() -> users.suspend(id, "VENDOR", "spam"))).contains(1L);
+        assertThat(sql.queryForMap("SELECT status, status_before_suspension FROM users WHERE id = ?", id))
+                .containsEntry("status", "SUSPENDED").containsEntry("status_before_suspension", "INVITED");
+        assertThat(inTransaction(() -> users.reactivate(id, "VENDOR"))).contains(2L);
+
+        assertThat(sql.queryForMap("SELECT status, status_before_suspension, suspension_reason FROM users "
+                + "WHERE id = ?", id)).containsEntry("status", "INVITED").containsEntry("status_before_suspension", null)
+                .containsEntry("suspension_reason", null);
+    }
+
+    @Test
+    void anActiveAccountComesBackActiveAndOneSuspendedBeforeTheColumnToo() {   // D64 a
+        UUID vendor = vendor("Active Club", "ACTIVE");
+        UUID mia = customer("mia.back@example.test", "mia_back");
+        inTransaction(() -> users.suspend(vendor, "VENDOR", "spam"));
+        inTransaction(() -> users.suspend(mia, "CUSTOMER", "spam"));
+        assertThat(sql.queryForObject("SELECT status_before_suspension FROM users WHERE id = ?", String.class, mia))
+                .isEqualTo("ACTIVE");
+        sql.update("UPDATE users SET status_before_suspension = NULL, version = version + 1 WHERE id = ?", mia);
+
+        inTransaction(() -> users.reactivate(vendor, "VENDOR"));
+        inTransaction(() -> users.reactivate(mia, "CUSTOMER"));
+
+        assertThat(sql.queryForList("SELECT status FROM users WHERE id IN (?, ?)", String.class, vendor, mia))
+                .containsOnly("ACTIVE");
+    }
+
+    @Test
+    void theStatusBeforeASuspensionIsActiveOrInvitedOnly() {
+        UUID id = vendor("Check Club", "ACTIVE");
+
+        assertThatThrownBy(() -> sql.update("UPDATE users SET status_before_suspension = 'REMOVED', "
+                + "version = version + 1 WHERE id = ?", id)).isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("users_status_before_suspension_ck");
+    }
+
+    @Test
+    void aRenameChangesAVendorsNameAndVersionOnly() {   // AC-1
+        UUID id = vendor("Old Club", "ACTIVE");
+
+        assertThat(inTransaction(() -> users.renameVendor(id, "New Club"))).contains(1L);
+
+        assertThat(sql.queryForMap("SELECT vendor_name, status FROM users WHERE id = ?", id))
+                .containsEntry("vendor_name", "New Club").containsEntry("status", "ACTIVE");
+        assertThat(inTransaction(() -> users.renameVendor(id, "new club"))).contains(2L);   // its own name, new case
+    }
+
+    @Test
+    void aRenameIsOnlyForAVendorThatIsNotRemovedAndNeverToATakenName() {   // AC-2, CR-12
+        UUID removed = vendor("Gone Club", "REMOVED");
+        UUID mia = customer("mia.rename@example.test", "mia_rename");
+        UUID id = vendor("Free Club", "SUSPENDED");
+
+        assertThat(inTransaction(() -> users.renameVendor(removed, "Back Club"))).isEmpty();
+        assertThat(inTransaction(() -> users.renameVendor(mia, "Mia Club"))).isEmpty();
+        assertThat(inTransaction(() -> users.renameVendor(Ids.newId(), "Ghost Club"))).isEmpty();
+        assertThatThrownBy(() -> inTransaction(() -> users.renameVendor(id, "GONE CLUB")))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("users_vendor_name_uk");
+        assertThat(inTransaction(() -> users.renameVendor(id, "Still Club"))).contains(1L);   // suspended: allowed
+    }
+
+    private UUID vendor(String name, String status) {
+        UUID id = Ids.newId();
+        sql.update("INSERT INTO users (id, role, status, email, vendor_name) VALUES (?, 'VENDOR', ?, ?, ?)", id,
+                status, name.toLowerCase().replace(' ', '.') + "@example.test", name);
+        return id;
     }
 
     @Autowired
