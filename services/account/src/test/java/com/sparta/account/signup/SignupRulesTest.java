@@ -175,6 +175,22 @@ class SignupRulesTest {
     }
 
     @Test
+    void anInvitesFirstPasswordFollowsTheSameRuleOnItsOwnFields() {   // ACC-15 accept
+        assertThatCode(() -> rules.checkPassword("Newpass12", "Newpass12")).doesNotThrowAnyException();
+        SpartaException weak = catchThrowableOfType(SpartaException.class, () -> rules.checkPassword("abc12345",
+                "abc12345"));
+        assertThat(weak.code()).isEqualTo(ErrorCode.FIELD_INVALID);
+        assertThat(weak.field()).isEqualTo("password");
+        SpartaException missing = catchThrowableOfType(SpartaException.class, () -> rules.checkPassword("Newpass12",
+                null));
+        assertThat(missing.field()).isEqualTo("passwordConfirm");
+        SpartaException mismatch = catchThrowableOfType(SpartaException.class, () -> rules.checkPassword("Newpass12",
+                "Newpass13"));
+        assertThat(mismatch.code()).isEqualTo(ErrorCode.PASSWORD_MISMATCH);
+        assertThat(mismatch.field()).isEqualTo("passwordConfirm");
+    }
+
+    @Test
     void aNewPasswordsConfirmationMustMatch() {
         SpartaException mismatch = catchThrowableOfType(SpartaException.class,
                 () -> rules.checkNewPassword("Newpass12", "Newpass13"));

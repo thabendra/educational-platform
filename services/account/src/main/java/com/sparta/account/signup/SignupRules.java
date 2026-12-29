@@ -75,10 +75,22 @@ public class SignupRules {
      * then 400 PASSWORD_MISMATCH on {@code newPasswordConfirm} when the confirmation differs.
      */
     public void checkNewPassword(String newPassword, String newPasswordConfirm) {
-        require(strongEnough(newPassword), "newPassword");
-        require(newPasswordConfirm != null, "newPasswordConfirm");
-        if (!newPassword.equals(newPasswordConfirm)) {
-            throw new SpartaException(ErrorCode.PASSWORD_MISMATCH, "newPasswordConfirm");
+        checkPassword(newPassword, "newPassword", newPasswordConfirm, "newPasswordConfirm");
+    }
+
+    /**
+     * The first password of an invited account (ACC-15 accept, FR-SU-04): the same rule on {@code password}, then
+     * PASSWORD_MISMATCH on {@code passwordConfirm}.
+     */
+    public void checkPassword(String password, String passwordConfirm) {
+        checkPassword(password, "password", passwordConfirm, "passwordConfirm");
+    }
+
+    private void checkPassword(String password, String field, String confirm, String confirmField) {
+        require(strongEnough(password), field);
+        require(confirm != null, confirmField);
+        if (!password.equals(confirm)) {
+            throw new SpartaException(ErrorCode.PASSWORD_MISMATCH, confirmField);
         }
     }
 

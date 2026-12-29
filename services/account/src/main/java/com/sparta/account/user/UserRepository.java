@@ -70,6 +70,16 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             @Param("changedAt") Instant changedAt);
 
     /**
+     * Accept an invite (ACC-15): the first password, INVITED → ACTIVE, version + 1. Runs in the caller's transaction,
+     * with the link locked.
+     *
+     * @return the new version, or empty when the account is no longer INVITED (suspended or removed before it accepted)
+     */
+    @Query(value = "UPDATE users SET password_hash = :hash, status = 'ACTIVE', version = version + 1 "
+            + "WHERE id = :id AND status = 'INVITED' RETURNING version", nativeQuery = true)
+    Optional<Long> acceptInvite(@Param("id") UUID id, @Param("hash") String hash);
+
+    /**
      * Suspend (ACC-14, §5.6): ACTIVE → SUSPENDED with the reason and suspended_at = now(), version + 1, only for an
      * account of the expected role. Runs in the caller's transaction.
      *
