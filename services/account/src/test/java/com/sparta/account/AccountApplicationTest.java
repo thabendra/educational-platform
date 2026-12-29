@@ -115,6 +115,11 @@ class AccountApplicationTest {
     }
 
     @Test
+    void theSuspensionReasonSettingIsTheCataloguesDefault() {   // ACC-14: reasons of 1 to 500 characters
+        assertThat(admin.suspension()).isEqualTo(new AccountAdminProperties.Suspension(500));
+    }
+
+    @Test
     void gettingARedisConnectionMayTakeTheConnectTimeout() {   // service.redis-connect-timeout-ms
         // Getting the connection may take longer (ACC-03 on kind: the first sign-up after start-up got 503); each
         // command still gives up after 200 ms, through Lettuce's TimeoutOptions (SignupApiTest checks it on Redis).

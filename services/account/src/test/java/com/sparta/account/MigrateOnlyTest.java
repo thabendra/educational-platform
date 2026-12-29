@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.sparta.account.admin.AccountListQueries;
+import com.sparta.account.admin.ActionLog;
 import com.sparta.account.admin.AdminListService;
 import com.sparta.account.jwt.JwksController;
 import com.sparta.account.jwt.KeySetLoader;
@@ -74,7 +75,7 @@ class MigrateOnlyTest {
                     AccountCreator.class, LoginStore.class, LoginService.class, LoginController.class,
                     ActiveUploads.class, LogoutService.class, LogoutController.class,
                     ProfileService.class, AccountGrpcService.class, AdminListService.class,
-                    AccountListQueries.class,
+                    AccountListQueries.class, ActionLog.class,
                     CodeEmail.class, SignupStore.class, ResetStore.class, ResetService.class, ResetController.class,
                     ResetVerifyService.class, ResetCompleteService.class, PasswordChanger.class,
                     PasswordChangeService.class,
