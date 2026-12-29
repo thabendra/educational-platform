@@ -10,8 +10,8 @@ check tokens without calling it (§8.5).
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
-  code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 and ACC-09 (password reset: the request, verify the
-  code),
+  code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 to ACC-10 (password reset: the request, verify the
+  code, set the new password),
   ACC-11 (profile view and edit), ACC-13 (the Super Admin's Customers and Vendors lists).
 
 ## How to run it locally
@@ -43,7 +43,8 @@ of the code emails: without it Account does not start. Sessions (ACC-02) read `s
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
 reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
 `login.lock-sec` (900). Password reset (ACC-08) reads the same `code.*` as sign-up (life, cooldown, per hour:
-the hourly count is shared); its verify (ACC-09) reads `code.wrong-tries` (5) and `reset.token-ttl-sec` (600). The
+the hourly count is shared); its verify (ACC-09) reads `code.wrong-tries` (5) and `reset.token-ttl-sec` (600);
+setting the new password (ACC-10) reads `password.*`, the sign-up's rule. The
 profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
 sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
@@ -60,7 +61,8 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
   `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); `POST /v1/password-resets` and
   `POST /v1/password-resets/{resetId}/resend` (ACC-08, `#startPasswordReset`, `#resendPasswordResetCode`);
-  `POST /v1/password-resets/{resetId}/verify` (ACC-09, `#verifyPasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
+  `POST /v1/password-resets/{resetId}/verify` (ACC-09, `#verifyPasswordReset`);
+  `POST /v1/password-resets/{resetId}/complete` (ACC-10, `#completePasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -83,6 +85,7 @@ POST /v1/auth/refresh {refreshToken: T1, active}
                                   T1 used otherwise   → reuse: every session of the user ends, 401
                                   no session          → 401 SESSION_EXPIRED
   then the user's status and role from PostgreSQL (500 ms): SUSPENDED → 403, REMOVED → 401, else the current role
+  and a session created before users.password_changed_at (ACC-10) → deleted, 401 SESSION_EXPIRED
 ```
 
 - Redis keys: `session:{sid}` (hash), `rt:{hash}` → sid, `rt_used:{hash}` (reuse and the one repeat),
@@ -90,7 +93,9 @@ POST /v1/auth/refresh {refreshToken: T1, active}
 - A session's life is its key's TTL: an active refresh (or any refresh of a Remember me session) sets it again.
 - `SessionService` (create, refresh, endOne, endAll, endAllExcept) is what login, logout, password changes and
   suspensions use.
-- Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended}`; `account_sessions_active`, every
+- The password_changed_at check is the backstop of a password change: its own clean-up ends every session, and a
+  session it missed ends at its next refresh. Both times are whole milliseconds of the app's clock.
+- Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended|password_changed}`; `account_sessions_active`, every
   pod's SCAN count of `session:*` each 60 s (take the max). Logs: `session.created` INFO, `session.reuse` WARN.
 - Calls: no other service (sessions and refresh).
 
@@ -251,6 +256,30 @@ Account Redis down → 503 SERVICE_UNAVAILABLE
 - Metric `account_reset_verified_total{result=ok|wrong|expired|not_found|replaced|used}`; log `reset.verified` INFO
   (resetId). Never the code or the token.
 - Smoke check 21: a code for check 19's decoy is 400 CODE_INVALID with 4 tries left.
+
+## Password reset: set the new password (ACC-10)
+
+```
+POST /v1/password-resets/{resetId}/complete {resetToken, newPassword, newPasswordConfirm}   (single-use token)
+  resetToken missing → 400 FIELD_INVALID · newPassword by FR-SU-04 → 400 FIELD_INVALID · PASSWORD_MISMATCH
+  resetId not a UUID → 404 RESET_NOT_FOUND
+  take_reset_token (one Lua call, as GETDEL): malformed, none, or of another reset → 401 RESET_TOKEN_INVALID
+  the user now: REMOVED or none → 404 RESET_NOT_FOUND · SUSPENDED → 403 ACCOUNT_SUSPENDED
+  Argon2id: the current password → 400 PASSWORD_SAME_AS_CURRENT, the token put back for its time left
+  one transaction: password_hash, password_changed_at, version + 1, outbox email:password_changed
+                   {to, templateData: {name}}            the database down → 503, the token put back
+  after commit: end_reset (fail, lock, reset, reset_id) · every session ends · a new one (no Remember me)
+  200 AuthTokens                                         Account Redis down here → 503 + ERROR log
+```
+
+- Two completes with one token (a double click): take_reset_token gives it to one; the other is 401.
+- An upload in progress goes on: it runs on its own credential (A-12), which Account never touches (FR-FP-15).
+- Migration `V8__users_password_changed_at.sql` (the spec's V3: the next free number). Refresh (ACC-02) ends any
+  session created before it, so the sessions end even when the Redis clean-up failed.
+- The SES template `password_changed` is not made here: until it exists, the relay keeps the email rows as failed.
+- Metric `account_reset_completed_total{result=ok|invalid_token|not_found|suspended|same_password|unavailable}`;
+  logs `password.reset` INFO (userId), `password.reset_incomplete` ERROR. Never a password, the token or the email.
+- Smoke check 22: a made-up token for check 19's decoy reset is 401 RESET_TOKEN_INVALID.
 
 ## Profile (ACC-11)
 
