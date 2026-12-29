@@ -9,6 +9,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -27,6 +28,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.sparta.account.reset.ResetStore.ResendAnswer;
+import com.sparta.account.reset.ResetStore.Taken;
 import com.sparta.account.reset.ResetStore.VerifyAnswer;
 import com.sparta.account.session.RefreshTokens;
 import com.sparta.account.signup.SendResult;
@@ -418,6 +420,116 @@ class ResetStoreTest {
             assertThat(all).filteredOn(VerifyAnswer.Used.class::isInstance).hasSize(devices - 1);
         }
         assertThat(redis.keys("reset_tok:*")).hasSize(1);
+    }
+
+    // ── take, restore and end (ACC-10) ───────────────────────────────────────────
+
+    @Test
+    void aTakenTokenIsGoneAndGivesItsUserItsResetAndWhenItWouldEnd() {
+        String token = verifiedToken();
+
+        Optional<Taken> taken = store.take(token);
+
+        assertThat(taken).hasValueSatisfying(t -> {
+            assertThat(t.userId()).isEqualTo(userId);
+            assertThat(t.resetId()).isEqualTo(resetId);
+            assertThat(t.expiresAt()).isBetween(NOW.plusSeconds(590), NOW.plusSeconds(600));
+        });
+        assertThat(redis.hasKey(ResetStore.tokenKey(token))).isFalse();
+        assertThat(store.take(token)).isEmpty();   // single use (FR-FP-12)
+    }
+
+    @Test
+    void anUnknownTokenIsNotTaken() {
+        assertThat(store.take(RefreshTokens.hash("never-made"))).isEmpty();
+    }
+
+    @Test
+    void twoCompletesAtOnceTakeTheTokenOnce() throws Exception {   // a double click
+        String token = verifiedToken();
+        int clicks = 8;
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<Optional<Taken>>> answers = new ArrayList<>();
+        try (ExecutorService threads = Executors.newFixedThreadPool(clicks)) {
+            for (int i = 0; i < clicks; i++) {
+                answers.add(threads.submit(() -> {
+                    go.await();
+                    return store.take(token);
+                }));
+            }
+            go.countDown();
+            int got = 0;
+            for (Future<Optional<Taken>> answer : answers) {
+                got += answer.get().isPresent() ? 1 : 0;
+            }
+            assertThat(got).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aRestoredTokenWorksAgainForOnlyTheTimeItHadLeft() {   // AC-6
+        String token = verifiedToken();
+        Taken taken = store.take(token).orElseThrow();
+
+        assertThat(storeAt(NOW.plusSeconds(300)).restore(token, taken)).isTrue();
+
+        assertThat(ttl(ResetStore.tokenKey(token))).isBetween(290L, 300L);
+        assertThat(store.take(token)).hasValueSatisfying(again -> {
+            assertThat(again.userId()).isEqualTo(taken.userId());
+            assertThat(again.resetId()).isEqualTo(taken.resetId());
+        });
+    }
+
+    @Test
+    void aTokenWhoseTimeIsOverIsNotRestored() {   // AC-4: an 11 minutes old token stays gone
+        String token = verifiedToken();
+        Taken taken = store.take(token).orElseThrow();
+
+        assertThat(storeAt(NOW.plusSeconds(601)).restore(token, taken)).isFalse();
+
+        assertThat(redis.hasKey(ResetStore.tokenKey(token))).isFalse();
+    }
+
+    @Test
+    void endingAResetEndsTheLockoutThePendingResetAndBothPointers() {   // FR-FP-07, FR-FP-13
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        UUID newer = Ids.newId();   // a newer request after the code: its reset is pending too
+        redis.delete(COOLDOWN);
+        store.start(newer, EMAIL, userId, SignupCodes.hash(newer, "654321"));
+        redis.opsForValue().set("fail:{mia@example.test}", "4");
+        redis.opsForValue().set("lock:{mia@example.test}", "1");
+        redis.opsForValue().set("fail:{other@example.test}", "2");
+
+        store.end(EMAIL, resetId);
+
+        // the send limits are the email's, not the reset's: they stay (FR-SU-14)
+        assertThat(redis.keys("*")).containsExactlyInAnyOrder(COOLDOWN, COUNT, "fail:{other@example.test}");
+    }
+
+    @Test
+    void endingWithNothingPendingChangesNothingElse() {
+        redis.opsForValue().set("fail:{other@example.test}", "2");
+
+        store.end(EMAIL, resetId);
+
+        assertThat(redis.keys("*")).containsExactly("fail:{other@example.test}");
+    }
+
+    /** A reset of EMAIL whose right code made a token, as ACC-09 leaves it; returns the token's hash. */
+    String verifiedToken() {
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        String token = RefreshTokens.hash("the-token");
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), token))
+                .isEqualTo(new VerifyAnswer.Verified(userId));
+        return token;
+    }
+
+    /** The same store on a clock at {@code now}. */
+    ResetStore storeAt(Instant now) {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("clock", Clock.fixed(now, ZoneOffset.UTC));
+        return new ResetStore(redis, TestSignupSettings.defaults(),
+                new AccountResetProperties(new AccountResetProperties.Reset(600)), beans.getBeanProvider(Clock.class));
     }
 
     @Test

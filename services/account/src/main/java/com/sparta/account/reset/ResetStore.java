@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -21,7 +22,8 @@ import com.sparta.account.signup.SendResult;
 
 /**
  * The pending password resets in Account Redis (ACC-08, §8.6), through the Lua scripts start_reset, resend_reset,
- * undo_reset (decision D34 a) and verify_reset (ACC-09, decision D39 a): each is one atomic step.
+ * undo_reset (decision D34 a), verify_reset (ACC-09, decision D39 a), and take_reset_token, restore_reset_token and
+ * end_reset (ACC-10, decision D43 a): each is one atomic step.
  *
  * <ul>
  *   <li>reset:{email} holds the current reset of an email: resetId, userId, decoy, codeHash, codeExpiresAt, tries,
@@ -49,6 +51,10 @@ public class ResetStore {
     private static final RedisScript<Long> UNDO_RESET = script("undo_reset", Long.class);
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> VERIFY_RESET = script("verify_reset", List.class);
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> TAKE_TOKEN = script("take_reset_token", List.class);
+    private static final RedisScript<Long> RESTORE_TOKEN = script("restore_reset_token", Long.class);
+    private static final RedisScript<Long> END_RESET = script("end_reset", Long.class);
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -98,6 +104,14 @@ public class ResetStore {
         /** 409 CODE_ALREADY_USED: the right code was already sent once (FR-FP-11). */
         record Used() implements VerifyAnswer {
         }
+    }
+
+    /**
+     * A reset token taken by take_reset_token (ACC-10): gone from Redis, and its parts kept for a restore.
+     *
+     * @param expiresAt when the token would have ended (the app's clock), so a restore gives back only the time left
+     */
+    public record Taken(UUID userId, UUID resetId, Instant expiresAt) {
     }
 
     private final StringRedisTemplate redis;
@@ -202,6 +216,58 @@ public class ResetStore {
         };
     }
 
+    /**
+     * take_reset_token: takes the token in one atomic step, as the spec's GETDEL (decision D43 a): of two completes
+     * with one token only one gets it. The caller compares its resetId with the path's.
+     *
+     * @param tokenHash the SHA-256 of the typed reset token
+     * @return the taken token, or empty when there is none (never made, used, or past its 10 minutes)
+     */
+    public Optional<Taken> take(String tokenHash) {
+        List<?> answer = redis.execute(TAKE_TOKEN, List.of(tokenKey(tokenHash)));
+        if (answer == null || answer.isEmpty()) {
+            throw new IllegalStateException("take_reset_token gave no answer");
+        }
+        String result = String.valueOf(answer.get(0));
+        if ("NOT_FOUND".equals(result)) {
+            return Optional.empty();
+        }
+        if (!"OK".equals(result) || answer.size() != 4) {
+            throw new IllegalStateException("take_reset_token answered " + result);
+        }
+        long left = ((Number) answer.get(3)).longValue();
+        return Optional.of(new Taken(UUID.fromString(String.valueOf(answer.get(1))),
+                UUID.fromString(String.valueOf(answer.get(2))), clock.instant().plusMillis(left)));
+    }
+
+    /**
+     * restore_reset_token: puts a taken token back for only the time it had left (PASSWORD_SAME_AS_CURRENT, AC-6,
+     * or the database failed); nothing when that time is over.
+     *
+     * @return whether it was put back
+     */
+    public boolean restore(String tokenHash, Taken taken) {
+        long left = taken.expiresAt().toEpochMilli() - clock.millis();
+        if (left <= 0) {
+            return false;
+        }
+        Long put = redis.execute(RESTORE_TOKEN, List.of(tokenKey(tokenHash)), taken.userId().toString(),
+                taken.resetId().toString(), String.valueOf(left));
+        return put != null && put == 1;
+    }
+
+    /**
+     * end_reset: after the new password is saved, the lockout ends (FR-FP-07) and the email's pending reset with its
+     * pointers (FR-FP-13), in one atomic step.
+     *
+     * @param email   the account's email (the users table keeps it in its normal form)
+     * @param resetId the completed reset
+     */
+    public void end(String email, UUID resetId) {
+        String e = lower(email);
+        redis.execute(END_RESET, List.of(failKey(e), lockKey(e), resetKey(e), resetIdKey(resetId)));
+    }
+
     private static VerifyAnswer verified(List<?> answer) {
         String userId = answer.size() == 2 ? String.valueOf(answer.get(1)) : "";
         if (userId.isEmpty()) {   // a decoy has no code that matches: never a token without an account
@@ -251,6 +317,15 @@ public class ResetStore {
 
     static String tokenKey(String tokenHash) {
         return "reset_tok:{" + tokenHash + "}";
+    }
+
+    /** The login's keys (ACC-06, LoginStore): the failures in a row and the lockout of an email. */
+    static String failKey(String lowerEmail) {
+        return "fail:{" + lowerEmail + "}";
+    }
+
+    static String lockKey(String lowerEmail) {
+        return "lock:{" + lowerEmail + "}";
     }
 
     private static String cooldownKey(String lowerEmail) {
