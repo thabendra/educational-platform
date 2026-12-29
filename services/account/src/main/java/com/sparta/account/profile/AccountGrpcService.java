@@ -6,11 +6,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import com.sparta.account.grpc.Callers;
+import com.sparta.account.jwt.Role;
 import com.sparta.account.user.User;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
 import com.sparta.contracts.account.v1.Me;
+import com.sparta.contracts.account.v1.UpdateProfileRequest;
 import com.sparta.contracts.common.v1.Empty;
-import com.sparta.contracts.common.v1.Role;
 
 import io.grpc.stub.StreamObserver;
 
@@ -20,6 +21,8 @@ import io.grpc.stub.StreamObserver;
  *
  * <ul>
  *   <li>GetMe (ACC-11, GraphQL me and myProfile): any role, only their own data.</li>
+ *   <li>UpdateProfile (ACC-11, GraphQL updateProfile): CUSTOMER only (FORBIDDEN otherwise, NFR-SE-04); FIELD_INVALID,
+ *       USERNAME_TAKEN.</li>
  * </ul>
  *
  * <p>Errors are the platform's mapping of SpartaException: UNAUTHENTICATED, PERMISSION_DENIED (FORBIDDEN), and
@@ -41,12 +44,21 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
         reply.onCompleted();
     }
 
+    @Override
+    public void updateProfile(UpdateProfileRequest request, StreamObserver<Me> reply) {
+        User saved = profiles.update(Callers.user(Role.CUSTOMER), request.getFirstName(), request.getLastName(),
+                request.getUsername());
+        reply.onNext(me(saved));
+        reply.onCompleted();
+    }
+
     /**
      * Me by role (FR-PF-01, FR-PF-06): a customer's username and names; a vendor's channel name and whether the content
      * rights are still to accept (ACC-22); the Super Admin only the email. The email, always: it is the user's own.
      */
     static Me me(User user) {
-        Me.Builder me = Me.newBuilder().setId(user.getId().toString()).setRole(Role.valueOf(user.getRole().name()))
+        Me.Builder me = Me.newBuilder().setId(user.getId().toString())
+                .setRole(com.sparta.contracts.common.v1.Role.valueOf(user.getRole().name()))
                 .setEmail(user.getEmail());
         switch (user.getRole()) {
             case CUSTOMER -> {

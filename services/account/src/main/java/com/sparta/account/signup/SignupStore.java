@@ -66,6 +66,11 @@ public class SignupStore {
         return "HELD".equals(answer);
     }
 
+    /** Whether a pending sign-up holds this username, ignoring capital letters (a profile rename, ACC-11, FR-SU-15). */
+    public boolean usernameHeld(String username) {
+        return Boolean.TRUE.equals(redis.hasKey(usernameKey(username)));
+    }
+
     /** Lets the hold go if this sign-up still has it; a newer holder keeps it. */
     public void releaseUsername(String username, UUID signupId) {
         redis.execute(RELEASE_USERNAME, List.of(usernameKey(username)), signupId.toString());
