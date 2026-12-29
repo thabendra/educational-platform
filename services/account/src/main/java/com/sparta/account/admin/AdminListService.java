@@ -8,14 +8,18 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import com.google.protobuf.Timestamp;
+import com.sparta.account.admin.AccountListQueries.ActionLogRow;
 import com.sparta.account.admin.AccountListQueries.CustomerRow;
 import com.sparta.account.admin.AccountListQueries.Page;
 import com.sparta.account.admin.AccountListQueries.VendorRow;
 import com.sparta.account.user.UserStatus;
 import com.sparta.contracts.account.v1.AccountStatus;
+import com.sparta.contracts.account.v1.ActionLogEntry;
 import com.sparta.contracts.account.v1.Customer;
 import com.sparta.contracts.account.v1.InviteStatus;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
+import com.sparta.contracts.account.v1.ListActionLogRequest;
+import com.sparta.contracts.account.v1.ListActionLogResponse;
 import com.sparta.contracts.account.v1.ListCustomersResponse;
 import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Vendor;
@@ -44,6 +48,9 @@ import com.sparta.platform.core.error.SpartaException;
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class AdminListService {
+
+    /** The one Super Admin's name in the action log (ACC-18). */
+    static final String ACTOR_NAME = "Super Admin";
 
     private static final Set<AccountStatus> CUSTOMER_STATUSES = Set.of(AccountStatus.ACTIVE, AccountStatus.SUSPENDED);
 
@@ -96,6 +103,41 @@ public class AdminListService {
         ListVendorsResponse.Builder reply = ListVendorsResponse.newBuilder().setPageInfo(info(page, rows));
         rows.items().forEach(row -> reply.addItems(vendor(row)));
         return reply.build();
+    }
+
+    /**
+     * ListActionLog (ACC-18, FR-CM-07, FR-VM-10): newest first, every action, for all accounts or one (an empty
+     * target_id is all; an id of no account, or one without actions, is an empty page, decision D72 a). The actor is
+     * "Super Admin": there is one. Kept 1 year: the purge (ACC-23) reads account.retention.action-log-days, not this
+     * read (decision D71 a).
+     */
+    public ListActionLogResponse actionLog(ListActionLogRequest request) {
+        UUID targetId = null;
+        if (!request.getTargetId().isEmpty()) {
+            try {
+                targetId = UUID.fromString(request.getTargetId());
+            } catch (IllegalArgumentException e) {
+                throw new SpartaException(ErrorCode.FIELD_INVALID, "targetId");
+            }
+        }
+        OffsetPage page = page(request.getPage());
+        Page<ActionLogRow> rows = lists.actionLog(targetId, page.page(), page.pageSize());
+        ListActionLogResponse.Builder reply = ListActionLogResponse.newBuilder().setPageInfo(info(page, rows));
+        rows.items().forEach(row -> reply.addItems(entry(row)));
+        return reply.build();
+    }
+
+    private static ActionLogEntry entry(ActionLogRow row) {
+        ActionLogEntry.Builder entry = ActionLogEntry.newBuilder().setId(row.id().toString()).setAction(row.action())
+                .setActorName(ACTOR_NAME).setTargetId(row.targetId().toString()).setTargetName(row.targetName())
+                .setAt(timestamp(row.at()));
+        if (row.reason() != null) {
+            entry.setReason(row.reason());
+        }
+        if (row.oldName() != null) {
+            entry.setOldName(row.oldName());
+        }
+        return entry.build();
     }
 
     private OffsetPage page(OffsetPageRequest request) {

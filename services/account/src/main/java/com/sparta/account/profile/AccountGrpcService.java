@@ -22,6 +22,8 @@ import com.sparta.contracts.account.v1.ChangePasswordResponse;
 import com.sparta.contracts.account.v1.CreateVendorRequest;
 import com.sparta.contracts.account.v1.Customer;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
+import com.sparta.contracts.account.v1.ListActionLogRequest;
+import com.sparta.contracts.account.v1.ListActionLogResponse;
 import com.sparta.contracts.account.v1.ListCustomersResponse;
 import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
@@ -50,6 +52,8 @@ import io.grpc.stub.StreamObserver;
  *       ({@link PasswordChangeService}).</li>
  *   <li>RenameVendor (ACC-16, GraphQL renameVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND, VENDOR_NAME_TAKEN;
  *       the reply's changed is false for the same name ({@link VendorService}).</li>
+ *   <li>ListActionLog (ACC-18, GraphQL actionLog): SUPER_ADMIN only; FIELD_INVALID (targetId, page, pageSize);
+ *       newest first, the names as they are now ({@link AdminListService}).</li>
  *   <li>RemoveVendor (ACC-17, GraphQL removeVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND,
  *       NAME_CONFIRMATION_MISMATCH; already removed → changed false ({@link VendorService}).</li>
  *   <li>CreateVendor, ResendVendorInvite (ACC-15, GraphQL createVendor, resendVendorInvite): SUPER_ADMIN only;
@@ -193,6 +197,13 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     public void getCustomer(IdRequest request, StreamObserver<Customer> reply) {
         Callers.user(Role.SUPER_ADMIN);
         reply.onNext(admin.customer(request.getId()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listActionLog(ListActionLogRequest request, StreamObserver<ListActionLogResponse> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.actionLog(request));
         reply.onCompleted();
     }
 

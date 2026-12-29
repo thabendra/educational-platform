@@ -16,8 +16,9 @@ import org.springframework.stereotype.Repository;
 import com.sparta.account.user.UserStatus;
 
 /**
- * The reads of the Customers and Vendors pages (ACC-13, FR-CM-01 to FR-CM-03, FR-VM-01, FR-VM-02, CR-25), in SQL
- * (decision D30 a): optional filters, a count with the same filter, and a vendor's latest invite.
+ * The reads of the Customers and Vendors pages (ACC-13, FR-CM-01 to FR-CM-03, FR-VM-01, FR-VM-02, CR-25) and of the
+ * action log (ACC-18, FR-CM-07, decision D70 a), in SQL (decision D30 a): optional filters, a count with the same
+ * filter, and a vendor's latest invite.
  *
  * <ul>
  *   <li>Only profile and status columns are read: never a password hash, never anything of other services
@@ -140,6 +141,51 @@ public class AccountListQueries {
         long total = count(statements.count(), args);
         pageArgs(args, page, pageSize);
         List<VendorRow> items = sql.query(statements.page(), args, AccountListQueries::vendor);
+        return new Page<>(items, total);
+    }
+
+    /**
+     * An action_log row as the log shows it (ACC-18, CR-25).
+     *
+     * @param targetName the customer's username or the vendor's name as it is now (a removed vendor's reserved one)
+     * @param oldName    the name before, for RENAME_VENDOR only; else null
+     * @param reason     the Super Admin's reason, or null: private to the Super Admin, never logged
+     */
+    public record ActionLogRow(UUID id, String action, UUID targetId, String targetName, String oldName, String reason,
+            Instant at) {
+
+        @Override
+        public String toString() {   // never the reason or the names
+            return "ActionLogRow[id=" + id + ", action=" + action + ", targetId=" + targetId + "]";
+        }
+    }
+
+    private static final String ACTION_LOG_FROM = " FROM action_log l JOIN users u ON u.id = l.target_id";
+    private static final String ACTION_LOG_SELECT = "SELECT l.id, l.action, l.target_id, "
+            + "coalesce(u.username, u.vendor_name, '') AS target_name, "
+            + "CASE WHEN l.action = 'RENAME_VENDOR' THEN l.details ->> 'oldName' END AS old_name, "
+            + "l.reason, l.created_at" + ACTION_LOG_FROM;
+    private static final String ACTION_LOG_ORDER = " ORDER BY l.created_at DESC, l.id DESC LIMIT :limit OFFSET :offset";
+
+    /**
+     * A page of the action log, newest first (FR-CM-07). The join is on the account's id: every row's target is in
+     * users, as the tombstones stay (CR-10).
+     *
+     * @param targetId one account's entries (its details page; the index (target_id, created_at)), or null for all
+     */
+    public Page<ActionLogRow> actionLog(UUID targetId, int page, int pageSize) {
+        MapSqlParameterSource args = new MapSqlParameterSource();
+        String where = "";
+        if (targetId != null) {
+            where = " WHERE l.target_id = :targetId";
+            args.addValue("targetId", targetId);
+        }
+        long total = count("SELECT count(*)" + ACTION_LOG_FROM + where, args);
+        pageArgs(args, page, pageSize);
+        List<ActionLogRow> items = sql.query(ACTION_LOG_SELECT + where + ACTION_LOG_ORDER, args,
+                (row, n) -> new ActionLogRow(row.getObject("id", UUID.class), row.getString("action"),
+                        row.getObject("target_id", UUID.class), row.getString("target_name"),
+                        row.getString("old_name"), row.getString("reason"), instant(row, "created_at")));
         return new Page<>(items, total);
     }
 
