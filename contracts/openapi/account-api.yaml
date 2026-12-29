@@ -154,7 +154,7 @@ paths:
       x-error-codes:
         "400": [FIELD_INVALID, CODE_INVALID, CODE_EXPIRED]
         "404": [SIGNUP_NOT_FOUND]
-        "409": [EMAIL_ALREADY_REGISTERED]
+        "409": [EMAIL_ALREADY_REGISTERED, USERNAME_TAKEN]
         "410": [SIGNUP_REPLACED]
         "429": [RATE_LIMITED]
       parameters:
@@ -206,7 +206,7 @@ paths:
               $ref: ./common.yaml#/components/headers/Content-Security-Policy
         "404": {$ref: './common.yaml#/components/responses/NotFound'}
         "409":
-          description: EMAIL_ALREADY_REGISTERED — the email became an account meanwhile (FR-SU-13). Pending data is cleared.
+          description: EMAIL_ALREADY_REGISTERED or USERNAME_TAKEN — the email or the username became an account meanwhile (FR-SU-13). Pending data is cleared.
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}

@@ -890,6 +890,7 @@ codes:
     - GraphQL updateProfile
     - REST POST /v1/signups
     - REST POST /v1/signups/{signupId}/resend
+    - REST POST /v1/signups/{signupId}/verify
   VENDOR_NAME_TAKEN:
     http: 409
     grpc: ALREADY_EXISTS

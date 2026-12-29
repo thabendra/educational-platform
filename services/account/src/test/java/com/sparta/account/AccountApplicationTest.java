@@ -78,7 +78,7 @@ class AccountApplicationTest {
         assertThat(signup.password().argon2()).isEqualTo(new AccountSignupProperties.Argon2(19456, 2, 1));
         assertThat(signup.name().maxLength()).isEqualTo(50);
         assertThat(signup.username().pattern()).isEqualTo("^[A-Za-z0-9_]{3,30}$");
-        assertThat(signup.code()).isEqualTo(new AccountSignupProperties.Code(6, 600, 60, 5, 5));
+        assertThat(signup.code()).isEqualTo(new AccountSignupProperties.Code(6, 600, 60, 5, 5, 5));
         assertThat(signup.signup()).isEqualTo(new AccountSignupProperties.Signup(24, 600));
     }
 

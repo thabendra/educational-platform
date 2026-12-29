@@ -25,8 +25,10 @@ class AccountSignupPropertiesTest {
         assertThatThrownBy(() -> TestSignupSettings.with(
                 new AccountSignupProperties.Password(8, 128, new AccountSignupProperties.Argon2(19456, 0, 1)), 50,
                 "^a$", TestSignupSettings.CODE)).hasMessageContaining("sparta.account.password.argon2.iterations");
-        assertThatThrownBy(() -> TestSignupSettings.withCode(new AccountSignupProperties.Code(6, 600, 0, 5, 5)))
+        assertThatThrownBy(() -> TestSignupSettings.withCode(new AccountSignupProperties.Code(6, 600, 0, 5, 5, 5)))
                 .hasMessageContaining("sparta.account.code.resend-cooldown-sec");
+        assertThatThrownBy(() -> TestSignupSettings.withCode(new AccountSignupProperties.Code(6, 600, 60, 5, 5, 0)))
+                .hasMessageContaining("sparta.account.code.wrong-tries");
         assertThatThrownBy(() -> new AccountSignupProperties(TestSignupSettings.defaults().password(),
                 new AccountSignupProperties.Name(50), new AccountSignupProperties.Username("^a$"),
                 TestSignupSettings.CODE, new AccountSignupProperties.Signup(24, null)))
