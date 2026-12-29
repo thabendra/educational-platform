@@ -13,7 +13,7 @@ check tokens without calling it (§8.5).
   code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 to ACC-10 (password reset: the request, verify the
   code, set the new password),
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
-  lists), ACC-14 (suspend and reactivate a customer).
+  lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link).
 
 ## How to run it locally
 
@@ -50,7 +50,10 @@ setting the new password (ACC-10) reads `password.*`, the sign-up's rule. Change
 login. The
 profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
 sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). Suspend (ACC-14) reads
-`suspension.reason-max-length` (500, from 1 to 500: the columns' size). The
+`suspension.reason-max-length` (500, from 1 to 500: the columns' size). Vendors (ACC-15) read
+`vendor-name.min-length` and `max-length` (2 and 50; at most 50, the column's size), `vendor-invite.ttl-hours` (48)
+and `vendor-invite.link-url` (`https://app.sparta.example/invite`: the web page of the emailed link, an absolute
+http(s) address without a `#` part). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -70,7 +73,9 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
   `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14, customers; GraphQL `suspendCustomer`,
-  `reactivateCustomer`); `ListCustomers`, `GetCustomer` and
+  `reactivateCustomer`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
+  `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
   UNIMPLEMENTED until their specs are built.
 - Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07 and ACC-12, `contracts/proto/sparta/video/v1/video.proto`), with
@@ -394,6 +399,42 @@ GraphQL suspendCustomer / reactivateCustomer (@auth SUPER_ADMIN) ─ gRPC ─▶
 - Metric `account_admin_actions_total{action=suspend|reactivate}` (real changes only); logs `account.suspended`,
   `account.reactivated` INFO (actorId, targetId, role, changed).
 - No smoke check: gRPC behind GraphQL.
+
+## Create a vendor and invite link (ACC-15)
+
+```
+GraphQL createVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/CreateVendor {idempotency_key, vendor_name, email}
+  idempotency_key: Account Redis (CON-04) · name trimmed, 2–50 characters → FIELD_INVALID vendorName · email → email
+  one transaction: users (VENDOR, INVITED, no password) + vendor_invites SENT (48 h, only the token's SHA-256)
+                   + action_log CREATE_VENDOR + outbox account.created {vendorName, role VENDOR}
+  unique indexes → VENDOR_NAME_TAKEN (any case, removed vendors too: CR-12) · EMAIL_ALREADY_REGISTERED
+  after the commit: SES at once (2 tries, the code emails' breaker): <link-url>#token=<43 characters>
+    SES fails → that link EXPIRED · EMAIL_UNAVAILABLE {vendorId}: the vendor stays, the admin resends
+ResendVendorInvite {id}: INVITED only (else INVALID_STATE; not a vendor, removed → NOT_FOUND)
+  every SENT link → EXPIRED + a new one + action_log RESEND_INVITE, then the email as above
+
+web page /invite#token=… (the fragment never reaches a server) ─▶ POST /v1/invites/inspect {token}
+  outside 20–200 characters → 400 FIELD_INVALID · not 43 base64url → 404 INVITE_NOT_FOUND (no lookup)
+  unknown → 404 · USED → 409 INVITE_USED · EXPIRED, past 48 h, account no longer INVITED → 410 INVITE_EXPIRED
+  200 {role, vendorName, emailMasked, expiresAt}
+POST /v1/invites/accept {token, password, passwordConfirm}: the same checks + FR-SU-04 (the link stays usable)
+  one transaction, the link locked FOR UPDATE: USED + password + INVITED → ACTIVE + outbox account.reactivated
+  then a session (no Remember me) → 200 AuthTokens; a vendor's home is CONTENT_RIGHTS until ACC-22
+```
+
+- CreateVendor's key is kept in Account Redis, not the database (decision D58 a). The database store runs the whole
+  call in one transaction, so a failed email would undo the vendor. With Redis the vendor commits first. The same
+  key again gives the first reply. After an EMAIL_UNAVAILABLE the key is forgotten: a retry with it gets
+  EMAIL_ALREADY_REGISTERED, never a second vendor, and the admin uses Resend.
+- The invite email is a direct SES call, like the code emails (decision D59 a), never an outbox row: the token would
+  wait there in plain text, and the admin must know at once that it failed. It needs no SES template.
+- Two accepts of one link at once: the row lock lets one through; the other gets 409 INVITE_USED.
+- The same links serve the Super Admin's first set-up (ACC-21): role SUPER_ADMIN, no channel name.
+- Metric `account_vendor_invites_total{result=sent|email_failed|accepted|expired}`; logs `vendor.created`,
+  `vendor.invite_resent`, `invite.accepted` INFO and `vendor.invite_email_failed` WARN (ids and SES's error code
+  only). Never logged: the token, its hash, the link, the password, the email.
+- Smoke check 23: inspect with a made-up token of the right shape is 404 INVITE_NOT_FOUND (the lookup and the error
+  format). Create and accept are gRPC behind GraphQL and a real email: not on kind's smoke.
 
 ## Owner
 

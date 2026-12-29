@@ -56,7 +56,7 @@ traceability:
   use_cases: [UC-40]
   stories: [ST-14]
   journeys: [J-2]
-  decisions: ["§8.6 vendor_invites", "§8.5 invite link", "CR-12 unique names including removed", "§8.4 invite states"]
+  decisions: ["§8.6 vendor_invites", "§8.5 invite link", "CR-12 unique names including removed", "§8.4 invite states", "Built 2026-12-29: CreateVendor's idempotency record is in Account Redis, not the database, so a failed email after the commit doesn't undo the vendor (D58 a); the invite email is a direct SES call like the code emails, never an outbox row, so the token is never stored in plain text (D59 a); the link's page is the new setting account.vendor-invite.link-url (D60 a); a vendor suspended or removed before accepting gets INVITE_EXPIRED (D61 a); inspect and accept work for any role, so ACC-21 reuses them (D62 a); a token within the contract's 20-200 characters that isn't 43 base64url is INVITE_NOT_FOUND without a lookup; the invite token is made and hashed as a refresh token (RefreshTokens)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:
