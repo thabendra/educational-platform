@@ -80,6 +80,11 @@ public class AdminListService {
         return customer(lists.customer(customerId).orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND)));
     }
 
+    /** One vendor's row (CR-25: the reason and the time while SUSPENDED); NOT_FOUND when there is no such vendor. */
+    public Vendor vendor(UUID id) {
+        return vendor(lists.vendor(id).orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND)));
+    }
+
     /** ListVendors: newest first; the counts are GraphQL's, from Video (BFF-05). */
     public ListVendorsResponse vendors(ListAccountsRequest request) {
         String search = SearchText.clean(request.getSearch());

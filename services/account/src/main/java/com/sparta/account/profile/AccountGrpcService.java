@@ -49,8 +49,8 @@ import io.grpc.stub.StreamObserver;
  *   <li>CreateVendor, ResendVendorInvite (ACC-15, GraphQL createVendor, resendVendorInvite): SUPER_ADMIN only;
  *       CreateVendor is idempotent by its idempotency_key, kept in Account Redis (decision D58 a); the link is emailed
  *       at once ({@link VendorService}).</li>
- *   <li>SuspendAccount, ReactivateAccount (ACC-14, GraphQL suspendCustomer, reactivateCustomer): SUPER_ADMIN only;
- *       FIELD_INVALID, NOT_FOUND; expected_role VENDOR waits for ACC-16 ({@link AccountStatusService}).</li>
+ *   <li>SuspendAccount, ReactivateAccount (ACC-14, ACC-16; GraphQL suspendCustomer, reactivateCustomer, suspendVendor,
+ *       reactivateVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND ({@link AccountStatusService}).</li>
  *   <li>ListCustomers, GetCustomer, ListVendors (ACC-13, GraphQL customers, customer, vendors): SUPER_ADMIN only;
  *       FIELD_INVALID, NOT_FOUND ({@link AdminListService}).</li>
  * </ul>
@@ -151,10 +151,15 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     }
 
     private static AccountChanged changed(StatusChange change) {
+        AccountChanged.Builder reply = AccountChanged.newBuilder().setChanged(change.changed());
+        if (change.vendor() != null) {
+            Vendor vendor = change.vendor();
+            return reply.setAccountId(vendor.getId()).setRole(com.sparta.contracts.common.v1.Role.VENDOR)
+                    .setStatus(vendor.getStatus()).setVendor(vendor).build();
+        }
         Customer customer = change.customer();
-        return AccountChanged.newBuilder().setAccountId(customer.getId())
-                .setRole(com.sparta.contracts.common.v1.Role.CUSTOMER).setStatus(customer.getStatus())
-                .setCustomer(customer).setChanged(change.changed()).build();
+        return reply.setAccountId(customer.getId()).setRole(com.sparta.contracts.common.v1.Role.CUSTOMER)
+                .setStatus(customer.getStatus()).setCustomer(customer).build();
     }
 
     @Override

@@ -122,6 +122,12 @@ public class AccountListQueries {
                 .stream().findFirst();
     }
 
+    /** One vendor as the Vendors page shows them, removed ones too (the reply of a suspend or reactivate, ACC-16). */
+    public Optional<VendorRow> vendor(UUID id) {
+        return sql.query(VENDOR_SELECT + " WHERE u.id = :id AND u.role = 'VENDOR'", new MapSqlParameterSource("id", id),
+                AccountListQueries::vendor).stream().findFirst();
+    }
+
     /**
      * A page of vendors.
      *

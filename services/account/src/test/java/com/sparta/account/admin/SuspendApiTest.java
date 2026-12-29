@@ -60,7 +60,6 @@ import com.sparta.platform.testing.ApiTest;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
-import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.stub.MetadataUtils;
@@ -270,21 +269,6 @@ class SuspendApiTest {
                 .setAccountId("not-an-id").setReason(REASON).setExpectedRole(Role.CUSTOMER).build()));
         assertThat(bad.code()).isEqualTo(ErrorCode.FIELD_INVALID);
         assertThat(bad.field()).isEqualTo("accountId");
-    }
-
-    @Test
-    @ApiTest("AccountService/SuspendAccount")
-    void aVendorWaitsForAcc16() {   // decision D55 a: UNIMPLEMENTED, nothing changed
-        UUID vendor = Ids.newId();
-        sql.update("INSERT INTO users (id, role, status, email, vendor_name) VALUES (?, 'VENDOR', 'ACTIVE', ?, ?)",
-                vendor, unique("vendor"), "Films " + vendor);
-
-        StatusRuntimeException e = catchThrowableOfType(StatusRuntimeException.class,
-                () -> asAdmin().suspendAccount(suspend(vendor, REASON, Role.VENDOR)));
-
-        assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
-        assertThat(sql.queryForObject("SELECT status FROM users WHERE id = ?", String.class, vendor))
-                .isEqualTo("ACTIVE");
     }
 
     // ── AC-5: reactivate ─────────────────────────────────────────────────────────────────────────────
