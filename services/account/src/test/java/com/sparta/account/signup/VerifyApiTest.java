@@ -145,6 +145,7 @@ class VerifyApiTest {
 
     @Test
     @ApiTest("verifySignup")
+    @ApiTest("account.created")
     void ac1_theRightCodeIs201WithTokensACustomerAndAccountCreatedWithoutTheEmail() throws Exception {
         String email = unique("Ac1");
         UUID id = start(email, "Ac1_User");

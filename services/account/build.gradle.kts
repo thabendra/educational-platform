@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":libs:platform-starter"))
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
     implementation(project(":libs:platform-outbox"))    // account.* events in the same transaction (ACC-04, PLT-04)
+    implementation(project(":libs:contracts-grpc"))     // the services Account serves: AccountSyncService (ACC-04)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.spring.boot.starter.data.redis) // Account Redis: pending sign-ups and codes (ACC-03)
