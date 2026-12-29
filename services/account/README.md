@@ -14,7 +14,7 @@ check tokens without calling it (§8.5).
   code, set the new password),
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
   lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link), ACC-16 (rename,
-  suspend and reactivate a vendor).
+  suspend and reactivate a vendor), ACC-17 (remove a vendor).
 
 ## How to run it locally
 
@@ -75,7 +75,7 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
   `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
   `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
-  `renameVendor`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
   `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
   `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -462,6 +462,33 @@ GraphQL renameVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/RenameVe
   Their videos staying listed and their uploads stopping on account.suspended are Video's (VID-18, VID-02).
 - `changed` on the proto `Vendor` is set only in RenameVendor's reply (decision D63 a).
 - Metric `account_admin_actions_total{action=rename}` too (real changes only); log `vendor.renamed` INFO (actorId,
+  vendorId, changed).
+- No smoke check: gRPC behind GraphQL.
+
+## Remove a vendor (ACC-17)
+
+```
+GraphQL removeVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/RemoveVendor {accountId, typedName}
+  one transaction, the vendor row locked (SELECT … FOR UPDATE):
+    not a VENDOR → NOT_FOUND · already REMOVED → changed false, nothing written
+    typedName trimmed, over 50 or ≠ vendor_name (capital letters count) → NAME_CONFIRMATION_MISMATCH
+    users: REMOVED, password_hash NULL, version + 1 (email and vendor_name stay: the tombstone)
+    vendor_invites: every SENT → EXPIRED · action_log REMOVE_VENDOR · outbox account.removed {userId, role VENDOR}
+  after the commit: every session ends (3 tries, as a suspension)
+  reply Vendor {…, status REMOVED, changed}
+```
+
+- It can't be undone. The typed name is checked on the server, so a slip in the web page can't remove the wrong
+  vendor.
+- The tombstone keeps the email and the name reserved forever: the unique indexes still hold them, so a new vendor
+  or a rename gets EMAIL_ALREADY_REGISTERED or VENDOR_NAME_TAKEN (CR-10, CR-12). The login gives 401
+  INVALID_CREDENTIALS (ACC-06). The Vendors list shows them only with the filter REMOVED (ACC-13).
+- A rename at the same moment: the row lock makes the compare and the removal see one name. A rename that went
+  first makes the typed name wrong; one that comes after waits, then finds the vendor REMOVED (NOT_FOUND).
+- Account's work is one row. On account.removed, Video hides every video at once and deletes them within 24 hours
+  (VID-18), Engagement removes the channel's subscriptions (ENG-13) and Notification the vendor's notices (NTF-09);
+  the whole path is INT-03's test.
+- Metric `account_admin_actions_total{action=remove}` (real changes only); log `vendor.removed` INFO (actorId,
   vendorId, changed).
 - No smoke check: gRPC behind GraphQL.
 
