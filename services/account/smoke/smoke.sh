@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout, ACC-08 to ACC-10 password reset).
+# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout, ACC-08 to ACC-10 password reset, ACC-15 invite link).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -335,6 +335,17 @@ if [ "$STATUS" = 401 ] && [[ "$BODY" == *'"code":"RESET_TOKEN_INVALID"'* ]]; the
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 401 RESET_TOKEN_INVALID; body: ${BODY:0:300}"
+fi
+
+# 23. Inspect an invite link (ACC-15): the vendor_invites lookup in PostgreSQL and the error format together, with a
+#     made-up token of the right shape (43 base64url characters): no link has its hash, so the answer is 404 and
+#     nothing changes.
+post_json "/v1/invites/inspect" '{"token":"smokesmokesmokesmokesmokesmokesmokesmokesmo"}'
+name="a made-up invite token is 404 INVITE_NOT_FOUND"
+if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"INVITE_NOT_FOUND"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 404 INVITE_NOT_FOUND; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }

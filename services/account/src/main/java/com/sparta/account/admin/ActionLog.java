@@ -1,5 +1,6 @@
 package com.sparta.account.admin;
 
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -11,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.sparta.account.jwt.Role;
 import com.sparta.platform.core.id.Ids;
 
+import tools.jackson.databind.json.JsonMapper;
+
 /**
  * Writes the action_log (ACC-14, FR-CM-07, FR-VM-10, §8.6): one row per real change the Super Admin makes, in the
  * change's own transaction, so a change and its row are saved together or not at all. Append-only: nothing here
@@ -21,8 +24,11 @@ import com.sparta.platform.core.id.Ids;
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class ActionLog {
 
-    /** The actions of action_log_action_ck; ACC-14 writes the first two. */
+    /** The actions of action_log_action_ck: ACC-14 writes the first two, ACC-15 the next two, ACC-16 the rename. */
     public enum Action { SUSPEND, REACTIVATE, CREATE_VENDOR, RESEND_INVITE, RENAME_VENDOR, REMOVE_VENDOR }
+
+    /** Writes details as JSON: a plain mapper, as the values are only strings. */
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final JdbcTemplate jdbc;
 
@@ -40,9 +46,22 @@ public class ActionLog {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public UUID add(UUID actorId, UUID targetId, Role targetRole, Action action, String reason) {
+        return add(actorId, targetId, targetRole, action, reason, null);
+    }
+
+    /**
+     * Adds one row with its details (jsonb), in the caller's transaction: a rename's {oldName, newName} (ACC-16),
+     * which the Action log page shows (ACC-18).
+     *
+     * @param details the row's details, or null for none
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID add(UUID actorId, UUID targetId, Role targetRole, Action action, String reason,
+            Map<String, String> details) {
         UUID id = Ids.newId();
-        jdbc.update("INSERT INTO action_log (id, actor_id, target_id, target_role, action, reason) "
-                + "VALUES (?, ?, ?, ?, ?, ?)", id, actorId, targetId, targetRole.name(), action.name(), reason);
+        jdbc.update("INSERT INTO action_log (id, actor_id, target_id, target_role, action, reason, details) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?::jsonb)", id, actorId, targetId, targetRole.name(), action.name(),
+                reason, details == null ? null : JSON.writeValueAsString(details));
         return id;
     }
 }

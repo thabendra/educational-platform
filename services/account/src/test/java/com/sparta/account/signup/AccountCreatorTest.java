@@ -24,6 +24,11 @@ class AccountCreatorTest {
     }
 
     @Test
+    void theVendorNameIndexIsVendorNameTaken() {   // ACC-15, CR-12
+        assertThat(AccountCreator.clash(violation("users_vendor_name_uk"))).contains(ErrorCode.VENDOR_NAME_TAKEN);
+    }
+
+    @Test
     void anyOtherViolationIsNoClash_aProgrammingErrorPassedOn() {
         assertThat(AccountCreator.clash(violation("users_customer_fields_ck"))).isEmpty();
         assertThat(AccountCreator.clash(violation(null))).isEmpty();

@@ -47,7 +47,7 @@ traceability:
   use_cases: [UC-28]
   stories: [ST-22]
   journeys: []
-  decisions: ["§8.6 feedback table", "CR-15 lists", "§8.2 browser retry ids"]
+  decisions: ["§8.6 feedback table", "CR-15 lists", "§8.2 browser retry ids", "Built 2026-12-29: the migration is V11, not V9 (the next free number, D73); the settings are checked at start-up: per-day at least 1, title-length and description-length min-max inside the table's checks (5-100, 20-2000) so a setting can only narrow them, and every listed name one of the proto enum's (UPLOAD is CATEGORY_UPLOAD), with a test that the default lists are exactly the enums (D74 a); the repeat is only the spec's client_request_id, no @Idempotent store, so a repeat of a submit refused for the limit is checked again (D75 a); the title is trimmed and one line, the description trimmed with line breaks and tabs allowed, no other control characters, both counted in characters as char_length counts them (D76 a); the metric tags are type=problem|improvement and result=created|repeat|limit"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

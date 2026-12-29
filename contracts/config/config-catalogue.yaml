@@ -550,6 +550,11 @@ settings:
       unit: h
       env: SPARTA_ACCOUNT_VENDOR_INVITE_TTL_HOURS
       source: FR-VM-03
+    vendor-invite.link-url:
+      default: https://app.sparta.example/invite
+      unit: url
+      env: SPARTA_ACCOUNT_VENDOR_INVITE_LINK_URL
+      source: §8.5 (the invite link; the token goes in its fragment, #token=..., never to a server; ACC-15 decision D60 a)
     feedback.per-day:
       default: 5
       unit: items

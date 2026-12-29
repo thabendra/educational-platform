@@ -5,11 +5,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -70,26 +74,72 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             @Param("changedAt") Instant changedAt);
 
     /**
-     * Suspend (ACC-14, §5.6): ACTIVE → SUSPENDED with the reason and suspended_at = now(), version + 1, only for an
-     * account of the expected role. Runs in the caller's transaction.
+     * Accept an invite (ACC-15): the first password, INVITED → ACTIVE, version + 1. Runs in the caller's transaction,
+     * with the link locked.
      *
-     * @return the new version, or empty when nothing changed (no such account, another role, or not ACTIVE)
+     * @return the new version, or empty when the account is no longer INVITED (suspended or removed before it accepted)
      */
-    @Query(value = "UPDATE users SET status = 'SUSPENDED', suspension_reason = :reason, suspended_at = now(), "
-            + "version = version + 1 WHERE id = :id AND role = :role AND status = 'ACTIVE' RETURNING version",
+    @Query(value = "UPDATE users SET password_hash = :hash, status = 'ACTIVE', version = version + 1 "
+            + "WHERE id = :id AND status = 'INVITED' RETURNING version", nativeQuery = true)
+    Optional<Long> acceptInvite(@Param("id") UUID id, @Param("hash") String hash);
+
+    /**
+     * Suspend (ACC-14, ACC-16, §5.6): ACTIVE or INVITED → SUSPENDED with the reason and suspended_at = now(), the
+     * status it came from kept in status_before_suspension, version + 1, only for an account of the expected role
+     * (customers are never INVITED). Runs in the caller's transaction.
+     *
+     * @return the new version, or empty when nothing changed (no such account, another role, or not ACTIVE or INVITED)
+     */
+    @Query(value = "UPDATE users SET status_before_suspension = status, status = 'SUSPENDED', "
+            + "suspension_reason = :reason, suspended_at = now(), version = version + 1 "
+            + "WHERE id = :id AND role = :role AND status IN ('ACTIVE', 'INVITED') RETURNING version",
             nativeQuery = true)
     Optional<Long> suspend(@Param("id") UUID id, @Param("role") String role, @Param("reason") String reason);
 
     /**
-     * Reactivate (ACC-14, FR-CM-05): the mirror, SUSPENDED → ACTIVE with the reason and suspended_at cleared,
-     * version + 1, only for an account of the expected role. Runs in the caller's transaction.
+     * Reactivate (ACC-14, ACC-16, FR-CM-05, FR-VM-06): the mirror, SUSPENDED → the status before the suspension
+     * (ACTIVE, or INVITED for a vendor who had not set a password; ACTIVE when unknown), with the reason, the time and
+     * that status cleared, version + 1, only for an account of the expected role. Runs in the caller's transaction.
      *
      * @return the new version, or empty when nothing changed (no such account, another role, or not SUSPENDED)
      */
-    @Query(value = "UPDATE users SET status = 'ACTIVE', suspension_reason = NULL, suspended_at = NULL, "
-            + "version = version + 1 WHERE id = :id AND role = :role AND status = 'SUSPENDED' RETURNING version",
-            nativeQuery = true)
+    @Query(value = "UPDATE users SET status = COALESCE(status_before_suspension, 'ACTIVE'), "
+            + "status_before_suspension = NULL, suspension_reason = NULL, suspended_at = NULL, version = version + 1 "
+            + "WHERE id = :id AND role = :role AND status = 'SUSPENDED' RETURNING version", nativeQuery = true)
     Optional<Long> reactivate(@Param("id") UUID id, @Param("role") String role);
+
+    /**
+     * Rename a vendor (ACC-16, FR-VM-04): the channel name, version + 1, for a VENDOR that is not REMOVED. Runs in the
+     * caller's transaction. The unique index users_vendor_name_uk refuses a name taken in any case, removed vendors'
+     * names included (CR-12).
+     *
+     * @return the new version, or empty when there is no such vendor (or it is removed)
+     */
+    @Query(value = "UPDATE users SET vendor_name = :name, version = version + 1 "
+            + "WHERE id = :id AND role = 'VENDOR' AND status <> 'REMOVED' RETURNING version", nativeQuery = true)
+    Optional<Long> renameVendor(@Param("id") UUID id, @Param("name") String name);
+
+    /**
+     * The vendor's row, locked until the caller's transaction ends (ACC-17, decision D66 a): the removal compares the
+     * typed name with the name it then removes, and a rename at the same moment waits (or went first).
+     *
+     * @return the user (SELECT … FOR UPDATE), or empty when there is no such id; the caller checks the role
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    Optional<User> lockById(@Param("id") UUID id);
+
+    /**
+     * Remove a vendor (ACC-17, FR-VM-07, CR-10, CR-12): REMOVED, the password hash cleared, version + 1. The row stays
+     * as a tombstone: the email and the channel name stay, so the unique indexes keep them reserved.
+     *
+     * @return the new version, or empty when there is no such vendor or it is already removed
+     */
+    @Query(value = "UPDATE users SET status = 'REMOVED', password_hash = NULL, version = version + 1 WHERE id = :id "
+            + "AND role = 'VENDOR' AND status IN ('ACTIVE', 'SUSPENDED', 'INVITED') RETURNING version",
+            nativeQuery = true)
+    Optional<Long> removeVendor(@Param("id") UUID id);
 
     /**
      * One page of the resync (ACC-04, PLT-06): every account after {@code after}, of every role and status (removed

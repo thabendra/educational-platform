@@ -29,6 +29,7 @@ public class AccountCreator {
 
     static final String EMAIL_INDEX = "users_email_uk";
     static final String USERNAME_INDEX = "users_username_uk";
+    static final String VENDOR_NAME_INDEX = "users_vendor_name_uk";
 
     private final UserRepository users;
     private final Outbox outbox;
@@ -53,7 +54,8 @@ public class AccountCreator {
     }
 
     /**
-     * Which unique index refused the insert: 409 EMAIL_ALREADY_REGISTERED or USERNAME_TAKEN. Empty for any other
+     * Which unique index refused the insert: 409 EMAIL_ALREADY_REGISTERED, USERNAME_TAKEN or VENDOR_NAME_TAKEN (a
+     * vendor's channel name, ignoring capital letters, removed vendors included: CR-12, ACC-15). Empty for any other
      * violation, a programming error the caller passes on.
      */
     public static Optional<ErrorCode> clash(DataIntegrityViolationException e) {
@@ -62,6 +64,7 @@ public class AccountCreator {
                 return switch (violation.getConstraintName()) {
                     case EMAIL_INDEX -> Optional.of(ErrorCode.EMAIL_ALREADY_REGISTERED);
                     case USERNAME_INDEX -> Optional.of(ErrorCode.USERNAME_TAKEN);
+                    case VENDOR_NAME_INDEX -> Optional.of(ErrorCode.VENDOR_NAME_TAKEN);
                     default -> Optional.empty();
                 };
             }

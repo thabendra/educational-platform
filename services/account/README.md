@@ -13,7 +13,9 @@ check tokens without calling it (§8.5).
   code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 to ACC-10 (password reset: the request, verify the
   code, set the new password),
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
-  lists), ACC-14 (suspend and reactivate a customer).
+  lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link), ACC-16 (rename,
+  suspend and reactivate a vendor), ACC-17 (remove a vendor), ACC-18 (the action
+  log), ACC-19 (submit feedback).
 
 ## How to run it locally
 
@@ -50,7 +52,14 @@ setting the new password (ACC-10) reads `password.*`, the sign-up's rule. Change
 login. The
 profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
 sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). Suspend (ACC-14) reads
-`suspension.reason-max-length` (500, from 1 to 500: the columns' size). The
+`suspension.reason-max-length` (500, from 1 to 500: the columns' size). Vendors (ACC-15) read
+`vendor-name.min-length` and `max-length` (2 and 50; at most 50, the column's size), `vendor-invite.ttl-hours` (48)
+and `vendor-invite.link-url` (`https://app.sparta.example/invite`: the web page of the emailed link, an absolute
+http(s) address without a `#` part). Feedback (ACC-19) reads `feedback.per-day` (5),
+`feedback.title-length` (`5-100`) and `feedback.description-length` (`20-2000`: only narrower than the table's
+checks), and the CR-15 lists `feedback.problem-categories`, `improvement-categories`, `severities` and
+`priorities` (only the proto's names, without its prefix: `UPLOAD` for `CATEGORY_UPLOAD`). A wrong one stops
+start-up, naming it. The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -69,8 +78,12 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `POST /v1/password-resets/{resetId}/complete` (ACC-10, `#completePasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
-  `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14, customers; GraphQL `suspendCustomer`,
-  `reactivateCustomer`); `ListCustomers`, `GetCustomer` and
+  `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
+  `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
+  `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`);
+  `ListActionLog` (ACC-18; GraphQL `actionLog`); `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
+  `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
   UNIMPLEMENTED until their specs are built.
 - Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07 and ACC-12, `contracts/proto/sparta/video/v1/video.proto`), with
@@ -373,7 +386,7 @@ GraphQL customers / customer / vendors (@auth SUPER_ADMIN) ─ gRPC ─▶ Accou
 ```
 GraphQL suspendCustomer / reactivateCustomer (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/SuspendAccount | Reactivate
   caller not SUPER_ADMIN → FORBIDDEN · reason trimmed, 1–500 characters → FIELD_INVALID reason
-  expected_role CUSTOMER · VENDOR → UNIMPLEMENTED until ACC-16 · any other → NOT_FOUND (never the Super Admin)
+  expected_role CUSTOMER or VENDOR (ACC-16, below) · any other → NOT_FOUND (never the Super Admin)
   one transaction:
     UPDATE users … WHERE id AND role = expected_role AND status = 'ACTIVE'   (reactivate: from 'SUSPENDED')
     1 row → action_log SUSPEND | REACTIVATE · outbox email:account_suspended | _reactivated {to, {name}}
@@ -393,6 +406,144 @@ GraphQL suspendCustomer / reactivateCustomer (@auth SUPER_ADMIN) ─ gRPC ─▶
   email. The SES templates `account_suspended` and `account_reactivated` are not made here (as `password_changed`).
 - Metric `account_admin_actions_total{action=suspend|reactivate}` (real changes only); logs `account.suspended`,
   `account.reactivated` INFO (actorId, targetId, role, changed).
+- No smoke check: gRPC behind GraphQL.
+
+## Create a vendor and invite link (ACC-15)
+
+```
+GraphQL createVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/CreateVendor {idempotency_key, vendor_name, email}
+  idempotency_key: Account Redis (CON-04) · name trimmed, 2–50 characters → FIELD_INVALID vendorName · email → email
+  one transaction: users (VENDOR, INVITED, no password) + vendor_invites SENT (48 h, only the token's SHA-256)
+                   + action_log CREATE_VENDOR + outbox account.created {vendorName, role VENDOR}
+  unique indexes → VENDOR_NAME_TAKEN (any case, removed vendors too: CR-12) · EMAIL_ALREADY_REGISTERED
+  after the commit: SES at once (2 tries, the code emails' breaker): <link-url>#token=<43 characters>
+    SES fails → that link EXPIRED · EMAIL_UNAVAILABLE {vendorId}: the vendor stays, the admin resends
+ResendVendorInvite {id}: INVITED only (else INVALID_STATE; not a vendor, removed → NOT_FOUND)
+  every SENT link → EXPIRED + a new one + action_log RESEND_INVITE, then the email as above
+
+web page /invite#token=… (the fragment never reaches a server) ─▶ POST /v1/invites/inspect {token}
+  outside 20–200 characters → 400 FIELD_INVALID · not 43 base64url → 404 INVITE_NOT_FOUND (no lookup)
+  unknown → 404 · USED → 409 INVITE_USED · EXPIRED, past 48 h, account no longer INVITED → 410 INVITE_EXPIRED
+  200 {role, vendorName, emailMasked, expiresAt}
+POST /v1/invites/accept {token, password, passwordConfirm}: the same checks + FR-SU-04 (the link stays usable)
+  one transaction, the link locked FOR UPDATE: USED + password + INVITED → ACTIVE + outbox account.reactivated
+  then a session (no Remember me) → 200 AuthTokens; a vendor's home is CONTENT_RIGHTS until ACC-22
+```
+
+- CreateVendor's key is kept in Account Redis, not the database (decision D58 a). The database store runs the whole
+  call in one transaction, so a failed email would undo the vendor. With Redis the vendor commits first. The same
+  key again gives the first reply. After an EMAIL_UNAVAILABLE the key is forgotten: a retry with it gets
+  EMAIL_ALREADY_REGISTERED, never a second vendor, and the admin uses Resend.
+- The invite email is a direct SES call, like the code emails (decision D59 a), never an outbox row: the token would
+  wait there in plain text, and the admin must know at once that it failed. It needs no SES template.
+- Two accepts of one link at once: the row lock lets one through; the other gets 409 INVITE_USED.
+- The same links serve the Super Admin's first set-up (ACC-21): role SUPER_ADMIN, no channel name.
+- Metric `account_vendor_invites_total{result=sent|email_failed|accepted|expired}`; logs `vendor.created`,
+  `vendor.invite_resent`, `invite.accepted` INFO and `vendor.invite_email_failed` WARN (ids and SES's error code
+  only). Never logged: the token, its hash, the link, the password, the email.
+- Smoke check 23: inspect with a made-up token of the right shape is 404 INVITE_NOT_FOUND (the lookup and the error
+  format). Create and accept are gRPC behind GraphQL and a real email: not on kind's smoke.
+
+## Rename, suspend and reactivate a vendor (ACC-16)
+
+```
+GraphQL suspendVendor / reactivateVendor ─ gRPC ─▶ SuspendAccount | ReactivateAccount, expected_role VENDOR
+  as ACC-14 above, with role VENDOR in the log, the event and the reply's vendor
+  suspend: from ACTIVE or INVITED · users.status_before_suspension keeps which (V10)
+  reactivate: back to it (ACTIVE when unknown) · already ACTIVE or INVITED → changed false
+  reply vendor: suspensionReason and suspendedAt while SUSPENDED, both unset after reactivate (CR-25)
+GraphQL renameVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/RenameVendor {accountId, newName}
+  name trimmed, 2–50 characters (CreateVendor's rule) → FIELD_INVALID newName
+  not a vendor, REMOVED → NOT_FOUND · the same name after the trim → changed false, nothing written
+  one transaction: vendor_name + version + 1 · action_log RENAME_VENDOR details {oldName, newName}
+                   · outbox account.renamed {vendorName, role VENDOR}
+  taken in any case, removed vendors too → VENDOR_NAME_TAKEN newName (CR-12)
+  reply Vendor {…, changed}
+```
+
+- An INVITED vendor who is suspended can't use the link (ACC-15 asks for INVITED: INVITE_EXPIRED). After the
+  reactivate they are INVITED again, and a link still inside its 48 hours works.
+- A new case ("code club" → "Code Club") is a rename: the channel shows the name as typed.
+- Every copy of the name (Video, Engagement, Chat) follows account.renamed within a minute, by its version (PLT-06).
+  Their videos staying listed and their uploads stopping on account.suspended are Video's (VID-18, VID-02).
+- `changed` on the proto `Vendor` is set only in RenameVendor's reply (decision D63 a).
+- Metric `account_admin_actions_total{action=rename}` too (real changes only); log `vendor.renamed` INFO (actorId,
+  vendorId, changed).
+- No smoke check: gRPC behind GraphQL.
+
+## Remove a vendor (ACC-17)
+
+```
+GraphQL removeVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/RemoveVendor {accountId, typedName}
+  one transaction, the vendor row locked (SELECT … FOR UPDATE):
+    not a VENDOR → NOT_FOUND · already REMOVED → changed false, nothing written
+    typedName trimmed, over 50 or ≠ vendor_name (capital letters count) → NAME_CONFIRMATION_MISMATCH
+    users: REMOVED, password_hash NULL, version + 1 (email and vendor_name stay: the tombstone)
+    vendor_invites: every SENT → EXPIRED · action_log REMOVE_VENDOR · outbox account.removed {userId, role VENDOR}
+  after the commit: every session ends (3 tries, as a suspension)
+  reply Vendor {…, status REMOVED, changed}
+```
+
+- It can't be undone. The typed name is checked on the server, so a slip in the web page can't remove the wrong
+  vendor.
+- The tombstone keeps the email and the name reserved forever: the unique indexes still hold them, so a new vendor
+  or a rename gets EMAIL_ALREADY_REGISTERED or VENDOR_NAME_TAKEN (CR-10, CR-12). The login gives 401
+  INVALID_CREDENTIALS (ACC-06). The Vendors list shows them only with the filter REMOVED (ACC-13).
+- A rename at the same moment: the row lock makes the compare and the removal see one name. A rename that went
+  first makes the typed name wrong; one that comes after waits, then finds the vendor REMOVED (NOT_FOUND).
+- Account's work is one row. On account.removed, Video hides every video at once and deletes them within 24 hours
+  (VID-18), Engagement removes the channel's subscriptions (ENG-13) and Notification the vendor's notices (NTF-09);
+  the whole path is INT-03's test.
+- Metric `account_admin_actions_total{action=remove}` (real changes only); log `vendor.removed` INFO (actorId,
+  vendorId, changed).
+- No smoke check: gRPC behind GraphQL.
+
+## Action log (ACC-18)
+
+```
+GraphQL actionLog(targetId?, page, pageSize) (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/ListActionLog
+  target_id empty → every account · not a UUID → FIELD_INVALID targetId · no such account → an empty page
+  page and pageSize as the Customers and Vendors lists (unset → 1 and 20, above 100 → 100, below 1 → FIELD_INVALID)
+  SELECT … FROM action_log l JOIN users u ON u.id = l.target_id [WHERE l.target_id = ?]
+         ORDER BY l.created_at DESC, l.id DESC LIMIT/OFFSET   + the count with the same filter
+  items {id, action, actorName "Super Admin", targetId, targetName, reason?, at, oldName?} · pageInfo
+```
+
+- targetName is the name as it is now: the customer's username or the vendor's name. A renamed vendor's old entries
+  show the new name; a removed vendor's entries show their reserved name (the tombstone stays in users).
+- oldName is set only for RENAME_VENDOR (details.oldName, CR-25). reason only where one was given (a suspension).
+- Every action is listed: SUSPEND, REACTIVATE, CREATE_VENDOR, RESEND_INVITE, RENAME_VENDOR, REMOVE_VENDOR.
+- The indexes of V9 fit both reads: (target_id, created_at) for one account's log, (created_at) for the whole log.
+- Kept 1 year: the purge (ACC-23) reads `retention.action-log-days`; this read shows what the table holds.
+- The reasons are private: never logged. No metric or log line of its own (a read).
+- No smoke check: gRPC behind GraphQL.
+
+## Submit feedback (ACC-19)
+
+```
+GraphQL submitFeedback (@auth CUSTOMER, 5 / min) ─ gRPC ─▶ AccountService/SubmitFeedback
+  {idempotency_key, type, category, severity, priority, title, description, rating?}
+  caller not CUSTOMER → FORBIDDEN · the rules → FIELD_INVALID <field>:
+    idempotencyKey a UUID · type PROBLEM | IMPROVEMENT · category from that type's list (CR-15)
+    a problem: severity, no priority · an improvement: priority, no severity
+    title trimmed, one line, 5–100 · description trimmed, line breaks allowed, 20–2000 · rating none or 1–5
+  one transaction:
+    pg_advisory_xact_lock(hashtext('feedback:' || customer_id))       one customer's submits in a line
+    INSERT … ON CONFLICT (customer_id, client_request_id) DO NOTHING  nothing → a repeat: the first id
+    the customer's other rows of the last 24 hours ≥ 5 → roll back, FEEDBACK_LIMIT (429)
+  reply {feedback_id}: the web app says "Thank you for your feedback"
+```
+
+- `feedback` (V11, the spec's V9: the next free number) keeps the customer, the time, status NEW and the
+  idempotencyKey as `client_request_id`. Its checks repeat the lengths, the rating and the type's own fields; the
+  category lists are the settings', so CR-15 can change without a migration.
+- 6 submits at the same moment: the lock lines them up, so exactly 5 are stored. The 24 hours are rolling: no time
+  zone question.
+- A double click stores one item. A repeat of a submit refused for the limit finds no row and is checked again.
+- Feedback is private (the customer's and the Super Admin's, ACC-20): the title and description are never logged.
+  Kept 1 year: the purge is ACC-23's.
+- Metric `account_feedback_submitted_total{type=problem|improvement, result=created|repeat|limit}`; log
+  `feedback.submitted` INFO (feedbackId, customerId, type, category, repeat).
 - No smoke check: gRPC behind GraphQL.
 
 ## Owner

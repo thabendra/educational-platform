@@ -1,5 +1,6 @@
 package com.sparta.account.profile;
 
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,25 +10,36 @@ import com.google.protobuf.Timestamp;
 import com.sparta.account.admin.AccountStatusService;
 import com.sparta.account.admin.AccountStatusService.StatusChange;
 import com.sparta.account.admin.AdminListService;
+import com.sparta.account.feedback.FeedbackService;
 import com.sparta.account.grpc.Callers;
 import com.sparta.account.jwt.Role;
 import com.sparta.account.password.PasswordChangeService;
 import com.sparta.account.password.PasswordChangeService.PasswordChanged;
 import com.sparta.account.user.User;
+import com.sparta.account.vendor.VendorService;
 import com.sparta.contracts.account.v1.AccountChanged;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
 import com.sparta.contracts.account.v1.ChangePasswordRequest;
 import com.sparta.contracts.account.v1.ChangePasswordResponse;
+import com.sparta.contracts.account.v1.CreateVendorRequest;
 import com.sparta.contracts.account.v1.Customer;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
+import com.sparta.contracts.account.v1.ListActionLogRequest;
+import com.sparta.contracts.account.v1.ListActionLogResponse;
 import com.sparta.contracts.account.v1.ListCustomersResponse;
 import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
 import com.sparta.contracts.account.v1.ReactivateAccountRequest;
+import com.sparta.contracts.account.v1.RemoveVendorRequest;
+import com.sparta.contracts.account.v1.SubmitFeedbackRequest;
+import com.sparta.contracts.account.v1.SubmitFeedbackResponse;
+import com.sparta.contracts.account.v1.RenameVendorRequest;
 import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
+import com.sparta.contracts.account.v1.Vendor;
 import com.sparta.contracts.common.v1.Empty;
 import com.sparta.contracts.common.v1.IdRequest;
+import com.sparta.platform.conventions.Idempotent;
 
 import io.grpc.stub.StreamObserver;
 
@@ -42,8 +54,19 @@ import io.grpc.stub.StreamObserver;
  *   <li>ChangePassword (ACC-12, GraphQL changePassword): any role, their own password; FIELD_INVALID,
  *       PASSWORD_MISMATCH, INVALID_CURRENT_PASSWORD, ACCOUNT_LOCKED, PASSWORD_SAME_AS_CURRENT, UPLOAD_IN_PROGRESS
  *       ({@link PasswordChangeService}).</li>
- *   <li>SuspendAccount, ReactivateAccount (ACC-14, GraphQL suspendCustomer, reactivateCustomer): SUPER_ADMIN only;
- *       FIELD_INVALID, NOT_FOUND; expected_role VENDOR waits for ACC-16 ({@link AccountStatusService}).</li>
+ *   <li>RenameVendor (ACC-16, GraphQL renameVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND, VENDOR_NAME_TAKEN;
+ *       the reply's changed is false for the same name ({@link VendorService}).</li>
+ *   <li>SubmitFeedback (ACC-19, GraphQL submitFeedback): CUSTOMER only; FIELD_INVALID, FEEDBACK_LIMIT; a repeat
+ *       of the idempotency_key gives the first id ({@link FeedbackService}).</li>
+ *   <li>ListActionLog (ACC-18, GraphQL actionLog): SUPER_ADMIN only; FIELD_INVALID (targetId, page, pageSize);
+ *       newest first, the names as they are now ({@link AdminListService}).</li>
+ *   <li>RemoveVendor (ACC-17, GraphQL removeVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND,
+ *       NAME_CONFIRMATION_MISMATCH; already removed → changed false ({@link VendorService}).</li>
+ *   <li>CreateVendor, ResendVendorInvite (ACC-15, GraphQL createVendor, resendVendorInvite): SUPER_ADMIN only;
+ *       CreateVendor is idempotent by its idempotency_key, kept in Account Redis (decision D58 a); the link is emailed
+ *       at once ({@link VendorService}).</li>
+ *   <li>SuspendAccount, ReactivateAccount (ACC-14, ACC-16; GraphQL suspendCustomer, reactivateCustomer, suspendVendor,
+ *       reactivateVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND ({@link AccountStatusService}).</li>
  *   <li>ListCustomers, GetCustomer, ListVendors (ACC-13, GraphQL customers, customer, vendors): SUPER_ADMIN only;
  *       FIELD_INVALID, NOT_FOUND ({@link AdminListService}).</li>
  * </ul>
@@ -59,13 +82,17 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     private final AdminListService admin;
     private final PasswordChangeService passwords;
     private final AccountStatusService statuses;
+    private final VendorService vendors;
+    private final FeedbackService feedback;
 
     public AccountGrpcService(ProfileService profiles, AdminListService admin, PasswordChangeService passwords,
-            AccountStatusService statuses) {
+            AccountStatusService statuses, VendorService vendors, FeedbackService feedback) {
         this.profiles = profiles;
         this.admin = admin;
         this.passwords = passwords;
         this.statuses = statuses;
+        this.vendors = vendors;
+        this.feedback = feedback;
     }
 
     @Override
@@ -93,6 +120,37 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
                 .setAccessToken(changed.tokens().access().token())
                 .setRefreshToken(changed.tokens().refreshToken())
                 .build());
+        reply.onCompleted();
+    }
+
+    /**
+     * The same idempotency_key again gives the first reply (AC-7). Redis, not the database, keeps the key: the vendor
+     * is committed before the email goes out, and a failed email must not undo the vendor (AC-3).
+     */
+    @Override
+    @Idempotent(scope = "account.createVendor", store = Idempotent.Store.REDIS)
+    public void createVendor(CreateVendorRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.create(Callers.user(Role.SUPER_ADMIN), request.getVendorName(), request.getEmail()));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: the same name again gives changed false and writes nothing (FR-VM-10). */
+    @Override
+    public void renameVendor(RenameVendorRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.rename(Callers.user(Role.SUPER_ADMIN), request.getAccountId(), request.getNewName()));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: a removed vendor gives changed false (FR-VM-10). */
+    @Override
+    public void removeVendor(RemoveVendorRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.remove(Callers.user(Role.SUPER_ADMIN), request.getAccountId(), request.getTypedName()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void resendVendorInvite(IdRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.resend(Callers.user(Role.SUPER_ADMIN), request.getId()));
         reply.onCompleted();
     }
 
@@ -125,10 +183,15 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     }
 
     private static AccountChanged changed(StatusChange change) {
+        AccountChanged.Builder reply = AccountChanged.newBuilder().setChanged(change.changed());
+        if (change.vendor() != null) {
+            Vendor vendor = change.vendor();
+            return reply.setAccountId(vendor.getId()).setRole(com.sparta.contracts.common.v1.Role.VENDOR)
+                    .setStatus(vendor.getStatus()).setVendor(vendor).build();
+        }
         Customer customer = change.customer();
-        return AccountChanged.newBuilder().setAccountId(customer.getId())
-                .setRole(com.sparta.contracts.common.v1.Role.CUSTOMER).setStatus(customer.getStatus())
-                .setCustomer(customer).setChanged(change.changed()).build();
+        return reply.setAccountId(customer.getId()).setRole(com.sparta.contracts.common.v1.Role.CUSTOMER)
+                .setStatus(customer.getStatus()).setCustomer(customer).build();
     }
 
     @Override
@@ -142,6 +205,21 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     public void getCustomer(IdRequest request, StreamObserver<Customer> reply) {
         Callers.user(Role.SUPER_ADMIN);
         reply.onNext(admin.customer(request.getId()));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: the same idempotency_key gives the first item's id (FR-FB-03). */
+    @Override
+    public void submitFeedback(SubmitFeedbackRequest request, StreamObserver<SubmitFeedbackResponse> reply) {
+        UUID id = feedback.submit(Callers.user(Role.CUSTOMER), request);
+        reply.onNext(SubmitFeedbackResponse.newBuilder().setFeedbackId(id.toString()).build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listActionLog(ListActionLogRequest request, StreamObserver<ListActionLogResponse> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.actionLog(request));
         reply.onCompleted();
     }
 

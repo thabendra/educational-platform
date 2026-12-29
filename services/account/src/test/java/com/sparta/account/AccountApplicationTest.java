@@ -9,9 +9,11 @@ import java.time.Duration;
 import com.sparta.account.jwt.TestKeys;
 import com.sparta.account.admin.AccountAdminProperties;
 import com.sparta.account.login.AccountLoginProperties;
+import com.sparta.account.feedback.AccountFeedbackProperties;
 import com.sparta.account.reset.AccountResetProperties;
 import com.sparta.account.session.AccountSessionProperties;
-import com.sparta.account.signup.AccountSignupProperties;
+import com.sparta.account.signup.AccountSignupProperties;
+import com.sparta.account.vendor.AccountVendorProperties;
 import com.sparta.platform.testing.ErrorSchema;
 
 import org.junit.jupiter.api.Test;
@@ -117,6 +119,32 @@ class AccountApplicationTest {
     @Test
     void theSuspensionReasonSettingIsTheCataloguesDefault() {   // ACC-14: reasons of 1 to 500 characters
         assertThat(admin.suspension()).isEqualTo(new AccountAdminProperties.Suspension(500));
+    }
+
+    @Autowired
+    AccountVendorProperties vendors;
+
+    @Test
+    void theVendorSettingsAreTheCataloguesDefaults() {   // ACC-15
+        assertThat(vendors.vendorName()).isEqualTo(new AccountVendorProperties.VendorName(2, 50));
+        assertThat(vendors.vendorInvite()).isEqualTo(new AccountVendorProperties.VendorInvite(48,
+                "https://app.sparta.example/invite"));
+    }
+
+    @Autowired
+    AccountFeedbackProperties feedback;
+
+    @Test
+    void theFeedbackSettingsAreTheCataloguesDefaults() {   // ACC-19
+        assertThat(feedback.perDay()).isEqualTo(5);
+        assertThat(feedback.title()).isEqualTo(new AccountFeedbackProperties.Range(5, 100));
+        assertThat(feedback.description()).isEqualTo(new AccountFeedbackProperties.Range(20, 2000));
+        assertThat(feedback.problemCategories()).containsExactly("VIDEO_PLAYBACK", "UPLOAD", "ACCOUNT_LOGIN",
+                "CHAT_GROUPS", "DOUBTS_ANSWERS", "NOTIFICATIONS", "SEARCH_HOME", "PERFORMANCE", "OTHER");
+        assertThat(feedback.improvementCategories()).containsExactly("NEW_FEATURE", "VIDEOS_LEARNING", "SOCIAL",
+                "DESIGN_USABILITY", "PERFORMANCE", "OTHER");
+        assertThat(feedback.severities()).containsExactly("LOW", "MEDIUM", "HIGH", "CRITICAL");
+        assertThat(feedback.priorities()).containsExactly("NICE_TO_HAVE", "IMPORTANT", "ESSENTIAL");
     }
 
     @Test

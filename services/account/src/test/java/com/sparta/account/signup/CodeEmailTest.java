@@ -60,6 +60,42 @@ class CodeEmailTest {
     }
 
     @Test
+    void anInviteEmailHasTheLinkTheChannelTheHoursAndTheSameTimeLimits() {   // ACC-15, decision D59 a
+        String link = "https://app.sparta.example/invite#token=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
+
+        assertThat(email.sendInvite(TO, "Code Club", link, 48)).isEmpty();
+
+        SendEmailRequest request = ses.requests.get(0);
+        assertThat(request.destination().toAddresses()).containsExactly(TO);
+        assertThat(request.message().subject().data()).isEqualTo("Set your SPARTA password").doesNotContain(link);
+        assertThat(request.message().body().text().data()).contains(link).contains("channel has been created for "
+                + "you: Code Club.").contains("works once, for 48 hours").doesNotContain("code is");
+        assertThat(request.overrideConfiguration().orElseThrow().apiCallAttemptTimeout())
+                .contains(Duration.ofMillis(1400));
+    }
+
+    @Test
+    void anInviteWithoutAChannelIsTheSuperAdminsOwn() {   // ACC-21 reuses it
+        assertThat(CodeEmail.inviteText(null, "https://app.sparta.example/invite#token=x", 48))
+                .startsWith("A SPARTA account has been created for you.").doesNotContain("channel");
+    }
+
+    @Test
+    void anInviteIsTriedOnceMoreAndItsFailureNeverQuotesTheLink() {
+        ses.answers(() -> {
+            throw SdkClientException.create("connection refused");
+        }, () -> {
+            throw SdkClientException.create("connection refused");
+        });
+
+        String why = email.sendInvite(TO, "Code Club", "https://app.sparta.example/invite#token=secret", 48)
+                .orElseThrow();
+
+        assertThat(ses.requests).hasSize(2);
+        assertThat(why).isEqualTo("SdkClientException").doesNotContain("secret").doesNotContain(TO);
+    }
+
+    @Test
     void theSignUpKindIsTheDefault() {
         email.send(CodeEmail.Kind.SIGNUP, TO, "111111");
         email.send(TO, "222222");

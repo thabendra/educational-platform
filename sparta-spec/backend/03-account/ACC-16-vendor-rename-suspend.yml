@@ -49,7 +49,7 @@ traceability:
   use_cases: [UC-41]
   stories: [ST-14]
   journeys: []
-  decisions: ["§5.6 Flow 6 vendor path", "§5.16 Flow 17 vendor rename", "E-4 videos stay for customers", "E-5 uploads stopped on suspension"]
+  decisions: ["§5.6 Flow 6 vendor path", "§5.16 Flow 17 vendor rename", "E-4 videos stay for customers", "E-5 uploads stopped on suspension", "Built 2026-12-29: the migration is V10, not V8 (the next free number); the proto Vendor gets optional bool changed = 9, set only in RenameVendor's reply, for GraphQL VendorPayload.changed (D63 a); suspend keeps ACTIVE or INVITED in status_before_suspension and reactivate restores it, ACTIVE when unknown (D64 a); rename shares CreateVendor's name rule, only surrounding spaces make the same name, a new case is a rename, and the old and new names go in action_log.details (D65 a); the SES templates account_suspended and account_reactivated are still not made (as ACC-14)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

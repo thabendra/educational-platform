@@ -45,7 +45,7 @@ traceability:
   use_cases: [UC-41]
   stories: [ST-14]
   journeys: []
-  decisions: ["§5.7 Flow 7 remove vendor", "CR-10 tombstone, email reserved", "CR-12 name reserved", "§8.12 deleted together"]
+  decisions: ["§5.7 Flow 7 remove vendor", "CR-10 tombstone, email reserved", "CR-12 name reserved", "§8.12 deleted together", "Built 2026-12-29: the vendor row is locked with a JPA PESSIMISTIC_WRITE read (SELECT … FOR UPDATE) before the name compare, as the alternative flow says (D66 a); a typed name over 50 characters is NAME_CONFIRMATION_MISMATCH, not FIELD_INVALID, as GraphQL lists only NOT_FOUND and NAME_CONFIRMATION_MISMATCH (D67 a); the sessions end with ACC-14's 3 tries, now shared as SessionService.endAllOrLog, an ERROR log if Redis still fails (refresh refuses a REMOVED user anyway, D68 a); the metric is account_admin_actions_total{action=remove}, lower case like suspend, reactivate and rename, and the reply Vendor sets changed (field 9, D69)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:
