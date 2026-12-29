@@ -31,6 +31,7 @@ import com.sparta.account.jwt.IssuedToken;
 import com.sparta.account.jwt.Role;
 import com.sparta.account.session.SessionService;
 import com.sparta.account.session.Tokens;
+import com.sparta.account.user.NoticeEmail;
 import com.sparta.account.user.User;
 import com.sparta.account.user.UserRepository;
 import com.sparta.platform.core.id.Ids;
@@ -78,8 +79,8 @@ class PasswordChangerTest {
         ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
         verify(outbox).add(eq(PasswordChanger.EMAIL), eq(PasswordChanger.EMAIL_TYPE), eq(1), eq(userId), eq(3L),
                 payload.capture());
-        assertThat(payload.getValue()).isEqualTo(new PasswordChanger.PasswordChangedEmail("mia@example.test",
-                new PasswordChanger.TemplateData("Mia")));
+        assertThat(payload.getValue()).isEqualTo(new NoticeEmail("mia@example.test",
+                new NoticeEmail.TemplateData("Mia")));
     }
 
     @Test
@@ -101,20 +102,5 @@ class PasswordChangerTest {
         InOrder order = inOrder(sessions);
         order.verify(sessions).endAll(userId);
         order.verify(sessions).create(userId, Role.CUSTOMER, true);
-    }
-
-    @Test
-    void theEmailGreetsByTheFirstNameTheChannelNameOrNothing() {
-        User vendor = mock(User.class);
-        when(vendor.getVendorName()).thenReturn("Blue Films");
-        assertThat(PasswordChanger.nameOf(user)).isEqualTo("Mia");
-        assertThat(PasswordChanger.nameOf(vendor)).isEqualTo("Blue Films");
-        assertThat(PasswordChanger.nameOf(mock(User.class))).isEmpty();
-    }
-
-    @Test
-    void theEmailRowNeverPrintsTheAddress() {
-        assertThat(new PasswordChanger.PasswordChangedEmail("mia@example.test", new PasswordChanger.TemplateData("Mia"))
-                .toString()).doesNotContain("mia@example.test");
     }
 }

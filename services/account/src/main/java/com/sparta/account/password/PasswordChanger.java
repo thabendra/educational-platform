@@ -12,6 +12,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.sparta.account.session.SessionService;
 import com.sparta.account.session.Tokens;
+import com.sparta.account.user.NoticeEmail;
 import com.sparta.account.user.User;
 import com.sparta.account.user.UserRepository;
 import com.sparta.platform.outbox.Outbox;
@@ -36,19 +37,6 @@ public class PasswordChanger {
     /** The SES template of the email (PLT-04's email:&lt;template&gt; rows); it is made outside this service. */
     public static final String EMAIL = "email:password_changed";
     public static final String EMAIL_TYPE = "account.password_changed";
-
-    /** The email row's payload: {"to": ..., "templateData": {"name": ...}}. The address is private. */
-    record PasswordChangedEmail(String to, TemplateData templateData) {
-
-        @Override
-        public String toString() {
-            return "PasswordChangedEmail[to=<hidden>]";
-        }
-    }
-
-    /** The name the email greets: a customer's first name, a vendor's channel name, or empty. */
-    record TemplateData(String name) {
-    }
 
     private final UserRepository users;
     private final PasswordHasher passwords;
@@ -78,8 +66,7 @@ public class PasswordChanger {
         Instant changedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         return Optional.ofNullable(transaction.execute(tx -> users.changePassword(user.getId(), hash, changedAt)
                 .map(version -> {
-                    outbox.add(EMAIL, EMAIL_TYPE, 1, user.getId(), version,
-                            new PasswordChangedEmail(user.getEmail(), new TemplateData(nameOf(user))));
+                    outbox.add(EMAIL, EMAIL_TYPE, 1, user.getId(), version, NoticeEmail.to(user));
                     return changedAt;
                 })
                 .orElse(null)));
@@ -89,12 +76,5 @@ public class PasswordChanger {
     public Tokens newSession(User user, boolean rememberMe) {
         sessions.endAll(user.getId());
         return sessions.create(user.getId(), user.getRole(), rememberMe);
-    }
-
-    static String nameOf(User user) {
-        if (user.getFirstName() != null) {
-            return user.getFirstName();
-        }
-        return user.getVendorName() == null ? "" : user.getVendorName();
     }
 }
