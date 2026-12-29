@@ -27,12 +27,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.sparta.account.reset.ResetStore.ResendAnswer;
+import com.sparta.account.reset.ResetStore.VerifyAnswer;
+import com.sparta.account.session.RefreshTokens;
 import com.sparta.account.signup.SendResult;
+import com.sparta.account.signup.SignupCodes;
 import com.sparta.account.signup.TestRedis;
 import com.sparta.account.signup.TestSignupSettings;
 import com.sparta.platform.core.id.Ids;
 
-/** start_reset, resend_reset and undo_reset on a real Redis (ACC-08). */
+/** start_reset, resend_reset and undo_reset (ACC-08) and verify_reset (ACC-09) on a real Redis. */
 @Testcontainers
 class ResetStoreTest {
 
@@ -68,7 +71,8 @@ class ResetStoreTest {
         }, true);
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
         beans.addBean("clock", Clock.fixed(NOW, ZoneOffset.UTC));
-        store = new ResetStore(redis, TestSignupSettings.defaults(), beans.getBeanProvider(Clock.class));
+        store = new ResetStore(redis, TestSignupSettings.defaults(),
+                new AccountResetProperties(new AccountResetProperties.Reset(600)), beans.getBeanProvider(Clock.class));
         userId = Ids.newId();
         resetId = Ids.newId();
     }
@@ -288,6 +292,132 @@ class ResetStoreTest {
         assertThat(redis.opsForHash().get(RESET, "codeHash")).isEqualTo("second");
         assertThat(redis.hasKey(COOLDOWN)).isTrue();
         assertThat(redis.opsForValue().get(COUNT)).isEqualTo("2");
+    }
+
+    // ── verify_reset (ACC-09) ────────────────────────────────────────────────────
+
+    @Test
+    void ac1_theRightCodeMarksTheResetUsedAndStoresTheTokenFor600Seconds() {
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        String token = RefreshTokens.hash("the-token");
+
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), token))
+                .isEqualTo(new VerifyAnswer.Verified(userId));
+
+        assertThat(redis.opsForHash().entries(RESET)).containsEntry("used", "1")
+                .doesNotContainKeys("codeHash", "codeExpiresAt");
+        String tokenKey = "reset_tok:{" + token + "}";
+        assertThat(redis.opsForHash().entries(tokenKey))
+                .isEqualTo(Map.of("userId", userId.toString(), "resetId", resetId.toString()));
+        assertThat(ttl(tokenKey)).isBetween(590L, 600L);
+    }
+
+    @Test
+    void ac2_theSameCodeAgainIsAlreadyUsedAndMakesNoSecondToken() {
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("first"));
+
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("second")))
+                .isEqualTo(new VerifyAnswer.Used());
+        assertThat(redis.hasKey("reset_tok:{" + RefreshTokens.hash("second") + "}")).isFalse();
+    }
+
+    @Test
+    void ac3_fiveWrongCodesKillTheCodeAndTheRightOneThenIsExpired() {
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+
+        for (int left = 4; left >= 0; left--) {
+            assertThat(store.verify(resetId, SignupCodes.hash(resetId, "000000"), RefreshTokens.hash("t")))
+                    .isEqualTo(new VerifyAnswer.Wrong(left));
+        }
+
+        assertThat(redis.opsForHash().hasKey(RESET, "codeHash")).isFalse();
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("t")))
+                .isEqualTo(new VerifyAnswer.Expired());
+        assertThat(redis.keys("reset_tok:*")).isEmpty();
+    }
+
+    @Test
+    void aCodePastItsTenMinutesIsExpiredAndUsesNoTry() {
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        redis.opsForHash().put(RESET, "codeExpiresAt", String.valueOf(NOW.toEpochMilli()));   // now: just over
+
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("t")))
+                .isEqualTo(new VerifyAnswer.Expired());
+        assertThat(redis.opsForHash().get(RESET, "tries")).isEqualTo("0");
+    }
+
+    @Test
+    void aCodeWhoseEmailFailedIsExpired() {   // undo_reset took the code away
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        store.undo(resetId, EMAIL);
+
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("t")))
+                .isEqualTo(new VerifyAnswer.Expired());
+    }
+
+    @Test
+    void ac4_aReplacedResetIsReplacedEvenWithItsOwnCode() {
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        redis.delete(COOLDOWN);
+        UUID newer = Ids.newId();
+        store.start(newer, EMAIL, userId, SignupCodes.hash(newer, "654321"));
+
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("t")))
+                .isEqualTo(new VerifyAnswer.Replaced());
+        assertThat(redis.opsForHash().get(RESET, "tries")).isEqualTo("0");   // the newer one's tries untouched
+    }
+
+    @Test
+    void ac6_anUnknownResetOrOneALoginEndedIsNotFound() {
+        assertThat(store.verify(resetId, "x", RefreshTokens.hash("t"))).isEqualTo(new VerifyAnswer.NotFound());
+
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        redis.delete(RESET);   // login_ok (FR-FP-13) or the hour over; the id's pointer may still be there
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("t")))
+                .isEqualTo(new VerifyAnswer.NotFound());
+
+        redis.delete(idKey(resetId));
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("t")))
+                .isEqualTo(new VerifyAnswer.NotFound());
+    }
+
+    @Test
+    void ac5_aDecoyAnswersLikeARealResetAndNeverGivesAToken() {
+        store.start(resetId, EMAIL, null, "ignored");
+
+        for (int left = 4; left >= 0; left--) {
+            assertThat(store.verify(resetId, SignupCodes.hash(resetId, String.format("%06d", left)),
+                    RefreshTokens.hash("t"))).isEqualTo(new VerifyAnswer.Wrong(left));
+        }
+        assertThat(store.verify(resetId, SignupCodes.hash(resetId, "123456"), RefreshTokens.hash("t")))
+                .isEqualTo(new VerifyAnswer.Expired());
+        assertThat(redis.keys("reset_tok:*")).isEmpty();
+    }
+
+    @Test
+    void twoDevicesWithTheRightCodeAtOnceGetOneTokenAndAlreadyUsed() throws Exception {
+        store.start(resetId, EMAIL, userId, SignupCodes.hash(resetId, "123456"));
+        int devices = 8;
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<VerifyAnswer>> answers = new ArrayList<>();
+        try (ExecutorService threads = Executors.newFixedThreadPool(devices)) {
+            for (int i = 0; i < devices; i++) {
+                String token = RefreshTokens.hash("token-" + i);
+                answers.add(threads.submit(() -> {
+                    go.await();
+                    return store.verify(resetId, SignupCodes.hash(resetId, "123456"), token);
+                }));
+            }
+            go.countDown();
+            List<VerifyAnswer> all = new ArrayList<>();
+            for (Future<VerifyAnswer> answer : answers) {
+                all.add(answer.get());
+            }
+            assertThat(all).containsOnlyOnce(new VerifyAnswer.Verified(userId));
+            assertThat(all).filteredOn(VerifyAnswer.Used.class::isInstance).hasSize(devices - 1);
+        }
+        assertThat(redis.keys("reset_tok:*")).hasSize(1);
     }
 
     @Test

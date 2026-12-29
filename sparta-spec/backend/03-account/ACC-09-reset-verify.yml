@@ -44,7 +44,7 @@ traceability:
   use_cases: [UC-03]
   stories: [ST-11]
   journeys: []
-  decisions: ["§5.16 Flow 16 notes", "§8.5 reset token"]
+  decisions: ["§5.16 Flow 16 notes", "§8.5 reset token", "verify_otp's reset mode is built as its own script verify_reset, which also stores the token in the same atomic step (decided 2026-12-29): verify_otp is written around the sign-up's keys"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

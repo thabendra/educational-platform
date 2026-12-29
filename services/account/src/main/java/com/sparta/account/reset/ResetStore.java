@@ -20,8 +20,8 @@ import com.sparta.account.signup.AccountSignupProperties;
 import com.sparta.account.signup.SendResult;
 
 /**
- * The pending password resets in Account Redis (ACC-08, §8.6), through the Lua scripts start_reset, resend_reset and
- * undo_reset (decision D34 a): each is one atomic step.
+ * The pending password resets in Account Redis (ACC-08, §8.6), through the Lua scripts start_reset, resend_reset,
+ * undo_reset (decision D34 a) and verify_reset (ACC-09, decision D39 a): each is one atomic step.
  *
  * <ul>
  *   <li>reset:{email} holds the current reset of an email: resetId, userId, decoy, codeHash, codeExpiresAt, tries,
@@ -47,6 +47,8 @@ public class ResetStore {
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> RESEND_RESET = script("resend_reset", List.class);
     private static final RedisScript<Long> UNDO_RESET = script("undo_reset", Long.class);
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> VERIFY_RESET = script("verify_reset", List.class);
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -70,14 +72,45 @@ public class ResetStore {
         }
     }
 
+    /** What verify_reset answered (ACC-09). */
+    public sealed interface VerifyAnswer {
+
+        /** The code was right: the reset is used and its token stored for reset.token-ttl-sec. */
+        record Verified(UUID userId) implements VerifyAnswer {
+        }
+
+        /** 400 CODE_INVALID with details.triesLeft; at 0 the code is gone (CODE_EXPIRED from then on). */
+        record Wrong(int triesLeft) implements VerifyAnswer {
+        }
+
+        /** 400 CODE_EXPIRED: past its 10 minutes, its tries used up, or never received (the email failed). */
+        record Expired() implements VerifyAnswer {
+        }
+
+        /** 404 RESET_NOT_FOUND: no such reset, or it ended (its hour, or a login, FR-FP-13). */
+        record NotFound() implements VerifyAnswer {
+        }
+
+        /** 410 CODE_REPLACED: a newer request of the email took over (FR-FP-04). */
+        record Replaced() implements VerifyAnswer {
+        }
+
+        /** 409 CODE_ALREADY_USED: the right code was already sent once (FR-FP-11). */
+        record Used() implements VerifyAnswer {
+        }
+    }
+
     private final StringRedisTemplate redis;
     private final Clock clock;
     private final AccountSignupProperties.Code code;
+    private final AccountResetProperties.Reset reset;
 
-    public ResetStore(StringRedisTemplate redis, AccountSignupProperties settings, ObjectProvider<Clock> clock) {
+    public ResetStore(StringRedisTemplate redis, AccountSignupProperties settings, AccountResetProperties resets,
+            ObjectProvider<Clock> clock) {
         this.redis = redis;
         this.clock = clock.getIfAvailable(Clock::systemUTC);
         this.code = settings.code();
+        this.reset = resets.reset();
     }
 
     /**
@@ -143,6 +176,40 @@ public class ResetStore {
         redis.execute(UNDO_RESET, List.of(resetKey(e), cooldownKey(e), countKey(e)), resetId.toString());
     }
 
+    /**
+     * verify_reset: checks the typed code against the email's current reset in one atomic step; a right one marks the
+     * reset used and stores reset_tok:{tokenHash} = {userId, resetId} for reset.token-ttl-sec (decision D39 a).
+     *
+     * @param codeHash {@link com.sparta.account.signup.SignupCodes#hash} of the resetId and the typed code
+     * @param tokenHash the SHA-256 of the new reset token (only the hash is stored, FR-FP-12)
+     */
+    public VerifyAnswer verify(UUID resetId, String codeHash, String tokenHash) {
+        List<?> answer = redis.execute(VERIFY_RESET, List.of(resetIdKey(resetId), tokenKey(tokenHash)),
+                resetId.toString(), codeHash, String.valueOf(clock.millis()), String.valueOf(code.wrongTries()),
+                String.valueOf(reset.tokenTtlSec()));
+        if (answer == null || answer.isEmpty()) {
+            throw new IllegalStateException("verify_reset gave no answer");
+        }
+        String result = String.valueOf(answer.get(0));
+        return switch (result) {
+            case "OK" -> verified(answer);
+            case "WRONG" -> new VerifyAnswer.Wrong(number(answer));
+            case "EXPIRED" -> new VerifyAnswer.Expired();
+            case "NOT_FOUND" -> new VerifyAnswer.NotFound();
+            case "REPLACED" -> new VerifyAnswer.Replaced();
+            case "USED" -> new VerifyAnswer.Used();
+            default -> throw new IllegalStateException("verify_reset answered " + result);
+        };
+    }
+
+    private static VerifyAnswer verified(List<?> answer) {
+        String userId = answer.size() == 2 ? String.valueOf(answer.get(1)) : "";
+        if (userId.isEmpty()) {   // a decoy has no code that matches: never a token without an account
+            throw new IllegalStateException("verify_reset answered OK without a user");
+        }
+        return new VerifyAnswer.Verified(UUID.fromString(userId));
+    }
+
     private static ResendAnswer sent(List<?> answer) {
         if (answer.size() != 4) {
             throw new IllegalStateException("resend_reset answered OK without the reset's parts");
@@ -180,6 +247,10 @@ public class ResetStore {
 
     static String resetIdKey(UUID resetId) {
         return "reset_id:{" + resetId + "}";
+    }
+
+    static String tokenKey(String tokenHash) {
+        return "reset_tok:{" + tokenHash + "}";
     }
 
     private static String cooldownKey(String lowerEmail) {

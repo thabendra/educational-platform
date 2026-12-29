@@ -9,6 +9,7 @@ import java.time.Duration;
 import com.sparta.account.jwt.TestKeys;
 import com.sparta.account.admin.AccountAdminProperties;
 import com.sparta.account.login.AccountLoginProperties;
+import com.sparta.account.reset.AccountResetProperties;
 import com.sparta.account.session.AccountSessionProperties;
 import com.sparta.account.signup.AccountSignupProperties;
 import com.sparta.platform.testing.ErrorSchema;
@@ -63,6 +64,9 @@ class AccountApplicationTest {
     AccountAdminProperties admin;
 
     @Autowired
+    AccountResetProperties resets;
+
+    @Autowired
     Environment environment;
 
     @Test
@@ -98,6 +102,11 @@ class AccountApplicationTest {
     @Test
     void theLoginSettingsAreTheCataloguesDefaults() {   // ACC-06: 5 failures in a row lock for 15 minutes
         assertThat(logins.login()).isEqualTo(new AccountLoginProperties.Login(5, 900));
+    }
+
+    @Test
+    void theResetTokenSettingIsTheCataloguesDefault() {   // ACC-09: a reset token lives 10 minutes
+        assertThat(resets.reset()).isEqualTo(new AccountResetProperties.Reset(600));
     }
 
     @Test
