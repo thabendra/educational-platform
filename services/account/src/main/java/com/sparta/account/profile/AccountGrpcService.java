@@ -5,13 +5,19 @@ import java.util.function.Consumer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import com.sparta.account.admin.AdminListService;
 import com.sparta.account.grpc.Callers;
 import com.sparta.account.jwt.Role;
 import com.sparta.account.user.User;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
+import com.sparta.contracts.account.v1.Customer;
+import com.sparta.contracts.account.v1.ListAccountsRequest;
+import com.sparta.contracts.account.v1.ListCustomersResponse;
+import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
 import com.sparta.contracts.common.v1.Empty;
+import com.sparta.contracts.common.v1.IdRequest;
 
 import io.grpc.stub.StreamObserver;
 
@@ -23,6 +29,8 @@ import io.grpc.stub.StreamObserver;
  *   <li>GetMe (ACC-11, GraphQL me and myProfile): any role, only their own data.</li>
  *   <li>UpdateProfile (ACC-11, GraphQL updateProfile): CUSTOMER only (FORBIDDEN otherwise, NFR-SE-04); FIELD_INVALID,
  *       USERNAME_TAKEN.</li>
+ *   <li>ListCustomers, GetCustomer, ListVendors (ACC-13, GraphQL customers, customer, vendors): SUPER_ADMIN only;
+ *       FIELD_INVALID, NOT_FOUND ({@link AdminListService}).</li>
  * </ul>
  *
  * <p>Errors are the platform's mapping of SpartaException: UNAUTHENTICATED, PERMISSION_DENIED (FORBIDDEN), and
@@ -33,9 +41,11 @@ import io.grpc.stub.StreamObserver;
 public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBase {
 
     private final ProfileService profiles;
+    private final AdminListService admin;
 
-    public AccountGrpcService(ProfileService profiles) {
+    public AccountGrpcService(ProfileService profiles, AdminListService admin) {
         this.profiles = profiles;
+        this.admin = admin;
     }
 
     @Override
@@ -49,6 +59,27 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
         User saved = profiles.update(Callers.user(Role.CUSTOMER), request.getFirstName(), request.getLastName(),
                 request.getUsername());
         reply.onNext(me(saved));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listCustomers(ListAccountsRequest request, StreamObserver<ListCustomersResponse> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.customers(request));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getCustomer(IdRequest request, StreamObserver<Customer> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.customer(request.getId()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listVendors(ListAccountsRequest request, StreamObserver<ListVendorsResponse> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.vendors(request));
         reply.onCompleted();
     }
 

@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.sparta.account.admin.AccountListQueries;
+import com.sparta.account.admin.AdminListService;
 import com.sparta.account.jwt.JwksController;
 import com.sparta.account.jwt.KeySetLoader;
 import com.sparta.account.jwt.TokenIssuer;
@@ -64,7 +66,8 @@ class MigrateOnlyTest {
                     SignupController.class, SignupService.class, ResendService.class, VerifyService.class,
                     AccountCreator.class, LoginStore.class, LoginService.class, LoginController.class,
                     ActiveUploads.class, LogoutService.class, LogoutController.class,
-                    ProfileService.class, AccountGrpcService.class,
+                    ProfileService.class, AccountGrpcService.class, AdminListService.class,
+                    AccountListQueries.class,
                     CodeEmail.class, SignupStore.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,
                     RefreshController.class)) {
