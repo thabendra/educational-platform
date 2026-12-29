@@ -631,8 +631,10 @@ paths:
         so the refresh token says which session to end. Refused while an upload is running (FR-UP-20).
       x-requirements: [FR-LI-10, FR-LI-12, FR-UP-20, NFR-SE-16]
       x-error-codes:
+        "400": [FIELD_INVALID]
         "401": [UNAUTHENTICATED]
         "409": [UPLOAD_IN_PROGRESS]
+        "503": [SERVICE_UNAVAILABLE]
       security: [bearerAuth: []]
       parameters:
         - $ref: './common.yaml#/components/parameters/RequestId'
@@ -643,9 +645,28 @@ paths:
             schema: {$ref: '#/components/schemas/RefreshRequestNoActive'}
       responses:
         "204": {description: Logged out. Safe to repeat., headers: {X-Request-Id: {$ref: ./common.yaml#/components/headers/X-Request-Id}, Cache-Control: {$ref: ./common.yaml#/components/headers/Cache-Control}, Strict-Transport-Security: {$ref: ./common.yaml#/components/headers/Strict-Transport-Security}, X-Content-Type-Options: {$ref: ./common.yaml#/components/headers/X-Content-Type-Options}, Referrer-Policy: {$ref: ./common.yaml#/components/headers/Referrer-Policy}, Content-Security-Policy: {$ref: ./common.yaml#/components/headers/Content-Security-Policy}}}
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
         "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
         "409":
           description: UPLOAD_IN_PROGRESS ("You can't log out while a video is uploading.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis is down or too slow, so the session can't be ended; the web app tries again (ACC-07).
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}
@@ -679,6 +700,7 @@ paths:
       x-error-codes:
         "401": [UNAUTHENTICATED]
         "409": [UPLOAD_IN_PROGRESS]
+        "503": [SERVICE_UNAVAILABLE]
       security: [bearerAuth: []]
       parameters:
         - $ref: './common.yaml#/components/parameters/RequestId'
@@ -687,6 +709,24 @@ paths:
         "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
         "409":
           description: UPLOAD_IN_PROGRESS.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis is down or too slow, so the sessions can't be ended; the web app tries again (ACC-07).
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}

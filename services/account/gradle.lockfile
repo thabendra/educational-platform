@@ -47,6 +47,7 @@ io.awspring.cloud:spring-cloud-aws-starter-ses:4.0.2=compileClasspath,production
 io.awspring.cloud:spring-cloud-aws-starter-sns:4.0.2=productionRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 io.awspring.cloud:spring-cloud-aws-starter-sqs:4.0.2=productionRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 io.awspring.cloud:spring-cloud-aws-starter:4.0.2=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+io.github.resilience4j:resilience4j-bulkhead:2.4.0=productionRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 io.github.resilience4j:resilience4j-circuitbreaker:2.4.0=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 io.github.resilience4j:resilience4j-core:2.4.0=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 io.grpc:grpc-api:1.77.1=compileClasspath,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath

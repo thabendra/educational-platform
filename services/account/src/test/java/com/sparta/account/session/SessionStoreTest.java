@@ -285,6 +285,50 @@ class SessionStoreTest {
         assertThat(redis.opsForSet().members(SessionStore.userSessionsKey(user))).containsExactly(other.toString());
     }
 
+    // ── TOKEN_OF: logout (ACC-07) ─────────────────────────────────────────────
+
+    @Test
+    void endingOneOfTheUsersOwnSessionsByItsTokenLeavesTheOthers() {
+        session(store, "mine", false);
+        UUID other = session(store, "other", false);
+
+        assertThat(store.endOneOf("mine", user)).isEqualTo(1);
+        assertThat(store.endOneOf("mine", user)).as("already ended").isZero();
+
+        assertThat(store.rotate("mine", "x", after(1), true)).isEqualTo(new Expired());
+        assertThat(redis.opsForSet().members(SessionStore.userSessionsKey(user))).containsExactly(other.toString());
+        assertThat(store.rotate("other", "other2", after(1), true)).isInstanceOf(Rotated.class);
+    }
+
+    @Test
+    void anotherUsersTokenEndsNothing_notEvenItsTokenKey() {
+        UUID sid = session(store, "mine", false);
+
+        assertThat(store.endOneOf("mine", UUID.randomUUID())).isZero();
+
+        assertThat(redis.hasKey(SessionStore.sessionKey(sid))).isTrue();
+        assertThat(redis.hasKey(SessionStore.tokenKey("mine"))).isTrue();
+        assertThat(store.rotate("mine", "mine2", after(1), true)).isInstanceOf(Rotated.class);
+    }
+
+    @Test
+    void anUnknownOrUsedTokenEndsNothing() {
+        session(store, "first", false);
+        assertThat(store.rotate("first", "second", after(1), true)).isInstanceOf(Rotated.class);
+
+        assertThat(store.endOneOf("never-issued", user)).isZero();
+        assertThat(store.endOneOf("first", user)).as("used: no longer the session's token").isZero();
+        assertThat(store.rotate("second", "third", after(2), true)).isInstanceOf(Rotated.class);
+    }
+
+    @Test
+    void aTokenKeyWhoseSessionIsGoneEndsNothing() {
+        UUID sid = session(store, "mine", false);
+        redis.delete(SessionStore.sessionKey(sid));   // its TTL ran out first
+
+        assertThat(store.endOneOf("mine", user)).isZero();
+    }
+
     @Test
     void redisNeverHoldsATokenOnlyItsHash() {
         RefreshTokens tokens = new RefreshTokens();

@@ -241,7 +241,9 @@ class SessionServiceTest {
         Tokens b = sessions.create(user, Role.CUSTOMER, false);
         Tokens c = sessions.create(user, Role.CUSTOMER, false);
 
-        sessions.endOne(a.refreshToken());
+        assertThat(sessions.endOne(a.refreshToken(), UUID.randomUUID())).as("not that user's").isFalse();
+        assertThat(sessions.endOne(a.refreshToken(), user)).isTrue();
+        assertThat(sessions.endOne(a.refreshToken(), user)).as("already ended").isFalse();
         assertThat(codeOf(() -> sessions.refresh(a.refreshToken(), true))).isEqualTo(ErrorCode.SESSION_EXPIRED);
 
         sessions.endAllExcept(user, b.refreshToken());

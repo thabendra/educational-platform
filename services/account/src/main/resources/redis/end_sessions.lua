@@ -1,6 +1,8 @@
 -- end_sessions (ACC-02, FR-LI-11, NFR-SE-16): deletes sessions with their working refresh token at once.
 -- ALL / EXCEPT:  KEYS: 1 user_sessions:{userId}   ARGV: 1 'ALL' | 'EXCEPT'  2 the kept session's refreshHash (EXCEPT)
--- TOKEN:         KEYS: 1 rt:{refreshHash}         ARGV: 1 'TOKEN'  (the session of that token: logout)
+-- TOKEN:         KEYS: 1 rt:{refreshHash}         ARGV: 1 'TOKEN'  (the session of that token)
+-- TOKEN_OF:      KEYS: 1 rt:{refreshHash}         ARGV: 1 'TOKEN_OF'  2 userId  (logout, ACC-07: the session of that
+--                token only when it is this user's; another user's token changes nothing, not even its rt key)
 -- Missing keys are skipped. Used tokens (rt_used) stay until their TTL: using one finds no session, so it is
 -- reuse, and ending a user with no sessions changes nothing more. Returns the number of sessions ended.
 local function end_one(sid)
@@ -15,12 +17,15 @@ local function end_one(sid)
   return redis.call('DEL', session)
 end
 
-if ARGV[1] == 'TOKEN' then
+if ARGV[1] == 'TOKEN' or ARGV[1] == 'TOKEN_OF' then
   local sid = redis.call('GET', KEYS[1])
-  redis.call('DEL', KEYS[1])
   if not sid then
     return 0
   end
+  if ARGV[1] == 'TOKEN_OF' and redis.call('HGET', 'session:{' .. sid .. '}', 'userId') ~= ARGV[2] then
+    return 0
+  end
+  redis.call('DEL', KEYS[1])
   return end_one(sid)
 end
 

@@ -23,6 +23,7 @@ import com.sparta.account.session.SessionService;
 import com.sparta.account.session.SessionStore;
 import com.sparta.account.signup.SignupStore;
 import com.sparta.account.signup.VerifyService;
+import com.sparta.account.video.ActiveUploads;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,7 +59,7 @@ class MigrateOnlyTest {
             for (Class<?> type : List.of(KeySetLoader.class, TokenIssuer.class, JwksController.class,
                     SignupController.class, SignupService.class, ResendService.class, VerifyService.class,
                     AccountCreator.class, LoginStore.class, LoginService.class, LoginController.class,
-                    CodeEmail.class, SignupStore.class,
+                    ActiveUploads.class, CodeEmail.class, SignupStore.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,
                     RefreshController.class)) {
                 if (started.getApplicationContext().getBeanNamesForType(type).length > 0) {

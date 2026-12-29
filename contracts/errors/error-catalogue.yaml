@@ -225,6 +225,7 @@ codes:
     - GraphQL updateProfile
     - GraphQL vendors
     - REST POST /v1/auth/login
+    - REST POST /v1/auth/logout
     - REST POST /v1/auth/refresh
     - REST POST /v1/invites/accept
     - REST POST /v1/invites/inspect
@@ -733,6 +734,8 @@ codes:
     - GraphQL unlikeVideo
     - GraphQL unsubscribe
     - REST POST /v1/auth/login
+    - REST POST /v1/auth/logout
+    - REST POST /v1/auth/logout-all
     - REST POST /v1/auth/refresh
     - REST POST /v1/signups/{signupId}/verify
   SESSION_EXPIRED:

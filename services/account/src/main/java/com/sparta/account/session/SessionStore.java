@@ -81,9 +81,17 @@ public class SessionStore {
         return end(userSessionsKey(userId), "EXCEPT", keepRefreshHash);
     }
 
-    /** end_sessions: the session whose working refresh token has this hash (logout). */
+    /** end_sessions: the session whose working refresh token has this hash (a refresh that may not go on). */
     public long endOne(String refreshHash) {
         return end(tokenKey(refreshHash), "TOKEN", "");
+    }
+
+    /**
+     * end_sessions TOKEN_OF: the session of this refresh token, only when it belongs to this user (logout, ACC-07).
+     * Another user's token, an unknown or an ended one changes nothing. Returns 1 when a session ended, else 0.
+     */
+    public long endOneOf(String refreshHash, UUID userId) {
+        return end(tokenKey(refreshHash), "TOKEN_OF", userId.toString());
     }
 
     private long end(String key, String mode, String keep) {
