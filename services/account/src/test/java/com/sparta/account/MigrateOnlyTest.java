@@ -9,6 +9,7 @@ import java.util.List;
 import com.sparta.account.jwt.JwksController;
 import com.sparta.account.jwt.KeySetLoader;
 import com.sparta.account.jwt.TokenIssuer;
+import com.sparta.account.signup.AccountCreator;
 import com.sparta.account.signup.CodeEmail;
 import com.sparta.account.signup.SignupController;
 import com.sparta.account.signup.ResendService;
@@ -18,6 +19,7 @@ import com.sparta.account.session.SessionGauge;
 import com.sparta.account.session.SessionService;
 import com.sparta.account.session.SessionStore;
 import com.sparta.account.signup.SignupStore;
+import com.sparta.account.signup.VerifyService;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,7 +53,8 @@ class MigrateOnlyTest {
         SpringApplication app = new SpringApplication(AccountApplication.class);
         app.addListeners((ApplicationStartedEvent started) -> {   // before the migrate-only runner closes the context
             for (Class<?> type : List.of(KeySetLoader.class, TokenIssuer.class, JwksController.class,
-                    SignupController.class, SignupService.class, ResendService.class, CodeEmail.class, SignupStore.class,
+                    SignupController.class, SignupService.class, ResendService.class, VerifyService.class,
+                    AccountCreator.class, CodeEmail.class, SignupStore.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,
                     RefreshController.class)) {
                 if (started.getApplicationContext().getBeanNamesForType(type).length > 0) {

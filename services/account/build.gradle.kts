@@ -9,6 +9,7 @@ description = "SPARTA account service"
 dependencies {
     implementation(project(":libs:platform-starter"))
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
+    implementation(project(":libs:platform-outbox"))    // account.* events in the same transaction (ACC-04, PLT-04)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.spring.boot.starter.data.redis) // Account Redis: pending sign-ups and codes (ACC-03)
@@ -30,6 +31,7 @@ dependencies {
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
     testImplementation(libs.json.schema.validator)      // replies checked against the contract's schemas
+    testImplementation(project(":libs:contracts-test"))  // EventContract: account.* events against events.yaml
 }
 
 // Contract tests read contracts/openapi/*.yaml; one key set test runs scripts/ops/jwt-keys.py (Python 3, openssl).
