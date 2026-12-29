@@ -10,7 +10,8 @@ check tokens without calling it (§8.5).
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
-  code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 (password reset: the request),
+  code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 and ACC-09 (password reset: the request, verify the
+  code),
   ACC-11 (profile view and edit), ACC-13 (the Super Admin's Customers and Vendors lists).
 
 ## How to run it locally
@@ -42,7 +43,8 @@ of the code emails: without it Account does not start. Sessions (ACC-02) read `s
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
 reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
 `login.lock-sec` (900). Password reset (ACC-08) reads the same `code.*` as sign-up (life, cooldown, per hour:
-the hourly count is shared). The profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
+the hourly count is shared); its verify (ACC-09) reads `code.wrong-tries` (5) and `reset.token-ttl-sec` (600). The
+profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
 sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
@@ -57,7 +59,8 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
   (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
   `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); `POST /v1/password-resets` and
-  `POST /v1/password-resets/{resetId}/resend` (ACC-08, `#startPasswordReset`, `#resendPasswordResetCode`); gRPC `AccountSyncService/ListAccountsForSync`
+  `POST /v1/password-resets/{resetId}/resend` (ACC-08, `#startPasswordReset`, `#resendPasswordResetCode`);
+  `POST /v1/password-resets/{resetId}/verify` (ACC-09, `#verifyPasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -223,6 +226,31 @@ POST /v1/password-resets/{resetId}/resend   (no body, no Idempotency-Key: the 60
   (resetId, reason), `reset.email_failed` WARN (resetId, SES's error code). Never the email, the code, or whether a
   reset is a decoy.
 - Smoke checks 19–20: a reset for a new unknown email is 202, and its resend right away is 429 RESEND_TOO_SOON.
+
+## Password reset: verify the code (ACC-09)
+
+```
+POST /v1/password-resets/{resetId}/verify {code}   (not idempotent: the code is single use)
+  code not 6 digits → 400 FIELD_INVALID on code, no try used     resetId not a UUID → 404 RESET_NOT_FOUND
+  verify_reset (one Lua call, with the SHA-256 of a new reset token):
+    no reset_id or no reset:{email}  → 404 RESET_NOT_FOUND   (its hour over, or a login ended it: FR-FP-13)
+    another current resetId          → 410 CODE_REPLACED
+    used                             → 409 CODE_ALREADY_USED
+    no code, or past its 10 minutes  → 400 CODE_EXPIRED   (also after 5 wrong tries, or a failed email)
+    wrong                            → 400 CODE_INVALID {triesLeft}; the 5th deletes the code
+    right                            → used = 1, the code deleted, reset_tok:{tokenHash} = {userId, resetId} 600 s
+  200 ResetToken {resetToken, resetTokenExpiresInSec}
+Account Redis down → 503 SERVICE_UNAVAILABLE
+```
+
+- The token has the refresh token's form (§8.5): 256 random bits, 43 base64url characters; Redis keeps only its
+  SHA-256. ACC-10 reads `reset_tok:{hash}` and deletes it (single use).
+- The check and the token are one atomic step: of two devices with the right code, one gets the token, the other 409.
+- A decoy answers the same: its hash is random, so every code is CODE_INVALID, then CODE_EXPIRED; never a token.
+- `verify_otp`'s reset mode is built as its own script, `verify_reset` (decided 2026-12-29, in the spec).
+- Metric `account_reset_verified_total{result=ok|wrong|expired|not_found|replaced|used}`; log `reset.verified` INFO
+  (resetId). Never the code or the token.
+- Smoke check 21: a code for check 19's decoy is 400 CODE_INVALID with 4 tries left.
 
 ## Profile (ACC-11)
 
