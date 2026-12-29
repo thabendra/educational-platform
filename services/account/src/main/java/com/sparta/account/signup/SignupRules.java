@@ -70,6 +70,18 @@ public class SignupRules {
         require(usernameText != null && username.matcher(usernameText).matches(), "username");
     }
 
+    /**
+     * A new password (ACC-10 reset, ACC-12 change, FR-FP-05): the sign-up's rule (FR-SU-04) on {@code newPassword},
+     * then 400 PASSWORD_MISMATCH on {@code newPasswordConfirm} when the confirmation differs.
+     */
+    public void checkNewPassword(String newPassword, String newPasswordConfirm) {
+        require(strongEnough(newPassword), "newPassword");
+        require(newPasswordConfirm != null, "newPasswordConfirm");
+        if (!newPassword.equals(newPasswordConfirm)) {
+            throw new SpartaException(ErrorCode.PASSWORD_MISMATCH, "newPasswordConfirm");
+        }
+    }
+
     /** The email rule alone (FR-SU-03): also what ACC-06's login and ACC-08's reset need. */
     public static boolean validEmail(String email) {
         return email != null && email.length() <= EMAIL_MAX && EMAIL.matcher(email).matches();

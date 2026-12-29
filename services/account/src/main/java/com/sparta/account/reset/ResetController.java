@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.sparta.account.session.AuthTokens;
 import com.sparta.account.signup.SignupController.CodeRequest;
 import com.sparta.platform.conventions.Idempotent;
 
@@ -23,6 +24,8 @@ import com.sparta.platform.conventions.Idempotent;
  * Resend: 202 ResetStarted, 404 RESET_NOT_FOUND, 429 RESEND_TOO_SOON (details.retryAfterSec) or CODE_LIMIT.
  * Verify: 200 ResetToken; 400 FIELD_INVALID, CODE_INVALID (details.triesLeft) or CODE_EXPIRED; 404 RESET_NOT_FOUND;
  * 409 CODE_ALREADY_USED; 410 CODE_REPLACED; 503 SERVICE_UNAVAILABLE.
+ * Complete (completePasswordReset, ACC-10): 200 AuthTokens; 400 FIELD_INVALID, PASSWORD_MISMATCH or
+ * PASSWORD_SAME_AS_CURRENT; 401 RESET_TOKEN_INVALID; 403 ACCOUNT_SUSPENDED; 404 RESET_NOT_FOUND; 503.
  */
 @RestController
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -37,12 +40,23 @@ public class ResetController {
         }
     }
 
+    /** ResetCompleteRequest of account-api.yaml. The token and the passwords are secret: toString shows none. */
+    public record CompleteRequest(String resetToken, String newPassword, String newPasswordConfirm) {
+
+        @Override
+        public String toString() {
+            return "CompleteRequest[<hidden>]";
+        }
+    }
+
     private final ResetService resets;
     private final ResetVerifyService verifies;
+    private final ResetCompleteService completes;
 
-    public ResetController(ResetService resets, ResetVerifyService verifies) {
+    public ResetController(ResetService resets, ResetVerifyService verifies, ResetCompleteService completes) {
         this.resets = resets;
         this.verifies = verifies;
+        this.completes = completes;
     }
 
     @PostMapping("/v1/password-resets")
@@ -63,5 +77,11 @@ public class ResetController {
     @PostMapping("/v1/password-resets/{resetId}/verify")
     public ResetToken verifyPasswordReset(@PathVariable String resetId, @RequestBody CodeRequest body) {
         return verifies.verify(resetId, body.code());
+    }
+
+    /** Not idempotent: the token is single use, and a repeat after success is 401 RESET_TOKEN_INVALID. */
+    @PostMapping("/v1/password-resets/{resetId}/complete")
+    public AuthTokens completePasswordReset(@PathVariable String resetId, @RequestBody CompleteRequest body) {
+        return completes.complete(resetId, body.resetToken(), body.newPassword(), body.newPasswordConfirm());
     }
 }
