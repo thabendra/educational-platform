@@ -10,7 +10,7 @@ check tokens without calling it (§8.5).
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
-  code), ACC-06 (login and lockout), ACC-07 (logout),
+  code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 (password reset: the request),
   ACC-11 (profile view and edit), ACC-13 (the Super Admin's Customers and Vendors lists).
 
 ## How to run it locally
@@ -41,7 +41,8 @@ resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMA
 of the code emails: without it Account does not start. Sessions (ACC-02) read `sparta.account.session.*`:
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
 reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
-`login.lock-sec` (900). The profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
+`login.lock-sec` (900). Password reset (ACC-08) reads the same `code.*` as sign-up (life, cooldown, per hour:
+the hourly count is shared). The profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
 sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
@@ -55,7 +56,8 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
   `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
   (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
-  `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); gRPC `AccountSyncService/ListAccountsForSync`
+  `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); `POST /v1/password-resets` and
+  `POST /v1/password-resets/{resetId}/resend` (ACC-08, `#startPasswordReset`, `#resendPasswordResetCode`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -65,8 +67,9 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   through `libs/platform-grpc-client`.
 - Sends: `account.created` (ACC-04) and `account.renamed` (ACC-11), `contracts/asyncapi/events.yaml`, through the outbox (`libs/platform-outbox`) to
   the SNS topic `sparta-account-events`.
-- Uses: its PostgreSQL (`users`, `outbox`, `vendor_invites`), its own Redis (pending sign-ups, codes, username holds, sessions and
-  login lockouts: the Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
+- Uses: its PostgreSQL (`users`, `outbox`, `vendor_invites`, `idempotency_record`), its own Redis (pending sign-ups,
+  codes, username holds, sessions, login lockouts and password resets: the Lua scripts in `src/main/resources/redis/`),
+  SES (the code emails of sign-up and reset) and SNS (events); LocalStack on kind.
 
 ## Sessions and refresh (ACC-02)
 
@@ -186,6 +189,40 @@ POST /v1/auth/logout {refreshToken}        POST /v1/auth/logout-all
 - Account Redis down → 503 SERVICE_UNAVAILABLE.
 - Metric `account_logout_total{kind=one|all, result=ok|upload_in_progress}`; log `logout` INFO (userId, kind,
   ended). Never the refresh token.
+
+## Password reset: the request (ACC-08)
+
+```
+POST /v1/password-resets {email}   (Idempotency-Key required; its record in PostgreSQL)
+  email not one (≤ 254) → 400 FIELD_INVALID
+  202 ResetStarted {resetId, codeExpiresInSec, resendAfterSec} at once: the same for every email (FR-FP-02)
+  then, on a virtual thread with the request's requestId:
+    users by lower(email): ACTIVE, any role → a real reset · unknown, INVITED, SUSPENDED, REMOVED, sign-up only → a decoy
+    start_reset (one Lua call): cooldown or 5 codes this hour (shared with sign-up) → no new code, the current reset stays
+       else reset:{email} {resetId, userId, decoy, codeHash, codeExpiresAt, tries 0, used 0} + reset_id:{resetId}, 1 h;
+       an older reset is replaced, its reset_id still points to the email (CODE_REPLACED in ACC-09)
+    real only: the reset email; SES fails → undo_reset (the code goes, the limits come back), WARN
+
+POST /v1/password-resets/{resetId}/resend   (no body, no Idempotency-Key: the 60 s cooldown limits it)
+  resend_reset (one Lua call), before the reply: not a UUID, unknown or not the current reset → 404 RESET_NOT_FOUND;
+     cooldown → 429 RESEND_TOO_SOON; 5 codes this hour → 429 CODE_LIMIT (both with retryAfterSec);
+     else a new code (real) or a new random hash (decoy), 10 min and 5 tries again
+  202 ResetStarted; then the email (real), the same path for a decoy
+```
+
+- A decoy's hash is 32 random bytes: no code matches it, and ACC-09 and ACC-10 behave the same for every email.
+- `send_code`'s reset mode is built as its own scripts (`start_reset`, `resend_reset`, `undo_reset`) on the same limit
+  keys: `send_code` is written around the sign-up's keys (decided 2026-12-29, in the spec).
+- The Idempotency-Key record is in the database's `idempotency_record`, not in Account Redis: the 202 still goes out
+  while Redis is down, as the spec's alternative flow asks (decided 2026-12-29). The step after the reply then fails
+  and logs `reset.failed` ERROR (the error's class only); the person tries again.
+- A start inside the cooldown still answers with a new resetId that nothing stores, so its resend is 404: the same
+  for every email, so it tells nothing (as the spec says).
+- An email that fails after the reply shows no error (the 202 is out, FR-FP-02): the person resends (accepted risk).
+- Metric `account_reset_started_total{kind=real|decoy}`; logs `reset.started` INFO and `reset.not_started` INFO
+  (resetId, reason), `reset.email_failed` WARN (resetId, SES's error code). Never the email, the code, or whether a
+  reset is a decoy.
+- Smoke checks 19–20: a reset for a new unknown email is 202, and its resend right away is 429 RESEND_TOO_SOON.
 
 ## Profile (ACC-11)
 

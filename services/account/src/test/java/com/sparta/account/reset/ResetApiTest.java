@@ -461,6 +461,8 @@ class ResetApiTest {
         start(unique("metricdecoy"));
 
         waitFor(() -> count("real") == real + 1 && count("decoy") == decoy + 1);
+        assertThat(count("real")).isEqualTo(real + 1);
+        assertThat(count("decoy")).isEqualTo(decoy + 1);
     }
 
     @Test
