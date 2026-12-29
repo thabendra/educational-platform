@@ -5,11 +5,16 @@ import java.util.function.Consumer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import com.google.protobuf.Timestamp;
 import com.sparta.account.admin.AdminListService;
 import com.sparta.account.grpc.Callers;
 import com.sparta.account.jwt.Role;
+import com.sparta.account.password.PasswordChangeService;
+import com.sparta.account.password.PasswordChangeService.PasswordChanged;
 import com.sparta.account.user.User;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
+import com.sparta.contracts.account.v1.ChangePasswordRequest;
+import com.sparta.contracts.account.v1.ChangePasswordResponse;
 import com.sparta.contracts.account.v1.Customer;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
 import com.sparta.contracts.account.v1.ListCustomersResponse;
@@ -29,6 +34,9 @@ import io.grpc.stub.StreamObserver;
  *   <li>GetMe (ACC-11, GraphQL me and myProfile): any role, only their own data.</li>
  *   <li>UpdateProfile (ACC-11, GraphQL updateProfile): CUSTOMER only (FORBIDDEN otherwise, NFR-SE-04); FIELD_INVALID,
  *       USERNAME_TAKEN.</li>
+ *   <li>ChangePassword (ACC-12, GraphQL changePassword): any role, their own password; FIELD_INVALID,
+ *       PASSWORD_MISMATCH, INVALID_CURRENT_PASSWORD, ACCOUNT_LOCKED, PASSWORD_SAME_AS_CURRENT, UPLOAD_IN_PROGRESS
+ *       ({@link PasswordChangeService}).</li>
  *   <li>ListCustomers, GetCustomer, ListVendors (ACC-13, GraphQL customers, customer, vendors): SUPER_ADMIN only;
  *       FIELD_INVALID, NOT_FOUND ({@link AdminListService}).</li>
  * </ul>
@@ -42,10 +50,12 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
 
     private final ProfileService profiles;
     private final AdminListService admin;
+    private final PasswordChangeService passwords;
 
-    public AccountGrpcService(ProfileService profiles, AdminListService admin) {
+    public AccountGrpcService(ProfileService profiles, AdminListService admin, PasswordChangeService passwords) {
         this.profiles = profiles;
         this.admin = admin;
+        this.passwords = passwords;
     }
 
     @Override
@@ -59,6 +69,20 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
         User saved = profiles.update(Callers.user(Role.CUSTOMER), request.getFirstName(), request.getLastName(),
                 request.getUsername());
         reply.onNext(me(saved));
+        reply.onCompleted();
+    }
+
+    /** Not idempotent: each change ends every session. The reply's tokens are this device's new ones. */
+    @Override
+    public void changePassword(ChangePasswordRequest request, StreamObserver<ChangePasswordResponse> reply) {
+        PasswordChanged changed = passwords.change(Callers.user(), request.getCurrentPassword(),
+                request.getNewPassword(), request.getNewPasswordConfirm(), request.getRefreshToken());
+        reply.onNext(ChangePasswordResponse.newBuilder()
+                .setChangedAt(Timestamp.newBuilder().setSeconds(changed.changedAt().getEpochSecond())
+                        .setNanos(changed.changedAt().getNano()))
+                .setAccessToken(changed.tokens().access().token())
+                .setRefreshToken(changed.tokens().refreshToken())
+                .build());
         reply.onCompleted();
     }
 
