@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh, ACC-05 resend).
+# ACC-02 refresh, ACC-05 resend, ACC-04 verify).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -183,6 +183,42 @@ fi
 
 post_resend "$(cat /proc/sys/kernel/random/uuid 2>/dev/null || python -c 'import uuid; print(uuid.uuid4())')"
 name="a resend for a sign-up that does not exist is 404 SIGNUP_NOT_FOUND"
+if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"SIGNUP_NOT_FOUND"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 404 with '\"code\":\"SIGNUP_NOT_FOUND\"'; body: ${BODY:0:300}"
+fi
+
+# 12-14. Verify the code (ACC-04): verify_otp in Account Redis and the error format together. Only wrong codes are
+#        sent, so no account is made on the cluster: one try of this sign-up used, 4 left.
+# post_verify <signupId> <code>: sets STATUS and BODY for POST /v1/signups/<signupId>/verify.
+post_verify() {
+  STATUS="$(curl -sS -m 15 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' -d "{\"code\":\"$2\"}" \
+    -o "$TMP/body" -w '%{http_code}' "$BASE/v1/signups/$1/verify" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+WRONG=000000
+[ "${CODE:-}" = "$WRONG" ] && WRONG=111111
+post_verify "${SIGNUP_ID:-none}" "$WRONG"
+name="a wrong code is 400 CODE_INVALID with triesLeft 4"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"CODE_INVALID"'* && "$BODY" == *'"triesLeft":4'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS for sign-up '${SIGNUP_ID}'; body: ${BODY:0:300}"
+fi
+
+post_verify "${SIGNUP_ID:-none}" "12a456"
+name="a code that is not 6 digits is 400 FIELD_INVALID on code, and uses no try"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"FIELD_INVALID"'* && "$BODY" == *'"field":"code"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 400 FIELD_INVALID on code; body: ${BODY:0:300}"
+fi
+
+post_verify "not-a-signup" "$WRONG"
+name="verify for a sign-up id that is not a UUID is 404 SIGNUP_NOT_FOUND"
 if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"SIGNUP_NOT_FOUND"'* ]]; then
   ok "$name"
 else

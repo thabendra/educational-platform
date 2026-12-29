@@ -9,7 +9,8 @@ check tokens without calling it (§8.5).
 ## Its specs
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
-  (sessions and refresh), ACC-03 (start sign-up), ACC-05 (resend the code).
+  (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
+  code).
 
 ## How to run it locally
 
@@ -38,7 +39,9 @@ The catalogue names each one and its environment variable. Sign-up (ACC-03) read
 resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMAIL_FROM`, the verified SES sender
 of the code emails: without it Account does not start. Sessions (ACC-02) read `sparta.account.session.*`:
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
-reply), and `token.access-ttl-sec` (60 s) for the access tokens.
+reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). The
+outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
+for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
 Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`,
 `SPRING_DATA_REDIS_PASSWORD`.
@@ -47,9 +50,13 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 
 - Serves: `grpc.health.v1` Health/Check; `GET /.well-known/jwks.json` (ACC-01); `POST /v1/signups` (ACC-03,
   `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
-  `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`).
-- Uses: its PostgreSQL (`users`), its own Redis (pending sign-ups, codes, username holds and sessions: the Lua
-  scripts in `src/main/resources/redis/`) and SES (the code email; LocalStack on kind).
+  `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
+  (ACC-04, `#verifySignup`); gRPC `AccountSyncService/ListAccountsForSync` (ACC-04,
+  `contracts/proto/sparta/account/v1/account.proto`).
+- Sends: `account.created` (ACC-04, `contracts/asyncapi/events.yaml`) through the outbox (`libs/platform-outbox`) to
+  the SNS topic `sparta-account-events`.
+- Uses: its PostgreSQL (`users`, `outbox`), its own Redis (pending sign-ups, codes, username holds and sessions: the
+  Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
 
 ## Sessions and refresh (ACC-02)
 
@@ -87,6 +94,39 @@ POST /v1/signups/{signupId}/resend   (no body, no Idempotency-Key: the 60 s cool
 
 - Metric `account_signup_resend_total{result=ok|not_found|replaced|username_taken|too_soon|limited|email_down}`;
   log `signup.code_resent` INFO (signupId, emailDomain; never the email or the code).
+
+## Verify the code (ACC-04)
+
+```
+POST /v1/signups/{signupId}/verify {code}   (not idempotent: the code works once)
+  code not 6 digits → 400 FIELD_INVALID (no try used; the JSON reader trims, so a pasted code works)
+  not a UUID → 404 SIGNUP_NOT_FOUND
+  verify_otp (one Lua call): no sign-up → 404; replaced → 410 SIGNUP_REPLACED; code over 10 min or used → 400
+     CODE_EXPIRED (no try); wrong → 400 CODE_INVALID (details.triesLeft; at 0 the code is deleted);
+     right → the code is deleted and the pending data comes back
+  one transaction: INSERT users (CUSTOMER, ACTIVE, UUIDv7) + outbox account.created (never the email)
+     users_email_uk / users_username_uk hit → nothing saved, end_signup → 409 EMAIL_ALREADY_REGISTERED / USERNAME_TAKEN
+  end_signup (the hash; the email pointer and the username hold only while they point here), then a session
+     without Remember me (SessionService.create)
+  201 AuthTokens {accessToken, …, refreshToken, …, user, home: CUSTOMER_DASHBOARD}
+```
+
+- After a right code, a down database or Redis is 503 and the code is used up: the person resends (the spec's
+  accepted risk). If only the session fails, the account stays: 503, then a retry is 404 and the web app offers
+  Log in.
+- Metric `account_signup_verified_total{result=ok|wrong|expired|not_found|replaced|taken}`; logs `signup.verified`
+  INFO (userId, signupId) and `signup.taken` INFO (signupId, reason). Never the code, the email or the hash.
+- Setting `account.code.wrong-tries` (5).
+
+### The sync method (ACC-04)
+
+`AccountSyncService/ListAccountsForSync(after_id, page_size)`: the pages the resync jobs of Video, Engagement and
+Chat rebuild their user copies from (PLT-06); the mesh lets only them call it (PLT-11).
+
+- Every account after `after_id` in id order (UUIDv7, so new accounts come after the cursor), removed ones too.
+  Role, status, names, vendor name, version, content rights; never the email or the password hash.
+- `page_size` 0 or less → 500, above 1000 → 1000. `next_after_id` only on a full page; empty means the last page.
+  An `after_id` that is not a UUID → `INVALID_ARGUMENT` FIELD_INVALID.
 
 ## Owner
 
