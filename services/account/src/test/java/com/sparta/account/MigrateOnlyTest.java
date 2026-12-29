@@ -12,6 +12,8 @@ import com.sparta.account.jwt.TokenIssuer;
 import com.sparta.account.login.LoginController;
 import com.sparta.account.login.LoginService;
 import com.sparta.account.login.LoginStore;
+import com.sparta.account.logout.LogoutController;
+import com.sparta.account.logout.LogoutService;
 import com.sparta.account.signup.AccountCreator;
 import com.sparta.account.signup.CodeEmail;
 import com.sparta.account.signup.SignupController;
@@ -59,7 +61,8 @@ class MigrateOnlyTest {
             for (Class<?> type : List.of(KeySetLoader.class, TokenIssuer.class, JwksController.class,
                     SignupController.class, SignupService.class, ResendService.class, VerifyService.class,
                     AccountCreator.class, LoginStore.class, LoginService.class, LoginController.class,
-                    ActiveUploads.class, CodeEmail.class, SignupStore.class,
+                    ActiveUploads.class, LogoutService.class, LogoutController.class,
+                    CodeEmail.class, SignupStore.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,
                     RefreshController.class)) {
                 if (started.getApplicationContext().getBeanNamesForType(type).length > 0) {
