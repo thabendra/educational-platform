@@ -1,5 +1,6 @@
 package com.sparta.account.profile;
 
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,6 +10,7 @@ import com.google.protobuf.Timestamp;
 import com.sparta.account.admin.AccountStatusService;
 import com.sparta.account.admin.AccountStatusService.StatusChange;
 import com.sparta.account.admin.AdminListService;
+import com.sparta.account.feedback.FeedbackService;
 import com.sparta.account.grpc.Callers;
 import com.sparta.account.jwt.Role;
 import com.sparta.account.password.PasswordChangeService;
@@ -29,6 +31,8 @@ import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
 import com.sparta.contracts.account.v1.ReactivateAccountRequest;
 import com.sparta.contracts.account.v1.RemoveVendorRequest;
+import com.sparta.contracts.account.v1.SubmitFeedbackRequest;
+import com.sparta.contracts.account.v1.SubmitFeedbackResponse;
 import com.sparta.contracts.account.v1.RenameVendorRequest;
 import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
@@ -52,6 +56,8 @@ import io.grpc.stub.StreamObserver;
  *       ({@link PasswordChangeService}).</li>
  *   <li>RenameVendor (ACC-16, GraphQL renameVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND, VENDOR_NAME_TAKEN;
  *       the reply's changed is false for the same name ({@link VendorService}).</li>
+ *   <li>SubmitFeedback (ACC-19, GraphQL submitFeedback): CUSTOMER only; FIELD_INVALID, FEEDBACK_LIMIT; a repeat
+ *       of the idempotency_key gives the first id ({@link FeedbackService}).</li>
  *   <li>ListActionLog (ACC-18, GraphQL actionLog): SUPER_ADMIN only; FIELD_INVALID (targetId, page, pageSize);
  *       newest first, the names as they are now ({@link AdminListService}).</li>
  *   <li>RemoveVendor (ACC-17, GraphQL removeVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND,
@@ -77,14 +83,16 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     private final PasswordChangeService passwords;
     private final AccountStatusService statuses;
     private final VendorService vendors;
+    private final FeedbackService feedback;
 
     public AccountGrpcService(ProfileService profiles, AdminListService admin, PasswordChangeService passwords,
-            AccountStatusService statuses, VendorService vendors) {
+            AccountStatusService statuses, VendorService vendors, FeedbackService feedback) {
         this.profiles = profiles;
         this.admin = admin;
         this.passwords = passwords;
         this.statuses = statuses;
         this.vendors = vendors;
+        this.feedback = feedback;
     }
 
     @Override
@@ -197,6 +205,14 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     public void getCustomer(IdRequest request, StreamObserver<Customer> reply) {
         Callers.user(Role.SUPER_ADMIN);
         reply.onNext(admin.customer(request.getId()));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: the same idempotency_key gives the first item's id (FR-FB-03). */
+    @Override
+    public void submitFeedback(SubmitFeedbackRequest request, StreamObserver<SubmitFeedbackResponse> reply) {
+        UUID id = feedback.submit(Callers.user(Role.CUSTOMER), request);
+        reply.onNext(SubmitFeedbackResponse.newBuilder().setFeedbackId(id.toString()).build());
         reply.onCompleted();
     }
 
