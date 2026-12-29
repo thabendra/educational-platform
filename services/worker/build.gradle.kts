@@ -12,9 +12,15 @@ dependencies {
     implementation(project(":libs:platform-base"))
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.webmvc)     // only the web server of the management port
+    implementation(project(":libs:contracts-events"))   // ProcessVideo, the job message of events.yaml (CON-01)
+    implementation(libs.spring.cloud.aws.starter.sqs)   // receives from sparta-jobs: the plain SqsAsyncClient (WRK-01)
+    implementation(libs.jackson.databind)
 
     annotationProcessor(libs.spring.boot.configuration.processor)
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.rest.assured)
+    testImplementation(libs.testcontainers.junit)
+    testImplementation(libs.testcontainers.localstack)  // a real SQS queue: heartbeat, release, shutdown
+    testImplementation(project(":libs:contracts-test"))  // EventContract: the test messages against events.yaml
 }

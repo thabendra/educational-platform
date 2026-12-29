@@ -11,12 +11,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Import;
+
+import com.sparta.worker.job.JobPoller;
 
 /**
  * The Worker starts from the template without a database, Redis or an API (WRK-01): one web server, the management
  * port, for the probes; the worker.* settings are the catalogue's.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestJobs.class)
 class WorkerApplicationTest {
 
     @LocalManagementPort
@@ -38,6 +42,11 @@ class WorkerApplicationTest {
     @Test
     void itHasNoDatabase() {
         assertThat(context.getBeanNamesForType(DataSource.class)).isEmpty();
+    }
+
+    @Test
+    void theJobConsumerRuns() {
+        assertThat(context.getBean(JobPoller.class).isRunning()).isTrue();
     }
 
     @Test
