@@ -58,7 +58,7 @@ traceability:
   use_cases: [UC-33]
   stories: [ST-13]
   journeys: [J-5]
-  decisions: ["§5.6 Flow 6 (one transaction, Account alone guarantees 1 minute)", "A-09 emails only from Account", "§8.6 action_log"]
+  decisions: ["§5.6 Flow 6 (one transaction, Account alone guarantees 1 minute)", "A-09 emails only from Account", "§8.6 action_log", "Built 2026-12-29: the migration is V9 (the next free number, PLT-03), and its REVOKE runs only where <database>_app exists; expected_role VENDOR answers METHOD_NOT_ALLOWED (gRPC UNIMPLEMENTED) until ACC-16; endAll is tried 3 times (100 ms, 200 ms), and when Redis still fails the reply stays the success with an ERROR log; the SES templates account_suspended and account_reactivated are a follow-up outside this spec"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

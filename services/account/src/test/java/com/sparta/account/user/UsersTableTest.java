@@ -196,6 +196,80 @@ class UsersTableTest {
         return id;
     }
 
+    // ── a new password (ACC-10, ACC-12) ───────────────────────────────────────
+
+    @Test
+    void aNewPasswordSetsTheHashTheTimeAndTheNextVersionOfAnActiveAccount() {
+        UUID id = customer("newpass@example.test", "newpass");
+        java.time.Instant changed = java.time.Instant.parse("2026-12-29T10:00:00.123Z");
+
+        assertThat(inTransaction(() -> users.changePassword(id, "$argon2id$new", changed))).contains(1L);
+
+        assertThat(sql.queryForMap("SELECT password_hash, password_changed_at, version FROM users WHERE id = ?", id))
+                .containsEntry("password_hash", "$argon2id$new")
+                .containsEntry("password_changed_at", Timestamp.from(changed)).containsEntry("version", 1L);
+    }
+
+    @Test
+    void aNewPasswordLeavesASuspendedOrMissingAccountAlone() {
+        UUID id = Ids.newId();
+        insert(id, "CUSTOMER", "SUSPENDED", "held@example.test", "held", "Mia", "Kim", null);
+
+        assertThat(inTransaction(() -> users.changePassword(id, "$argon2id$new", java.time.Instant.now()))).isEmpty();
+        assertThat(inTransaction(() -> users.changePassword(Ids.newId(), "$argon2id$new", java.time.Instant.now())))
+                .isEmpty();
+        assertThat(sql.queryForObject("SELECT password_changed_at FROM users WHERE id = ?", Timestamp.class, id))
+                .isNull();
+    }
+
+    // ── suspend and reactivate (ACC-14) ─────────────────────────────────────────
+
+    @Test
+    void aSuspendSetsTheReasonAndTheTimeOfAnActiveAccountOfTheExpectedRole() {
+        UUID id = customer("held@example.test", "held");
+
+        assertThat(inTransaction(() -> users.suspend(id, "CUSTOMER", "spam"))).contains(1L);
+
+        assertThat(sql.queryForMap("SELECT status, suspension_reason, suspended_at IS NOT NULL AS since, version "
+                + "FROM users WHERE id = ?", id)).containsEntry("status", "SUSPENDED")
+                .containsEntry("suspension_reason", "spam").containsEntry("since", true).containsEntry("version", 1L);
+    }
+
+    @Test
+    void aSuspendChangesNothingForAnotherRoleASuspendedAccountOrNoAccount() {   // FR-CM-09, AC-4
+        UUID id = customer("held@example.test", "held");
+
+        assertThat(inTransaction(() -> users.suspend(id, "VENDOR", "spam"))).isEmpty();
+        assertThat(inTransaction(() -> users.suspend(id, "CUSTOMER", "spam"))).contains(1L);
+        assertThat(inTransaction(() -> users.suspend(id, "CUSTOMER", "again"))).isEmpty();
+        assertThat(inTransaction(() -> users.suspend(Ids.newId(), "CUSTOMER", "spam"))).isEmpty();
+        assertThat(sql.queryForObject("SELECT suspension_reason FROM users WHERE id = ?", String.class, id))
+                .isEqualTo("spam");
+    }
+
+    @Test
+    void aReactivateClearsTheReasonAndTheTimeOfASuspendedAccountOnly() {   // FR-CM-05
+        UUID id = customer("back@example.test", "back");
+        assertThat(inTransaction(() -> users.reactivate(id, "CUSTOMER"))).isEmpty();   // ACTIVE: nothing to do
+        inTransaction(() -> users.suspend(id, "CUSTOMER", "spam"));
+
+        assertThat(inTransaction(() -> users.reactivate(id, "VENDOR"))).isEmpty();
+        assertThat(inTransaction(() -> users.reactivate(id, "CUSTOMER"))).contains(2L);
+
+        assertThat(sql.queryForMap("SELECT status, suspension_reason, suspended_at FROM users WHERE id = ?", id))
+                .containsEntry("status", "ACTIVE").containsEntry("suspension_reason", null)
+                .containsEntry("suspended_at", null);
+        assertThat(inTransaction(() -> users.reactivate(id, "CUSTOMER"))).isEmpty();
+    }
+
+    @Autowired
+    org.springframework.transaction.PlatformTransactionManager transactions;
+
+    private <T> T inTransaction(java.util.function.Supplier<T> work) {   // as the caller's transaction does it
+        return new org.springframework.transaction.support.TransactionTemplate(transactions)
+                .execute(tx -> work.get());
+    }
+
     private void insert(UUID id, String role, String status, String email, String username, String first,
             String last, String vendor) {
         sql.update("INSERT INTO users (id, role, status, email, username, first_name, last_name, vendor_name, "

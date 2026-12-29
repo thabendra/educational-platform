@@ -1,6 +1,7 @@
 package com.sparta.account.session;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -98,11 +99,20 @@ public class SessionService {
         };
     }
 
-    /** The user as the database has them now decides whether the rotated session goes on. */
+    /**
+     * The user as the database has them now decides whether the rotated session goes on. A session made before the
+     * last password change ends (ACC-10's backstop, FR-FP-06): the change ends every session, also when its Redis
+     * clean-up was missed. Both times are in whole milliseconds; a session of the same millisecond goes on.
+     */
     private Tokens forUser(Rotated rotated, String next, String nextHash) {
         Optional<StatusAndRole> user = users.read(rotated.userId());
         switch (user.map(StatusAndRole::status).orElse(null)) {
             case ACTIVE -> {
+                Instant changed = user.get().passwordChangedAt();
+                if (changed != null && rotated.createdAt().isBefore(changed)) {
+                    store.endOne(nextHash);
+                    throw refused("password_changed", ErrorCode.SESSION_EXPIRED);
+                }
                 count(rotated.repeated() ? "repeated" : "ok");
                 return new Tokens(issuer.issue(rotated.userId(), user.get().role()), next, rotated.ttlSec());
             }
@@ -125,6 +135,11 @@ public class SessionService {
      */
     public boolean endOne(String refreshToken, UUID userId) {
         return store.endOneOf(RefreshTokens.hash(refreshToken), userId) > 0;
+    }
+
+    /** Whether this refresh token's session is a Remember me session of this user (ACC-12, decision D49 a). */
+    public boolean rememberMeOf(String refreshToken, UUID userId) {
+        return store.rememberMe(RefreshTokens.hash(refreshToken), userId);
     }
 
     /** Every session of the user ends (logout everywhere, suspension, removal); access tokens die within 60 s. */

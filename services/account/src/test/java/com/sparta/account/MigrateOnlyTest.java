@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.sparta.account.admin.AccountListQueries;
+import com.sparta.account.admin.AccountStatusService;
+import com.sparta.account.admin.ActionLog;
 import com.sparta.account.admin.AdminListService;
 import com.sparta.account.jwt.JwksController;
 import com.sparta.account.jwt.KeySetLoader;
@@ -16,6 +18,8 @@ import com.sparta.account.login.LoginService;
 import com.sparta.account.login.LoginStore;
 import com.sparta.account.logout.LogoutController;
 import com.sparta.account.logout.LogoutService;
+import com.sparta.account.password.PasswordChangeService;
+import com.sparta.account.password.PasswordChanger;
 import com.sparta.account.profile.AccountGrpcService;
 import com.sparta.account.profile.ProfileService;
 import com.sparta.account.signup.AccountCreator;
@@ -27,6 +31,11 @@ import com.sparta.account.session.RefreshController;
 import com.sparta.account.session.SessionGauge;
 import com.sparta.account.session.SessionService;
 import com.sparta.account.session.SessionStore;
+import com.sparta.account.reset.ResetController;
+import com.sparta.account.reset.ResetService;
+import com.sparta.account.reset.ResetStore;
+import com.sparta.account.reset.ResetCompleteService;
+import com.sparta.account.reset.ResetVerifyService;
 import com.sparta.account.signup.SignupStore;
 import com.sparta.account.signup.VerifyService;
 import com.sparta.account.video.ActiveUploads;
@@ -67,8 +76,10 @@ class MigrateOnlyTest {
                     AccountCreator.class, LoginStore.class, LoginService.class, LoginController.class,
                     ActiveUploads.class, LogoutService.class, LogoutController.class,
                     ProfileService.class, AccountGrpcService.class, AdminListService.class,
-                    AccountListQueries.class,
-                    CodeEmail.class, SignupStore.class,
+                    AccountListQueries.class, ActionLog.class, AccountStatusService.class,
+                    CodeEmail.class, SignupStore.class, ResetStore.class, ResetService.class, ResetController.class,
+                    ResetVerifyService.class, ResetCompleteService.class, PasswordChanger.class,
+                    PasswordChangeService.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,
                     RefreshController.class)) {
                 if (started.getApplicationContext().getBeanNamesForType(type).length > 0) {

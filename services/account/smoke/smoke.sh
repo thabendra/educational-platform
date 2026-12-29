@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout).
+# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout, ACC-08 to ACC-10 password reset).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -276,6 +276,65 @@ if [ "$STATUS" = 204 ]; then
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 204; body: ${BODY:0:300}"
+fi
+
+# 19-20. Password reset (ACC-08): the idempotency record in PostgreSQL, the step after the reply (the users lookup,
+#        start_reset in Account Redis) and resend_reset together. A new unknown email each run: a decoy reset, so no
+#        email goes out and no real account is touched. Right after the start the 60 s cooldown runs: 429.
+# post_json <path> <body> [extra curl args...]: sets STATUS and BODY for a POST with a JSON body.
+post_json() {
+  local path="$1" body="$2"
+  shift 2
+  STATUS="$(curl -sS -m 15 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' "$@" -d "$body" \
+    -o "$TMP/body" -w '%{http_code}' "$BASE$path" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+RESET_KEY="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || python -c 'import uuid; print(uuid.uuid4())')"
+post_json /v1/password-resets "{\"email\":\"smoke-reset-${ID:0:8}@example.test\"}" -H "Idempotency-Key: $RESET_KEY"
+name="a password reset for an unknown email is the same 202 ResetStarted"
+RESET_ID="$(sed -n 's/.*"resetId":"\([0-9a-f-]*\)".*/\1/p' <<<"$BODY")"
+if [ "$STATUS" = 202 ] && [ -n "$RESET_ID" ] && [[ "$BODY" == *'"codeExpiresInSec":'* \
+    && "$BODY" == *'"resendAfterSec":'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 202 with resetId, codeExpiresInSec and resendAfterSec; body: ${BODY:0:300}"
+fi
+
+name="its resend right away is 429 RESEND_TOO_SOON"
+for _ in 1 2 3 4 5; do   # the reset is stored just after the reply: a 404 means not yet
+  STATUS="$(curl -sS -m 15 -X POST -H "X-Request-Id: $ID" -o "$TMP/body" -w '%{http_code}' \
+    "$BASE/v1/password-resets/${RESET_ID:-none}/resend" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+  [ "$STATUS" = 404 ] || break
+  sleep 1
+done
+if [ "$STATUS" = 429 ] && [[ "$BODY" == *'"code":"RESEND_TOO_SOON"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 429 with '\"code\":\"RESEND_TOO_SOON\"'; body: ${BODY:0:300}"
+fi
+
+# 21. Verify the reset code (ACC-09): verify_reset in Account Redis and the error format together, on the decoy of
+#     check 19: no code ever matches a decoy, so the answer is always CODE_INVALID and no reset token is ever made.
+post_json "/v1/password-resets/${RESET_ID:-none}/verify" '{"code":"000000"}'
+name="a code for a decoy reset is 400 CODE_INVALID with the tries left"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"CODE_INVALID"'* && "$BODY" == *'"triesLeft":4'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 400 CODE_INVALID with triesLeft 4; body: ${BODY:0:300}"
+fi
+
+# 22. Set the new password (ACC-10): take_reset_token in Account Redis and the error format together, on the decoy of
+#     check 19 with a made-up token: no such token exists, so the answer is 401 and no password changes.
+post_json "/v1/password-resets/${RESET_ID:-none}/complete"   '{"resetToken":"smokesmokesmokesmokesmokesmokesmokesmokesmo","newPassword":"Smoke1234","newPasswordConfirm":"Smoke1234"}'
+name="a made-up reset token is 401 RESET_TOKEN_INVALID"
+if [ "$STATUS" = 401 ] && [[ "$BODY" == *'"code":"RESET_TOKEN_INVALID"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 401 RESET_TOKEN_INVALID; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }

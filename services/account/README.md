@@ -10,8 +10,10 @@ check tokens without calling it (§8.5).
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
-  code), ACC-06 (login and lockout), ACC-07 (logout),
-  ACC-11 (profile view and edit), ACC-13 (the Super Admin's Customers and Vendors lists).
+  code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 to ACC-10 (password reset: the request, verify the
+  code, set the new password),
+  ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
+  lists), ACC-14 (suspend and reactivate a customer).
 
 ## How to run it locally
 
@@ -41,8 +43,14 @@ resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMA
 of the code emails: without it Account does not start. Sessions (ACC-02) read `sparta.account.session.*`:
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
 reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
-`login.lock-sec` (900). The profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
-sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
+`login.lock-sec` (900). Password reset (ACC-08) reads the same `code.*` as sign-up (life, cooldown, per hour:
+the hourly count is shared); its verify (ACC-09) reads `code.wrong-tries` (5) and `reset.token-ttl-sec` (600);
+setting the new password (ACC-10) reads `password.*`, the sign-up's rule. Change password (ACC-12) reads
+`password.*` and the login's `login.max-failures` and `login.lock-sec`: a wrong current password counts as a failed
+login. The
+profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
+sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). Suspend (ACC-14) reads
+`suspension.reason-max-length` (500, from 1 to 500: the columns' size). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -55,18 +63,24 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
   `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
   (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
-  `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); gRPC `AccountSyncService/ListAccountsForSync`
+  `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); `POST /v1/password-resets` and
+  `POST /v1/password-resets/{resetId}/resend` (ACC-08, `#startPasswordReset`, `#resendPasswordResetCode`);
+  `POST /v1/password-resets/{resetId}/verify` (ACC-09, `#verifyPasswordReset`);
+  `POST /v1/password-resets/{resetId}/complete` (ACC-10, `#completePasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
-  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ListCustomers`, `GetCustomer` and
+  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
+  `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14, customers; GraphQL `suspendCustomer`,
+  `reactivateCustomer`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
   UNIMPLEMENTED until their specs are built.
-- Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07, `contracts/proto/sparta/video/v1/video.proto`), with
+- Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07 and ACC-12, `contracts/proto/sparta/video/v1/video.proto`), with
   caller account's policy in `contracts/proto/client-policies.yaml` (1 s, 2 tries, the breaker of video, fail open),
   through `libs/platform-grpc-client`.
 - Sends: `account.created` (ACC-04) and `account.renamed` (ACC-11), `contracts/asyncapi/events.yaml`, through the outbox (`libs/platform-outbox`) to
   the SNS topic `sparta-account-events`.
-- Uses: its PostgreSQL (`users`, `outbox`, `vendor_invites`), its own Redis (pending sign-ups, codes, username holds, sessions and
-  login lockouts: the Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
+- Uses: its PostgreSQL (`users`, `outbox`, `vendor_invites`, `idempotency_record`), its own Redis (pending sign-ups,
+  codes, username holds, sessions, login lockouts and password resets: the Lua scripts in `src/main/resources/redis/`),
+  SES (the code emails of sign-up and reset) and SNS (events); LocalStack on kind.
 
 ## Sessions and refresh (ACC-02)
 
@@ -77,6 +91,7 @@ POST /v1/auth/refresh {refreshToken: T1, active}
                                   T1 used otherwise   → reuse: every session of the user ends, 401
                                   no session          → 401 SESSION_EXPIRED
   then the user's status and role from PostgreSQL (500 ms): SUSPENDED → 403, REMOVED → 401, else the current role
+  and a session created before users.password_changed_at (ACC-10) → deleted, 401 SESSION_EXPIRED
 ```
 
 - Redis keys: `session:{sid}` (hash), `rt:{hash}` → sid, `rt_used:{hash}` (reuse and the one repeat),
@@ -84,7 +99,9 @@ POST /v1/auth/refresh {refreshToken: T1, active}
 - A session's life is its key's TTL: an active refresh (or any refresh of a Remember me session) sets it again.
 - `SessionService` (create, refresh, endOne, endAll, endAllExcept) is what login, logout, password changes and
   suspensions use.
-- Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended}`; `account_sessions_active`, every
+- The password_changed_at check is the backstop of a password change: its own clean-up ends every session, and a
+  session it missed ends at its next refresh. Both times are whole milliseconds of the app's clock.
+- Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended|password_changed}`; `account_sessions_active`, every
   pod's SCAN count of `session:*` each 60 s (take the max). Logs: `session.created` INFO, `session.reuse` WARN.
 - Calls: no other service (sessions and refresh).
 
@@ -187,6 +204,89 @@ POST /v1/auth/logout {refreshToken}        POST /v1/auth/logout-all
 - Metric `account_logout_total{kind=one|all, result=ok|upload_in_progress}`; log `logout` INFO (userId, kind,
   ended). Never the refresh token.
 
+## Password reset: the request (ACC-08)
+
+```
+POST /v1/password-resets {email}   (Idempotency-Key required; its record in PostgreSQL)
+  email not one (≤ 254) → 400 FIELD_INVALID
+  202 ResetStarted {resetId, codeExpiresInSec, resendAfterSec} at once: the same for every email (FR-FP-02)
+  then, on a virtual thread with the request's requestId:
+    users by lower(email): ACTIVE, any role → a real reset · unknown, INVITED, SUSPENDED, REMOVED, sign-up only → a decoy
+    start_reset (one Lua call): cooldown or 5 codes this hour (shared with sign-up) → no new code, the current reset stays
+       else reset:{email} {resetId, userId, decoy, codeHash, codeExpiresAt, tries 0, used 0} + reset_id:{resetId}, 1 h;
+       an older reset is replaced, its reset_id still points to the email (CODE_REPLACED in ACC-09)
+    real only: the reset email; SES fails → undo_reset (the code goes, the limits come back), WARN
+
+POST /v1/password-resets/{resetId}/resend   (no body, no Idempotency-Key: the 60 s cooldown limits it)
+  resend_reset (one Lua call), before the reply: not a UUID, unknown or not the current reset → 404 RESET_NOT_FOUND;
+     cooldown → 429 RESEND_TOO_SOON; 5 codes this hour → 429 CODE_LIMIT (both with retryAfterSec);
+     else a new code (real) or a new random hash (decoy), 10 min and 5 tries again
+  202 ResetStarted; then the email (real), the same path for a decoy
+```
+
+- A decoy's hash is 32 random bytes: no code matches it, and ACC-09 and ACC-10 behave the same for every email.
+- `send_code`'s reset mode is built as its own scripts (`start_reset`, `resend_reset`, `undo_reset`) on the same limit
+  keys: `send_code` is written around the sign-up's keys (decided 2026-12-29, in the spec).
+- The Idempotency-Key record is in the database's `idempotency_record`, not in Account Redis: the 202 still goes out
+  while Redis is down, as the spec's alternative flow asks (decided 2026-12-29). The step after the reply then fails
+  and logs `reset.failed` ERROR (the error's class only); the person tries again.
+- A start inside the cooldown still answers with a new resetId that nothing stores, so its resend is 404: the same
+  for every email, so it tells nothing (as the spec says).
+- An email that fails after the reply shows no error (the 202 is out, FR-FP-02): the person resends (accepted risk).
+- Metric `account_reset_started_total{kind=real|decoy}`; logs `reset.started` INFO and `reset.not_started` INFO
+  (resetId, reason), `reset.email_failed` WARN (resetId, SES's error code). Never the email, the code, or whether a
+  reset is a decoy.
+- Smoke checks 19–20: a reset for a new unknown email is 202, and its resend right away is 429 RESEND_TOO_SOON.
+
+## Password reset: verify the code (ACC-09)
+
+```
+POST /v1/password-resets/{resetId}/verify {code}   (not idempotent: the code is single use)
+  code not 6 digits → 400 FIELD_INVALID on code, no try used     resetId not a UUID → 404 RESET_NOT_FOUND
+  verify_reset (one Lua call, with the SHA-256 of a new reset token):
+    no reset_id or no reset:{email}  → 404 RESET_NOT_FOUND   (its hour over, or a login ended it: FR-FP-13)
+    another current resetId          → 410 CODE_REPLACED
+    used                             → 409 CODE_ALREADY_USED
+    no code, or past its 10 minutes  → 400 CODE_EXPIRED   (also after 5 wrong tries, or a failed email)
+    wrong                            → 400 CODE_INVALID {triesLeft}; the 5th deletes the code
+    right                            → used = 1, the code deleted, reset_tok:{tokenHash} = {userId, resetId} 600 s
+  200 ResetToken {resetToken, resetTokenExpiresInSec}
+Account Redis down → 503 SERVICE_UNAVAILABLE
+```
+
+- The token has the refresh token's form (§8.5): 256 random bits, 43 base64url characters; Redis keeps only its
+  SHA-256. ACC-10 reads `reset_tok:{hash}` and deletes it (single use).
+- The check and the token are one atomic step: of two devices with the right code, one gets the token, the other 409.
+- A decoy answers the same: its hash is random, so every code is CODE_INVALID, then CODE_EXPIRED; never a token.
+- `verify_otp`'s reset mode is built as its own script, `verify_reset` (decided 2026-12-29, in the spec).
+- Metric `account_reset_verified_total{result=ok|wrong|expired|not_found|replaced|used}`; log `reset.verified` INFO
+  (resetId). Never the code or the token.
+- Smoke check 21: a code for check 19's decoy is 400 CODE_INVALID with 4 tries left.
+
+## Password reset: set the new password (ACC-10)
+
+```
+POST /v1/password-resets/{resetId}/complete {resetToken, newPassword, newPasswordConfirm}   (single-use token)
+  resetToken missing → 400 FIELD_INVALID · newPassword by FR-SU-04 → 400 FIELD_INVALID · PASSWORD_MISMATCH
+  resetId not a UUID → 404 RESET_NOT_FOUND
+  take_reset_token (one Lua call, as GETDEL): malformed, none, or of another reset → 401 RESET_TOKEN_INVALID
+  the user now: REMOVED or none → 404 RESET_NOT_FOUND · SUSPENDED → 403 ACCOUNT_SUSPENDED
+  Argon2id: the current password → 400 PASSWORD_SAME_AS_CURRENT, the token put back for its time left
+  one transaction: password_hash, password_changed_at, version + 1, outbox email:password_changed
+                   {to, templateData: {name}}            the database down → 503, the token put back
+  after commit: end_reset (fail, lock, reset, reset_id) · every session ends · a new one (no Remember me)
+  200 AuthTokens                                         Account Redis down here → 503 + ERROR log
+```
+
+- Two completes with one token (a double click): take_reset_token gives it to one; the other is 401.
+- An upload in progress goes on: it runs on its own credential (A-12), which Account never touches (FR-FP-15).
+- Migration `V8__users_password_changed_at.sql` (the spec's V3: the next free number). Refresh (ACC-02) ends any
+  session created before it, so the sessions end even when the Redis clean-up failed.
+- The SES template `password_changed` is not made here: until it exists, the relay keeps the email rows as failed.
+- Metric `account_reset_completed_total{result=ok|invalid_token|not_found|suspended|same_password|unavailable}`;
+  logs `password.reset` INFO (userId), `password.reset_incomplete` ERROR. Never a password, the token or the email.
+- Smoke check 22: a made-up token for check 19's decoy reset is 401 RESET_TOKEN_INVALID.
+
 ## Profile (ACC-11)
 
 ```
@@ -218,6 +318,30 @@ GraphQL (@auth checks the role first) ─ gRPC + x-user-id, x-user-role ─▶ A
   nothing); log `profile.updated` INFO (userId, usernameChanged). Never names or email.
 - No smoke check: AccountService is gRPC behind GraphQL; GraphQL's smoke checks (BFF-06) cover it end to end.
 
+## Change password (ACC-12)
+
+```
+GraphQL changePassword (@auth CUSTOMER, VENDOR, SUPER_ADMIN; 5 / min per user) ─ gRPC ─▶ AccountService/ChangePassword
+  {currentPassword, newPassword, newPasswordConfirm, refreshToken (this device's)}
+  fields → FIELD_INVALID / PASSWORD_MISMATCH (no failure counted)    not ACTIVE → UNAUTHENTICATED
+  lock:{email} → ACCOUNT_LOCKED {retryAfterSec}    VENDOR uploading (Video, fail open) → UPLOAD_IN_PROGRESS
+  wrong current → record_failure → INVALID_CURRENT_PASSWORD, the 5th → ACCOUNT_LOCKED (as a login, FR-LI-03)
+  new = current → PASSWORD_SAME_AS_CURRENT
+  PasswordChanger.save: hash, password_changed_at, version + 1, outbox email:password_changed   (shared with ACC-10)
+  after commit: login_ok (fail:{email}, the pending reset) · every session ends · a new one for this device
+  {changedAt, accessToken, refreshToken}                  Account Redis down here → UNAVAILABLE + ERROR log
+```
+
+- The access token has no session id, so the request carries this device's refresh token. Its session is read
+  before anything ends: a customer's Remember me session gives a Remember me session again; an unknown token or
+  another user's gives a plain one (the caller still has a valid access token).
+- The current password was just proved right, so "same as current" is a plain comparison: one Argon2id run, not two.
+- Old sessions whose clean-up failed end at their next refresh (password_changed_at, ACC-02).
+- Metric `account_password_changed_total{result=ok|invalid_current|locked|upload_in_progress|same_password|unavailable}`;
+  logs `password.changed` INFO (userId), `password.change_incomplete` ERROR, `login.locked` WARN (emailHash).
+  Never a password, the refresh token or the email.
+- No smoke check: the method is reached only through the gateway's GraphQL.
+
 ## Customers and Vendors lists (ACC-13)
 
 ```
@@ -243,6 +367,33 @@ GraphQL customers / customer / vendors (@auth SUPER_ADMIN) ─ gRPC ─▶ Accou
   UNAUTHENTICATED. Measured: a page among 10,000 customers well under the 2 s target (NFR-PE-08).
 - The vendors' video counts are GraphQL's, from Video (BFF-05). Never logged: the search text and emails.
 - No smoke check: gRPC behind GraphQL, as for the profile.
+
+## Suspend and reactivate a customer (ACC-14)
+
+```
+GraphQL suspendCustomer / reactivateCustomer (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/SuspendAccount | Reactivate
+  caller not SUPER_ADMIN → FORBIDDEN · reason trimmed, 1–500 characters → FIELD_INVALID reason
+  expected_role CUSTOMER · VENDOR → UNIMPLEMENTED until ACC-16 · any other → NOT_FOUND (never the Super Admin)
+  one transaction:
+    UPDATE users … WHERE id AND role = expected_role AND status = 'ACTIVE'   (reactivate: from 'SUSPENDED')
+    1 row → action_log SUSPEND | REACTIVATE · outbox email:account_suspended | _reactivated {to, {name}}
+            · outbox account.suspended | account.reactivated {userId, role}
+    0 rows → no account, other role, REMOVED → NOT_FOUND · already in that state → changed false, nothing written
+  after a real suspend: endAll, 3 tries (100 ms, 200 ms); still failing → ERROR account.sessions_not_ended, reply OK
+  AccountChanged {accountId, role, status, customer, changed}
+```
+
+- Access ends within 1 minute whatever happens to the events: the sessions end at once, and refresh (ACC-02)
+  refuses a SUSPENDED user even when that clean-up was missed. The last access token works up to 60 s (accepted).
+- A double click or two admins at once: the conditional update lets one through, so one log row, one email and one
+  event; the other reply is changed false.
+- `action_log` (V9, the spec's V5: the next free number) is append-only: the migration revokes UPDATE from
+  `<database>_app` where that role exists (kind; not the test databases). ACC-15 to ACC-18 write to it too.
+- The reason is the Super Admin's only: in `users.suspension_reason` and `action_log.reason`, never in a log or the
+  email. The SES templates `account_suspended` and `account_reactivated` are not made here (as `password_changed`).
+- Metric `account_admin_actions_total{action=suspend|reactivate}` (real changes only); logs `account.suspended`,
+  `account.reactivated` INFO (actorId, targetId, role, changed).
+- No smoke check: gRPC behind GraphQL.
 
 ## Owner
 

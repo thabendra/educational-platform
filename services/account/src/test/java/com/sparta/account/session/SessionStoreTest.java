@@ -75,6 +75,25 @@ class SessionStoreTest {
         return T.plusSeconds(seconds);
     }
 
+    // ── rememberMe (ACC-12, decision D49 a) ─────────────────────────────────────
+
+    @Test
+    void aRememberMeSessionOfThisUserReadsAsRememberMe() {
+        session(store, "hash-remember", true);
+        session(store, "hash-plain", false);
+
+        assertThat(store.rememberMe("hash-remember", user)).isTrue();
+        assertThat(store.rememberMe("hash-plain", user)).isFalse();
+    }
+
+    @Test
+    void anUnknownTokenOrAnotherUsersSessionIsNotRememberMe() {
+        session(store, "hash-remember", true);
+
+        assertThat(store.rememberMe("hash-unknown", user)).isFalse();
+        assertThat(store.rememberMe("hash-remember", UUID.randomUUID())).isFalse();
+    }
+
     // ── create_session ────────────────────────────────────────────────────────
 
     @Test

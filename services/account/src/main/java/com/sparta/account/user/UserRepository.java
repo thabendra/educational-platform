@@ -1,5 +1,6 @@
 package com.sparta.account.user;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,6 +55,41 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             + "version = version + 1 WHERE id = :id AND status = 'ACTIVE' RETURNING version", nativeQuery = true)
     Optional<Long> updateProfile(@Param("id") UUID id, @Param("firstName") String firstName,
             @Param("lastName") String lastName, @Param("username") String username);
+
+    /**
+     * A new password (ACC-10 reset, ACC-12 change): the hash, password_changed_at and version + 1, in one statement
+     * that gives the new version for the outbox row. Only an ACTIVE row: one suspended or removed meanwhile is left
+     * as it is. Runs in the caller's transaction.
+     *
+     * @param changedAt the app's clock in whole milliseconds, the unit of a session's createdAt (decision D44 a)
+     * @return the new version, or empty when the account is gone or no longer active
+     */
+    @Query(value = "UPDATE users SET password_hash = :hash, password_changed_at = :changedAt, version = version + 1 "
+            + "WHERE id = :id AND status = 'ACTIVE' RETURNING version", nativeQuery = true)
+    Optional<Long> changePassword(@Param("id") UUID id, @Param("hash") String hash,
+            @Param("changedAt") Instant changedAt);
+
+    /**
+     * Suspend (ACC-14, §5.6): ACTIVE → SUSPENDED with the reason and suspended_at = now(), version + 1, only for an
+     * account of the expected role. Runs in the caller's transaction.
+     *
+     * @return the new version, or empty when nothing changed (no such account, another role, or not ACTIVE)
+     */
+    @Query(value = "UPDATE users SET status = 'SUSPENDED', suspension_reason = :reason, suspended_at = now(), "
+            + "version = version + 1 WHERE id = :id AND role = :role AND status = 'ACTIVE' RETURNING version",
+            nativeQuery = true)
+    Optional<Long> suspend(@Param("id") UUID id, @Param("role") String role, @Param("reason") String reason);
+
+    /**
+     * Reactivate (ACC-14, FR-CM-05): the mirror, SUSPENDED → ACTIVE with the reason and suspended_at cleared,
+     * version + 1, only for an account of the expected role. Runs in the caller's transaction.
+     *
+     * @return the new version, or empty when nothing changed (no such account, another role, or not SUSPENDED)
+     */
+    @Query(value = "UPDATE users SET status = 'ACTIVE', suspension_reason = NULL, suspended_at = NULL, "
+            + "version = version + 1 WHERE id = :id AND role = :role AND status = 'SUSPENDED' RETURNING version",
+            nativeQuery = true)
+    Optional<Long> reactivate(@Param("id") UUID id, @Param("role") String role);
 
     /**
      * One page of the resync (ACC-04, PLT-06): every account after {@code after}, of every role and status (removed

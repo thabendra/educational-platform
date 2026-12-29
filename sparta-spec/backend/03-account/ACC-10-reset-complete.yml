@@ -52,7 +52,7 @@ traceability:
   use_cases: [UC-03]
   stories: [ST-11]
   journeys: []
-  decisions: ["§5.16 Flow 16 notes (complete, one transaction)", "E-1 (let the upload finish)", "A-12 upload credential"]
+  decisions: ["§5.16 Flow 16 notes (complete, one transaction)", "E-1 (let the upload finish)", "A-12 upload credential", "GETDEL is built as the script take_reset_token, with restore_reset_token putting the token back for its time left (decided 2026-12-29); password_changed_at is the app's clock in whole milliseconds, a session's createdAt unit; the migration is V8 (the next free number, PLT-03); the SES template password_changed is a follow-up outside this spec"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

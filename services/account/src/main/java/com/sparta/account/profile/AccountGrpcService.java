@@ -5,16 +5,26 @@ import java.util.function.Consumer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import com.google.protobuf.Timestamp;
+import com.sparta.account.admin.AccountStatusService;
+import com.sparta.account.admin.AccountStatusService.StatusChange;
 import com.sparta.account.admin.AdminListService;
 import com.sparta.account.grpc.Callers;
 import com.sparta.account.jwt.Role;
+import com.sparta.account.password.PasswordChangeService;
+import com.sparta.account.password.PasswordChangeService.PasswordChanged;
 import com.sparta.account.user.User;
+import com.sparta.contracts.account.v1.AccountChanged;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
+import com.sparta.contracts.account.v1.ChangePasswordRequest;
+import com.sparta.contracts.account.v1.ChangePasswordResponse;
 import com.sparta.contracts.account.v1.Customer;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
 import com.sparta.contracts.account.v1.ListCustomersResponse;
 import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
+import com.sparta.contracts.account.v1.ReactivateAccountRequest;
+import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
 import com.sparta.contracts.common.v1.Empty;
 import com.sparta.contracts.common.v1.IdRequest;
@@ -29,6 +39,11 @@ import io.grpc.stub.StreamObserver;
  *   <li>GetMe (ACC-11, GraphQL me and myProfile): any role, only their own data.</li>
  *   <li>UpdateProfile (ACC-11, GraphQL updateProfile): CUSTOMER only (FORBIDDEN otherwise, NFR-SE-04); FIELD_INVALID,
  *       USERNAME_TAKEN.</li>
+ *   <li>ChangePassword (ACC-12, GraphQL changePassword): any role, their own password; FIELD_INVALID,
+ *       PASSWORD_MISMATCH, INVALID_CURRENT_PASSWORD, ACCOUNT_LOCKED, PASSWORD_SAME_AS_CURRENT, UPLOAD_IN_PROGRESS
+ *       ({@link PasswordChangeService}).</li>
+ *   <li>SuspendAccount, ReactivateAccount (ACC-14, GraphQL suspendCustomer, reactivateCustomer): SUPER_ADMIN only;
+ *       FIELD_INVALID, NOT_FOUND; expected_role VENDOR waits for ACC-16 ({@link AccountStatusService}).</li>
  *   <li>ListCustomers, GetCustomer, ListVendors (ACC-13, GraphQL customers, customer, vendors): SUPER_ADMIN only;
  *       FIELD_INVALID, NOT_FOUND ({@link AdminListService}).</li>
  * </ul>
@@ -42,10 +57,15 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
 
     private final ProfileService profiles;
     private final AdminListService admin;
+    private final PasswordChangeService passwords;
+    private final AccountStatusService statuses;
 
-    public AccountGrpcService(ProfileService profiles, AdminListService admin) {
+    public AccountGrpcService(ProfileService profiles, AdminListService admin, PasswordChangeService passwords,
+            AccountStatusService statuses) {
         this.profiles = profiles;
         this.admin = admin;
+        this.passwords = passwords;
+        this.statuses = statuses;
     }
 
     @Override
@@ -60,6 +80,55 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
                 request.getUsername());
         reply.onNext(me(saved));
         reply.onCompleted();
+    }
+
+    /** Not idempotent: each change ends every session. The reply's tokens are this device's new ones. */
+    @Override
+    public void changePassword(ChangePasswordRequest request, StreamObserver<ChangePasswordResponse> reply) {
+        PasswordChanged changed = passwords.change(Callers.user(), request.getCurrentPassword(),
+                request.getNewPassword(), request.getNewPasswordConfirm(), request.getRefreshToken());
+        reply.onNext(ChangePasswordResponse.newBuilder()
+                .setChangedAt(Timestamp.newBuilder().setSeconds(changed.changedAt().getEpochSecond())
+                        .setNanos(changed.changedAt().getNano()))
+                .setAccessToken(changed.tokens().access().token())
+                .setRefreshToken(changed.tokens().refreshToken())
+                .build());
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: an account already suspended gives changed false and writes nothing (FR-CM-09). */
+    @Override
+    public void suspendAccount(SuspendAccountRequest request, StreamObserver<AccountChanged> reply) {
+        StatusChange change = statuses.suspend(Callers.user(Role.SUPER_ADMIN), request.getAccountId(),
+                request.getReason(), role(request.getExpectedRole()));
+        reply.onNext(changed(change));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: an account already active gives changed false and writes nothing. */
+    @Override
+    public void reactivateAccount(ReactivateAccountRequest request, StreamObserver<AccountChanged> reply) {
+        StatusChange change = statuses.reactivate(Callers.user(Role.SUPER_ADMIN), request.getAccountId(),
+                role(request.getExpectedRole()));
+        reply.onNext(changed(change));
+        reply.onCompleted();
+    }
+
+    /** The proto's role as Account's; unset or unknown is null (NOT_FOUND: no account has it). */
+    private static Role role(com.sparta.contracts.common.v1.Role role) {
+        return switch (role) {
+            case CUSTOMER -> Role.CUSTOMER;
+            case VENDOR -> Role.VENDOR;
+            case SUPER_ADMIN -> Role.SUPER_ADMIN;
+            default -> null;
+        };
+    }
+
+    private static AccountChanged changed(StatusChange change) {
+        Customer customer = change.customer();
+        return AccountChanged.newBuilder().setAccountId(customer.getId())
+                .setRole(com.sparta.contracts.common.v1.Role.CUSTOMER).setStatus(customer.getStatus())
+                .setCustomer(customer).setChanged(change.changed()).build();
     }
 
     @Override

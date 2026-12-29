@@ -161,6 +161,31 @@ class SignupRulesTest {
         assertRefused(with("Mia", "Kim", "mia_k", "bad", "weak", null), "email");
     }
 
+    // ── a new password (ACC-10, ACC-12) ───────────────────────────────────────
+
+    @Test
+    void aNewPasswordFollowsTheSignUpRule() {   // FR-FP-05 → FR-SU-04
+        assertThatCode(() -> rules.checkNewPassword("Newpass12", "Newpass12")).doesNotThrowAnyException();
+        for (String weak : new String[] {"abc12345", "ABC12345", "Abcdefgh", "Abc1234", "A1" + "a".repeat(127), null}) {
+            SpartaException e = catchThrowableOfType(SpartaException.class,
+                    () -> rules.checkNewPassword(weak, weak));
+            assertThat(e.code()).as(String.valueOf(weak)).isEqualTo(ErrorCode.FIELD_INVALID);
+            assertThat(e.field()).isEqualTo("newPassword");
+        }
+    }
+
+    @Test
+    void aNewPasswordsConfirmationMustMatch() {
+        SpartaException mismatch = catchThrowableOfType(SpartaException.class,
+                () -> rules.checkNewPassword("Newpass12", "Newpass13"));
+        assertThat(mismatch.code()).isEqualTo(ErrorCode.PASSWORD_MISMATCH);
+        assertThat(mismatch.field()).isEqualTo("newPasswordConfirm");
+        SpartaException missing = catchThrowableOfType(SpartaException.class,
+                () -> rules.checkNewPassword("Newpass12", null));
+        assertThat(missing.code()).isEqualTo(ErrorCode.FIELD_INVALID);
+        assertThat(missing.field()).isEqualTo("newPasswordConfirm");
+    }
+
     @Test
     void theRequestNeverPrintsTheEmailOrPasswords() {
         assertThat(valid().toString()).contains("mia_k").doesNotContain("mia@example.test")
