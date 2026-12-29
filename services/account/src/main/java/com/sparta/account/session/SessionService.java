@@ -137,6 +137,11 @@ public class SessionService {
         return store.endOneOf(RefreshTokens.hash(refreshToken), userId) > 0;
     }
 
+    /** Whether this refresh token's session is a Remember me session of this user (ACC-12, decision D49 a). */
+    public boolean rememberMeOf(String refreshToken, UUID userId) {
+        return store.rememberMe(RefreshTokens.hash(refreshToken), userId);
+    }
+
     /** Every session of the user ends (logout everywhere, suspension, removal); access tokens die within 60 s. */
     public void endAll(UUID userId) {
         store.endAll(userId);

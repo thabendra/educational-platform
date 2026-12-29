@@ -1,23 +1,18 @@
 package com.sparta.account.reset;
 
-import java.time.Clock;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
+import com.sparta.account.password.PasswordChanger;
 import com.sparta.account.password.PasswordHasher;
 import com.sparta.account.reset.ResetStore.Taken;
 import com.sparta.account.session.AuthTokens;
 import com.sparta.account.session.RefreshTokens;
-import com.sparta.account.session.SessionService;
 import com.sparta.account.session.Tokens;
 import com.sparta.account.signup.SignupRules;
 import com.sparta.account.user.User;
@@ -25,7 +20,6 @@ import com.sparta.account.user.UserRepository;
 import com.sparta.account.user.UserStatus;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
-import com.sparta.platform.outbox.Outbox;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -40,8 +34,8 @@ import io.micrometer.core.instrument.MeterRegistry;
  *   <li>The account as the database has it now: REMOVED (or no row) → 404 RESET_NOT_FOUND, SUSPENDED → 403
  *       (FR-FP-14).</li>
  *   <li>The current password again → 400 PASSWORD_SAME_AS_CURRENT, and the token is put back for its time left.</li>
- *   <li>One transaction: the new Argon2id hash, password_changed_at, version + 1, and the outbox row
- *       email:password_changed (FR-FP-08). The database down: 503, and the token is put back.</li>
+ *   <li>{@link PasswordChanger#save}, one transaction: the new Argon2id hash, password_changed_at, version + 1, and
+ *       the outbox row email:password_changed (FR-FP-08). The database down: 503, and the token is put back.</li>
  *   <li>After commit: end_reset (the lockout and the reset, FR-FP-07, FR-FP-13), every session ends (FR-FP-06), one
  *       new session for this device (no Remember me) → 200 AuthTokens. Account Redis down here: 503 and an ERROR
  *       log; refresh refuses the older sessions anyway (password_changed_at, decision D44 a).</li>
@@ -56,47 +50,23 @@ public class ResetCompleteService {
     /** account_reset_completed_total{result=ok|invalid_token|not_found|suspended|same_password|unavailable}. */
     static final String METRIC = "account.reset.completed";
 
-    /** The SES template of the email (PLT-04's email:&lt;template&gt; rows); it is made outside this service. */
-    static final String EMAIL = "email:password_changed";
-    static final String EMAIL_TYPE = "account.password_changed";
-
     private static final Logger log = LoggerFactory.getLogger(ResetCompleteService.class);
-
-    /** The email row's payload: {"to": ..., "templateData": {"name": ...}}. The address is private. */
-    record PasswordChangedEmail(String to, TemplateData templateData) {
-
-        @Override
-        public String toString() {
-            return "PasswordChangedEmail[to=<hidden>]";
-        }
-    }
-
-    /** The name the email greets: a customer's first name, a vendor's channel name, or empty. */
-    record TemplateData(String name) {
-    }
 
     private final ResetStore store;
     private final UserRepository users;
     private final PasswordHasher passwords;
     private final SignupRules rules;
-    private final SessionService sessions;
-    private final Outbox outbox;
-    private final TransactionTemplate transaction;
+    private final PasswordChanger changer;
     private final MeterRegistry meters;
-    private final Clock clock;
 
     public ResetCompleteService(ResetStore store, UserRepository users, PasswordHasher passwords, SignupRules rules,
-            SessionService sessions, Outbox outbox, TransactionTemplate transaction, MeterRegistry meters,
-            ObjectProvider<Clock> clock) {
+            PasswordChanger changer, MeterRegistry meters) {
         this.store = store;
         this.users = users;
         this.passwords = passwords;
         this.rules = rules;
-        this.sessions = sessions;
-        this.outbox = outbox;
-        this.transaction = transaction;
+        this.changer = changer;
         this.meters = meters;
-        this.clock = clock.getIfAvailable(Clock::systemUTC);
     }
 
     public AuthTokens complete(String resetId, String resetToken, String newPassword, String newPasswordConfirm) {
@@ -121,8 +91,7 @@ public class ResetCompleteService {
 
         try {
             store.end(user.getEmail(), id);
-            sessions.endAll(user.getId());
-            Tokens tokens = sessions.create(user.getId(), user.getRole(), false);
+            Tokens tokens = changer.newSession(user, false);
             log.atInfo().addKeyValue("event", "password.reset").addKeyValue("userId", user.getId())
                     .log("password.reset");
             count("ok");
@@ -145,14 +114,9 @@ public class ResetCompleteService {
                 throw refused("same_password", new SpartaException(ErrorCode.PASSWORD_SAME_AS_CURRENT,
                         "newPassword"));
             }
-            String hash = passwords.hash(newPassword);
-            Instant changedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);   // a session's createdAt unit
-            transaction.executeWithoutResult(tx -> {
-                long version = users.changePassword(user.getId(), hash, changedAt)
-                        .orElseThrow(() -> refusalFor(users.findById(user.getId())));   // changed meanwhile
-                outbox.add(EMAIL, EMAIL_TYPE, 1, user.getId(), version,
-                        new PasswordChangedEmail(user.getEmail(), new TemplateData(nameOf(user))));
-            });
+            if (changer.save(user, newPassword).isEmpty()) {
+                throw refusalFor(users.findById(user.getId()));   // suspended or removed meanwhile: nothing written
+            }
             return user;
         } catch (SpartaException e) {
             throw e;
@@ -179,13 +143,6 @@ public class ResetCompleteService {
             return refused("suspended", new SpartaException(ErrorCode.ACCOUNT_SUSPENDED));
         }
         return refused("not_found", new SpartaException(ErrorCode.RESET_NOT_FOUND));
-    }
-
-    static String nameOf(User user) {
-        if (user.getFirstName() != null) {
-            return user.getFirstName();
-        }
-        return user.getVendorName() == null ? "" : user.getVendorName();
     }
 
     private SpartaException refused(String result, SpartaException e) {

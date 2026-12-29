@@ -94,6 +94,21 @@ public class SessionStore {
         return end(tokenKey(refreshHash), "TOKEN_OF", userId.toString());
     }
 
+    /**
+     * Whether the session of this refresh token is a Remember me session of this user (ACC-12 keeps it for the new
+     * session, decision D49 a). False for an unknown or ended token, or another user's. Two reads: a session that
+     * ends in between reads as no session.
+     */
+    public boolean rememberMe(String refreshHash, UUID userId) {
+        String sid = redis.opsForValue().get(tokenKey(refreshHash));
+        if (sid == null) {
+            return false;
+        }
+        List<Object> fields = redis.opsForHash().multiGet(sessionKey(UUID.fromString(sid)),
+                List.of("userId", "rememberMe"));
+        return userId.toString().equals(fields.get(0)) && "1".equals(fields.get(1));
+    }
+
     private long end(String key, String mode, String keep) {
         Long ended = redis.execute(END, List.of(key), mode, keep);
         return ended == null ? 0 : ended;

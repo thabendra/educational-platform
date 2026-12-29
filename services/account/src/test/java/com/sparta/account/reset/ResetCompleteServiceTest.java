@@ -18,7 +18,6 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,10 +28,12 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.sparta.account.jwt.IssuedToken;
 import com.sparta.account.jwt.Role;
+import com.sparta.account.password.PasswordChanger;
 import com.sparta.account.password.PasswordHasher;
 import com.sparta.account.reset.ResetStore.Taken;
 import com.sparta.account.session.RefreshTokens;
@@ -78,8 +79,10 @@ class ResetCompleteServiceTest {
     void setUp() {
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
         beans.addBean("clock", Clock.fixed(NOW, ZoneOffset.UTC));
+        PasswordChanger changer = new PasswordChanger(users, passwords, sessions, outbox, transaction,
+                beans.getBeanProvider(Clock.class));
         service = new ResetCompleteService(store, users, passwords, new SignupRules(TestSignupSettings.defaults()),
-                sessions, outbox, transaction, meters, beans.getBeanProvider(Clock.class));
+                changer, meters);
         UUID userId = Ids.newId();
         when(user.getId()).thenReturn(userId);
         when(user.getEmail()).thenReturn("mia@example.test");
@@ -91,10 +94,8 @@ class ResetCompleteServiceTest {
         when(passwords.hash(NEW)).thenReturn("$argon2id$new");
         taken = new Taken(userId, resetId, NOW.plusSeconds(500));
         when(store.take(tokenHash)).thenReturn(Optional.of(taken));
-        doAnswer(call -> {
-            call.<Consumer<TransactionStatus>>getArgument(0).accept(mock(TransactionStatus.class));
-            return null;
-        }).when(transaction).executeWithoutResult(any());
+        doAnswer(call -> call.<TransactionCallback<?>>getArgument(0).doInTransaction(mock(TransactionStatus.class)))
+                .when(transaction).execute(any());
     }
 
     @Test
@@ -130,7 +131,7 @@ class ResetCompleteServiceTest {
 
         assertThat(e).isInstanceOf(RedisConnectionFailureException.class);
         verify(store, never()).restore(anyString(), any());   // the password is changed: no second try
-        verify(outbox).add(eq(ResetCompleteService.EMAIL), eq(ResetCompleteService.EMAIL_TYPE), eq(1),
+        verify(outbox).add(eq(PasswordChanger.EMAIL), eq(PasswordChanger.EMAIL_TYPE), eq(1),
                 eq(userId), eq(4L), any());
         assertThat(output.getAll()).containsPattern("ERROR.*password.reset_incomplete");
         assertThat(meters.find(ResetCompleteService.METRIC).tag("result", "unavailable").counter().count())
@@ -162,21 +163,6 @@ class ResetCompleteServiceTest {
         assertThat(((SpartaException) e).code()).isEqualTo(ErrorCode.ACCOUNT_SUSPENDED);
         verify(outbox, never()).add(anyString(), anyString(), eq(1), any(), anyLong(), any());
         verify(store, never()).restore(anyString(), any());
-    }
-
-    @Test
-    void theEmailGreetsByTheFirstNameTheChannelNameOrNothing() {
-        User vendor = mock(User.class);
-        when(vendor.getVendorName()).thenReturn("Blue Films");
-        assertThat(ResetCompleteService.nameOf(user)).isEqualTo("Mia");
-        assertThat(ResetCompleteService.nameOf(vendor)).isEqualTo("Blue Films");
-        assertThat(ResetCompleteService.nameOf(mock(User.class))).isEmpty();
-    }
-
-    @Test
-    void theEmailRowNeverPrintsTheAddress() {
-        assertThat(new ResetCompleteService.PasswordChangedEmail("mia@example.test",
-                new ResetCompleteService.TemplateData("Mia")).toString()).doesNotContain("mia@example.test");
     }
 
     private void complete() {
