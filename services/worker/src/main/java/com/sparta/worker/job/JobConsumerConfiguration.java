@@ -29,15 +29,10 @@ class JobConsumerConfiguration {
         return "https://sqs." + region + ".amazonaws.com/" + accountId + "/" + Channels.JOBS;
     }
 
-    /**
-     * @param graceSec sparta.service.shutdown-grace-sec: stopping waits at most this long for the running job to let
-     *                 its message go, within the pod's termination grace period
-     */
     @Bean
     JobPoller jobPoller(SqsAsyncClient sqs, JobHandler handler, WorkerProperties settings, MeterRegistry meters,
-            @Value("${sparta.aws.account-id:}") String accountId,
-            @Value("${sparta.service.shutdown-grace-sec}") int graceSec) {
+            @Value("${sparta.aws.account-id:}") String accountId) {
         return new JobPoller(sqs, queueUrl(sqs.serviceClientConfiguration().region().id(), accountId), handler,
-                Duration.ofSeconds(settings.visibilityHeartbeatSec()), Duration.ofSeconds(graceSec), meters);
+                Duration.ofSeconds(settings.visibilityHeartbeatSec()), JobPoller.WAIT_TIME, meters);
     }
 }

@@ -23,8 +23,8 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 @Component
 public class MediaStore {
 
-    static final String MASTER = "master.m3u8";
-    static final String META = "meta.json";
+    static final String MASTER_M3U8 = "master.m3u8";
+    static final String META_JSON = "meta.json";
 
     private final S3Client s3;
     private final String rawBucket;
@@ -51,12 +51,13 @@ public class MediaStore {
      * job, done again.
      */
     boolean doneMarker(UUID videoId) {
-        return exists(mediaBucket, streamKey(videoId, MASTER)) && exists(mediaBucket, streamKey(videoId, META));
+        return exists(mediaBucket, streamKey(videoId, MASTER_M3U8))
+                && exists(mediaBucket, streamKey(videoId, META_JSON));
     }
 
     /** streams/{videoId}/meta.json, as text. */
     String meta(UUID videoId) {
-        return s3.getObjectAsBytes(request -> request.bucket(mediaBucket).key(streamKey(videoId, META)))
+        return s3.getObjectAsBytes(request -> request.bucket(mediaBucket).key(streamKey(videoId, META_JSON)))
                 .asString(StandardCharsets.UTF_8);
     }
 

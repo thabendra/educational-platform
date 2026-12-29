@@ -3,7 +3,6 @@ package com.sparta.worker.job;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -21,7 +20,6 @@ import io.micrometer.core.instrument.MeterRegistry;
 import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
-import software.amazon.awssdk.services.sqs.model.ReceiveMessageResponse;
 
 /**
  * The Worker's one consumer of sparta-jobs (WRK-01): one message at a time (batch size 1, concurrency 1), acknowledged
@@ -36,14 +34,19 @@ import software.amazon.awssdk.services.sqs.model.ReceiveMessageResponse;
  *        interrupted  → visibility 0 (the pod stops; another pod starts the job again)
  * </pre>
  *
- * Stopping (scale-in, rollout) stops receiving, interrupts the running job and waits for its release, at most
- * {@code stopTimeout}: within the pod's grace period.
+ * Stopping (scale-in, rollout) takes no new job and interrupts the running one, which lets its message go. A long
+ * poll in flight is not cancelled but waited for, and whatever it got is let go at once (visibility 0): cancelling
+ * only stops waiting for SQS's answer, and the receive could still take a job and hide it for the whole visibility
+ * timeout (900 s) with no pod left to let it go. So stopping takes at most the poll's wait plus a few seconds: 20 + 4 s,
+ * which with the 5 s preStop sleep stays within the pod's 30 s termination grace period.
  */
 public final class JobPoller implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(JobPoller.class);
     static final String HEARTBEATS = "worker.heartbeats";
-    private static final Duration WAIT_TIME = Duration.ofSeconds(20);             // events.yaml receiveMessageWaitTime
+    /** events.yaml receiveMessageWaitTime: the long poll's wait. */
+    public static final Duration WAIT_TIME = Duration.ofSeconds(20);
+    private static final Duration STOP_MARGIN = Duration.ofSeconds(4);
     private static final Duration RETRY_PAUSE = Duration.ofSeconds(1);
     private static final Duration WRONG_SETTINGS_PAUSE = Duration.ofMinutes(1);
     private static final long WARN_EVERY_NANOS = Duration.ofMinutes(1).toNanos();
@@ -53,30 +56,29 @@ public final class JobPoller implements SmartLifecycle {
     private final Visibility visibility;
     private final JobHandler handler;
     private final Duration heartbeatEvery;
-    private final Duration stopTimeout;
-    private final Counter heartbeats;
+    private final Duration waitTime;
+    private final Counter heartbeatCounter;
     private final ScheduledExecutorService scheduler;
 
     private volatile boolean running;
     private volatile Thread loop;
-    private volatile CompletableFuture<ReceiveMessageResponse> receiving;
     private final CountDownLatch stopSignal = new CountDownLatch(1);
     private Duration hideFor;
     private long warnedAt = System.nanoTime() - WARN_EVERY_NANOS;
 
     /**
      * @param heartbeatEvery worker.visibility-heartbeat-sec; must be shorter than the queue's visibility timeout
-     * @param stopTimeout    how long {@link #stop()} waits for the running job to let its message go
+     * @param waitTime       the long poll's wait: {@link #WAIT_TIME}, shorter in tests
      */
     public JobPoller(SqsAsyncClient sqs, String queueUrl, JobHandler handler, Duration heartbeatEvery,
-            Duration stopTimeout, MeterRegistry meters) {
+            Duration waitTime, MeterRegistry meters) {
         this.sqs = sqs;
         this.queueUrl = queueUrl;
         this.visibility = new Visibility(sqs, queueUrl);
         this.handler = handler;
         this.heartbeatEvery = heartbeatEvery;
-        this.stopTimeout = stopTimeout;
-        this.heartbeats = Counter.builder(HEARTBEATS).description("Visibility extended while a job runs")
+        this.waitTime = waitTime;
+        this.heartbeatCounter = Counter.builder(HEARTBEATS).description("Visibility extended while a job runs")
                 .register(meters);
         this.scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon()
                 .name("worker-heartbeat").factory());
@@ -101,7 +103,12 @@ public final class JobPoller implements SmartLifecycle {
                     continue;
                 }
                 for (Message message : receive()) {
-                    run(message, hide);
+                    if (running) {
+                        run(message, hide);
+                    } else {
+                        // Got by the last poll, while stopping.
+                        uninterrupted(() -> visibility.release(message.receiptHandle()));
+                    }
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -139,20 +146,19 @@ public final class JobPoller implements SmartLifecycle {
 
     private List<Message> receive() throws InterruptedException {
         try {
-            receiving = sqs.receiveMessage(request -> request.queueUrl(queueUrl)
+            // join() ignores an interrupt: a stop waits for SQS's answer (see the class comment).
+            return sqs.receiveMessage(request -> request.queueUrl(queueUrl)
                     .maxNumberOfMessages(1)
-                    .waitTimeSeconds((int) WAIT_TIME.toSeconds())
-                    .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT));
-            return receiving.join().messages();
+                    .waitTimeSeconds((int) waitTime.toSeconds())
+                    .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT))
+                    .join().messages();
         } catch (RuntimeException e) {
             if (!running) {
-                return List.of();                                // the long poll was cancelled by stop()
+                return List.of();
             }
             warnNowAndThen("worker.receive_failed", e);
             stopSignal.await(RETRY_PAUSE.toMillis(), TimeUnit.MILLISECONDS);
             return List.of();
-        } finally {
-            receiving = null;
         }
     }
 
@@ -171,7 +177,7 @@ public final class JobPoller implements SmartLifecycle {
         String receipt = message.receiptHandle();
         boolean over = false;
         boolean stopping = false;
-        Visibility.Heartbeat beat = visibility.heartbeat(receipt, heartbeatEvery, hide, scheduler, heartbeats);
+        Visibility.Heartbeat beat = visibility.heartbeat(receipt, heartbeatEvery, hide, scheduler, heartbeatCounter);
         try {
             handler.handle(new JobHandler.Job(job, receiveCount, message.messageId()));
             over = true;
@@ -185,14 +191,29 @@ public final class JobPoller implements SmartLifecycle {
             beat.close();                                        // before a release, which it must never undo
         }
         if (over) {
-            delete(receipt, job);
+            uninterrupted(() -> delete(receipt, job));
         } else {
-            visibility.release(receipt);
+            uninterrupted(() -> visibility.release(receipt));
         }
         if (stopping) {
             log.atInfo().addKeyValue("event", "job.released").addKeyValue("jobId", job.jobId())
                     .log("job.released: the pod stops; the job starts again elsewhere");
             throw new InterruptedException("stopping");
+        }
+    }
+
+    /**
+     * Runs an SQS call with the thread's interrupt set aside: the SDK refuses to start a request on an interrupted
+     * thread, and a stop interrupts this one; a message must still be let go or deleted then.
+     */
+    private static void uninterrupted(Runnable call) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            call.run();
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -223,7 +244,10 @@ public final class JobPoller implements SmartLifecycle {
         }
     }
 
-    /** Stops receiving, interrupts the running job and waits up to the stop timeout for its message to be let go. */
+    /**
+     * Takes no new job, interrupts the running one and waits for the loop to end: the job's message, or one the last
+     * poll got, let go. At most the poll's wait plus {@link #STOP_MARGIN}.
+     */
     @Override
     public void stop() {
         Thread polling;
@@ -235,13 +259,9 @@ public final class JobPoller implements SmartLifecycle {
             polling = loop;
         }
         stopSignal.countDown();
-        CompletableFuture<ReceiveMessageResponse> inFlight = receiving;
-        if (inFlight != null) {
-            inFlight.cancel(true);
-        }
         polling.interrupt();
         try {
-            if (!polling.join(stopTimeout)) {
+            if (!polling.join(waitTime.plus(STOP_MARGIN))) {
                 log.atWarn().addKeyValue("event", "worker.stop_timeout")
                         .log("worker.stop_timeout: the job's message comes back after the visibility timeout");
             }

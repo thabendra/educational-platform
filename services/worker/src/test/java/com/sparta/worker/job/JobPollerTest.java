@@ -46,7 +46,8 @@ class JobPollerTest {
 
     static SqsAsyncClient sqs;
     static final AtomicInteger QUEUES = new AtomicInteger();
-    static final Duration STOP_TIMEOUT = Duration.ofSeconds(10);
+    /** The long poll's wait in these tests (20 s on AWS): a stop waits for it. */
+    static final Duration WAIT = Duration.ofSeconds(1);
 
     final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     final List<JobPoller> pollers = new ArrayList<>();
@@ -80,7 +81,7 @@ class JobPollerTest {
         JobPoller poller = new JobPoller(sqs, queueUrl, job -> {
             seen.add(job);
             handler.handle(job);
-        }, heartbeat, STOP_TIMEOUT, meters);
+        }, heartbeat, WAIT, meters);
         pollers.add(poller);
         poller.start();
         return poller;
@@ -205,7 +206,7 @@ class JobPollerTest {
         Thread.sleep(5_000);                                 // received about twice: never handled, never deleted
         poller.stop();
         assertThat(seen).isEmpty();
-        await().atMost(5, TimeUnit.SECONDS).until(() -> !otherPodReceives(queue, 1).isEmpty());
+        await().atMost(10, TimeUnit.SECONDS).until(() -> !otherPodReceives(queue, 1).isEmpty());
         assertThat(onQueue(queue)).isEqualTo(1);
     }
 
@@ -224,15 +225,41 @@ class JobPollerTest {
     }
 
     @Test
-    void stopWhileWaitingForAMessageIsQuick() {
+    void stopWhileWaitingForAMessageEndsWithTheLongPoll() {
         JobPoller poller = poller(queue(30), job -> { }, Duration.ofSeconds(10));
         await().pollDelay(Duration.ofSeconds(1)).atMost(5, TimeUnit.SECONDS).until(poller::isRunning);
 
         long stopping = System.nanoTime();
         poller.stop();
-        assertThat(Duration.ofNanos(System.nanoTime() - stopping)).isLessThan(Duration.ofSeconds(3));
+        assertThat(Duration.ofNanos(System.nanoTime() - stopping)).isLessThan(WAIT.plusSeconds(4));
         poller.stop();                                       // twice is harmless
         assertThat(poller.isRunning()).isFalse();
+    }
+
+    @Test
+    void aJobTheLastLongPollGetsWhileStoppingIsLetGoAtOnce() throws Exception {
+        // A long poll of 5 s is in flight when the pod stops; a job arrives during it. Cancelling would leave SQS to
+        // hand it to a receive no one reads and hide it for the queue's 60 s: the poller waits and lets it go.
+        String queue = queue(60);
+        JobPoller poller = new JobPoller(sqs, queue, seen::add, Duration.ofSeconds(10), Duration.ofSeconds(5), meters);
+        pollers.add(poller);
+        poller.start();
+        Thread.sleep(1_500);                                 // the first long poll is waiting
+
+        Thread stopping = Thread.ofPlatform().start(poller::stop);
+        await().atMost(2, TimeUnit.SECONDS).until(() -> !poller.isRunning());
+        Thread.sleep(300);
+        UUID video = sendJob(queue);
+        stopping.join(Duration.ofSeconds(15));
+
+        assertThat(stopping.isAlive()).isFalse();
+        assertThat(seen).as("no job starts while stopping").isEmpty();
+        List<Message> back = otherPodReceives(queue, 2);     // well before the 60 s visibility timeout
+        assertThat(back).singleElement().satisfies(message -> {
+            assertThat(message.body()).contains(video.toString());
+            assertThat(message.attributes().get(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT))
+                    .as("received by the stopping poller, then let go").isEqualTo("2");
+        });
     }
 
     @Test

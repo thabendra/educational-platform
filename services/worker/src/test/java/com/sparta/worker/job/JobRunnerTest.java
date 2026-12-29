@@ -141,9 +141,9 @@ class JobRunnerTest {
 
     /** What WRK-05 writes last: meta.json and the master manifest. */
     static void writeMarker(UUID videoId) {
-        s3.putObject(request -> request.bucket(MEDIA).key(MediaStore.streamKey(videoId, MediaStore.META)),
+        s3.putObject(request -> request.bucket(MEDIA).key(MediaStore.streamKey(videoId, MediaStore.META_JSON)),
                 RequestBody.fromString(meta(videoId)));
-        s3.putObject(request -> request.bucket(MEDIA).key(MediaStore.streamKey(videoId, MediaStore.MASTER)),
+        s3.putObject(request -> request.bucket(MEDIA).key(MediaStore.streamKey(videoId, MediaStore.MASTER_M3U8)),
                 RequestBody.fromString("#EXTM3U\n"));
     }
 
@@ -240,7 +240,7 @@ class JobRunnerTest {
     void halfAMarkerIsAnUnfinishedJobDoneAgain() throws Exception {
         UUID video = UUID.randomUUID();
         byte[] raw = putRaw(video, 1024);
-        s3.putObject(request -> request.bucket(MEDIA).key(MediaStore.streamKey(video, MediaStore.META)),
+        s3.putObject(request -> request.bucket(MEDIA).key(MediaStore.streamKey(video, MediaStore.META_JSON)),
                 RequestBody.fromString(meta(video)));                  // meta.json without master.m3u8
 
         runner(encodes(raw)).handle(received(job(video), 2));
@@ -354,7 +354,7 @@ class JobRunnerTest {
     }
 
     void consume(String queueUrl, JobRunner runner) {
-        JobPoller poller = new JobPoller(sqs, queueUrl, runner, Duration.ofSeconds(10), Duration.ofSeconds(5),
+        JobPoller poller = new JobPoller(sqs, queueUrl, runner, Duration.ofSeconds(10), Duration.ofSeconds(1),
                 meters);
         pollers.add(poller);
         poller.start();
