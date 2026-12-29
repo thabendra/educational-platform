@@ -10,7 +10,8 @@ check tokens without calling it (§8.5).
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
-  code), ACC-06 (login and lockout), ACC-07 (logout).
+  code), ACC-06 (login and lockout), ACC-07 (logout),
+  ACC-11 (profile view and edit).
 
 ## How to run it locally
 
@@ -40,7 +41,8 @@ resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMA
 of the code emails: without it Account does not start. Sessions (ACC-02) read `sparta.account.session.*`:
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
 reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
-`login.lock-sec` (900). The
+`login.lock-sec` (900). The profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
+sign-up. The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -54,11 +56,13 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
   (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
   `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); gRPC `AccountSyncService/ListAccountsForSync`
-  (ACC-04, `contracts/proto/sparta/account/v1/account.proto`).
+  (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
+  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`). The other AccountService methods answer
+  UNIMPLEMENTED until their specs are built.
 - Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07, `contracts/proto/sparta/video/v1/video.proto`), with
   caller account's policy in `contracts/proto/client-policies.yaml` (1 s, 2 tries, the breaker of video, fail open),
   through `libs/platform-grpc-client`.
-- Sends: `account.created` (ACC-04, `contracts/asyncapi/events.yaml`) through the outbox (`libs/platform-outbox`) to
+- Sends: `account.created` (ACC-04) and `account.renamed` (ACC-11), `contracts/asyncapi/events.yaml`, through the outbox (`libs/platform-outbox`) to
   the SNS topic `sparta-account-events`.
 - Uses: its PostgreSQL (`users`, `outbox`), its own Redis (pending sign-ups, codes, username holds, sessions and
   login lockouts: the Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
@@ -181,6 +185,37 @@ POST /v1/auth/logout {refreshToken}        POST /v1/auth/logout-all
 - Account Redis down → 503 SERVICE_UNAVAILABLE.
 - Metric `account_logout_total{kind=one|all, result=ok|upload_in_progress}`; log `logout` INFO (userId, kind,
   ended). Never the refresh token.
+
+## Profile (ACC-11)
+
+```
+GraphQL (@auth checks the role first) ─ gRPC + x-user-id, x-user-role ─▶ AccountService
+  Callers (grpc/Callers): no user, no role or a role of no contract → UNAUTHENTICATED;
+                          a role the method doesn't allow → FORBIDDEN (PERMISSION_DENIED)   (NFR-SE-04)
+  GetMe (any role): the caller's own ACTIVE row, else UNAUTHENTICATED (a token outlives its account ≤ 60 s)
+     CUSTOMER username, firstName, lastName · VENDOR vendorName, mustAcceptContentRights · SUPER_ADMIN none
+     + id, role (the row's), email (the user's own)
+  UpdateProfile (CUSTOMER) {firstName, lastName, username}
+     CON-04 text rules (TextNormalizer: gRPC strings come untrimmed, "" when unset), then FR-PF-02
+     nothing changed → Me, no write, no event
+     a new username held by a pending sign-up (username:{lower}) → USERNAME_TAKEN; capitals only: no check
+     one transaction: UPDATE users … version + 1 … RETURNING version   (no version check: the last save wins)
+                      + outbox account.renamed {userId, username, firstName, lastName, vendorName: null, role},
+                        aggregateVersion = that version
+     users_username_uk → USERNAME_TAKEN; the old username is free at once
+     → Me, read again
+```
+
+- Copies elsewhere (Video, Chat, Engagement) keep only an account.renamed newer than theirs (PLT-06), so two quick
+  renames end on the second.
+- Errors: FIELD_INVALID (naming the field), USERNAME_TAKEN, FORBIDDEN, UNAUTHENTICATED. A database that is down
+  (connections refused) is UNAVAILABLE within the connect timeout (2 s).
+- A database that hangs with its connections open is ended by the caller's deadline (GraphQL's 2 s) long before the
+  platform's socket backstop (63 s, PLT-01). The save isn't stopped by that: once the database answers, it goes
+  through whole (row and event); saving the same values again changes nothing.
+- Metric `account_profile_updated_total{renamed=true|false}` (true: the username changed; an unchanged save counts
+  nothing); log `profile.updated` INFO (userId, usernameChanged). Never names or email.
+- No smoke check: AccountService is gRPC behind GraphQL; GraphQL's smoke checks (BFF-06) cover it end to end.
 
 ## Owner
 
