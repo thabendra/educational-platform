@@ -176,6 +176,47 @@ class SessionServiceTest {
         assertThat(counted("suspended")).isEqualTo(1);
     }
 
+    // ── the password change backstop (ACC-10, FR-FP-06) ──────────────────────
+
+    @Test
+    void aSessionMadeBeforeThePasswordChangedEndsAtItsNextRefresh() {
+        Tokens tokens = sessions.create(user, Role.CUSTOMER, true);   // Remember me too (ACC-10 AC-2)
+        clock.advance(60);
+        changedAt(clock.instant());
+
+        assertThat(codeOf(() -> sessions.refresh(tokens.refreshToken(), true)))
+                .isEqualTo(ErrorCode.SESSION_EXPIRED);
+
+        assertThat(redis.keys("session:*")).isEmpty();
+        assertThat(redis.keys("rt:*")).isEmpty();
+        assertThat(counted("password_changed")).isEqualTo(1);
+    }
+
+    @Test
+    void aSessionMadeAfterOrInTheSameMillisecondAsTheChangeGoesOn() {
+        changedAt(clock.instant());   // the reset's own new session is made right after, on the same clock
+        Tokens sameMoment = sessions.create(user, Role.CUSTOMER, false);
+        clock.advance(1);
+        Tokens later = sessions.create(user, Role.CUSTOMER, false);
+
+        assertThat(sessions.refresh(sameMoment.refreshToken(), true).refreshToken()).hasSize(43);
+        assertThat(sessions.refresh(later.refreshToken(), true).refreshToken()).hasSize(43);
+        assertThat(counted("password_changed")).isZero();
+    }
+
+    @Test
+    void aPasswordNeverChangedEndsNothing() {
+        Tokens tokens = sessions.create(user, Role.CUSTOMER, false);
+        clock.advance(60);
+        when(users.read(user)).thenReturn(Optional.of(new StatusAndRole(UserStatus.ACTIVE, Role.CUSTOMER, null)));
+
+        assertThat(sessions.refresh(tokens.refreshToken(), true).refreshToken()).hasSize(43);
+    }
+
+    void changedAt(Instant changed) {
+        when(users.read(user)).thenReturn(Optional.of(new StatusAndRole(UserStatus.ACTIVE, Role.CUSTOMER, changed)));
+    }
+
     @Test
     void aChangedRoleGoesIntoTheNewAccessToken() {   // AC-6
         Tokens tokens = sessions.create(user, Role.CUSTOMER, false);

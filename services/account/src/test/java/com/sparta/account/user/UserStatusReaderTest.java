@@ -72,6 +72,21 @@ class UserStatusReaderTest {
     }
 
     @Test
+    void readsWhenThePasswordLastChangedOrNullForNever() {   // ACC-10's backstop for refresh
+        UUID id = Ids.newId();
+        sql.update("INSERT INTO users (id, role, status, email, vendor_name, password_hash) "
+                + "VALUES (?, 'VENDOR', 'ACTIVE', ?, ?, ?)", id, "changed@example.test", "Changed",
+                "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA");
+        assertThat(reader.read(id)).hasValueSatisfying(user -> assertThat(user.passwordChangedAt()).isNull());
+
+        java.time.Instant changed = java.time.Instant.parse("2026-12-29T10:00:00.123Z");
+        sql.update("UPDATE users SET password_changed_at = ?, version = version + 1 WHERE id = ?",
+                java.sql.Timestamp.from(changed), id);
+
+        assertThat(reader.read(id)).contains(new StatusAndRole(UserStatus.ACTIVE, Role.VENDOR, changed));
+    }
+
+    @Test
     void noRowIsEmpty() {
         assertThat(reader.read(UUID.randomUUID())).isEmpty();
     }

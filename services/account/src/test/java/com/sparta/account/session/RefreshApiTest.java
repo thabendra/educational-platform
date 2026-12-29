@@ -185,6 +185,20 @@ class RefreshApiTest {
 
     @Test
     @ApiTest("refresh")
+    void aSessionMadeBeforeAPasswordChangeIs401AndDeleted() {   // ACC-10's backstop (FR-FP-06), e.g. a phone
+        UUID user = user(Role.CUSTOMER, "ACTIVE");
+        Tokens phone = sessions.create(user, Role.CUSTOMER, true);
+        sql.update("UPDATE users SET password_changed_at = now() + interval '1 second', version = version + 1 "
+                + "WHERE id = ?", user);   // a reset whose Redis clean-up was missed
+
+        assertError(refresh(phone.refreshToken(), true), 401, "SESSION_EXPIRED", null);
+
+        assertThat(redis.keys("session:*")).isEmpty();
+        assertThat(redis.keys("rt:*")).isEmpty();
+    }
+
+    @Test
+    @ApiTest("refresh")
     void ac6_aChangedRoleIsInTheNewAccessToken() throws Exception {
         UUID user = user(Role.CUSTOMER, "ACTIVE");
         Tokens tokens = sessions.create(user, Role.CUSTOMER, false);
