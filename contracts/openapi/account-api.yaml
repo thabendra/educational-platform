@@ -154,9 +154,10 @@ paths:
       x-error-codes:
         "400": [FIELD_INVALID, CODE_INVALID, CODE_EXPIRED]
         "404": [SIGNUP_NOT_FOUND]
-        "409": [EMAIL_ALREADY_REGISTERED]
+        "409": [EMAIL_ALREADY_REGISTERED, USERNAME_TAKEN]
         "410": [SIGNUP_REPLACED]
         "429": [RATE_LIMITED]
+        "503": [SERVICE_UNAVAILABLE]
       parameters:
         - $ref: '#/components/parameters/SignupId'
         - $ref: './common.yaml#/components/parameters/RequestId'
@@ -206,7 +207,7 @@ paths:
               $ref: ./common.yaml#/components/headers/Content-Security-Policy
         "404": {$ref: './common.yaml#/components/responses/NotFound'}
         "409":
-          description: EMAIL_ALREADY_REGISTERED — the email became an account meanwhile (FR-SU-13). Pending data is cleared.
+          description: EMAIL_ALREADY_REGISTERED or USERNAME_TAKEN — the email or the username became an account meanwhile (FR-SU-13). Pending data is cleared.
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}
@@ -242,6 +243,24 @@ paths:
             Content-Security-Policy:
               $ref: ./common.yaml#/components/headers/Content-Security-Policy
         "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis or the database is down or too slow; nothing is created. After a right code the code is used up, and the person asks for a new one (ACC-04).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
         '504':
           $ref: ./common.yaml#/components/responses/GatewayTimeout
         '413':
@@ -385,6 +404,7 @@ paths:
         "401": [INVALID_CREDENTIALS]
         "403": [ACCOUNT_SUSPENDED]
         "429": [ACCOUNT_LOCKED, RATE_LIMITED]
+        "503": [SERVICE_UNAVAILABLE]
       parameters:
         - $ref: './common.yaml#/components/parameters/RequestId'
       requestBody:
@@ -468,6 +488,24 @@ paths:
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis or the database is down or too slow, so the lockout can't be checked; no one is logged in without it (ACC-06).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
         '504':
           $ref: ./common.yaml#/components/responses/GatewayTimeout
         '413':
@@ -593,8 +631,10 @@ paths:
         so the refresh token says which session to end. Refused while an upload is running (FR-UP-20).
       x-requirements: [FR-LI-10, FR-LI-12, FR-UP-20, NFR-SE-16]
       x-error-codes:
+        "400": [FIELD_INVALID]
         "401": [UNAUTHENTICATED]
         "409": [UPLOAD_IN_PROGRESS]
+        "503": [SERVICE_UNAVAILABLE]
       security: [bearerAuth: []]
       parameters:
         - $ref: './common.yaml#/components/parameters/RequestId'
@@ -605,9 +645,28 @@ paths:
             schema: {$ref: '#/components/schemas/RefreshRequestNoActive'}
       responses:
         "204": {description: Logged out. Safe to repeat., headers: {X-Request-Id: {$ref: ./common.yaml#/components/headers/X-Request-Id}, Cache-Control: {$ref: ./common.yaml#/components/headers/Cache-Control}, Strict-Transport-Security: {$ref: ./common.yaml#/components/headers/Strict-Transport-Security}, X-Content-Type-Options: {$ref: ./common.yaml#/components/headers/X-Content-Type-Options}, Referrer-Policy: {$ref: ./common.yaml#/components/headers/Referrer-Policy}, Content-Security-Policy: {$ref: ./common.yaml#/components/headers/Content-Security-Policy}}}
+        "400": {$ref: './common.yaml#/components/responses/BadRequest'}
         "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
         "409":
           description: UPLOAD_IN_PROGRESS ("You can't log out while a video is uploading.").
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis is down or too slow, so the session can't be ended; the web app tries again (ACC-07).
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}
@@ -641,6 +700,7 @@ paths:
       x-error-codes:
         "401": [UNAUTHENTICATED]
         "409": [UPLOAD_IN_PROGRESS]
+        "503": [SERVICE_UNAVAILABLE]
       security: [bearerAuth: []]
       parameters:
         - $ref: './common.yaml#/components/parameters/RequestId'
@@ -649,6 +709,24 @@ paths:
         "401": {$ref: './common.yaml#/components/responses/Unauthenticated'}
         "409":
           description: UPLOAD_IN_PROGRESS.
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis is down or too slow, so the sessions can't be ended; the web app tries again (ACC-07).
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}

@@ -2,6 +2,7 @@ package com.sparta.account.password;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Arrays;
 import java.util.Base64;
 
 import org.junit.jupiter.api.Test;
@@ -56,5 +57,56 @@ class PasswordHasherTest {
     void aMissingOrBrokenHashMatchesNothing() {
         assertThat(hasher.matches("Secret12", null)).isFalse();
         assertThat(hasher.matches("Secret12", "not-a-hash")).isFalse();
+    }
+
+    // ── login (ACC-06) ───────────────────────────────────────────────────────
+
+    @Test
+    void theDummyCheckIsAlwaysFalseAndDoesTheSameArgon2Work() {
+        String real = hasher.hash("Secret12");
+        hasher.matches("warm-up", real);
+        hasher.dummyCheck("warm-up");
+
+        long dummy = median(() -> hasher.dummyCheck("Secret12"));
+        long wrong = median(() -> hasher.matches("Wrong123", real));
+
+        assertThat(hasher.dummyCheck("Secret12")).isFalse();
+        assertThat(hasher.dummyCheck("")).isFalse();
+        assertThat(Math.abs(dummy - wrong)).as("dummy %d ms, wrong password %d ms", dummy, wrong).isLessThan(20);
+    }
+
+    @Test
+    void aHashOfAnotherCostNeedsARehash_oneOfTheCurrentCostDoesNot() {
+        PasswordHasher costlier = new PasswordHasher(TestSignupSettings.with(
+                new AccountSignupProperties.Password(8, 128, new AccountSignupProperties.Argon2(19456, 3, 1)), 50,
+                "^[a-z]+$", TestSignupSettings.CODE));
+        PasswordHasher moreLanes = new PasswordHasher(TestSignupSettings.with(
+                new AccountSignupProperties.Password(8, 128, new AccountSignupProperties.Argon2(19456, 2, 2)), 50,
+                "^[a-z]+$", TestSignupSettings.CODE));
+        String current = hasher.hash("Secret12");
+
+        assertThat(hasher.needsRehash(current)).isFalse();
+        assertThat(costlier.needsRehash(current)).as("iterations raised").isTrue();
+        assertThat(moreLanes.needsRehash(current)).as("lanes changed").isTrue();
+        assertThat(hasher.needsRehash(costlier.hash("Secret12"))).as("lowered too: the settings win").isTrue();
+    }
+
+    @Test
+    void aMissingOrForeignHashIsNeverRehashed() {
+        assertThat(hasher.needsRehash(null)).isFalse();
+        assertThat(hasher.needsRehash("not-a-hash")).isFalse();
+        assertThat(hasher.needsRehash("$2a$10$abcdefghijklmnopqrstuv")).isFalse();   // bcrypt
+        assertThat(hasher.needsRehash("$argon2i$v=19$m=4096,t=3,p=1$c2FsdA$aGFzaA")).isFalse();
+    }
+
+    private static long median(Runnable work) {
+        long[] ms = new long[9];
+        for (int i = 0; i < ms.length; i++) {
+            long start = System.nanoTime();
+            work.run();
+            ms[i] = (System.nanoTime() - start) / 1_000_000;
+        }
+        Arrays.sort(ms);
+        return ms[ms.length / 2];
     }
 }

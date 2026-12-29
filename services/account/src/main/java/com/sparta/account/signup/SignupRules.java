@@ -60,6 +60,16 @@ public class SignupRules {
         }
     }
 
+    /**
+     * The profile's rules (ACC-11, FR-PF-02): the same name and username rules as sign-up, in the form's order. The
+     * texts must already be cleaned by CON-04's rules (empty is null).
+     */
+    public void checkProfile(String firstName, String lastName, String usernameText) {
+        name(firstName, "firstName");
+        name(lastName, "lastName");
+        require(usernameText != null && username.matcher(usernameText).matches(), "username");
+    }
+
     /** The email rule alone (FR-SU-03): also what ACC-06's login and ACC-08's reset need. */
     public static boolean validEmail(String email) {
         return email != null && email.length() <= EMAIL_MAX && EMAIL.matcher(email).matches();

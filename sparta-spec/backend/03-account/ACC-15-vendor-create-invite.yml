@@ -128,7 +128,7 @@ database:
     - {name: action_log, owner_spec: ACC-14, access: insert}
     - {name: outbox, owner_spec: PLT-04, access: insert}
   migrations:
-    - "V7__create_vendor_invites.sql"
+    - "V7__create_vendor_invites.sql (already made in ACC-13, decided 2026-12-29: ACC-13's vendors list reads it first; ACC-15 writes its rows)"
 redis: []
 storage: []
 

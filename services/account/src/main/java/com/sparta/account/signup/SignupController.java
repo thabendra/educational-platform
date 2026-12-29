@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.sparta.account.session.AuthTokens;
 import com.sparta.platform.conventions.Idempotent;
 
 /**
@@ -19,12 +20,23 @@ import com.sparta.platform.conventions.Idempotent;
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class SignupController {
 
+    /** CodeRequest of account-api.yaml. The code is a secret: toString never shows it. */
+    public record CodeRequest(String code) {
+
+        @Override
+        public String toString() {
+            return "CodeRequest[code=<hidden>]";
+        }
+    }
+
     private final SignupService signups;
     private final ResendService resends;
+    private final VerifyService verifies;
 
-    public SignupController(SignupService signups, ResendService resends) {
+    public SignupController(SignupService signups, ResendService resends, VerifyService verifies) {
         this.signups = signups;
         this.resends = resends;
+        this.verifies = verifies;
     }
 
     @PostMapping("/v1/signups")
@@ -39,5 +51,15 @@ public class SignupController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     public CodeSent resendSignupCode(@PathVariable String signupId) {
         return resends.resend(signupId);
+    }
+
+    /**
+     * Creates the customer, logs them in (no Remember me) and sends account.created (ACC-04). Not idempotent: the
+     * code is single use, and a repeat after success is 404 (account-api.yaml).
+     */
+    @PostMapping("/v1/signups/{signupId}/verify")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AuthTokens verifySignup(@PathVariable String signupId, @RequestBody CodeRequest body) {
+        return verifies.verify(signupId, body.code());
     }
 }

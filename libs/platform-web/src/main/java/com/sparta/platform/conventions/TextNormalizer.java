@@ -57,11 +57,13 @@ public final class TextNormalizer extends ValueDeserializer<String> {
     }
 
     /**
-     * The cleaned text, or null when nothing is left.
+     * The cleaned text, or null when nothing is left. Also for text that comes in another way than a REST body, such
+     * as a gRPC request's string fields, which proto3 sends as "" when unset (ACC-11): the same rules everywhere.
      *
+     * @param multiLine whether new lines are kept (as \n); otherwise they are refused like any control character
      * @throws IllegalArgumentException when it holds a refused control character
      */
-    static String normalize(String text, boolean multiLine) {
+    public static String normalize(String text, boolean multiLine) {
         String lines = multiLine ? text.replace("\r\n", "\n").replace('\r', '\n') : text;
         String trimmed = trim(Normalizer.normalize(lines, Normalizer.Form.NFC));
         if (trimmed.isEmpty()) {

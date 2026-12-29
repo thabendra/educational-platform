@@ -7,6 +7,8 @@ import static org.hamcrest.Matchers.equalTo;
 import java.time.Duration;
 
 import com.sparta.account.jwt.TestKeys;
+import com.sparta.account.admin.AccountAdminProperties;
+import com.sparta.account.login.AccountLoginProperties;
 import com.sparta.account.session.AccountSessionProperties;
 import com.sparta.account.signup.AccountSignupProperties;
 import com.sparta.platform.testing.ErrorSchema;
@@ -55,6 +57,12 @@ class AccountApplicationTest {
     AccountSessionProperties sessions;
 
     @Autowired
+    AccountLoginProperties logins;
+
+    @Autowired
+    AccountAdminProperties admin;
+
+    @Autowired
     Environment environment;
 
     @Test
@@ -78,13 +86,23 @@ class AccountApplicationTest {
         assertThat(signup.password().argon2()).isEqualTo(new AccountSignupProperties.Argon2(19456, 2, 1));
         assertThat(signup.name().maxLength()).isEqualTo(50);
         assertThat(signup.username().pattern()).isEqualTo("^[A-Za-z0-9_]{3,30}$");
-        assertThat(signup.code()).isEqualTo(new AccountSignupProperties.Code(6, 600, 60, 5, 5));
+        assertThat(signup.code()).isEqualTo(new AccountSignupProperties.Code(6, 600, 60, 5, 5, 5));
         assertThat(signup.signup()).isEqualTo(new AccountSignupProperties.Signup(24, 600));
     }
 
     @Test
     void theSessionSettingsAreTheCataloguesDefaults() {   // ACC-02: 30 min idle, 30 days Remember me, a 30 s repeat
         assertThat(sessions.session()).isEqualTo(new AccountSessionProperties.Session(1800, 2_592_000, 30));
+    }
+
+    @Test
+    void theLoginSettingsAreTheCataloguesDefaults() {   // ACC-06: 5 failures in a row lock for 15 minutes
+        assertThat(logins.login()).isEqualTo(new AccountLoginProperties.Login(5, 900));
+    }
+
+    @Test
+    void theAdminListSettingIsTheCataloguesDefault() {   // ACC-13: pages of 20
+        assertThat(admin.adminList()).isEqualTo(new AccountAdminProperties.AdminList(20));
     }
 
     @Test

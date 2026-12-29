@@ -158,7 +158,7 @@ class ResendStoreTest {
 
     @Test
     void theLimitsAreTheSettings() {
-        store = storeWith(TestSignupSettings.withCode(new AccountSignupProperties.Code(6, 300, 10, 5, 1)));
+        store = storeWith(TestSignupSettings.withCode(new AccountSignupProperties.Code(6, 300, 10, 5, 1, 5)));
 
         assertThat(resend("hash-1")).isEqualTo(new ResendResult.Sent(1));
         assertThat(ttl(COOLDOWN)).isBetween(1L, 10L);

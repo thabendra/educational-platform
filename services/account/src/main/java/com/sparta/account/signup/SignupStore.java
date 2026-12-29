@@ -38,6 +38,9 @@ public class SignupStore {
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> RESEND_CODE = script("resend_code", List.class);
     private static final RedisScript<Long> UNDO_RESEND = script("undo_resend", Long.class);
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> VERIFY_OTP = script("verify_otp", List.class);
+    private static final RedisScript<Long> END_SIGNUP = script("end_signup", Long.class);
 
     private final StringRedisTemplate redis;
     private final Clock clock;
@@ -61,6 +64,11 @@ public class SignupStore {
         String answer = redis.execute(HOLD_USERNAME, List.of(usernameKey(username), emailKey(email)),
                 signupId.toString(), String.valueOf(signup.usernameHoldSec()));
         return "HELD".equals(answer);
+    }
+
+    /** Whether a pending sign-up holds this username, ignoring capital letters (a profile rename, ACC-11, FR-SU-15). */
+    public boolean usernameHeld(String username) {
+        return Boolean.TRUE.equals(redis.hasKey(usernameKey(username)));
     }
 
     /** Lets the hold go if this sign-up still has it; a newer holder keeps it. */
@@ -151,9 +159,50 @@ public class SignupStore {
         redis.execute(UNDO_RESEND, List.of(signupKey(signupId), cooldownKey(e), countKey(e)));
     }
 
+    // ── verify (ACC-04) ──────────────────────────────────────────────────────
+
+    /**
+     * verify_otp: checks the sign-up and the typed code's hash in one atomic step. A wrong code uses one of
+     * code.wrong-tries, and the last one deletes the code; a right code is deleted too (single use).
+     */
+    public VerifyResult verifyCode(UUID signupId, String codeHash) {
+        List<?> answer = redis.execute(VERIFY_OTP, List.of(signupKey(signupId)), codeHash,
+                String.valueOf(clock.millis()), String.valueOf(code.wrongTries()));
+        if (answer == null || answer.isEmpty()) {
+            throw new IllegalStateException("verify_otp gave no answer");
+        }
+        String result = String.valueOf(answer.get(0));
+        return switch (result) {
+            case "OK" -> verified(signupId, answer);
+            case "WRONG" -> new VerifyResult.Wrong(number(answer));
+            case "EXPIRED" -> new VerifyResult.Expired();
+            case "NOT_FOUND" -> new VerifyResult.NotFound();
+            case "REPLACED" -> new VerifyResult.Replaced();
+            default -> throw new IllegalStateException("verify_otp answered " + result);
+        };
+    }
+
+    /**
+     * end_signup: the sign-up is over (its account exists, or FR-SU-13 refused it). Its hash goes; the email pointer
+     * and the username hold go only while they still point to it.
+     */
+    public void endSignup(UUID signupId, String username, String email) {
+        redis.execute(END_SIGNUP, List.of(signupKey(signupId), emailKey(email), usernameKey(username)),
+                signupId.toString());
+    }
+
+    private static VerifyResult verified(UUID signupId, List<?> answer) {
+        if (answer.size() != 6 || answer.subList(1, 6).contains(null)) {
+            throw new IllegalStateException("verify_otp answered OK without the pending data");
+        }
+        return new VerifyResult.Verified(new PendingSignup(signupId, answer.get(1).toString(),
+                answer.get(2).toString(), answer.get(3).toString(), answer.get(4).toString(),
+                answer.get(5).toString()));
+    }
+
     private static int number(List<?> answer) {
         if (answer.size() != 2) {
-            throw new IllegalStateException("resend_code answered " + answer);
+            throw new IllegalStateException("the script answered " + answer);
         }
         return ((Number) answer.get(1)).intValue();
     }

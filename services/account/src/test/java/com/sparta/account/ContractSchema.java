@@ -37,9 +37,18 @@ public final class ContractSchema {
 
     /** components.schemas.{name} of account-api.yaml. */
     public static ContractSchema of(String name) {
-        JsonNode found = ACCOUNT.path("components").path("schemas").path(name);
-        assertThat(found.isMissingNode()).as("schema " + name + " in account-api.yaml").isFalse();
-        ObjectNode schema = (ObjectNode) inline(found, ACCOUNT);
+        return of(name, ACCOUNT, "account-api.yaml");
+    }
+
+    /** components.schemas.{name} of common.yaml, e.g. AuthTokens (ACC-04). */
+    public static ContractSchema ofCommon(String name) {
+        return of(name, COMMON, "common.yaml");
+    }
+
+    private static ContractSchema of(String name, JsonNode doc, String file) {
+        JsonNode found = doc.path("components").path("schemas").path(name);
+        assertThat(found.isMissingNode()).as("schema " + name + " in " + file).isFalse();
+        ObjectNode schema = (ObjectNode) inline(found, doc);
         schema.put("$schema", "https://json-schema.org/draft/2020-12/schema");
         return new ContractSchema(JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(schema));
     }

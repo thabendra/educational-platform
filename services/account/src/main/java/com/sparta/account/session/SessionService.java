@@ -117,9 +117,14 @@ public class SessionService {
         }
     }
 
-    /** Logout: the session of this refresh token ends; an unknown one changes nothing. */
-    public void endOne(String refreshToken) {
-        store.endOne(RefreshTokens.hash(refreshToken));
+    /**
+     * Logout (ACC-07): the session of this refresh token ends, only when it is this user's. An unknown, ended or
+     * other user's token changes nothing, and the caller can't tell which (the reply is the same).
+     *
+     * @return whether a session ended
+     */
+    public boolean endOne(String refreshToken, UUID userId) {
+        return store.endOneOf(RefreshTokens.hash(refreshToken), userId) > 0;
     }
 
     /** Every session of the user ends (logout everywhere, suspension, removal); access tokens die within 60 s. */

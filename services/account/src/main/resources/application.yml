@@ -9,6 +9,13 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/account}
     username: ${SPRING_DATASOURCE_USERNAME:account_app}
     password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      data-source-properties:
+        # A refused unique index names the key in PostgreSQL's error detail ("Key (lower(email))=(…) already
+        # exists"), and Hibernate logs it: an email in the logs (NFR-PR-07). The driver leaves the detail out of
+        # its messages; the constraint name stays, so the clash is still told apart (EMAIL_ALREADY_REGISTERED,
+        # USERNAME_TAKEN).
+        logServerErrorDetail: false
   # Account Redis (ACC-03): its host and password come from the chart (SPRING_DATA_REDIS_HOST, _PASSWORD). The
   # platform sets the timeouts: a command slower than service.redis-command-timeout-ms fails (503 SERVICE_UNAVAILABLE);
   # opening the connection may take up to service.redis-connect-timeout-ms.

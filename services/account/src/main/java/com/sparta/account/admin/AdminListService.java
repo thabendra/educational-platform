@@ -1,0 +1,150 @@
+package com.sparta.account.admin;
+
+import java.time.Instant;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+
+import com.google.protobuf.Timestamp;
+import com.sparta.account.admin.AccountListQueries.CustomerRow;
+import com.sparta.account.admin.AccountListQueries.Page;
+import com.sparta.account.admin.AccountListQueries.VendorRow;
+import com.sparta.account.user.UserStatus;
+import com.sparta.contracts.account.v1.AccountStatus;
+import com.sparta.contracts.account.v1.Customer;
+import com.sparta.contracts.account.v1.InviteStatus;
+import com.sparta.contracts.account.v1.ListAccountsRequest;
+import com.sparta.contracts.account.v1.ListCustomersResponse;
+import com.sparta.contracts.account.v1.ListVendorsResponse;
+import com.sparta.contracts.account.v1.Vendor;
+import com.sparta.contracts.common.v1.OffsetPageInfo;
+import com.sparta.contracts.common.v1.OffsetPageRequest;
+import com.sparta.platform.conventions.PageArgs;
+import com.sparta.platform.conventions.PageArgs.OffsetPage;
+import com.sparta.platform.core.error.ErrorCode;
+import com.sparta.platform.core.error.SpartaException;
+
+/**
+ * The Super Admin's Customers and Vendors pages (ACC-13, FR-CM-01 to FR-CM-03, FR-VM-01, FR-VM-02, CR-25): the
+ * arguments checked, the reads of {@link AccountListQueries}, the replies of account.proto. The caller's role is
+ * checked before (SUPER_ADMIN, by AccountGrpcService).
+ *
+ * <ul>
+ *   <li>search: {@link SearchText}: CON-04's rules, at most 100 characters; empty is all.</li>
+ *   <li>status: unset is every one but REMOVED. Customers: ACTIVE or SUSPENDED (customers are never INVITED, and
+ *       can't be removed). Vendors: any, REMOVED shows the removed ones (CR-25). Else FIELD_INVALID on status.</li>
+ *   <li>page and pageSize: {@link PageArgs#offset} (page from 1; a size above 100 is 100; below 1 is FIELD_INVALID).
+ *       gRPC sends 0 when unset: page 1, and account.admin-list.page-size (decision D32 a).</li>
+ *   <li>Errors name the GraphQL argument (search, status, page, pageSize, id).</li>
+ * </ul>
+ * Never logged: the search text and emails.
+ */
+@Service
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
+public class AdminListService {
+
+    private static final Set<AccountStatus> CUSTOMER_STATUSES = Set.of(AccountStatus.ACTIVE, AccountStatus.SUSPENDED);
+
+    private final AccountListQueries lists;
+    private final int defaultPageSize;
+
+    public AdminListService(AccountListQueries lists, AccountAdminProperties settings) {
+        this.lists = lists;
+        this.defaultPageSize = settings.adminList().pageSize();
+    }
+
+    /** ListCustomers: newest sign-ups first. */
+    public ListCustomersResponse customers(ListAccountsRequest request) {
+        String search = SearchText.clean(request.getSearch());
+        AccountStatus status = request.getStatus();
+        if (status != AccountStatus.ACCOUNT_STATUS_UNSPECIFIED && !CUSTOMER_STATUSES.contains(status)) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "status");
+        }
+        OffsetPage page = page(request.getPage());
+        Page<CustomerRow> rows = lists.customers(search, status(status), page.page(), page.pageSize());
+        ListCustomersResponse.Builder reply = ListCustomersResponse.newBuilder().setPageInfo(info(page, rows));
+        rows.items().forEach(row -> reply.addItems(customer(row)));
+        return reply.build();
+    }
+
+    /** GetCustomer: profile, status and dates only (FR-CM-03, NFR-PR-04); not a customer or removed is NOT_FOUND. */
+    public Customer customer(String id) {
+        UUID customerId;
+        try {
+            customerId = UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "id");
+        }
+        return customer(lists.customer(customerId).orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND)));
+    }
+
+    /** ListVendors: newest first; the counts are GraphQL's, from Video (BFF-05). */
+    public ListVendorsResponse vendors(ListAccountsRequest request) {
+        String search = SearchText.clean(request.getSearch());
+        if (request.getStatus() == AccountStatus.UNRECOGNIZED) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "status");
+        }
+        OffsetPage page = page(request.getPage());
+        Page<VendorRow> rows = lists.vendors(search, status(request.getStatus()), page.page(), page.pageSize());
+        ListVendorsResponse.Builder reply = ListVendorsResponse.newBuilder().setPageInfo(info(page, rows));
+        rows.items().forEach(row -> reply.addItems(vendor(row)));
+        return reply.build();
+    }
+
+    private OffsetPage page(OffsetPageRequest request) {
+        return PageArgs.offset(request.getPage() == 0 ? null : request.getPage(),
+                request.getPageSize() == 0 ? defaultPageSize : request.getPageSize());
+    }
+
+    private static UserStatus status(AccountStatus status) {
+        return switch (status) {
+            case ACCOUNT_STATUS_UNSPECIFIED -> null;
+            case UNRECOGNIZED -> throw new SpartaException(ErrorCode.FIELD_INVALID, "status");
+            default -> UserStatus.valueOf(status.name());
+        };
+    }
+
+    private static OffsetPageInfo info(OffsetPage page, Page<?> rows) {
+        return OffsetPageInfo.newBuilder().setPage(page.page()).setPageSize(page.pageSize())
+                .setTotalItems((int) Math.min(Integer.MAX_VALUE, rows.totalItems()))
+                .setTotalPages(page.totalPages(rows.totalItems())).build();
+    }
+
+    private static Customer customer(CustomerRow row) {
+        Customer.Builder customer = Customer.newBuilder().setId(row.id().toString()).setFirstName(row.firstName())
+                .setLastName(row.lastName()).setUsername(row.username()).setEmail(row.email())
+                .setStatus(AccountStatus.valueOf(row.status().name())).setSignedUpAt(timestamp(row.signedUpAt()));
+        if (row.lastLoginAt() != null) {
+            customer.setLastLoginAt(timestamp(row.lastLoginAt()));
+        }
+        if (row.suspensionReason() != null) {
+            customer.setSuspensionReason(row.suspensionReason());
+        }
+        if (row.suspendedAt() != null) {
+            customer.setSuspendedAt(timestamp(row.suspendedAt()));
+        }
+        return customer.build();
+    }
+
+    private static Vendor vendor(VendorRow row) {
+        Vendor.Builder vendor = Vendor.newBuilder().setId(row.id().toString()).setVendorName(row.vendorName())
+                .setEmail(row.email()).setStatus(AccountStatus.valueOf(row.status().name()))
+                .setCreatedAt(timestamp(row.createdAt()));
+        if (row.inviteStatus() != null) {
+            vendor.setInviteStatus(InviteStatus.valueOf(row.inviteStatus()));
+        }
+        if (row.suspensionReason() != null) {
+            vendor.setSuspensionReason(row.suspensionReason());
+        }
+        if (row.suspendedAt() != null) {
+            vendor.setSuspendedAt(timestamp(row.suspendedAt()));
+        }
+        return vendor.build();
+    }
+
+    private static Timestamp timestamp(Instant time) {
+        return Timestamp.newBuilder().setSeconds(time.getEpochSecond()).setNanos(time.getNano()).build();
+    }
+}

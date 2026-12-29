@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh, ACC-05 resend).
+# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -187,6 +187,95 @@ if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"SIGNUP_NOT_FOUND"'* ]]; then
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 404 with '\"code\":\"SIGNUP_NOT_FOUND\"'; body: ${BODY:0:300}"
+fi
+
+# 12-14. Verify the code (ACC-04): verify_otp in Account Redis and the error format together. Only wrong codes are
+#        sent, so no account is made on the cluster: one try of this sign-up used, 4 left.
+# post_verify <signupId> <code>: sets STATUS and BODY for POST /v1/signups/<signupId>/verify.
+post_verify() {
+  STATUS="$(curl -sS -m 15 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' -d "{\"code\":\"$2\"}" \
+    -o "$TMP/body" -w '%{http_code}' "$BASE/v1/signups/$1/verify" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+WRONG=000000
+[ "${CODE:-}" = "$WRONG" ] && WRONG=111111
+post_verify "${SIGNUP_ID:-none}" "$WRONG"
+name="a wrong code is 400 CODE_INVALID with triesLeft 4"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"CODE_INVALID"'* && "$BODY" == *'"triesLeft":4'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS for sign-up '${SIGNUP_ID}'; body: ${BODY:0:300}"
+fi
+
+post_verify "${SIGNUP_ID:-none}" "12a456"
+name="a code that is not 6 digits is 400 FIELD_INVALID on code, and uses no try"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"FIELD_INVALID"'* && "$BODY" == *'"field":"code"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 400 FIELD_INVALID on code; body: ${BODY:0:300}"
+fi
+
+post_verify "not-a-signup" "$WRONG"
+name="verify for a sign-up id that is not a UUID is 404 SIGNUP_NOT_FOUND"
+if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"SIGNUP_NOT_FOUND"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 404 with '\"code\":\"SIGNUP_NOT_FOUND\"'; body: ${BODY:0:300}"
+fi
+
+# 15-16. Login (ACC-06): the users table, Argon2id, record_failure in Account Redis and the error format together.
+#        A new unknown email each run, one failure only: no real email is ever counted towards a lock.
+# post_login <body>: sets STATUS and BODY for POST /v1/auth/login.
+post_login() {
+  STATUS="$(curl -sS -m 15 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' -d "$1" -o "$TMP/body" \
+    -w '%{http_code}' "$BASE/v1/auth/login" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+post_login "{\"email\":\"smoke-login-${ID:0:8}@example.test\",\"password\":\"Wrong123\"}"
+name="a login with an unknown email is 401 INVALID_CREDENTIALS"
+if [ "$STATUS" = 401 ] && [[ "$BODY" == *'"code":"INVALID_CREDENTIALS"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 401 with '\"code\":\"INVALID_CREDENTIALS\"'; body: ${BODY:0:300}"
+fi
+
+post_login '{"email":"not-an-email","password":"Wrong123"}'
+name="a login with an email that is not one is 400 FIELD_INVALID on email"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"FIELD_INVALID"'* && "$BODY" == *'"field":"email"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 400 FIELD_INVALID on email; body: ${BODY:0:300}"
+fi
+
+# 17-18. Logout (ACC-07): the caller headers, end_sessions TOKEN_OF in Account Redis and the error format together.
+#        Straight to Account, so the test sends X-User-Id and X-Role as the gateway would. A new user id and a made-up
+#        token: nobody's session is touched. CUSTOMER, so Video (not on kind yet) isn't asked.
+# post_logout <extra curl args...>: sets STATUS and BODY for POST /v1/auth/logout.
+post_logout() {
+  STATUS="$(curl -sS -m 15 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' "$@" -o "$TMP/body"     -w '%{http_code}' "$BASE/v1/auth/logout" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+TOKEN="$(printf 'smoke%038d' 0 | tr 0 A)"   # 43 base64url characters, never issued
+post_logout -d "{\"refreshToken\":\"$TOKEN\"}"
+name="a logout without the gateway's headers is 401 UNAUTHENTICATED"
+if [ "$STATUS" = 401 ] && [[ "$BODY" == *'"code":"UNAUTHENTICATED"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 401 with '\"code\":\"UNAUTHENTICATED\"'; body: ${BODY:0:300}"
+fi
+
+post_logout -H "X-User-Id: $ID" -H 'X-Role: CUSTOMER' -d "{\"refreshToken\":\"$TOKEN\"}"
+name="a logout with a token that is no session is 204 (safe to repeat)"
+if [ "$STATUS" = 204 ]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 204; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }

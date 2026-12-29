@@ -1,0 +1,115 @@
+package com.sparta.account.profile;
+
+import java.util.function.Consumer;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+
+import com.sparta.account.admin.AdminListService;
+import com.sparta.account.grpc.Callers;
+import com.sparta.account.jwt.Role;
+import com.sparta.account.user.User;
+import com.sparta.contracts.account.v1.AccountServiceGrpc;
+import com.sparta.contracts.account.v1.Customer;
+import com.sparta.contracts.account.v1.ListAccountsRequest;
+import com.sparta.contracts.account.v1.ListCustomersResponse;
+import com.sparta.contracts.account.v1.ListVendorsResponse;
+import com.sparta.contracts.account.v1.Me;
+import com.sparta.contracts.account.v1.UpdateProfileRequest;
+import com.sparta.contracts.common.v1.Empty;
+import com.sparta.contracts.common.v1.IdRequest;
+
+import io.grpc.stub.StreamObserver;
+
+/**
+ * AccountService (contracts/proto/sparta/account/v1/account.proto), called by GraphQL only, for the user it acts for
+ * ({@link Callers}). Methods of later specs answer UNIMPLEMENTED until they are built.
+ *
+ * <ul>
+ *   <li>GetMe (ACC-11, GraphQL me and myProfile): any role, only their own data.</li>
+ *   <li>UpdateProfile (ACC-11, GraphQL updateProfile): CUSTOMER only (FORBIDDEN otherwise, NFR-SE-04); FIELD_INVALID,
+ *       USERNAME_TAKEN.</li>
+ *   <li>ListCustomers, GetCustomer, ListVendors (ACC-13, GraphQL customers, customer, vendors): SUPER_ADMIN only;
+ *       FIELD_INVALID, NOT_FOUND ({@link AdminListService}).</li>
+ * </ul>
+ *
+ * <p>Errors are the platform's mapping of SpartaException: UNAUTHENTICATED, PERMISSION_DENIED (FORBIDDEN), and
+ * UNAVAILABLE (SERVICE_UNAVAILABLE) when the database is down.
+ */
+@Service
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
+public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBase {
+
+    private final ProfileService profiles;
+    private final AdminListService admin;
+
+    public AccountGrpcService(ProfileService profiles, AdminListService admin) {
+        this.profiles = profiles;
+        this.admin = admin;
+    }
+
+    @Override
+    public void getMe(Empty request, StreamObserver<Me> reply) {
+        reply.onNext(me(profiles.me(Callers.user())));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void updateProfile(UpdateProfileRequest request, StreamObserver<Me> reply) {
+        User saved = profiles.update(Callers.user(Role.CUSTOMER), request.getFirstName(), request.getLastName(),
+                request.getUsername());
+        reply.onNext(me(saved));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listCustomers(ListAccountsRequest request, StreamObserver<ListCustomersResponse> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.customers(request));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getCustomer(IdRequest request, StreamObserver<Customer> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.customer(request.getId()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listVendors(ListAccountsRequest request, StreamObserver<ListVendorsResponse> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.vendors(request));
+        reply.onCompleted();
+    }
+
+    /**
+     * Me by role (FR-PF-01, FR-PF-06): a customer's username and names; a vendor's channel name and whether the content
+     * rights are still to accept (ACC-22); the Super Admin only the email. The email, always: it is the user's own.
+     */
+    static Me me(User user) {
+        Me.Builder me = Me.newBuilder().setId(user.getId().toString())
+                .setRole(com.sparta.contracts.common.v1.Role.valueOf(user.getRole().name()))
+                .setEmail(user.getEmail());
+        switch (user.getRole()) {
+            case CUSTOMER -> {
+                set(user.getUsername(), me::setUsername);
+                set(user.getFirstName(), me::setFirstName);
+                set(user.getLastName(), me::setLastName);
+            }
+            case VENDOR -> {
+                set(user.getVendorName(), me::setVendorName);
+                me.setMustAcceptContentRights(user.getRightsAcceptedAt() == null);
+            }
+            case SUPER_ADMIN -> { }
+        }
+        return me.build();
+    }
+
+    /** A proto setter refuses null: an unset optional field stays unset. */
+    private static void set(String value, Consumer<String> setter) {
+        if (value != null) {
+            setter.accept(value);
+        }
+    }
+}

@@ -9,7 +9,9 @@ check tokens without calling it (§8.5).
 ## Its specs
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
-  (sessions and refresh), ACC-03 (start sign-up), ACC-05 (resend the code).
+  (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
+  code), ACC-06 (login and lockout), ACC-07 (logout),
+  ACC-11 (profile view and edit), ACC-13 (the Super Admin's Customers and Vendors lists).
 
 ## How to run it locally
 
@@ -38,7 +40,11 @@ The catalogue names each one and its environment variable. Sign-up (ACC-03) read
 resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMAIL_FROM`, the verified SES sender
 of the code emails: without it Account does not start. Sessions (ACC-02) read `sparta.account.session.*`:
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
-reply), and `token.access-ttl-sec` (60 s) for the access tokens.
+reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
+`login.lock-sec` (900). The profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
+sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
+outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
+for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
 Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`,
 `SPRING_DATA_REDIS_PASSWORD`.
@@ -47,9 +53,20 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 
 - Serves: `grpc.health.v1` Health/Check; `GET /.well-known/jwks.json` (ACC-01); `POST /v1/signups` (ACC-03,
   `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
-  `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`).
-- Uses: its PostgreSQL (`users`), its own Redis (pending sign-ups, codes, username holds and sessions: the Lua
-  scripts in `src/main/resources/redis/`) and SES (the code email; LocalStack on kind).
+  `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
+  (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
+  `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); gRPC `AccountSyncService/ListAccountsForSync`
+  (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
+  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ListCustomers`, `GetCustomer` and
+  `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
+  UNIMPLEMENTED until their specs are built.
+- Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07, `contracts/proto/sparta/video/v1/video.proto`), with
+  caller account's policy in `contracts/proto/client-policies.yaml` (1 s, 2 tries, the breaker of video, fail open),
+  through `libs/platform-grpc-client`.
+- Sends: `account.created` (ACC-04) and `account.renamed` (ACC-11), `contracts/asyncapi/events.yaml`, through the outbox (`libs/platform-outbox`) to
+  the SNS topic `sparta-account-events`.
+- Uses: its PostgreSQL (`users`, `outbox`, `vendor_invites`), its own Redis (pending sign-ups, codes, username holds, sessions and
+  login lockouts: the Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
 
 ## Sessions and refresh (ACC-02)
 
@@ -69,7 +86,7 @@ POST /v1/auth/refresh {refreshToken: T1, active}
   suspensions use.
 - Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended}`; `account_sessions_active`, every
   pod's SCAN count of `session:*` each 60 s (take the max). Logs: `session.created` INFO, `session.reuse` WARN.
-- Calls: no other service.
+- Calls: no other service (sessions and refresh).
 
 ## Resend the sign-up code (ACC-05)
 
@@ -87,6 +104,145 @@ POST /v1/signups/{signupId}/resend   (no body, no Idempotency-Key: the 60 s cool
 
 - Metric `account_signup_resend_total{result=ok|not_found|replaced|username_taken|too_soon|limited|email_down}`;
   log `signup.code_resent` INFO (signupId, emailDomain; never the email or the code).
+
+## Verify the code (ACC-04)
+
+```
+POST /v1/signups/{signupId}/verify {code}   (not idempotent: the code works once)
+  code not 6 digits → 400 FIELD_INVALID (no try used; the JSON reader trims, so a pasted code works)
+  not a UUID → 404 SIGNUP_NOT_FOUND
+  verify_otp (one Lua call): no sign-up → 404; replaced → 410 SIGNUP_REPLACED; code over 10 min or used → 400
+     CODE_EXPIRED (no try); wrong → 400 CODE_INVALID (details.triesLeft; at 0 the code is deleted);
+     right → the code is deleted and the pending data comes back
+  one transaction: INSERT users (CUSTOMER, ACTIVE, UUIDv7) + outbox account.created (never the email)
+     users_email_uk / users_username_uk hit → nothing saved, end_signup → 409 EMAIL_ALREADY_REGISTERED / USERNAME_TAKEN
+  end_signup (the hash; the email pointer and the username hold only while they point here), then a session
+     without Remember me (SessionService.create)
+  201 AuthTokens {accessToken, …, refreshToken, …, user, home: CUSTOMER_DASHBOARD}
+```
+
+- After a right code, a down database or Redis is 503 and the code is used up: the person resends (the spec's
+  accepted risk). If only the session fails, the account stays: 503, then a retry is 404 and the web app offers
+  Log in.
+- Metric `account_signup_verified_total{result=ok|wrong|expired|not_found|replaced|taken}`; logs `signup.verified`
+  INFO (userId, signupId) and `signup.taken` INFO (signupId, reason). Never the code, the email or the hash.
+- Setting `account.code.wrong-tries` (5).
+
+### The sync method (ACC-04)
+
+`AccountSyncService/ListAccountsForSync(after_id, page_size)`: the pages the resync jobs of Video, Engagement and
+Chat rebuild their user copies from (PLT-06); the mesh lets only them call it (PLT-11).
+
+- Every account after `after_id` in id order (UUIDv7, so new accounts come after the cursor), removed ones too.
+  Role, status, names, vendor name, version, content rights; never the email or the password hash.
+- `page_size` 0 or less → 500, above 1000 → 1000. `next_after_id` only on a full page; empty means the last page.
+  An `after_id` that is not a UUID → `INVALID_ARGUMENT` FIELD_INVALID.
+
+## Login and lockout (ACC-06)
+
+```
+POST /v1/auth/login {email, password, rememberMe?}   (one login for every role)
+  email rule / password 1–128 characters → 400 FIELD_INVALID (no failure counted)
+  e = lower(trimmed email); lock:{e} → 429 ACCOUNT_LOCKED (details.retryAfterSec, Retry-After), before any hashing
+  the account by lower(email); Argon2id against its hash, or against a dummy hash (no account, no password)
+  wrong password, unknown email, REMOVED or INVITED → record_failure (one Lua call):
+     fail:{e} + 1 (lives 15 min from the first); the 5th in a row → lock:{e} 15 min → 429, else 401
+     INVALID_CREDENTIALS: the same body and the same time for all of them (FR-LI-02)
+  SUSPENDED, only after a right password → 403 ACCOUNT_SUSPENDED (nothing counted)
+  login_ok (one Lua call): fail:{e} and a pending reset (reset:{e} and its reset_id:{…}) go (FR-FP-13)
+  last_login_at = now, version + 1 (no version check); a new hash when the Argon2 cost changed
+  a session: Remember me (30 days) for customers only; a Super Admin login ends the older session
+  200 AuthTokens {…, user, home: CUSTOMER_DASHBOARD | VENDOR_DASHBOARD | CONTENT_RIGHTS | ADMIN_HOME}
+```
+
+- Counted per email, never per user, so an unknown email behaves like a known one; the gateway's 20 logins per
+  minute per IP (GW-03) stops one IP trying many emails. A login never lifts a lock: password reset does (ACC-09).
+- Redis or the database down → 503 SERVICE_UNAVAILABLE: nobody logs in without the lockout check.
+- Settings `account.login.max-failures` (5), `account.login.lock-sec` (900).
+- Metric `account_login_total{result=ok|wrong|locked|suspended}`; logs `login.ok` INFO (userId, role) and
+  `login.locked` WARN (emailHash: the first 16 hex characters of SHA-256 of the lower-case email). Never the email or
+  the password.
+- `LoginStore.recordFailure` is also what change password (ACC-12) counts wrong current passwords with (FR-PF-04).
+
+## Logout (ACC-07)
+
+```
+POST /v1/auth/logout {refreshToken}        POST /v1/auth/logout-all
+  X-User-Id + X-Role (only the gateway sets them, GW-02): missing or bad → 401 UNAUTHENTICATED
+  logout: refreshToken not 43 base64url characters, or no body → 400 FIELD_INVALID
+  X-Role VENDOR only: Video HasActiveUpload(userId)
+     active → 409 UPLOAD_IN_PROGRESS, every session stays (FR-UP-20)
+     slow (1 s), down, breaker open or any error → WARN upload_check.failed_open, go on (FAIL_OPEN)
+  logout:     end_sessions TOKEN_OF (one Lua call): the token's session ends only if it is this user's
+  logout-all: end_sessions ALL: every session of the user
+  204, also for an unknown, ended or other user's token: safe to repeat, and it tells nothing
+```
+
+- The access JWT has no session id (NFR-SE-19), so logout names its session by the refresh token. The refresh token is
+  dead at once; the access token lives up to its 60 s (NFR-SE-16).
+- Another user's token ends nothing, not even its `rt:{hash}` key.
+- Fail open is accepted: if Video is down a vendor may log out during an upload, and the upload still finishes on its
+  own credential (A-12). Video isn't on kind yet, so there every vendor logout fails open.
+- Account Redis down → 503 SERVICE_UNAVAILABLE.
+- Metric `account_logout_total{kind=one|all, result=ok|upload_in_progress}`; log `logout` INFO (userId, kind,
+  ended). Never the refresh token.
+
+## Profile (ACC-11)
+
+```
+GraphQL (@auth checks the role first) ─ gRPC + x-user-id, x-user-role ─▶ AccountService
+  Callers (grpc/Callers): no user, no role or a role of no contract → UNAUTHENTICATED;
+                          a role the method doesn't allow → FORBIDDEN (PERMISSION_DENIED)   (NFR-SE-04)
+  GetMe (any role): the caller's own ACTIVE row, else UNAUTHENTICATED (a token outlives its account ≤ 60 s)
+     CUSTOMER username, firstName, lastName · VENDOR vendorName, mustAcceptContentRights · SUPER_ADMIN none
+     + id, role (the row's), email (the user's own)
+  UpdateProfile (CUSTOMER) {firstName, lastName, username}
+     CON-04 text rules (TextNormalizer: gRPC strings come untrimmed, "" when unset), then FR-PF-02
+     nothing changed → Me, no write, no event
+     a new username held by a pending sign-up (username:{lower}) → USERNAME_TAKEN; capitals only: no check
+     one transaction: UPDATE users … version + 1 … RETURNING version   (no version check: the last save wins)
+                      + outbox account.renamed {userId, username, firstName, lastName, vendorName: null, role},
+                        aggregateVersion = that version
+     users_username_uk → USERNAME_TAKEN; the old username is free at once
+     → Me, read again
+```
+
+- Copies elsewhere (Video, Chat, Engagement) keep only an account.renamed newer than theirs (PLT-06), so two quick
+  renames end on the second.
+- Errors: FIELD_INVALID (naming the field), USERNAME_TAKEN, FORBIDDEN, UNAUTHENTICATED. A database that is down
+  (connections refused) is UNAVAILABLE within the connect timeout (2 s).
+- A database that hangs with its connections open is ended by the caller's deadline (GraphQL's 2 s) long before the
+  platform's socket backstop (63 s, PLT-01). The save isn't stopped by that: once the database answers, it goes
+  through whole (row and event); saving the same values again changes nothing.
+- Metric `account_profile_updated_total{renamed=true|false}` (true: the username changed; an unchanged save counts
+  nothing); log `profile.updated` INFO (userId, usernameChanged). Never names or email.
+- No smoke check: AccountService is gRPC behind GraphQL; GraphQL's smoke checks (BFF-06) cover it end to end.
+
+## Customers and Vendors lists (ACC-13)
+
+```
+GraphQL customers / customer / vendors (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService (SUPER_ADMIN only, again)
+  search   CON-04 rules, ≤ 100 characters; \ % _ match themselves; empty = all
+  status   unset = all but REMOVED · customers ACTIVE | SUSPENDED · vendors any (REMOVED only when asked, CR-25)
+  paging   page from 1; pageSize 1–100 (above 100 is 100); unset = page 1 of admin-list.page-size
+  SELECT the profile and status columns only (NFR-PR-04) … ORDER BY created_at DESC, id DESC LIMIT … OFFSET …
+         + COUNT(*) with the same filter → totalItems, totalPages
+  vendors: + LEFT JOIN LATERAL the latest vendor_invites row → inviteStatus while INVITED:
+           SENT, USED, or EXPIRED (a SENT link past its expires_at)
+  GetCustomer: a customer who isn't removed, else NOT_FOUND
+```
+
+- Search: `lower(column) LIKE lower('%term%') ESCAPE '\'` on the full name, username or email (customers), or the
+  vendor name or email (vendors). The GIN trigram indexes of `V4__users_search_indexes.sql` (`pg_trgm`) are on the
+  same `lower(...)` expressions.
+- `V7__create_vendor_invites.sql` is ACC-15's table, made early here because the Vendors list reads it (decided
+  2026-12-29, noted in both specs). Nothing writes to it until ACC-15. Flyway runs versions out of order, so V3, V5
+  and V6 can still come later.
+- The count and the page are two statements: an account changing between them may make the page differ by one row.
+- Errors: FIELD_INVALID naming the GraphQL argument (search, status, page, pageSize, id), NOT_FOUND, FORBIDDEN,
+  UNAUTHENTICATED. Measured: a page among 10,000 customers well under the 2 s target (NFR-PE-08).
+- The vendors' video counts are GraphQL's, from Video (BFF-05). Never logged: the search text and emails.
+- No smoke check: gRPC behind GraphQL, as for the profile.
 
 ## Owner
 

@@ -1,6 +1,7 @@
 package com.sparta.account.user;
 
 import java.time.Instant;
+import java.util.UUID;
 
 import com.sparta.account.jwt.Role;
 import com.sparta.platform.core.data.BaseEntity;
@@ -65,6 +66,28 @@ public class User extends BaseEntity {
 
     @Column(name = "suspended_at")
     private Instant suspendedAt;
+
+    private User(UUID id, Role role, UserStatus status) {
+        super(id);
+        this.role = role;
+        this.status = status;
+    }
+
+    /**
+     * A new customer from a verified sign-up (ACC-04): always CUSTOMER and ACTIVE (FR-SU-11), the fields as typed.
+     *
+     * @param id a new {@link com.sparta.platform.core.id.Ids#newId()}, also the account.created aggregateId
+     */
+    public static User customer(UUID id, String firstName, String lastName, String username, String email,
+            String passwordHash) {
+        User user = new User(id, Role.CUSTOMER, UserStatus.ACTIVE);
+        user.firstName = firstName;
+        user.lastName = lastName;
+        user.username = username;
+        user.email = email;
+        user.passwordHash = passwordHash;
+        return user;
+    }
 
     @Override
     public String toString() {   // never the email or the password hash (NFR-PR-01)
