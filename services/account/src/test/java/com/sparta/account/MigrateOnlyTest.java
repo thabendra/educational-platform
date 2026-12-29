@@ -14,6 +14,8 @@ import com.sparta.account.login.LoginService;
 import com.sparta.account.login.LoginStore;
 import com.sparta.account.logout.LogoutController;
 import com.sparta.account.logout.LogoutService;
+import com.sparta.account.profile.AccountGrpcService;
+import com.sparta.account.profile.ProfileService;
 import com.sparta.account.signup.AccountCreator;
 import com.sparta.account.signup.CodeEmail;
 import com.sparta.account.signup.SignupController;
@@ -62,6 +64,7 @@ class MigrateOnlyTest {
                     SignupController.class, SignupService.class, ResendService.class, VerifyService.class,
                     AccountCreator.class, LoginStore.class, LoginService.class, LoginController.class,
                     ActiveUploads.class, LogoutService.class, LogoutController.class,
+                    ProfileService.class, AccountGrpcService.class,
                     CodeEmail.class, SignupStore.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,
                     RefreshController.class)) {
