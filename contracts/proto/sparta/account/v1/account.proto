@@ -236,6 +236,9 @@ message Vendor {
   InviteStatus invite_status = 6;   // only while INVITED; a SENT link past its 48 hours is EXPIRED (CR-25)
   optional string suspension_reason = 7;                   // while SUSPENDED (CR-25)
   optional google.protobuf.Timestamp suspended_at = 8;     // while SUSPENDED (CR-25)
+  // Set only in RenameVendor's reply: false when the name was already that (FR-VM-10, GraphQL VendorPayload.changed);
+  // unset in every other reply.
+  optional bool changed = 9;
 }
 
 message ListVendorsResponse {

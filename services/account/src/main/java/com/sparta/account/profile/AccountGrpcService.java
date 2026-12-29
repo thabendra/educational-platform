@@ -26,6 +26,7 @@ import com.sparta.contracts.account.v1.ListCustomersResponse;
 import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
 import com.sparta.contracts.account.v1.ReactivateAccountRequest;
+import com.sparta.contracts.account.v1.RenameVendorRequest;
 import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
 import com.sparta.contracts.account.v1.Vendor;
@@ -46,6 +47,8 @@ import io.grpc.stub.StreamObserver;
  *   <li>ChangePassword (ACC-12, GraphQL changePassword): any role, their own password; FIELD_INVALID,
  *       PASSWORD_MISMATCH, INVALID_CURRENT_PASSWORD, ACCOUNT_LOCKED, PASSWORD_SAME_AS_CURRENT, UPLOAD_IN_PROGRESS
  *       ({@link PasswordChangeService}).</li>
+ *   <li>RenameVendor (ACC-16, GraphQL renameVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND, VENDOR_NAME_TAKEN;
+ *       the reply's changed is false for the same name ({@link VendorService}).</li>
  *   <li>CreateVendor, ResendVendorInvite (ACC-15, GraphQL createVendor, resendVendorInvite): SUPER_ADMIN only;
  *       CreateVendor is idempotent by its idempotency_key, kept in Account Redis (decision D58 a); the link is emailed
  *       at once ({@link VendorService}).</li>
@@ -113,6 +116,13 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     @Idempotent(scope = "account.createVendor", store = Idempotent.Store.REDIS)
     public void createVendor(CreateVendorRequest request, StreamObserver<Vendor> reply) {
         reply.onNext(vendors.create(Callers.user(Role.SUPER_ADMIN), request.getVendorName(), request.getEmail()));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: the same name again gives changed false and writes nothing (FR-VM-10). */
+    @Override
+    public void renameVendor(RenameVendorRequest request, StreamObserver<Vendor> reply) {
+        reply.onNext(vendors.rename(Callers.user(Role.SUPER_ADMIN), request.getAccountId(), request.getNewName()));
         reply.onCompleted();
     }
 

@@ -51,8 +51,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class AccountStatusService {
 
-    /** account_admin_actions_total{action=suspend|reactivate}: real changes only. */
-    static final String METRIC = "account.admin.actions";
+    /** account_admin_actions_total{action=suspend|reactivate|rename}: real changes only (rename: ACC-16). */
+    public static final String METRIC = "account.admin.actions";
 
     static final String SUSPENDED_EMAIL = "email:account_suspended";
     static final String REACTIVATED_EMAIL = "email:account_reactivated";

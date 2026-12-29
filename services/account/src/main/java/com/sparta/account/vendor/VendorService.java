@@ -18,8 +18,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.google.protobuf.Timestamp;
+import com.sparta.account.admin.AccountStatusService;
 import com.sparta.account.admin.ActionLog;
 import com.sparta.account.admin.ActionLog.Action;
+import com.sparta.account.admin.AdminListService;
 import com.sparta.account.grpc.Callers.Caller;
 import com.sparta.account.jwt.Role;
 import com.sparta.account.session.RefreshTokens;
@@ -33,6 +35,7 @@ import com.sparta.contracts.account.v1.AccountStatus;
 import com.sparta.contracts.account.v1.InviteStatus;
 import com.sparta.contracts.account.v1.Vendor;
 import com.sparta.contracts.events.AccountCreated;
+import com.sparta.contracts.events.AccountRenamed;
 import com.sparta.contracts.events.EventTypes;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
@@ -42,8 +45,9 @@ import com.sparta.platform.outbox.Outbox;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * Create a vendor and (re)send their set-password link (ACC-15, FR-VM-03, FR-VM-10, CR-12). The caller is the Super
- * Admin (checked by the gRPC method; CreateVendor's idempotency too, decision D58 a).
+ * Create a vendor and (re)send their set-password link (ACC-15, FR-VM-03, FR-VM-10, CR-12), and rename them (ACC-16,
+ * FR-VM-04, decision D65 a). The caller is the Super Admin (checked by the gRPC method; CreateVendor's idempotency
+ * too, decision D58 a).
  *
  * <ol>
  *   <li>Create: the channel name trimmed, 2 to 50 characters, no control characters; the email by FR-SU-03, kept in
@@ -54,6 +58,10 @@ import io.micrometer.core.instrument.MeterRegistry;
  *   <li>After the commit the email goes out at once (decision D59 a: SES directly, never through the outbox). If it
  *       fails, the link expires at once and the reply is EMAIL_UNAVAILABLE with details.vendorId: the vendor exists,
  *       and the admin resends (AC-3).</li>
+ *   <li>Rename: the create's name rule; a VENDOR not REMOVED (else NOT_FOUND). The same name (only surrounding spaces
+ *       ignored: a new case is a rename) → changed false, nothing written (AC-5). Else one transaction: the name,
+ *       version + 1, action_log RENAME_VENDOR {oldName, newName} and account.renamed, which every copy of the name
+ *       follows within a minute (PLT-06; Video also clears its home feed key). A taken name is VENDOR_NAME_TAKEN.</li>
  * </ol>
  * The link is {@code <vendor-invite.link-url>#token=<43 characters>}: only the token's SHA-256 is stored, and neither
  * the token, the link nor the email is ever logged.
@@ -68,6 +76,7 @@ public class VendorService {
     private static final Logger log = LoggerFactory.getLogger(VendorService.class);
 
     private final UserRepository users;
+    private final AdminListService lists;
     private final VendorInvites invites;
     private final ActionLog actions;
     private final Outbox outbox;
@@ -81,10 +90,11 @@ public class VendorService {
     private final int ttlHours;
     private final String linkUrl;
 
-    public VendorService(UserRepository users, VendorInvites invites, ActionLog actions, Outbox outbox,
-            TransactionTemplate transaction, RefreshTokens tokens, CodeEmail email, AccountVendorProperties settings,
-            MeterRegistry meters, ObjectProvider<Clock> clock) {
+    public VendorService(UserRepository users, AdminListService lists, VendorInvites invites, ActionLog actions,
+            Outbox outbox, TransactionTemplate transaction, RefreshTokens tokens, CodeEmail email,
+            AccountVendorProperties settings, MeterRegistry meters, ObjectProvider<Clock> clock) {
         this.users = users;
+        this.lists = lists;
         this.invites = invites;
         this.actions = actions;
         this.outbox = outbox;
@@ -101,11 +111,7 @@ public class VendorService {
 
     /** CreateVendor: the new INVITED vendor with their link SENT. */
     public Vendor create(Caller admin, String vendorNameText, String emailText) {
-        String vendorName = vendorNameText == null ? "" : vendorNameText.strip();
-        int length = vendorName.codePointCount(0, vendorName.length());
-        if (length < nameMin || length > nameMax || vendorName.codePoints().anyMatch(Character::isISOControl)) {
-            throw new SpartaException(ErrorCode.FIELD_INVALID, "vendorName");
-        }
+        String vendorName = channelName(vendorNameText, "vendorName");
         String address = emailText == null ? "" : emailText.strip().toLowerCase(Locale.ROOT);
         if (!SignupRules.validEmail(address)) {
             throw new SpartaException(ErrorCode.FIELD_INVALID, "email");
@@ -130,6 +136,52 @@ public class VendorService {
                 .addKeyValue("vendorId", id).log("vendor.created");
         send(id, inviteId, address, vendorName, token);
         return vendor(users.findById(id).orElseThrow());
+    }
+
+    /** RenameVendor: the vendor as the Vendors page shows them, with changed (D63 a). */
+    public Vendor rename(Caller admin, String accountId, String newNameText) {
+        String newName = channelName(newNameText, "newName");
+        UUID id;
+        try {
+            id = UUID.fromString(accountId);
+        } catch (IllegalArgumentException e) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "accountId");
+        }
+        User user = users.findById(id).filter(u -> u.getRole() == Role.VENDOR && u.getStatus() != UserStatus.REMOVED)
+                .orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));
+        String oldName = user.getVendorName();
+        boolean changed = !newName.equals(oldName);
+        if (changed) {
+            try {
+                transaction.executeWithoutResult(tx -> {
+                    long version = users.renameVendor(id, newName)
+                            .orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));   // removed meanwhile
+                    actions.add(admin.userId(), id, Role.VENDOR, Action.RENAME_VENDOR, null,
+                            Map.of("oldName", oldName, "newName", newName));
+                    outbox.add(EventTypes.ACCOUNT_RENAMED, id, version, new AccountRenamed(id, null, null, null,
+                            newName, AccountRenamed.Role.VENDOR));
+                });
+            } catch (DataIntegrityViolationException e) {
+                if (AccountCreator.clash(e).orElse(null) == ErrorCode.VENDOR_NAME_TAKEN) {
+                    throw new SpartaException(ErrorCode.VENDOR_NAME_TAKEN, "newName");
+                }
+                throw e;
+            }
+            meters.counter(AccountStatusService.METRIC, "action", "rename").increment();
+        }
+        log.atInfo().addKeyValue("event", "vendor.renamed").addKeyValue("actorId", admin.userId())
+                .addKeyValue("vendorId", id).addKeyValue("changed", changed).log("vendor.renamed");
+        return lists.vendor(id).toBuilder().setChanged(changed).build();
+    }
+
+    /** A channel name as typed: trimmed, 2 to 50 characters (FR-VM-03), no control characters; else FIELD_INVALID. */
+    private String channelName(String text, String field) {
+        String name = text == null ? "" : text.strip();
+        int length = name.codePointCount(0, name.length());
+        if (length < nameMin || length > nameMax || name.codePoints().anyMatch(Character::isISOControl)) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, field);
+        }
+        return name;
     }
 
     /** ResendVendorInvite: a new link; the old ones stop working (AC-6). */
