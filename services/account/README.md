@@ -12,7 +12,8 @@ check tokens without calling it (§8.5).
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
   code), ACC-06 (login and lockout), ACC-07 (logout), ACC-08 to ACC-10 (password reset: the request, verify the
   code, set the new password),
-  ACC-11 (profile view and edit), ACC-13 (the Super Admin's Customers and Vendors lists).
+  ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
+  lists).
 
 ## How to run it locally
 
@@ -44,7 +45,9 @@ of the code emails: without it Account does not start. Sessions (ACC-02) read `s
 reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
 `login.lock-sec` (900). Password reset (ACC-08) reads the same `code.*` as sign-up (life, cooldown, per hour:
 the hourly count is shared); its verify (ACC-09) reads `code.wrong-tries` (5) and `reset.token-ttl-sec` (600);
-setting the new password (ACC-10) reads `password.*`, the sign-up's rule. The
+setting the new password (ACC-10) reads `password.*`, the sign-up's rule. Change password (ACC-12) reads
+`password.*` and the login's `login.max-failures` and `login.lock-sec`: a wrong current password counts as a failed
+login. The
 profile (ACC-11) reads `name.max-length` and `username.pattern`, the same rules as
 sign-up. The admin lists (ACC-13) read `admin-list.page-size` (20, from 1 to 100). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
@@ -64,10 +67,11 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `POST /v1/password-resets/{resetId}/verify` (ACC-09, `#verifyPasswordReset`);
   `POST /v1/password-resets/{resetId}/complete` (ACC-10, `#completePasswordReset`); gRPC `AccountSyncService/ListAccountsForSync`
   (ACC-04, `contracts/proto/sparta/account/v1/account.proto`); gRPC `AccountService/GetMe` and `UpdateProfile`
-  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ListCustomers`, `GetCustomer` and
+  (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
+  `changePassword`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
   UNIMPLEMENTED until their specs are built.
-- Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07, `contracts/proto/sparta/video/v1/video.proto`), with
+- Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07 and ACC-12, `contracts/proto/sparta/video/v1/video.proto`), with
   caller account's policy in `contracts/proto/client-policies.yaml` (1 s, 2 tries, the breaker of video, fail open),
   through `libs/platform-grpc-client`.
 - Sends: `account.created` (ACC-04) and `account.renamed` (ACC-11), `contracts/asyncapi/events.yaml`, through the outbox (`libs/platform-outbox`) to
@@ -311,6 +315,30 @@ GraphQL (@auth checks the role first) ─ gRPC + x-user-id, x-user-role ─▶ A
 - Metric `account_profile_updated_total{renamed=true|false}` (true: the username changed; an unchanged save counts
   nothing); log `profile.updated` INFO (userId, usernameChanged). Never names or email.
 - No smoke check: AccountService is gRPC behind GraphQL; GraphQL's smoke checks (BFF-06) cover it end to end.
+
+## Change password (ACC-12)
+
+```
+GraphQL changePassword (@auth CUSTOMER, VENDOR, SUPER_ADMIN; 5 / min per user) ─ gRPC ─▶ AccountService/ChangePassword
+  {currentPassword, newPassword, newPasswordConfirm, refreshToken (this device's)}
+  fields → FIELD_INVALID / PASSWORD_MISMATCH (no failure counted)    not ACTIVE → UNAUTHENTICATED
+  lock:{email} → ACCOUNT_LOCKED {retryAfterSec}    VENDOR uploading (Video, fail open) → UPLOAD_IN_PROGRESS
+  wrong current → record_failure → INVALID_CURRENT_PASSWORD, the 5th → ACCOUNT_LOCKED (as a login, FR-LI-03)
+  new = current → PASSWORD_SAME_AS_CURRENT
+  PasswordChanger.save: hash, password_changed_at, version + 1, outbox email:password_changed   (shared with ACC-10)
+  after commit: login_ok (fail:{email}, the pending reset) · every session ends · a new one for this device
+  {changedAt, accessToken, refreshToken}                  Account Redis down here → UNAVAILABLE + ERROR log
+```
+
+- The access token has no session id, so the request carries this device's refresh token. Its session is read
+  before anything ends: a customer's Remember me session gives a Remember me session again; an unknown token or
+  another user's gives a plain one (the caller still has a valid access token).
+- The current password was just proved right, so "same as current" is a plain comparison: one Argon2id run, not two.
+- Old sessions whose clean-up failed end at their next refresh (password_changed_at, ACC-02).
+- Metric `account_password_changed_total{result=ok|invalid_current|locked|upload_in_progress|same_password|unavailable}`;
+  logs `password.changed` INFO (userId), `password.change_incomplete` ERROR, `login.locked` WARN (emailHash).
+  Never a password, the refresh token or the email.
+- No smoke check: the method is reached only through the gateway's GraphQL.
 
 ## Customers and Vendors lists (ACC-13)
 
