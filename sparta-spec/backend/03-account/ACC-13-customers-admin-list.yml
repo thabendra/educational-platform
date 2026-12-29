@@ -92,6 +92,7 @@ database:
     - {name: vendor_invites, owner_spec: ACC-15, access: "read (latest status)"}
   migrations:
     - "V4__users_search_indexes.sql: CREATE EXTENSION IF NOT EXISTS pg_trgm (already in bootstrap); GIN indexes users_name_trgm_idx on lower(first_name || ' ' || last_name) gin_trgm_ops, users_username_trgm_idx on lower(username) gin_trgm_ops, users_email_trgm_idx on lower(email) gin_trgm_ops, users_vendor_name_trgm_idx on lower(vendor_name) gin_trgm_ops (reason: FR-CM-02, FR-VM-02, NFR-PE-06)"
+    - "V7__create_vendor_invites.sql, made here early, exactly as ACC-15 defines the table (decided 2026-12-29): the vendors list reads the latest invite (AC-7), and ACC-15 comes after ACC-13 in the build order"
 redis: []
 storage: []
 
