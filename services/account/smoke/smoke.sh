@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh, ACC-05 resend, ACC-04 verify).
+# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -223,6 +223,32 @@ if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"SIGNUP_NOT_FOUND"'* ]]; then
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 404 with '\"code\":\"SIGNUP_NOT_FOUND\"'; body: ${BODY:0:300}"
+fi
+
+# 15-16. Login (ACC-06): the users table, Argon2id, record_failure in Account Redis and the error format together.
+#        A new unknown email each run, one failure only: no real email is ever counted towards a lock.
+# post_login <body>: sets STATUS and BODY for POST /v1/auth/login.
+post_login() {
+  STATUS="$(curl -sS -m 15 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' -d "$1" -o "$TMP/body" \
+    -w '%{http_code}' "$BASE/v1/auth/login" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+post_login "{\"email\":\"smoke-login-${ID:0:8}@example.test\",\"password\":\"Wrong123\"}"
+name="a login with an unknown email is 401 INVALID_CREDENTIALS"
+if [ "$STATUS" = 401 ] && [[ "$BODY" == *'"code":"INVALID_CREDENTIALS"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 401 with '\"code\":\"INVALID_CREDENTIALS\"'; body: ${BODY:0:300}"
+fi
+
+post_login '{"email":"not-an-email","password":"Wrong123"}'
+name="a login with an email that is not one is 400 FIELD_INVALID on email"
+if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"FIELD_INVALID"'* && "$BODY" == *'"field":"email"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 400 FIELD_INVALID on email; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }

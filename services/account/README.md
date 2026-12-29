@@ -10,7 +10,7 @@ check tokens without calling it (§8.5).
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
-  code).
+  code), ACC-06 (login and lockout).
 
 ## How to run it locally
 
@@ -39,7 +39,8 @@ The catalogue names each one and its environment variable. Sign-up (ACC-03) read
 resends) and `signup.*` (pending life, username hold). It also needs `SPARTA_EMAIL_FROM`, the verified SES sender
 of the code emails: without it Account does not start. Sessions (ACC-02) read `sparta.account.session.*`:
 `idle-ttl-sec` (30 min), `remember-me-ttl-sec` (30 days) and `refresh-repeat-sec` (30 s, the one repeat of a lost
-reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). The
+reply), and `token.access-ttl-sec` (60 s) for the access tokens. Verify (ACC-04) reads `code.wrong-tries` (5). Login (ACC-06) reads `login.max-failures` (5) and
+`login.lock-sec` (900). The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -51,12 +52,13 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 - Serves: `grpc.health.v1` Health/Check; `GET /.well-known/jwks.json` (ACC-01); `POST /v1/signups` (ACC-03,
   `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
   `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
-  (ACC-04, `#verifySignup`); gRPC `AccountSyncService/ListAccountsForSync` (ACC-04,
+  (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); gRPC
+  `AccountSyncService/ListAccountsForSync` (ACC-04,
   `contracts/proto/sparta/account/v1/account.proto`).
 - Sends: `account.created` (ACC-04, `contracts/asyncapi/events.yaml`) through the outbox (`libs/platform-outbox`) to
   the SNS topic `sparta-account-events`.
-- Uses: its PostgreSQL (`users`, `outbox`), its own Redis (pending sign-ups, codes, username holds and sessions: the
-  Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
+- Uses: its PostgreSQL (`users`, `outbox`), its own Redis (pending sign-ups, codes, username holds, sessions and
+  login lockouts: the Lua scripts in `src/main/resources/redis/`), SES (the code email) and SNS (events); LocalStack on kind.
 
 ## Sessions and refresh (ACC-02)
 
@@ -127,6 +129,32 @@ Chat rebuild their user copies from (PLT-06); the mesh lets only them call it (P
   Role, status, names, vendor name, version, content rights; never the email or the password hash.
 - `page_size` 0 or less → 500, above 1000 → 1000. `next_after_id` only on a full page; empty means the last page.
   An `after_id` that is not a UUID → `INVALID_ARGUMENT` FIELD_INVALID.
+
+## Login and lockout (ACC-06)
+
+```
+POST /v1/auth/login {email, password, rememberMe?}   (one login for every role)
+  email rule / password 1–128 characters → 400 FIELD_INVALID (no failure counted)
+  e = lower(trimmed email); lock:{e} → 429 ACCOUNT_LOCKED (details.retryAfterSec, Retry-After), before any hashing
+  the account by lower(email); Argon2id against its hash, or against a dummy hash (no account, no password)
+  wrong password, unknown email, REMOVED or INVITED → record_failure (one Lua call):
+     fail:{e} + 1 (lives 15 min from the first); the 5th in a row → lock:{e} 15 min → 429, else 401
+     INVALID_CREDENTIALS: the same body and the same time for all of them (FR-LI-02)
+  SUSPENDED, only after a right password → 403 ACCOUNT_SUSPENDED (nothing counted)
+  login_ok (one Lua call): fail:{e} and a pending reset (reset:{e} and its reset_id:{…}) go (FR-FP-13)
+  last_login_at = now, version + 1 (no version check); a new hash when the Argon2 cost changed
+  a session: Remember me (30 days) for customers only; a Super Admin login ends the older session
+  200 AuthTokens {…, user, home: CUSTOMER_DASHBOARD | VENDOR_DASHBOARD | CONTENT_RIGHTS | ADMIN_HOME}
+```
+
+- Counted per email, never per user, so an unknown email behaves like a known one; the gateway's 20 logins per
+  minute per IP (GW-03) stops one IP trying many emails. A login never lifts a lock: password reset does (ACC-09).
+- Redis or the database down → 503 SERVICE_UNAVAILABLE: nobody logs in without the lockout check.
+- Settings `account.login.max-failures` (5), `account.login.lock-sec` (900).
+- Metric `account_login_total{result=ok|wrong|locked|suspended}`; logs `login.ok` INFO (userId, role) and
+  `login.locked` WARN (emailHash: the first 16 hex characters of SHA-256 of the lower-case email). Never the email or
+  the password.
+- `LoginStore.recordFailure` is also what change password (ACC-12) counts wrong current passwords with (FR-PF-04).
 
 ## Owner
 
