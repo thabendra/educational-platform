@@ -10,7 +10,7 @@ check tokens without calling it (§8.5).
 
 - `sparta-spec/backend/03-account/` — ACC-01 (signing keys and JWKS) to ACC-10; built so far: ACC-01, ACC-02
   (sessions and refresh), ACC-03 (start sign-up), ACC-04 (verify the code, the sync method), ACC-05 (resend the
-  code), ACC-06 (login and lockout).
+  code), ACC-06 (login and lockout), ACC-07 (logout).
 
 ## How to run it locally
 
@@ -52,9 +52,12 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 - Serves: `grpc.health.v1` Health/Check; `GET /.well-known/jwks.json` (ACC-01); `POST /v1/signups` (ACC-03,
   `contracts/openapi/account-api.yaml#startSignup`); `POST /v1/auth/refresh` (ACC-02, `#refresh`);
   `POST /v1/signups/{signupId}/resend` (ACC-05, `#resendSignupCode`); `POST /v1/signups/{signupId}/verify`
-  (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); gRPC
-  `AccountSyncService/ListAccountsForSync` (ACC-04,
-  `contracts/proto/sparta/account/v1/account.proto`).
+  (ACC-04, `#verifySignup`); `POST /v1/auth/login` (ACC-06, `#login`); `POST /v1/auth/logout` and
+  `POST /v1/auth/logout-all` (ACC-07, `#logout`, `#logoutAll`); gRPC `AccountSyncService/ListAccountsForSync`
+  (ACC-04, `contracts/proto/sparta/account/v1/account.proto`).
+- Calls: Video `VideoLookupService/HasActiveUpload` (ACC-07, `contracts/proto/sparta/video/v1/video.proto`), with
+  caller account's policy in `contracts/proto/client-policies.yaml` (1 s, 2 tries, the breaker of video, fail open),
+  through `libs/platform-grpc-client`.
 - Sends: `account.created` (ACC-04, `contracts/asyncapi/events.yaml`) through the outbox (`libs/platform-outbox`) to
   the SNS topic `sparta-account-events`.
 - Uses: its PostgreSQL (`users`, `outbox`), its own Redis (pending sign-ups, codes, username holds, sessions and
@@ -78,7 +81,7 @@ POST /v1/auth/refresh {refreshToken: T1, active}
   suspensions use.
 - Metrics: `account_refresh_total{result=ok|repeated|expired|reused|suspended}`; `account_sessions_active`, every
   pod's SCAN count of `session:*` each 60 s (take the max). Logs: `session.created` INFO, `session.reuse` WARN.
-- Calls: no other service.
+- Calls: no other service (sessions and refresh).
 
 ## Resend the sign-up code (ACC-05)
 
@@ -155,6 +158,29 @@ POST /v1/auth/login {email, password, rememberMe?}   (one login for every role)
   `login.locked` WARN (emailHash: the first 16 hex characters of SHA-256 of the lower-case email). Never the email or
   the password.
 - `LoginStore.recordFailure` is also what change password (ACC-12) counts wrong current passwords with (FR-PF-04).
+
+## Logout (ACC-07)
+
+```
+POST /v1/auth/logout {refreshToken}        POST /v1/auth/logout-all
+  X-User-Id + X-Role (only the gateway sets them, GW-02): missing or bad → 401 UNAUTHENTICATED
+  logout: refreshToken not 43 base64url characters, or no body → 400 FIELD_INVALID
+  X-Role VENDOR only: Video HasActiveUpload(userId)
+     active → 409 UPLOAD_IN_PROGRESS, every session stays (FR-UP-20)
+     slow (1 s), down, breaker open or any error → WARN upload_check.failed_open, go on (FAIL_OPEN)
+  logout:     end_sessions TOKEN_OF (one Lua call): the token's session ends only if it is this user's
+  logout-all: end_sessions ALL: every session of the user
+  204, also for an unknown, ended or other user's token: safe to repeat, and it tells nothing
+```
+
+- The access JWT has no session id (NFR-SE-19), so logout names its session by the refresh token. The refresh token is
+  dead at once; the access token lives up to its 60 s (NFR-SE-16).
+- Another user's token ends nothing, not even its `rt:{hash}` key.
+- Fail open is accepted: if Video is down a vendor may log out during an upload, and the upload still finishes on its
+  own credential (A-12). Video isn't on kind yet, so there every vendor logout fails open.
+- Account Redis down → 503 SERVICE_UNAVAILABLE.
+- Metric `account_logout_total{kind=one|all, result=ok|upload_in_progress}`; log `logout` INFO (userId, kind,
+  ended). Never the refresh token.
 
 ## Owner
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login).
+# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -249,6 +249,33 @@ if [ "$STATUS" = 400 ] && [[ "$BODY" == *'"code":"FIELD_INVALID"'* && "$BODY" ==
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 400 FIELD_INVALID on email; body: ${BODY:0:300}"
+fi
+
+# 17-18. Logout (ACC-07): the caller headers, end_sessions TOKEN_OF in Account Redis and the error format together.
+#        Straight to Account, so the test sends X-User-Id and X-Role as the gateway would. A new user id and a made-up
+#        token: nobody's session is touched. CUSTOMER, so Video (not on kind yet) isn't asked.
+# post_logout <extra curl args...>: sets STATUS and BODY for POST /v1/auth/logout.
+post_logout() {
+  STATUS="$(curl -sS -m 15 -H "X-Request-Id: $ID" -H 'Content-Type: application/json' "$@" -o "$TMP/body"     -w '%{http_code}' "$BASE/v1/auth/logout" 2>"$TMP/error")"
+  BODY="$(cat "$TMP/body" 2>/dev/null)"
+  [ -s "$TMP/error" ] && BODY="$BODY$(cat "$TMP/error")"
+}
+
+TOKEN="$(printf 'smoke%038d' 0 | tr 0 A)"   # 43 base64url characters, never issued
+post_logout -d "{\"refreshToken\":\"$TOKEN\"}"
+name="a logout without the gateway's headers is 401 UNAUTHENTICATED"
+if [ "$STATUS" = 401 ] && [[ "$BODY" == *'"code":"UNAUTHENTICATED"'* ]]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 401 with '\"code\":\"UNAUTHENTICATED\"'; body: ${BODY:0:300}"
+fi
+
+post_logout -H "X-User-Id: $ID" -H 'X-Role: CUSTOMER' -d "{\"refreshToken\":\"$TOKEN\"}"
+name="a logout with a token that is no session is 204 (safe to repeat)"
+if [ "$STATUS" = 204 ]; then
+  ok "$name"
+else
+  bad "$name" "HTTP $STATUS, wanted 204; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }
