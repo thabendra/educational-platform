@@ -51,6 +51,7 @@ class WorkerApplicationTest {
 
     @Test
     void theJobSettingsAreTheCataloguesDefaults() {
-        assertThat(settings).isEqualTo(new WorkerProperties(1, 300, 3));
+        assertThat(settings).isEqualTo(new WorkerProperties(1, 300, 3,
+                new WorkerProperties.S3("sparta-raw", "sparta-media", 32)));
     }
 }

@@ -41,6 +41,11 @@ The shared `sparta.service.*` settings and the `worker.*` settings of `contracts
 | worker.concurrency | SPARTA_WORKER_CONCURRENCY | 1 | jobs per pod; only 1 is allowed (more work means more pods) |
 | worker.visibility-heartbeat-sec | SPARTA_WORKER_VISIBILITY_HEARTBEAT_SEC | 300 | how often a running job's message is hidden again |
 | worker.max-attempts | SPARTA_WORKER_MAX_ATTEMPTS | 3 | receives before a job is reported FAILED without work |
+| worker.s3.raw-bucket | SPARTA_WORKER_S3_RAW_BUCKET | sparta-raw | the uploads (`raw/{videoId}/source.mp4`) |
+| worker.s3.media-bucket | SPARTA_WORKER_S3_MEDIA_BUCKET | sparta-media | the streams and the done marker (`streams/{videoId}/`) |
+
+On AWS the buckets are `sparta-raw-<account id>` and `sparta-media-<account id>` (PLT-10): the AWS deploy sets both
+with `SPARTA_AWS_ACCOUNT_ID` (the queue URL of `sparta-jobs` is built from it and the region).
 
 The encode, thumbnail and upload settings (`worker.ladder`, `worker.encode.*`, `worker.thumbnail.*`, ...) are read
 by their own specs.
@@ -50,8 +55,8 @@ Secrets: none yet.
 ## Contracts it serves and calls
 
 - Serves: nothing (no API).
-- Consumes: `process.video` from `sparta-jobs` (`contracts/events/events.yaml`), from WRK-01's next step.
-- Calls: S3 (`sparta-raw`, `sparta-media`) and the result to Video (WRK-06), later.
+- Consumes: `process.video` from `sparta-jobs` (`contracts/asyncapi/events.yaml`).
+- Calls: S3 (reads `sparta-raw/raw/*`, reads and writes `sparta-media/streams/*`); the result to Video (WRK-06), later.
 
 ## Owner
 

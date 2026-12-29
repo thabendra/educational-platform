@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.spring.boot.starter.webmvc)     // only the web server of the management port
     implementation(project(":libs:contracts-events"))   // ProcessVideo, the job message of events.yaml (CON-01)
     implementation(libs.spring.cloud.aws.starter.sqs)   // receives from sparta-jobs: the plain SqsAsyncClient (WRK-01)
+    implementation(libs.spring.cloud.aws.starter.s3)    // sparta-raw and sparta-media: the plain S3Client (WRK-01)
     implementation(libs.jackson.databind)
 
     annotationProcessor(libs.spring.boot.configuration.processor)
