@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.equalTo;
 import java.time.Duration;
 
 import com.sparta.account.jwt.TestKeys;
+import com.sparta.account.login.AccountLoginProperties;
 import com.sparta.account.session.AccountSessionProperties;
 import com.sparta.account.signup.AccountSignupProperties;
 import com.sparta.platform.testing.ErrorSchema;
@@ -55,6 +56,9 @@ class AccountApplicationTest {
     AccountSessionProperties sessions;
 
     @Autowired
+    AccountLoginProperties logins;
+
+    @Autowired
     Environment environment;
 
     @Test
@@ -85,6 +89,11 @@ class AccountApplicationTest {
     @Test
     void theSessionSettingsAreTheCataloguesDefaults() {   // ACC-02: 30 min idle, 30 days Remember me, a 30 s repeat
         assertThat(sessions.session()).isEqualTo(new AccountSessionProperties.Session(1800, 2_592_000, 30));
+    }
+
+    @Test
+    void theLoginSettingsAreTheCataloguesDefaults() {   // ACC-06: 5 failures in a row lock for 15 minutes
+        assertThat(logins.login()).isEqualTo(new AccountLoginProperties.Login(5, 900));
     }
 
     @Test

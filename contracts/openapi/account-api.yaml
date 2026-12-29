@@ -157,6 +157,7 @@ paths:
         "409": [EMAIL_ALREADY_REGISTERED, USERNAME_TAKEN]
         "410": [SIGNUP_REPLACED]
         "429": [RATE_LIMITED]
+        "503": [SERVICE_UNAVAILABLE]
       parameters:
         - $ref: '#/components/parameters/SignupId'
         - $ref: './common.yaml#/components/parameters/RequestId'
@@ -242,6 +243,24 @@ paths:
             Content-Security-Policy:
               $ref: ./common.yaml#/components/headers/Content-Security-Policy
         "429": {$ref: './common.yaml#/components/responses/RateLimited'}
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis or the database is down or too slow; nothing is created. After a right code the code is used up, and the person asks for a new one (ACC-04).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
         '504':
           $ref: ./common.yaml#/components/responses/GatewayTimeout
         '413':
@@ -385,6 +404,7 @@ paths:
         "401": [INVALID_CREDENTIALS]
         "403": [ACCOUNT_SUSPENDED]
         "429": [ACCOUNT_LOCKED, RATE_LIMITED]
+        "503": [SERVICE_UNAVAILABLE]
       parameters:
         - $ref: './common.yaml#/components/parameters/RequestId'
       requestBody:
@@ -468,6 +488,24 @@ paths:
           content:
             application/json:
               schema: {$ref: './common.yaml#/components/schemas/Error'}
+        "503":
+          description: SERVICE_UNAVAILABLE. Account Redis or the database is down or too slow, so the lockout can't be checked; no one is logged in without it (ACC-06).
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/components/schemas/Error'}
+          headers:
+            X-Request-Id:
+              $ref: ./common.yaml#/components/headers/X-Request-Id
+            Cache-Control:
+              $ref: ./common.yaml#/components/headers/Cache-Control
+            Strict-Transport-Security:
+              $ref: ./common.yaml#/components/headers/Strict-Transport-Security
+            X-Content-Type-Options:
+              $ref: ./common.yaml#/components/headers/X-Content-Type-Options
+            Referrer-Policy:
+              $ref: ./common.yaml#/components/headers/Referrer-Policy
+            Content-Security-Policy:
+              $ref: ./common.yaml#/components/headers/Content-Security-Policy
         '504':
           $ref: ./common.yaml#/components/responses/GatewayTimeout
         '413':

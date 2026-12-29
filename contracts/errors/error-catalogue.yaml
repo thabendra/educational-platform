@@ -732,7 +732,9 @@ codes:
     - GraphQL subscriptionFeed
     - GraphQL unlikeVideo
     - GraphQL unsubscribe
+    - REST POST /v1/auth/login
     - REST POST /v1/auth/refresh
+    - REST POST /v1/signups/{signupId}/verify
   SESSION_EXPIRED:
     http: 401
     grpc: UNAUTHENTICATED
