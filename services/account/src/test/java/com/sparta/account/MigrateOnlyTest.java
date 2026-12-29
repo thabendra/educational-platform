@@ -27,6 +27,8 @@ import com.sparta.account.session.RefreshController;
 import com.sparta.account.session.SessionGauge;
 import com.sparta.account.session.SessionService;
 import com.sparta.account.session.SessionStore;
+import com.sparta.account.reset.ResetController;
+import com.sparta.account.reset.ResetService;
 import com.sparta.account.reset.ResetStore;
 import com.sparta.account.signup.SignupStore;
 import com.sparta.account.signup.VerifyService;
@@ -69,7 +71,7 @@ class MigrateOnlyTest {
                     ActiveUploads.class, LogoutService.class, LogoutController.class,
                     ProfileService.class, AccountGrpcService.class, AdminListService.class,
                     AccountListQueries.class,
-                    CodeEmail.class, SignupStore.class, ResetStore.class,
+                    CodeEmail.class, SignupStore.class, ResetStore.class, ResetService.class, ResetController.class,
                     SesClient.class, SessionStore.class, SessionService.class, SessionGauge.class,
                     RefreshController.class)) {
                 if (started.getApplicationContext().getBeanNamesForType(type).length > 0) {

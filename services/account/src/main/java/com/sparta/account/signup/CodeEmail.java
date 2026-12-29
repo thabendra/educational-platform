@@ -19,7 +19,9 @@ import software.amazon.awssdk.services.ses.SesClient;
 import software.amazon.awssdk.services.ses.model.SendEmailRequest;
 
 /**
- * Sends the sign-up code by email through SES, right away (ACC-03 step 8): a plain text email, no template.
+ * Sends a code by email through SES, right away: the sign-up code (ACC-03 step 8) or the password reset code
+ * (ACC-08, decision D38 a), each a plain text email of its own {@link Kind}, no template. One SES, so one retry policy
+ * and one breaker for both.
  *
  * <ul>
  *   <li>About 3 s in all (resilience: "about 3 s with one retry"): at most {@value #TRIES} tries of
@@ -45,6 +47,12 @@ public class CodeEmail {
     static final Duration BREAKER_OPEN = Duration.ofSeconds(30);
 
     static final String SUBJECT = "Your SPARTA sign-up code";
+    static final String RESET_SUBJECT = "Your SPARTA password reset code";
+
+    /** Which code an email carries: its subject and its text. */
+    public enum Kind {
+        SIGNUP, RESET
+    }
 
     private final SesClient ses;
     private final String from;
@@ -73,8 +81,13 @@ public class CodeEmail {
                 .publishPercentileHistogram().register(meters);
     }
 
-    /** Sends the code to the address. Empty when SES took it; otherwise why not (never the address or the code). */
+    /** Sends the sign-up code to the address: {@link #send(Kind, String, String)} with {@link Kind#SIGNUP}. */
     public Optional<String> send(String to, String code) {
+        return send(Kind.SIGNUP, to, code);
+    }
+
+    /** Sends the code to the address. Empty when SES took it; otherwise why not (never the address or the code). */
+    public Optional<String> send(Kind kind, String to, String code) {
         if (!breaker.tryAcquirePermission()) {
             return Optional.of(CallNotPermittedException.class.getSimpleName());
         }
@@ -83,7 +96,7 @@ public class CodeEmail {
         boolean sesDown = false;
         try {
             for (int attempt = 1; attempt <= TRIES; attempt++) {
-                Problem problem = tryOnce(to, code);
+                Problem problem = tryOnce(kind, to, code);
                 if (problem == null) {
                     failure = Optional.empty();
                     sesDown = false;
@@ -111,13 +124,15 @@ public class CodeEmail {
     private record Problem(String reason, boolean retryable) {
     }
 
-    private Problem tryOnce(String to, String code) {
+    private Problem tryOnce(Kind kind, String to, String code) {
         try {
             ses.sendEmail(SendEmailRequest.builder()
                     .source(from)
                     .destination(d -> d.toAddresses(to))
-                    .message(m -> m.subject(s -> s.data(SUBJECT).charset("UTF-8"))
-                            .body(b -> b.text(t -> t.data(text(code)).charset("UTF-8"))))
+                    .message(m -> m.subject(s -> s.data(kind == Kind.RESET ? RESET_SUBJECT : SUBJECT)
+                                    .charset("UTF-8"))
+                            .body(b -> b.text(t -> t.data(kind == Kind.RESET ? resetText(code) : text(code))
+                                    .charset("UTF-8"))))
                     .overrideConfiguration(o -> o.apiCallAttemptTimeout(TRY_TIMEOUT).apiCallTimeout(TRY_TIMEOUT))
                     .build());
             return null;
@@ -135,6 +150,14 @@ public class CodeEmail {
                 + "It is valid for " + validMinutes + " minutes. Type it on the sign-up page to finish creating your "
                 + "account.\n\n"
                 + "If you didn't sign up for SPARTA, you can ignore this email.\n";
+    }
+
+    String resetText(String code) {
+        return "Your SPARTA password reset code is " + code + ".\n\n"
+                + "It is valid for " + validMinutes + " minutes. Type it on the reset page to choose a new "
+                + "password.\n\n"
+                + "If you didn't ask to reset your password, you can ignore this email: your password stays the "
+                + "same.\n";
     }
 
     private static void pause() {

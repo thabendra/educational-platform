@@ -46,6 +46,29 @@ class CodeEmailTest {
     }
 
     @Test
+    void aResetEmailHasItsOwnSubjectAndTextAndTheSameTimeLimits() {   // ACC-08, decision D38 a
+        assertThat(email.send(CodeEmail.Kind.RESET, TO, "271828")).isEmpty();
+
+        SendEmailRequest request = ses.requests.get(0);
+        assertThat(request.destination().toAddresses()).containsExactly(TO);
+        assertThat(request.message().subject().data()).isEqualTo("Your SPARTA password reset code");
+        assertThat(request.message().body().text().data()).contains("password reset code is 271828.")
+                .contains("valid for 10 minutes").contains("your password stays the same")
+                .doesNotContain("sign-up");
+        assertThat(request.overrideConfiguration().orElseThrow().apiCallAttemptTimeout())
+                .contains(Duration.ofMillis(1400));
+    }
+
+    @Test
+    void theSignUpKindIsTheDefault() {
+        email.send(CodeEmail.Kind.SIGNUP, TO, "111111");
+        email.send(TO, "222222");
+
+        assertThat(ses.requests).extracting(r -> r.message().subject().data())
+                .containsOnly("Your SPARTA sign-up code");
+    }
+
+    @Test
     void aTimeoutIsTriedOnceMore() {
         ses.answers(() -> {
             throw ApiCallAttemptTimeoutException.builder().message("1400 ms").build();
