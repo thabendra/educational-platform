@@ -14,7 +14,8 @@ check tokens without calling it (§8.5).
   code, set the new password),
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
   lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link), ACC-16 (rename,
-  suspend and reactivate a vendor), ACC-17 (remove a vendor).
+  suspend and reactivate a vendor), ACC-17 (remove a vendor), ACC-18 (the action
+  log).
 
 ## How to run it locally
 
@@ -75,7 +76,8 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   (ACC-11, the same file; for GraphQL `me`, `myProfile`, `updateProfile`); `ChangePassword` (ACC-12; GraphQL
   `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
   `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
-  `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`);
+  `ListActionLog` (ACC-18; GraphQL `actionLog`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
   `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
   `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -490,6 +492,26 @@ GraphQL removeVendor (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/RemoveVe
   the whole path is INT-03's test.
 - Metric `account_admin_actions_total{action=remove}` (real changes only); log `vendor.removed` INFO (actorId,
   vendorId, changed).
+- No smoke check: gRPC behind GraphQL.
+
+## Action log (ACC-18)
+
+```
+GraphQL actionLog(targetId?, page, pageSize) (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService/ListActionLog
+  target_id empty → every account · not a UUID → FIELD_INVALID targetId · no such account → an empty page
+  page and pageSize as the Customers and Vendors lists (unset → 1 and 20, above 100 → 100, below 1 → FIELD_INVALID)
+  SELECT … FROM action_log l JOIN users u ON u.id = l.target_id [WHERE l.target_id = ?]
+         ORDER BY l.created_at DESC, l.id DESC LIMIT/OFFSET   + the count with the same filter
+  items {id, action, actorName "Super Admin", targetId, targetName, reason?, at, oldName?} · pageInfo
+```
+
+- targetName is the name as it is now: the customer's username or the vendor's name. A renamed vendor's old entries
+  show the new name; a removed vendor's entries show their reserved name (the tombstone stays in users).
+- oldName is set only for RENAME_VENDOR (details.oldName, CR-25). reason only where one was given (a suspension).
+- Every action is listed: SUSPEND, REACTIVATE, CREATE_VENDOR, RESEND_INVITE, RENAME_VENDOR, REMOVE_VENDOR.
+- The indexes of V9 fit both reads: (target_id, created_at) for one account's log, (created_at) for the whole log.
+- Kept 1 year: the purge (ACC-23) reads `retention.action-log-days`; this read shows what the table holds.
+- The reasons are private: never logged. No metric or log line of its own (a read).
 - No smoke check: gRPC behind GraphQL.
 
 ## Owner

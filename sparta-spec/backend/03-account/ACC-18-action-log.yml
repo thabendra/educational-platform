@@ -43,7 +43,7 @@ traceability:
   use_cases: [UC-33, UC-41]
   stories: [ST-13, ST-14]
   journeys: [J-5]
-  decisions: ["§8.6 action_log and its indexes", "NFR-PR-02 retention 1 year"]
+  decisions: ["§8.6 action_log and its indexes", "NFR-PR-02 retention 1 year", "Built 2026-12-29: the read lives with the ACC-13 lists, AccountListQueries.actionLog and AdminListService.actionLog, with their page-number paging (PageArgs.offset: unset is page 1 and admin-list.page-size, a size above 100 is 100, below 1 FIELD_INVALID); ActionLog only writes (D70 a); account.retention.action-log-days is not read here: the purge (ACC-23) reads it, so the rule is in one place (D71 a); an id of no account, or of one without actions, is an empty page, not NOT_FOUND (D72 a); targetName is coalesce(username, vendor_name, '') so the non-null field always has a value"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

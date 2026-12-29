@@ -165,7 +165,14 @@ public class AccountListQueries {
             + "coalesce(u.username, u.vendor_name, '') AS target_name, "
             + "CASE WHEN l.action = 'RENAME_VENDOR' THEN l.details ->> 'oldName' END AS old_name, "
             + "l.reason, l.created_at" + ACTION_LOG_FROM;
+    private static final String ONE_TARGET = " WHERE l.target_id = :targetId";
     private static final String ACTION_LOG_ORDER = " ORDER BY l.created_at DESC, l.id DESC LIMIT :limit OFFSET :offset";
+
+    /** The action log's statements, fixed text built once: for every account, and for one. */
+    private static final Statements ACTION_LOG_ALL = new Statements("SELECT count(*)" + ACTION_LOG_FROM,
+            ACTION_LOG_SELECT + ACTION_LOG_ORDER);
+    private static final Statements ACTION_LOG_ONE = new Statements("SELECT count(*)" + ACTION_LOG_FROM + ONE_TARGET,
+            ACTION_LOG_SELECT + ONE_TARGET + ACTION_LOG_ORDER);
 
     /**
      * A page of the action log, newest first (FR-CM-07). The join is on the account's id: every row's target is in
@@ -175,14 +182,14 @@ public class AccountListQueries {
      */
     public Page<ActionLogRow> actionLog(UUID targetId, int page, int pageSize) {
         MapSqlParameterSource args = new MapSqlParameterSource();
-        String where = "";
+        Statements statements = ACTION_LOG_ALL;
         if (targetId != null) {
-            where = " WHERE l.target_id = :targetId";
+            statements = ACTION_LOG_ONE;
             args.addValue("targetId", targetId);
         }
-        long total = count("SELECT count(*)" + ACTION_LOG_FROM + where, args);
+        long total = count(statements.count(), args);
         pageArgs(args, page, pageSize);
-        List<ActionLogRow> items = sql.query(ACTION_LOG_SELECT + where + ACTION_LOG_ORDER, args,
+        List<ActionLogRow> items = sql.query(statements.page(), args,
                 (row, n) -> new ActionLogRow(row.getObject("id", UUID.class), row.getString("action"),
                         row.getObject("target_id", UUID.class), row.getString("target_name"),
                         row.getString("old_name"), row.getString("reason"), instant(row, "created_at")));
