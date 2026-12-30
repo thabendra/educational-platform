@@ -15,7 +15,10 @@ web server is the management port (health for the probes, metrics). FFmpeg is in
   runs without the network (`-protocol_whitelist file`) and for 2 minutes at most.
 - `sparta-spec/backend/05-worker/WRK-04-thumbnail.yml` (thumbnail): the vendor's JPG or PNG becomes the standard
   card JPG (`thumbnail/`): checked by its first bytes and its header size (≤ 10,000 px), made upright from its EXIF
-  orientation, flattened on white, fitted within 1280 × 720, written without any metadata.
+  orientation, flattened on white, fitted within 1280 × 720, written without any metadata, to
+  `sparta-media/thumbnails/{videoId}/1.jpg` (kept a year: the key is versioned). A missing upload is
+  THUMBNAIL_MISSING; a file over Video's `video.upload.thumbnail-max-bytes` (2 MB) or not a usable image is
+  THUMBNAIL_INVALID.
 - WRK-03 (encode), WRK-05 (upload), WRK-06 (the result): later.
 
 ## How to run it locally
@@ -67,7 +70,8 @@ Secrets: none yet.
 
 - Serves: nothing (no API).
 - Consumes: `process.video` from `sparta-jobs` (`contracts/asyncapi/events.yaml`).
-- Calls: S3 (reads `sparta-raw/raw/*`, reads and writes `sparta-media/streams/*`); the result to Video (WRK-06), later.
+- Calls: S3 (reads `sparta-raw/raw/*`, reads and writes `sparta-media/streams/*`, writes
+  `sparta-media/thumbnails/*`); the result to Video (WRK-06), later.
 
 ## Owner
 

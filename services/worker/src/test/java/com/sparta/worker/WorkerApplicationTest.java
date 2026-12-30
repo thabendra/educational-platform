@@ -16,6 +16,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 
 import com.sparta.worker.job.JobPoller;
+import com.sparta.worker.thumbnail.Thumbnail;
 
 /**
  * The Worker starts from the template without a database, Redis or an API (WRK-01): one web server, the management
@@ -49,6 +50,13 @@ class WorkerApplicationTest {
     @Test
     void theJobConsumerRuns() {
         assertThat(context.getBean(JobPoller.class).isRunning()).isTrue();
+    }
+
+    @Test
+    void theThumbnailStepGetsVideosUploadLimit() {
+        assertThat(context.getBean(Thumbnail.class)).isNotNull();
+        assertThat(context.getEnvironment().getProperty("sparta.video.upload.thumbnail-max-bytes"))
+                .isEqualTo("2097152");
     }
 
     @Test
