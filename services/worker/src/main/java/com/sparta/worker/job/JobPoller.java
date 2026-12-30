@@ -64,7 +64,6 @@ public final class JobPoller implements SmartLifecycle {
     private final ScheduledExecutorService scheduler;
 
     private volatile boolean running;
-    private volatile boolean autoStartup = true;
     private volatile Thread loop;
     private final CountDownLatch stopSignal = new CountDownLatch(1);
     private Duration hideFor;
@@ -298,18 +297,4 @@ public final class JobPoller implements SmartLifecycle {
         return running;
     }
 
-    /** False after {@link #idle()}: the context then never starts the loop. */
-    @Override
-    public boolean isAutoStartup() {
-        return autoStartup;
-    }
-
-    /**
-     * Never started with the context: no job steps yet (until WRK-03), so sparta-jobs is left alone and its messages
-     * wait for a Worker that can do the work.
-     */
-    JobPoller idle() {
-        autoStartup = false;
-        return this;
-    }
 }

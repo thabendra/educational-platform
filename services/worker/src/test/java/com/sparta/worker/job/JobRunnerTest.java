@@ -119,8 +119,9 @@ class JobRunnerTest {
         s3.createBucket(request -> request.bucket(RAW));
         s3.createBucket(request -> request.bucket(MEDIA));
         store = new MediaStore(s3, new WorkerProperties(1, 300, 3, new WorkerProperties.S3(RAW, MEDIA, 32),
-                new WorkerProperties.Ladder(List.of(1080, 720, 480, 360, 240)),
-                new WorkerProperties.Thumbnail(1280, 85)));
+                new WorkerProperties.Ladder(List.of(1080, 720, 480, 360, 240), List.of(5000, 2800, 1400, 800, 400)),
+                new WorkerProperties.Thumbnail(1280, 85), new WorkerProperties.Cmaf(4, 2),
+                new WorkerProperties.Audio(128), new WorkerProperties.Encode("veryfast", 10)));
     }
 
     @AfterAll
