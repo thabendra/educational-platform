@@ -19,7 +19,13 @@ web server is the management port (health for the probes, metrics). FFmpeg is in
   `sparta-media/thumbnails/{videoId}/1.jpg` (kept a year: the key is versioned). A missing upload is
   THUMBNAIL_MISSING; a file over Video's `video.upload.thumbnail-max-bytes` (2 MB) or not a usable image is
   THUMBNAIL_INVALID.
-- WRK-03 (encode), WRK-05 (upload), WRK-06 (the result): later.
+- `sparta-spec/backend/05-worker/WRK-05-parallel-segment-upload.yml` (upload): each finished rendition folder goes
+  to `sparta-media/streams/{videoId}/<folder>/` in the background (`upload/`), with the S3 Transfer Manager on the
+  CRT client: `worker.s3.parallel-puts` (32) PUTs at once, each file retried 3 times. Every file gets its
+  Content-Type and `public, max-age=31536000, immutable`; a file of another kind fails the try. After every folder:
+  meta.json, manifest.mpd, then master.m3u8 last, so the done marker means every file is there. The CRT client loads
+  native code: the chart sets `JDK_JAVA_OPTIONS=--enable-native-access=ALL-UNNAMED` (the tests and bootRun too).
+- WRK-03 (encode), WRK-06 (the result): later.
 
 ## How to run it locally
 

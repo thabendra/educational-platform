@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 import com.sparta.worker.WorkerProperties;
+import com.sparta.worker.upload.StreamUploader;
 
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -28,8 +29,9 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 @Component
 public class MediaStore {
 
-    static final String MASTER_M3U8 = "master.m3u8";
-    static final String META_JSON = "meta.json";
+    /** The done marker's files, as the stream upload writes them (WRK-05: master.m3u8 last). */
+    static final String MASTER_M3U8 = StreamUploader.MASTER_M3U8;
+    static final String META_JSON = StreamUploader.META_JSON;
     /** A versioned key never changes, so browsers and the CDN keep it a year (§8.11). */
     static final String THUMBNAIL_CACHE = "public, max-age=31536000, immutable";
 
