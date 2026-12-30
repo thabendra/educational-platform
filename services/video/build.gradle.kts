@@ -8,6 +8,9 @@ description = "SPARTA video service"
 dependencies {
     implementation(project(":libs:platform-starter"))
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
+    implementation(project(":libs:platform-listener"))  // Account's events on sparta-video--account-events (VID-01, PLT-05)
+    implementation(project(":libs:platform-copy"))      // vendor_copy and its resync (VID-01, PLT-06)
+    implementation(project(":libs:platform-grpc-client")) // the calls it makes, with their policies: Account's sync
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
@@ -19,4 +22,7 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
+    testImplementation(libs.testcontainers.localstack)  // SQS: the account events queue
+    testImplementation(libs.spring.cloud.aws.starter.sqs) // the tests make the queue and send to it
+    testImplementation(project(":libs:contracts-test"))  // EventExamples, GrpcStub (a stand-in Account)
 }
