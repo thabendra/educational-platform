@@ -6,7 +6,8 @@
 #      release that never gets ready back by itself, AC-12), then a check that the pods run that digest
 #   3. its smoke tests: services/<service>/smoke/smoke.sh. The gateway's through the Ingress at localhost:8080, like
 #      a user; any other service's on its own Service through kubectl port-forward, since only the gateway is
-#      public (A-20, GW-01)
+#      public (A-20, GW-01). A service with no API (the Worker) says "# smoke-port: management" in its smoke.sh: then
+#      the port-forward is to svc/<service>-management, the only port it serves
 #   4. with --promote, when they passed: main-green-prev := main-green, main-green := this digest (rollback.yml
 #      goes back to main-green-prev)
 #
@@ -47,12 +48,16 @@ echo "| **$service** | this commit \`$digest\` |" >>"$SUMMARY"
 base=http://localhost:8080
 if [ "$service" != gateway ]; then
   forward_log="$(mktemp)"
-  k -n sparta port-forward "svc/$service" 18080:http >"$forward_log" 2>&1 &
+  target="svc/$service" port=http
+  if grep -q '^# smoke-port: management$' "$smoke"; then
+    target="svc/$service-management" port=management
+  fi
+  k -n sparta port-forward "$target" "18080:$port" >"$forward_log" 2>&1 &
   forward=$!
   trap 'kill "$forward" 2>/dev/null' EXIT
   up=""
   for _ in $(seq 1 30); do curl -s -o /dev/null -m 2 http://localhost:18080/ && { up=1; break; }; sleep 1; done
-  [ -n "$up" ] || fail "the port-forward to svc/$service in namespace sparta did not start: $(cat "$forward_log")"
+  [ -n "$up" ] || fail "the port-forward to $target in namespace sparta did not start: $(cat "$forward_log")"
   base=http://localhost:18080
 fi
 rc=0; out="$(bash "$smoke" "$base" 2>&1)" || rc=$?
