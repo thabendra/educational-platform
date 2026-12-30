@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.sparta.contracts.events.ProcessVideo;
+import com.sparta.contracts.events.ProcessingResult.Reason;
 import com.sparta.worker.WorkerProperties;
 
 import io.micrometer.core.instrument.Counter;
@@ -29,6 +30,7 @@ import io.micrometer.core.instrument.Timer;
  * done marker in sparta-media            → DONE from meta.json, no work      (outcome done_again, AC-3)
  * HEAD raw → 404                         → stop: no result                   (outcome raw_missing, AC-4)
  * download raw to the job's temp folder (checked) → {@link JobSteps} (raw checked before each rendition)
+ *   → the steps refuse the file          → REJECTED with the reason, no retry (outcome rejected, WRK-02)
  *   → the done marker must now exist     → DONE from meta.json               (outcome done,       AC-1)
  * anything else thrown                   → the poller lets the message go    (outcome retry)
  * </pre>
@@ -42,6 +44,8 @@ public class JobRunner implements JobHandler {
     private static final Logger log = LoggerFactory.getLogger(JobRunner.class);
     static final String JOBS = "worker.jobs";
     static final String STEP_TIME = "worker.job";
+    /** worker_rejected_total{reason} in Prometheus (WRK-02). */
+    static final String REJECTIONS = "worker.rejected";
     static final String FOLDER_PREFIX = "job-";
 
     private final MediaStore store;
@@ -117,12 +121,26 @@ public class JobRunner implements JobHandler {
         } catch (JobSteps.RawMissing e) {
             rawMissing(message);
             return;
+        } catch (JobSteps.Rejected e) {
+            rejected(message, e.reason());
+            return;
         }
         if (!store.doneMarker(videoId)) {
             throw new IllegalStateException("the steps ended without the done marker of video " + videoId);
         }
         reporter.done(message, store.meta(videoId));
         count("done");
+    }
+
+    /** Sent before the counters: a result that can't be sent is a failed try (retry), not a rejection. */
+    private void rejected(ProcessVideo message, Reason reason) {
+        log.atInfo().addKeyValue("event", "job.rejected").addKeyValue("jobId", message.jobId())
+                .addKeyValue("videoId", message.videoId()).addKeyValue("reason", reason.value())
+                .log("job.rejected: {}", reason.value());
+        reporter.rejected(message, reason);
+        Counter.builder(REJECTIONS).tag("reason", reason.value()).description("Files refused, by reason")
+                .register(meters).increment();
+        count("rejected");
     }
 
     private void rawMissing(ProcessVideo message) {

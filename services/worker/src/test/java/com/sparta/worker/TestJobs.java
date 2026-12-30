@@ -4,6 +4,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 
 import com.sparta.contracts.events.ProcessVideo;
+import com.sparta.contracts.events.ProcessingResult.Reason;
 import com.sparta.worker.job.JobSteps;
 import com.sparta.worker.job.ResultReporter;
 
@@ -24,6 +25,11 @@ public class TestJobs {
         return new ResultReporter() {
             @Override
             public void done(ProcessVideo job, String metaJson) {
+                // no job runs in these tests
+            }
+
+            @Override
+            public void rejected(ProcessVideo job, Reason reason) {
                 // no job runs in these tests
             }
 

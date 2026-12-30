@@ -28,6 +28,7 @@ import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import com.sparta.contracts.events.ProcessVideo;
+import com.sparta.contracts.events.ProcessingResult.Reason;
 import com.sparta.worker.WorkerProperties;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -44,7 +45,7 @@ import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 /**
  * The job rules on real S3 and SQS (LocalStack), with stand-ins for the steps (WRK-02 to WRK-05) and the result
  * (WRK-06), D79: attempts used (AC-6), the done marker (AC-3), the raw file deleted (AC-4), a whole job (AC-1, the
- * frame), and the temp folder always wiped.
+ * frame), a refused file (WRK-02, D88), and the temp folder always wiped.
  */
 @Testcontainers
 class JobRunnerTest {
@@ -69,7 +70,7 @@ class JobRunnerTest {
     final AtomicInteger stepRuns = new AtomicInteger();
     final List<JobPoller> pollers = new CopyOnWriteArrayList<>();
 
-    /** The results the runner reported, as "DONE <videoId> <meta>" or "FAILED <videoId>". */
+    /** The results the runner reported: "DONE <videoId> <meta>", "REJECTED <videoId> <reason>", "FAILED <videoId>". */
     static class Reports implements ResultReporter {
         final List<String> sent = new CopyOnWriteArrayList<>();
         volatile RuntimeException fail;
@@ -80,6 +81,14 @@ class JobRunnerTest {
                 throw fail;
             }
             sent.add("DONE " + job.videoId() + " " + metaJson);
+        }
+
+        @Override
+        public void rejected(ProcessVideo job, Reason reason) {
+            if (fail != null) {
+                throw fail;
+            }
+            sent.add("REJECTED " + job.videoId() + " " + reason.value());
         }
 
         @Override
@@ -285,6 +294,53 @@ class JobRunnerTest {
         assertThat(tempEntries()).isZero();
     }
 
+    double rejections(Reason reason) {
+        var counter = meters.find(JobRunner.REJECTIONS).tag("reason", reason.value()).counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    @Test
+    void aRefusedFileIsReportedRejectedWithItsReasonOnceAndNotRetried() throws Exception {
+        UUID video = UUID.randomUUID();
+        putRaw(video, 1024);
+
+        runner(workspace -> {                                          // returns: the message is deleted
+            Files.writeString(workspace.folder().resolve("probe.json"), "{}");
+            throw new JobSteps.Rejected(Reason.NO_AUDIO);
+        }).handle(received(job(video), 1));
+
+        assertThat(reports.sent).containsExactly("REJECTED " + video + " NO_AUDIO");
+        assertThat(outcome("rejected")).isEqualTo(1);
+        assertThat(outcome("retry")).isZero();
+        assertThat(rejections(Reason.NO_AUDIO)).isEqualTo(1);
+        assertThat(tempEntries()).as("the job's temp folder is wiped").isZero();
+    }
+
+    @Test
+    void aRejectionThatCannotBeSentIsATryThatFailed() {
+        UUID video = UUID.randomUUID();
+        putRaw(video, 1024);
+        reports.fail = new IllegalStateException("sparta-results unreachable");
+
+        assertThatThrownBy(() -> runner(workspace -> {
+            throw new JobSteps.Rejected(Reason.NOT_MP4);
+        }).handle(received(job(video), 1))).isInstanceOf(IllegalStateException.class);
+        assertThat(outcome("retry")).isEqualTo(1);
+        assertThat(outcome("rejected")).isZero();
+        assertThat(rejections(Reason.NOT_MP4)).isZero();
+    }
+
+    @Test
+    void onlyTheRefusalReasonsAreRejections() {
+        for (Reason reason : new Reason[] {null, Reason.INTERNAL, Reason.UNKNOWN}) {
+            assertThatThrownBy(() -> new JobSteps.Rejected(reason)).isInstanceOf(IllegalArgumentException.class);
+        }
+        for (Reason reason : List.of(Reason.NOT_MP4, Reason.NO_VIDEO, Reason.NO_AUDIO, Reason.NOT_LANDSCAPE,
+                Reason.RESOLUTION_NOT_ACCEPTED, Reason.THUMBNAIL_INVALID, Reason.THUMBNAIL_MISSING)) {
+            assertThat(new JobSteps.Rejected(reason).reason()).isEqualTo(reason);
+        }
+    }
+
     @Test
     void stepsThatEndWithoutTheMarkerAreATryThatFailed() {
         UUID video = UUID.randomUUID();
@@ -399,5 +455,22 @@ class JobRunnerTest {
         await().atMost(20, TimeUnit.SECONDS).until(() -> empty(queue));
         assertThat(stepRuns).hasValue(3);
         assertThat(reports.sent).containsExactly("FAILED " + video);
+    }
+
+    @Test
+    void aRefusedFileIsWorkedOnOnceAndItsMessageDeleted() {
+        String queue = queue();
+        UUID video = UUID.randomUUID();
+        putRaw(video, 1024);
+        sqs.sendMessage(request -> request.queueUrl(queue)
+                .messageBody(JobMessageTest.body(UUID.randomUUID(), video, 1, "jpg"))).join();
+
+        consume(queue, runner(workspace -> {
+            throw new JobSteps.Rejected(Reason.NOT_LANDSCAPE);
+        }));
+
+        await().atMost(15, TimeUnit.SECONDS).until(() -> empty(queue));
+        assertThat(stepRuns).hasValue(1);
+        assertThat(reports.sent).containsExactly("REJECTED " + video + " NOT_LANDSCAPE");
     }
 }
