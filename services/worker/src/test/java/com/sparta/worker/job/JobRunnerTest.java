@@ -98,7 +98,8 @@ class JobRunnerTest {
                 .credentialsProvider(credentials).build();
         s3.createBucket(request -> request.bucket(RAW));
         s3.createBucket(request -> request.bucket(MEDIA));
-        store = new MediaStore(s3, new WorkerProperties(1, 300, 3, new WorkerProperties.S3(RAW, MEDIA, 32)));
+        store = new MediaStore(s3, new WorkerProperties(1, 300, 3, new WorkerProperties.S3(RAW, MEDIA, 32),
+                new WorkerProperties.Ladder(List.of(1080, 720, 480, 360, 240))));
     }
 
     @AfterAll

@@ -1,11 +1,14 @@
 package com.sparta.worker;
 
+import java.util.HashSet;
+import java.util.List;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * The job settings of contracts/config/config-catalogue.yaml (worker.*, WRK-01). No value is written here: defaults
  * come from the catalogue, environment variables override them. A missing or wrong value stops start-up with a
- * message naming the setting. The encode and thumbnail settings are read by their own specs (WRK-02 on).
+ * message naming the setting. The encode and thumbnail settings are read by their own specs (WRK-03 on).
  *
  * @param concurrency            jobs one pod works on at once: 1 (events.yaml: batch size 1, concurrency 1 per pod;
  *                               KEDA adds pods, PLT-11)
@@ -13,9 +16,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *                               shorter than the queue's visibility timeout, checked when the consumer starts
  * @param maxAttempts            receives a job gets before it is reported FAILED without processing (3)
  * @param s3                     the buckets (and WRK-05's parallel uploads)
+ * @param ladder                 the renditions (WRK-02 reads the heights a file may have)
  */
 @ConfigurationProperties("sparta.worker")
-public record WorkerProperties(Integer concurrency, Integer visibilityHeartbeatSec, Integer maxAttempts, S3 s3) {
+public record WorkerProperties(Integer concurrency, Integer visibilityHeartbeatSec, Integer maxAttempts, S3 s3,
+        Ladder ladder) {
 
     /**
      * @param rawBucket    the uploads: sparta-raw on kind, sparta-raw-&lt;account id&gt; on AWS (PLT-10)
@@ -38,6 +43,25 @@ public record WorkerProperties(Integer concurrency, Integer visibilityHeartbeatS
         }
     }
 
+    /**
+     * @param heights the heights a video may have and the renditions made (1080, 720, 480, 360, 240; FR-PR-01,
+     *                BR-PR-02): a file of another height is RESOLUTION_NOT_ACCEPTED
+     */
+    public record Ladder(List<Integer> heights) {
+
+        public Ladder {
+            if (heights == null || heights.isEmpty()) {
+                throw new IllegalArgumentException("setting sparta.worker.ladder.heights is missing");
+            }
+            if (heights.stream().anyMatch(height -> height == null || height < 1)
+                    || new HashSet<>(heights).size() != heights.size()) {
+                throw new IllegalArgumentException("setting sparta.worker.ladder.heights must hold different "
+                        + "positive heights, not " + heights);
+            }
+            heights = List.copyOf(heights);
+        }
+    }
+
     public WorkerProperties {
         if (concurrency == null || concurrency != 1) {
             throw new IllegalArgumentException("setting sparta.worker.concurrency must be 1 (one job per pod, "
@@ -53,6 +77,9 @@ public record WorkerProperties(Integer concurrency, Integer visibilityHeartbeatS
         }
         if (s3 == null) {
             throw new IllegalArgumentException("settings sparta.worker.s3.* are missing");
+        }
+        if (ladder == null) {
+            throw new IllegalArgumentException("settings sparta.worker.ladder.* are missing");
         }
     }
 }
