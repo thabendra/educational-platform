@@ -83,9 +83,12 @@ class ProbeRealFfprobeTest {
         return result;
     }
 
-    /** The Worker's command, run in the container on a copy of the file named like a job's raw file. */
-    static String inContainer(List<String> command, Duration timeout) throws Ffprobe.Unreadable, IOException,
-            InterruptedException {
+    /**
+     * The Worker's command, run in the container on a copy of the file named like a job's raw file. The output comes
+     * back on the exec's own pipe, so the folder is not needed there.
+     */
+    static String inContainer(List<String> command, Path folder, Duration timeout)
+            throws Ffprobe.Unreadable, IOException, InterruptedException {
         ExecResult result = FFMPEG.execInContainer(inside(command).toArray(String[]::new));
         if (result.getExitCode() != 0) {
             throw new Ffprobe.Unreadable("exit code " + result.getExitCode());

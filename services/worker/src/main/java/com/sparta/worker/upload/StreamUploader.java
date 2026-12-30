@@ -57,7 +57,7 @@ public class StreamUploader {
     private final S3TransferManager transfers;
     private final String mediaBucket;
     private final Timer time;
-    private final Counter objects;
+    private final Counter objectCounter;
 
     @Autowired
     public StreamUploader(S3TransferManager transfers, WorkerProperties settings, MeterRegistry meters) {
@@ -69,7 +69,7 @@ public class StreamUploader {
         this.mediaBucket = mediaBucket;
         this.time = Timer.builder(STEP_TIME).tag("step", "upload").description("Time of one job step")
                 .publishPercentileHistogram().register(meters);
-        this.objects = Counter.builder(OBJECTS).description("Stream files written to sparta-media").register(meters);
+        this.objectCounter = Counter.builder(OBJECTS).description("Stream files written to sparta-media").register(meters);
     }
 
     /** The upload of one job's streams to {@code streams/{videoId}/}. */
@@ -158,7 +158,7 @@ public class StreamUploader {
                             + " files failed after their retries, first " + first.request().source().getFileName(),
                             first.exception());
                 }
-                objects.increment(folder.files().get());
+                objectCounter.increment(folder.files().get());
                 return null;
             } catch (ExecutionException e) {
                 return new IOException("stream upload of " + folder.name() + " failed", e.getCause());
@@ -184,7 +184,7 @@ public class StreamUploader {
                 done.cancel(true);
                 throw e;
             }
-            objects.increment();
+            objectCounter.increment();
         }
 
         private void requireOpen() {

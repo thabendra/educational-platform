@@ -43,7 +43,7 @@ class ProbeTest {
     }
 
     static Probe.Verdict check(String json) throws Exception {
-        return new Probe(new Ffprobe((command, timeout) -> json), LADDER).check(Path.of("source.mp4"));
+        return new Probe(new Ffprobe((command, folder, timeout) -> json), LADDER).check(Path.of("source.mp4"));
     }
 
     static Probe.Verdict rejected(Reason reason) {
@@ -159,7 +159,7 @@ class ProbeTest {
 
     @Test
     void whatFfprobeCantReadIsNotMp4() throws Exception {
-        Probe failing = new Probe(new Ffprobe((command, timeout) -> {
+        Probe failing = new Probe(new Ffprobe((command, folder, timeout) -> {
             throw new Ffprobe.Unreadable("exit code 1");
         }), LADDER);
         assertThat(failing.check(Path.of("source.mp4"))).isEqualTo(rejected(Reason.NOT_MP4));
@@ -171,7 +171,7 @@ class ProbeTest {
     void ffprobeIsAskedForTheFileOnlyWithoutTheNetworkWithinTwoMinutes() throws Exception {
         Path source = Path.of("job-1", "source.mp4");
         List<List<String>> asked = new ArrayList<>();
-        new Probe(new Ffprobe((command, timeout) -> {
+        new Probe(new Ffprobe((command, folder, timeout) -> {
             asked.add(command);
             assertThat(timeout).isEqualTo(Duration.ofMinutes(2));
             return "{}";

@@ -15,7 +15,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  * <li>{@code -protocol_whitelist file}: FFprobe may open local files only, never the network (AC-3);</li>
  * <li>the arguments go to the process as a list, never through a shell;</li>
- * <li>the input is the job's own temp file (WRK-01), an absolute path;</li>
+ * <li>the input is the job's own temp file (WRK-01), an absolute path, and FFprobe's output goes next to it, in the
+ * job's own folder (wiped after the job), never in the shared temp folder;</li>
  * <li>2 minutes at most, then FFprobe and anything it started are killed;</li>
  * <li>the pod adds the rest: a non-root user, a read-only root file system, CPU and memory limits (chart).</li>
  * </ul>
@@ -34,7 +35,9 @@ public class Ffprobe {
     @FunctionalInterface
     public interface Runner {
 
-        String run(List<String> command, Duration timeout) throws IOException, InterruptedException, Unreadable;
+        /** @param folder where the output may be written: the job's own folder */
+        String run(List<String> command, Path folder, Duration timeout)
+                throws IOException, InterruptedException, Unreadable;
     }
 
     /** FFprobe ended with an error, gave no answer in time, or printed too much. */
@@ -57,7 +60,7 @@ public class Ffprobe {
 
     /** The streams and the container of {@code source} as FFprobe's JSON. */
     public String read(Path source) throws IOException, InterruptedException, Unreadable {
-        return runner.run(command(source), TIMEOUT);
+        return runner.run(command(source), source.toAbsolutePath().getParent(), TIMEOUT);
     }
 
     static List<String> command(Path source) {
@@ -65,9 +68,13 @@ public class Ffprobe {
                 "-of", "json", source.toAbsolutePath().toString());
     }
 
-    /** Runs the command on this machine; what it prints goes to a temp file, so a full pipe never blocks it. */
-    static String local(List<String> command, Duration timeout) throws IOException, InterruptedException, Unreadable {
-        Path output = Files.createTempFile("ffprobe-", ".json");
+    /**
+     * Runs the command on this machine; what it prints goes to a file in {@code folder}, so a full pipe never blocks
+     * it.
+     */
+    static String local(List<String> command, Path folder, Duration timeout)
+            throws IOException, InterruptedException, Unreadable {
+        Path output = Files.createTempFile(folder, "ffprobe-", ".json");
         try {
             Process process = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.DISCARD.file())
                     .redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(output.toFile()).start();

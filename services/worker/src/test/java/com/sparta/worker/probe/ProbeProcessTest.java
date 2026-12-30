@@ -60,29 +60,38 @@ class ProbeProcessTest {
 
     @Test
     void whatTheProcessPrintsIsTheAnswer() throws Exception {
-        assertThat(Ffprobe.local(fake("answer"), Duration.ofMinutes(1))).isEqualTo("{\"streams\": []}");
+        assertThat(Ffprobe.local(fake("answer"), folder, Duration.ofMinutes(1))).isEqualTo("{\"streams\": []}");
     }
 
     @Test
     void anErrorExitIsUnreadable() {
-        assertThatThrownBy(() -> Ffprobe.local(fake("fail"), Duration.ofMinutes(1)))
+        assertThatThrownBy(() -> Ffprobe.local(fake("fail"), folder, Duration.ofMinutes(1)))
                 .isInstanceOf(Ffprobe.Unreadable.class).hasMessage("exit code 3");
     }
 
     @Test
     void tooMuchOutputIsUnreadable() {
-        assertThatThrownBy(() -> Ffprobe.local(fake("flood"), Duration.ofMinutes(1)))
+        assertThatThrownBy(() -> Ffprobe.local(fake("flood"), folder, Duration.ofMinutes(1)))
                 .isInstanceOf(Ffprobe.Unreadable.class).hasMessageContaining("bytes of output");
     }
 
     @Test
     void aProcessWithoutAnAnswerInTimeIsKilled() throws Exception {
         Path pidFile = folder.resolve("hang.pid");
-        assertThatThrownBy(() -> Ffprobe.local(fake("hang", pidFile.toString()), Duration.ofSeconds(8)))
+        assertThatThrownBy(() -> Ffprobe.local(fake("hang", pidFile.toString()), folder, Duration.ofSeconds(8)))
                 .isInstanceOf(Ffprobe.Unreadable.class).hasMessage("no answer within 8 s");
         long pid = Long.parseLong(Files.readString(pidFile));
         await().atMost(Duration.ofSeconds(10))
                 .until(() -> ProcessHandle.of(pid).map(process -> !process.isAlive()).orElse(true));
+    }
+
+    @Test
+    void theOutputIsWrittenInTheJobsFolderAndRemoved(@TempDir Path job) throws Exception {
+        assertThat(Ffprobe.local(fake("answer"), job, Duration.ofMinutes(1))).isEqualTo("{\"streams\": []}");
+
+        try (var left = Files.list(job)) {
+            assertThat(left).as("the output file is gone after the read").isEmpty();
+        }
     }
 
     @Test

@@ -63,7 +63,7 @@ public class JobRunner implements JobHandler {
     private final Path temp;
     private final MeterRegistry meters;
     private final Timer download;
-    private final Counter retries;
+    private final Counter retryCounter;
 
     @Autowired
     public JobRunner(MediaStore store, JobSteps steps, ResultReporter reporter, WorkerProperties settings,
@@ -82,7 +82,7 @@ public class JobRunner implements JobHandler {
         this.meters = meters;
         this.download = Timer.builder(STEP_TIME).tag("step", "download").description("Time of one job step")
                 .publishPercentileHistogram().register(meters);
-        this.retries = Counter.builder(RETRIES).description("Tries let go to run again").register(meters);
+        this.retryCounter = Counter.builder(RETRIES).description("Tries let go to run again").register(meters);
     }
 
     @Override
@@ -96,7 +96,7 @@ public class JobRunner implements JobHandler {
                 }
                 if (job.receiveCount() < maxAttempts) {
                     count("retry");
-                    retries.increment();
+                    retryCounter.increment();
                     throw e;
                 }
                 lastTryFailed(job, e);
