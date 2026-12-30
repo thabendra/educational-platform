@@ -18,6 +18,8 @@ import org.springframework.context.annotation.Import;
 import com.sparta.worker.job.JobPoller;
 import com.sparta.worker.thumbnail.Thumbnail;
 
+import software.amazon.awssdk.transfer.s3.S3TransferManager;
+
 /**
  * The Worker starts from the template without a database, Redis or an API (WRK-01): one web server, the management
  * port, for the probes; the worker.* settings are the catalogue's.
@@ -57,6 +59,11 @@ class WorkerApplicationTest {
         assertThat(context.getBean(Thumbnail.class)).isNotNull();
         assertThat(context.getEnvironment().getProperty("sparta.video.upload.thumbnail-max-bytes"))
                 .isEqualTo("2097152");
+    }
+
+    @Test
+    void theStreamUploadHasItsTransferManager() {
+        assertThat(context.getBean(S3TransferManager.class)).isNotNull();
     }
 
     @Test

@@ -15,6 +15,8 @@ dependencies {
     implementation(project(":libs:contracts-events"))   // ProcessVideo, the job message of events.yaml (CON-01)
     implementation(libs.spring.cloud.aws.starter.sqs)   // receives from sparta-jobs: the plain SqsAsyncClient (WRK-01)
     implementation(libs.spring.cloud.aws.starter.s3)    // sparta-raw and sparta-media: the plain S3Client (WRK-01)
+    implementation(libs.aws.s3.transfer.manager)       // the stream upload, many PUTs at once (WRK-05, §5.2)
+    implementation(libs.aws.crt)                        // its CRT S3 client (native, reused connections)
     implementation(libs.jackson.databind)
 
     annotationProcessor(libs.spring.boot.configuration.processor)
