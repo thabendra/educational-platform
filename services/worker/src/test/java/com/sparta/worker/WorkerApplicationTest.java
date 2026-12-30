@@ -55,6 +55,7 @@ class WorkerApplicationTest {
     void theJobSettingsAreTheCataloguesDefaults() {
         assertThat(settings).isEqualTo(new WorkerProperties(1, 300, 3,
                 new WorkerProperties.S3("sparta-raw", "sparta-media", 32),
-                new WorkerProperties.Ladder(List.of(1080, 720, 480, 360, 240))));
+                new WorkerProperties.Ladder(List.of(1080, 720, 480, 360, 240)),
+                new WorkerProperties.Thumbnail(1280, 85)));
     }
 }

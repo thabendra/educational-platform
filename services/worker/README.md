@@ -13,7 +13,10 @@ web server is the management port (health for the probes, metrics). FFmpeg is in
 - `sparta-spec/backend/05-worker/WRK-02-probe-validate.yml` (probe): FFprobe reads the real file (`probe/`) and
   refuses one that can't be published: NOT_MP4, NO_VIDEO, NO_AUDIO, NOT_LANDSCAPE, RESOLUTION_NOT_ACCEPTED. FFprobe
   runs without the network (`-protocol_whitelist file`) and for 2 minutes at most.
-- WRK-03 (encode), WRK-04 (thumbnail), WRK-05 (upload), WRK-06 (the result): later.
+- `sparta-spec/backend/05-worker/WRK-04-thumbnail.yml` (thumbnail): the vendor's JPG or PNG becomes the standard
+  card JPG (`thumbnail/`): checked by its first bytes and its header size (≤ 10,000 px), made upright from its EXIF
+  orientation, flattened on white, fitted within 1280 × 720, written without any metadata.
+- WRK-03 (encode), WRK-05 (upload), WRK-06 (the result): later.
 
 ## How to run it locally
 
@@ -49,11 +52,13 @@ The shared `sparta.service.*` settings and the `worker.*` settings of `contracts
 | worker.s3.raw-bucket | SPARTA_WORKER_S3_RAW_BUCKET | sparta-raw | the uploads (`raw/{videoId}/source.mp4`) |
 | worker.s3.media-bucket | SPARTA_WORKER_S3_MEDIA_BUCKET | sparta-media | the streams and the done marker (`streams/{videoId}/`) |
 | worker.ladder.heights | SPARTA_WORKER_LADDER_HEIGHTS | 1080, 720, 480, 360, 240 | the heights a video may have (else RESOLUTION_NOT_ACCEPTED) |
+| worker.thumbnail.width | SPARTA_WORKER_THUMBNAIL_WIDTH | 1280 | the card image fits within width × width·9/16 (1280 × 720) |
+| worker.thumbnail.jpeg-quality | SPARTA_WORKER_THUMBNAIL_JPEG_QUALITY | 85 | the card image's JPG quality (1 to 100) |
 
 On AWS the buckets are `sparta-raw-<account id>` and `sparta-media-<account id>` (PLT-10): the AWS deploy sets both
 with `SPARTA_AWS_ACCOUNT_ID` (the queue URL of `sparta-jobs` is built from it and the region).
 
-The other encode, thumbnail and upload settings (`worker.ladder.video-kbps`, `worker.encode.*`, `worker.thumbnail.*`, ...) are read
+The other encode and upload settings (`worker.ladder.video-kbps`, `worker.encode.*`, ...) are read
 by their own specs.
 
 Secrets: none yet.

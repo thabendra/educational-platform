@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * The job settings of contracts/config/config-catalogue.yaml (worker.*, WRK-01). No value is written here: defaults
  * come from the catalogue, environment variables override them. A missing or wrong value stops start-up with a
- * message naming the setting. The encode and thumbnail settings are read by their own specs (WRK-03 on).
+ * message naming the setting. The encode settings are read by their own specs (WRK-03 on).
  *
  * @param concurrency            jobs one pod works on at once: 1 (events.yaml: batch size 1, concurrency 1 per pod;
  *                               KEDA adds pods, PLT-11)
@@ -17,10 +17,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param maxAttempts            receives a job gets before it is reported FAILED without processing (3)
  * @param s3                     the buckets (and WRK-05's parallel uploads)
  * @param ladder                 the renditions (WRK-02 reads the heights a file may have)
+ * @param thumbnail              the standard card image (WRK-04)
  */
 @ConfigurationProperties("sparta.worker")
 public record WorkerProperties(Integer concurrency, Integer visibilityHeartbeatSec, Integer maxAttempts, S3 s3,
-        Ladder ladder) {
+        Ladder ladder, Thumbnail thumbnail) {
 
     /**
      * @param rawBucket    the uploads: sparta-raw on kind, sparta-raw-&lt;account id&gt; on AWS (PLT-10)
@@ -62,6 +63,29 @@ public record WorkerProperties(Integer concurrency, Integer visibilityHeartbeatS
         }
     }
 
+    /**
+     * @param width       the card image fits within width × width·9/16 (1280 × 720), never scaled up
+     * @param jpegQuality its JPG quality, 1 to 100 (85)
+     */
+    public record Thumbnail(Integer width, Integer jpegQuality) {
+
+        public Thumbnail {
+            if (width == null || width < 16) {
+                throw new IllegalArgumentException("setting sparta.worker.thumbnail.width must be at least 16, not "
+                        + width);
+            }
+            if (jpegQuality == null || jpegQuality < 1 || jpegQuality > 100) {
+                throw new IllegalArgumentException("setting sparta.worker.thumbnail.jpeg-quality must be 1 to 100, "
+                        + "not " + jpegQuality);
+            }
+        }
+
+        /** The box's height: 16:9, like the player (1280 → 720). */
+        public int height() {
+            return width * 9 / 16;
+        }
+    }
+
     public WorkerProperties {
         if (concurrency == null || concurrency != 1) {
             throw new IllegalArgumentException("setting sparta.worker.concurrency must be 1 (one job per pod, "
@@ -80,6 +104,9 @@ public record WorkerProperties(Integer concurrency, Integer visibilityHeartbeatS
         }
         if (ladder == null) {
             throw new IllegalArgumentException("settings sparta.worker.ladder.* are missing");
+        }
+        if (thumbnail == null) {
+            throw new IllegalArgumentException("settings sparta.worker.thumbnail.* are missing");
         }
     }
 }
