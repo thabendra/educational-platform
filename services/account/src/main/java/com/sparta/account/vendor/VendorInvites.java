@@ -72,6 +72,13 @@ public class VendorInvites {
                 + "WHERE id = ? AND status = 'SENT'", id) == 1;
     }
 
+    /** The bootstrap (ACC-21): whether the user has a link that still works (SENT and not past its time). */
+    public boolean hasUsable(UUID userId) {
+        Boolean usable = sql.queryForObject("SELECT EXISTS (SELECT 1 FROM vendor_invites WHERE user_id = ? "
+                + "AND status = 'SENT' AND expires_at > now())", Boolean.class, userId);
+        return Boolean.TRUE.equals(usable);
+    }
+
     /** Inspect: the link of this hash, as it is now; no lock. */
     public Optional<Invite> find(String tokenHash) {
         return one(sql.query("SELECT id, user_id, status, expires_at FROM vendor_invites WHERE token_hash = ?",

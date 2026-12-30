@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":libs:platform-starter"))
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
     implementation(project(":libs:platform-outbox"))    // account.* events in the same transaction (ACC-04, PLT-04)
+    implementation(project(":libs:platform-jobs"))      // the retention purges (ACC-23, PLT-07)
     implementation(project(":libs:contracts-grpc"))     // the services Account serves: AccountSyncService (ACC-04)
     implementation(project(":libs:platform-grpc-client")) // the calls it makes, with their policies: Video (ACC-07)
     implementation(libs.spring.boot.starter.data.jpa)
@@ -32,6 +33,7 @@ dependencies {
     testImplementation(libs.testcontainers.localstack)  // SES
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
+    testImplementation(testFixtures(project(":libs:platform-jobs")))   // PurgeChecks (ACC-23)
     testImplementation(libs.json.schema.validator)      // replies checked against the contract's schemas
     testImplementation(project(":libs:contracts-test"))  // EventContract: account.* events against events.yaml
 }

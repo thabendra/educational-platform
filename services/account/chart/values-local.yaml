@@ -1,0 +1,6 @@
+# Account on kind (deploy/local/scripts/deploy.sh adds this file after deploy/helm/values/local.yaml).
+
+# The Super Admin's bootstrap Job (ACC-21): its set-password link lands in LocalStack SES;
+# deploy/local/scripts/admin-invite-link.sh prints it.
+bootstrap:
+  adminEmail: admin@example.test

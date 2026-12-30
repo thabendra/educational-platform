@@ -1,94 +1,28 @@
-import com.google.protobuf.gradle.id
-
+// The Video service (VID-01), made from the PLT-01 template. See README.md.
 plugins {
-	java
-	id("org.springframework.boot") version "4.0.10"
-	id("io.spring.dependency-management") version "1.1.7"
-	id("com.google.protobuf") version "0.9.5"
+    id("sparta.java-service")
 }
 
-group = "com.sparta"
-version = "0.0.1-SNAPSHOT"
 description = "SPARTA video service"
 
-java {
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(25)
-	}
-}
-
-repositories {
-	mavenCentral()
-}
-
-extra["springGrpcVersion"] = "1.0.3"
-
-extra["springCloudAwsVersion"] = "4.0.2"
-
 dependencies {
-	implementation("io.awspring.cloud:spring-cloud-aws-starter-sqs")
-	implementation("io.awspring.cloud:spring-cloud-aws-starter-sns")
-	implementation("io.awspring.cloud:spring-cloud-aws-starter-s3")
-	implementation("com.github.ben-manes.caffeine:caffeine")
-	implementation("org.springframework.boot:spring-boot-starter-actuator")
-	implementation("org.springframework.boot:spring-boot-starter-cache")
-	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
-	implementation("org.springframework.boot:spring-boot-starter-data-redis")
-	implementation("org.springframework.boot:spring-boot-starter-flyway")
-	implementation("org.springframework.boot:spring-boot-starter-security")
-	implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
-	implementation("org.springframework.boot:spring-boot-starter-validation")
-	implementation("org.springframework.boot:spring-boot-starter-webmvc")
-	implementation("io.grpc:grpc-services")
-	implementation("org.flywaydb:flyway-database-postgresql")
-	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.3")
-	implementation("org.springframework.grpc:spring-grpc-client-spring-boot-starter")
-	implementation("org.springframework.grpc:spring-grpc-server-web-spring-boot-starter")
-	runtimeOnly("org.postgresql:postgresql")
-	annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
-	testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-cache-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-data-redis-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-flyway-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-security-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
-	testImplementation("org.springframework.boot:spring-boot-testcontainers")
-	testImplementation("org.springframework.grpc:spring-grpc-test")
-	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
-	testImplementation("org.testcontainers:testcontainers-postgresql")
-	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-}
+    implementation(project(":libs:platform-starter"))
+    implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
+    implementation(project(":libs:platform-listener"))  // Account's events on sparta-video--account-events (VID-01, PLT-05)
+    implementation(project(":libs:platform-copy"))      // vendor_copy and its resync (VID-01, PLT-06)
+    implementation(project(":libs:platform-grpc-client")) // the calls it makes, with their policies: Account's sync
+    implementation(libs.spring.boot.starter.data.jpa)
+    implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.flyway.postgresql)
+    runtimeOnly(libs.postgresql)
 
-dependencyManagement {
-	imports {
-		mavenBom("io.awspring.cloud:spring-cloud-aws-dependencies:${property("springCloudAwsVersion")}")
-		mavenBom("org.springframework.grpc:spring-grpc-dependencies:${property("springGrpcVersion")}")
-	}
-}
-
-protobuf {
-	protoc {
-		artifact = "com.google.protobuf:protoc"
-	}
-	plugins {
-		id("grpc") {
-			artifact = "io.grpc:protoc-gen-grpc-java"
-		}
-	}
-	generateProtoTasks {
-		all().forEach {
-			it.plugins {
-				id("grpc") {
-					option("@generated=omit")
-				}
-			}
-		}
-	}
-}
-
-tasks.withType<Test> {
-	useJUnitPlatform()
+    testImplementation(libs.spring.boot.starter.webmvc.test)
+    testImplementation(libs.spring.boot.testcontainers)
+    testImplementation(libs.testcontainers.junit)
+    testImplementation(libs.testcontainers.postgresql)
+    testImplementation(libs.rest.assured)
+    testImplementation(testFixtures(project(":libs:platform-starter")))
+    testImplementation(libs.testcontainers.localstack)  // SQS: the account events queue
+    testImplementation(libs.spring.cloud.aws.starter.sqs) // the tests make the queue and send to it
+    testImplementation(project(":libs:contracts-test"))  // EventExamples, GrpcStub (a stand-in Account)
 }

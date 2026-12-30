@@ -10,8 +10,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The feedback table (V11, ACC-19), in SQL. The writes run in the caller's transaction (MANDATORY): the lock, the
- * insert and the count of one submit are one transaction, so the limit holds under simultaneous submits (FR-FB-03).
+ * The feedback table's writes (V11, ACC-19, ACC-20), in SQL. A submit's run in the caller's transaction (MANDATORY):
+ * the lock, the insert and the count of one submit are one transaction, so the limit holds under simultaneous submits
+ * (FR-FB-03). The Super Admin's reads are {@link FeedbackQueries}.
  */
 @Repository
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -69,6 +70,18 @@ public class FeedbackStore {
     public Optional<UUID> find(UUID customerId, UUID clientRequestId) {
         return sql.query("SELECT id FROM feedback WHERE customer_id = ? AND client_request_id = ?",
                 (row, n) -> row.getObject("id", UUID.class), customerId, clientRequestId).stream().findFirst();
+    }
+
+    /**
+     * MarkFeedbackReviewed (ACC-20, FR-FB-05): NEW becomes REVIEWED, with the time. Only a NEW item changes, so a
+     * repeat, or a second admin at the same time, changes nothing. One statement: no transaction needed. The trigger
+     * sets updated_at.
+     *
+     * @return true when this call changed the item; false when it was already REVIEWED or doesn't exist
+     */
+    public boolean markReviewed(UUID id) {
+        return sql.update("UPDATE feedback SET status = 'REVIEWED', reviewed_at = now(), version = version + 1 "
+                + "WHERE id = ? AND status = 'NEW'", id) == 1;
     }
 
     /** The customer's items of the last 24 hours (rolling: no time zone question), but this one. */

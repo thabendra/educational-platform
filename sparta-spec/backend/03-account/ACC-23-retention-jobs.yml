@@ -40,7 +40,7 @@ traceability:
   use_cases: []
   stories: []
   journeys: []
-  decisions: ["§8.12 retention and deletion", "PLT-07"]
+  decisions: ["§8.12 retention and deletion", "PLT-07", "Built 2026-12-30: the three PurgeRegistration beans are jobs/AccountJobs, like hello's HelloJobs (D112 a); V13 adds feedback_created_idx (created_at), since feedback_new_idx covers only NEW items and feedback_status_created_idx starts with status (D113 a); the retentions are read with @Value from sparta.account.retention.*, a value of 0 or less stopping start-up through PurgeRegistration (D114 a); AccountJobsTest runs AC-1 to AC-3 through the real PurgeRunner on back-dated rows, PurgeChecks on each of the three, the jobs list and a second run (D115 a); Account now depends on platform-jobs directly (compile), and on its test fixtures"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

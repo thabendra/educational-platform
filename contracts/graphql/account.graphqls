@@ -69,6 +69,7 @@ extend type Query {
     @cost(weight: 1, multipliers: ["pageSize"]) @timeout(ms: 2000, onTimeout: FAIL)
     @auth(roles: [SUPER_ADMIN])
     @req(ids: ["FR-FB-04"])
+    @errors(codes: ["FIELD_INVALID"])
 
   "One feedback item with all its fields and the customer's username (FR-FB-04)."
   feedbackItem(id: UUID!): FeedbackItem

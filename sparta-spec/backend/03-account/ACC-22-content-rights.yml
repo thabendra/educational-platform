@@ -39,7 +39,7 @@ traceability:
   use_cases: [UC-10]
   stories: [ST-01]
   journeys: [J-2]
-  decisions: ["C-10 content rights", "§8.6 rights_accepted_at"]
+  decisions: ["C-10 content rights", "§8.6 rights_accepted_at", "Built 2026-12-30: ProfileService.acceptContentRights next to me(), the caller's own account (D108 a); rights_accepted_at from the database's now() in one conditional UPDATE … RETURNING version (UserRepository.acceptContentRights: role VENDOR, status ACTIVE, not yet accepted) (D109 a); already accepted is Me as it is, no write, no event, no log (D110 a); a vendor suspended or removed meanwhile is UNAUTHENTICATED, as GetMe (D111 a); no contract change: the RPC, the event, Me.mustAcceptContentRights and AccountSyncItem.content_rights_accepted were already there"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:
