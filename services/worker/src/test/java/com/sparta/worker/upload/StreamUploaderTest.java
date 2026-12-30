@@ -68,14 +68,23 @@ class StreamUploaderTest {
                 .build();
     }
 
+    /**
+     * The transfers straight to LocalStack, on {@link #direct}. One CRT client for the whole class, as the Worker
+     * has one for its whole life: a CRT client built and closed for every test crashed the test JVM in native code
+     * once on CI (SIGSEGV in libaws-crt-jni). Only the proxy tests need clients of their own.
+     */
+    static S3TransferManager directTransfers;
+
     @BeforeAll
     static void bucket() {
         direct = crt(AWS.getEndpoint().toString());
+        directTransfers = new TransferConfiguration().streamTransferManager(direct);
         direct.createBucket(request -> request.bucket(MEDIA)).join();
     }
 
     @AfterAll
     static void closeDirect() {
+        directTransfers.close();
         direct.close();
     }
 
@@ -86,8 +95,11 @@ class StreamUploaderTest {
         }
     }
 
-    /** An uploader on its own CRT client to {@code endpoint} (LocalStack, or a proxy in front of it). */
+    /** An uploader to {@code endpoint}: LocalStack on the class's client, or a proxy in front of it on its own. */
     StreamUploader uploader(String endpoint) {
+        if (endpoint.equals(AWS.getEndpoint().toString())) {
+            return new StreamUploader(directTransfers, MEDIA, meters);
+        }
         S3AsyncClient client = crt(endpoint);
         S3TransferManager transfers = new TransferConfiguration().streamTransferManager(client);
         opened.add(client);

@@ -34,6 +34,8 @@ dependencies {
 // The CRT S3 client loads native code: allowed, as in the chart's JDK_JAVA_OPTIONS (Java 25 warns, later refuses).
 tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // A crash in native code writes its report where CI uploads the test reports (test-reports-worker).
+    jvmArgs("-XX:ErrorFile=${layout.buildDirectory.get().asFile}/reports/tests/hs_err_pid%p.log")
 }
 tasks.withType<JavaExec>().configureEach {   // bootRun
     jvmArgs("--enable-native-access=ALL-UNNAMED")
