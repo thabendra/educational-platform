@@ -83,7 +83,8 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
   `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
   `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`);
-  `ListActionLog` (ACC-18; GraphQL `actionLog`); `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `ListFeedback`, `GetFeedback`,
+  `ListActionLog` (ACC-18; GraphQL `actionLog`); `AcceptContentRights` (ACC-22; GraphQL `acceptContentRights`);
+  `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `ListFeedback`, `GetFeedback`,
   `MarkFeedbackReviewed` and `GetAdminHome` (ACC-20; GraphQL `feedbackItems`, `feedbackItem`,
   `markFeedbackReviewed`, `adminHome`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
   `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
@@ -577,6 +578,26 @@ GraphQL (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService          caller not S
 - The admin home: an invited vendor counts, a removed one doesn't (as the Vendors page's default); the Super Admin
   is neither. 10,000 customers, 500 vendors and 3 new items answer in well under 2 s (AC-4).
 - No metric of its own (reads, and a rare click). No smoke check: gRPC behind GraphQL.
+
+## Content-rights acceptance (ACC-22)
+
+```
+GraphQL acceptContentRights (@auth VENDOR) ─ gRPC ─▶ AccountService/AcceptContentRights   not VENDOR → FORBIDDEN
+  ProfileService.acceptContentRights: the caller's ACTIVE row, else UNAUTHENTICATED
+    already accepted → Me as it is: no write, no event
+    one transaction: UPDATE users SET rights_accepted_at = now(), version = version + 1
+                       WHERE id = ? AND role = 'VENDOR' AND status = 'ACTIVE' AND rights_accepted_at IS NULL
+                       RETURNING version
+                     1 row → outbox account.content_rights_accepted {userId}, aggregateVersion = that version
+    → Me, read again: mustAcceptContentRights false
+```
+
+- The statement is FR-VM-11's "I own or have the rights to the videos I upload"; Me shows
+  `mustAcceptContentRights` true until it is accepted. Video's vendor copy follows the event, and a resync carries
+  `content_rights_accepted` (AccountSyncItem), so its start upload can refuse with CONTENT_RIGHTS_NOT_ACCEPTED (VID-02).
+- Safe to repeat: two devices at once, one update wins and both replies say accepted; one event, one version + 1.
+- Log `vendor.rights_accepted` INFO (vendorId; the requestId from the log context), only for the first accept. No
+  metric (once per vendor). No smoke check: gRPC behind GraphQL.
 
 ## The Super Admin's bootstrap Job (ACC-21)
 

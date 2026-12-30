@@ -48,6 +48,19 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     int recordLogin(@Param("id") UUID id, @Param("newHash") String newHash);
 
     /**
+     * A vendor accepts the content rights (ACC-22, FR-VM-11): rights_accepted_at from the database's clock (decision
+     * D109 a) and version + 1, only the first time, in one statement that gives the new version for
+     * account.content_rights_accepted. Only an ACTIVE vendor. Two accepts at once: one changes the row, the other
+     * finds it set and changes nothing. Runs in the caller's transaction.
+     *
+     * @return the new version, or empty when it was already accepted, or the account is gone or no longer active
+     */
+    @Query(value = "UPDATE users SET rights_accepted_at = now(), version = version + 1 WHERE id = :id "
+            + "AND role = 'VENDOR' AND status = 'ACTIVE' AND rights_accepted_at IS NULL RETURNING version",
+            nativeQuery = true)
+    Optional<Long> acceptContentRights(@Param("id") UUID id);
+
+    /**
      * A customer's profile save (ACC-11, decision D26 a): names and username, version + 1, with no version check (the
      * last save wins, FR-PF-09), in one statement that gives the new version for account.renamed. Only an ACTIVE row.
      * Runs in the caller's transaction.

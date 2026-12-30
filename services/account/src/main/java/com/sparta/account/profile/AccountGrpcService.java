@@ -56,6 +56,8 @@ import io.grpc.stub.StreamObserver;
  *   <li>GetMe (ACC-11, GraphQL me and myProfile): any role, only their own data.</li>
  *   <li>UpdateProfile (ACC-11, GraphQL updateProfile): CUSTOMER only (FORBIDDEN otherwise, NFR-SE-04); FIELD_INVALID,
  *       USERNAME_TAKEN.</li>
+ *   <li>AcceptContentRights (ACC-22, GraphQL acceptContentRights): VENDOR only; safe to repeat; the reply is Me, its
+ *       mustAcceptContentRights false ({@link ProfileService}).</li>
  *   <li>ChangePassword (ACC-12, GraphQL changePassword): any role, their own password; FIELD_INVALID,
  *       PASSWORD_MISMATCH, INVALID_CURRENT_PASSWORD, ACCOUNT_LOCKED, PASSWORD_SAME_AS_CURRENT, UPLOAD_IN_PROGRESS
  *       ({@link PasswordChangeService}).</li>
@@ -119,6 +121,12 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
         User saved = profiles.update(Callers.user(Role.CUSTOMER), request.getFirstName(), request.getLastName(),
                 request.getUsername());
         reply.onNext(me(saved));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void acceptContentRights(Empty request, StreamObserver<Me> reply) {
+        reply.onNext(me(profiles.acceptContentRights(Callers.user(Role.VENDOR))));
         reply.onCompleted();
     }
 
