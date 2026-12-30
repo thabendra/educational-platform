@@ -18,6 +18,8 @@ dependencies {
     implementation(libs.aws.s3.transfer.manager)       // the stream upload, many PUTs at once (WRK-05, §5.2)
     implementation(libs.aws.crt)                        // its CRT S3 client (native, reused connections)
     implementation(libs.jackson.databind)
+    implementation(libs.uuid.creator)                   // the result's eventId: a UUIDv7, like platform-core's Ids
+    implementation(libs.opentelemetry.api)              // the job's span and the result's traceparent (WRK-06)
 
     annotationProcessor(libs.spring.boot.configuration.processor)
 
@@ -25,6 +27,7 @@ dependencies {
     testImplementation(libs.rest.assured)
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.localstack)  // a real SQS queue: heartbeat, release, shutdown
+    testImplementation(libs.opentelemetry.sdk.testing)  // spans in memory: the trace from the job to its result
     testImplementation(project(":libs:contracts-test"))  // EventContract: the test messages against events.yaml
 }
 

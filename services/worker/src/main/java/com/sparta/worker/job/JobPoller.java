@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 
+import com.sparta.contracts.events.Channels;
 import com.sparta.contracts.events.ProcessVideo;
 
 import io.micrometer.core.instrument.Counter;
@@ -26,9 +27,9 @@ import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
  * by hand. Not PLT-05's listener: that one needs a database and expects handlers far shorter than a 40-minute encode.
  *
  * <pre>
- * receive 1 (long poll 20 s, ApproximateReceiveCount)
+ * receive 1 (long poll 20 s, ApproximateReceiveCount, the traceparent attribute)
  *   └─ not a valid process.video → ERROR job.malformed, left alone (back after the visibility timeout, DLQ after 5)
- *   └─ heartbeat on → {@link JobHandler} → heartbeat off
+ *   └─ heartbeat on → {@link JobHandler} in the job's span ({@link JobTrace}) → heartbeat off
  *        returned     → delete the message
  *        threw        → visibility 0: back at once (WRK-06's retry rule)
  *        interrupted  → visibility 0 (the pod stops; another pod starts the job again)
@@ -57,6 +58,7 @@ public final class JobPoller implements SmartLifecycle {
     private final JobHandler handler;
     private final Duration heartbeatEvery;
     private final Duration waitTime;
+    private final JobTrace trace;
     private final Counter heartbeatCounter;
     private final ScheduledExecutorService scheduler;
 
@@ -72,12 +74,19 @@ public final class JobPoller implements SmartLifecycle {
      */
     public JobPoller(SqsAsyncClient sqs, String queueUrl, JobHandler handler, Duration heartbeatEvery,
             Duration waitTime, MeterRegistry meters) {
+        this(sqs, queueUrl, handler, heartbeatEvery, waitTime, meters, JobTrace.NONE);
+    }
+
+    /** @param trace the job's span, a child of the message's traceparent (WRK-06, D98) */
+    JobPoller(SqsAsyncClient sqs, String queueUrl, JobHandler handler, Duration heartbeatEvery, Duration waitTime,
+            MeterRegistry meters, JobTrace trace) {
         this.sqs = sqs;
         this.queueUrl = queueUrl;
         this.visibility = new Visibility(sqs, queueUrl);
         this.handler = handler;
         this.heartbeatEvery = heartbeatEvery;
         this.waitTime = waitTime;
+        this.trace = trace;
         this.heartbeatCounter = Counter.builder(HEARTBEATS).description("Visibility extended while a job runs")
                 .register(meters);
         this.scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon()
@@ -150,7 +159,8 @@ public final class JobPoller implements SmartLifecycle {
             return sqs.receiveMessage(request -> request.queueUrl(queueUrl)
                     .maxNumberOfMessages(1)
                     .waitTimeSeconds((int) waitTime.toSeconds())
-                    .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT))
+                    .messageSystemAttributeNames(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT)
+                    .messageAttributeNames(JobTrace.TRACEPARENT))
                     .join().messages();
         } catch (RuntimeException e) {
             if (!running) {
@@ -178,15 +188,18 @@ public final class JobPoller implements SmartLifecycle {
         boolean over = false;
         boolean stopping = false;
         Visibility.Heartbeat beat = visibility.heartbeat(receipt, heartbeatEvery, hide, scheduler, heartbeatCounter);
-        try {
-            handler.handle(new JobHandler.Job(job, receiveCount, message.messageId()));
-            over = true;
-        } catch (InterruptedException e) {
-            stopping = true;
-        } catch (IOException | RuntimeException | Error e) {     // never lose the loop over one job
-            log.atWarn().addKeyValue("event", "job.try_failed").addKeyValue("jobId", job.jobId())
-                    .addKeyValue("videoId", job.videoId()).addKeyValue("receiveCount", receiveCount)
-                    .addKeyValue("error", e.getClass().getName()).log("job.try_failed: back to the queue at once");
+        try (JobTrace.Handling span = trace.open(message, Channels.JOBS)) {
+            try {
+                handler.handle(new JobHandler.Job(job, receiveCount, message.messageId()));
+                over = true;
+            } catch (InterruptedException e) {
+                stopping = true;
+            } catch (IOException | RuntimeException | Error e) {     // never lose the loop over one job
+                span.failed(e);
+                log.atWarn().addKeyValue("event", "job.try_failed").addKeyValue("jobId", job.jobId())
+                        .addKeyValue("videoId", job.videoId()).addKeyValue("receiveCount", receiveCount)
+                        .addKeyValue("error", e.getClass().getName()).log("job.try_failed: back to the queue at once");
+            }
         } finally {
             beat.close();                                        // before a release, which it must never undo
         }

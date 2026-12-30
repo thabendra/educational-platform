@@ -17,18 +17,22 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.sdk.testing.junit5.OpenTelemetryExtension;
+import io.opentelemetry.sdk.trace.data.SpanData;
 
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import software.amazon.awssdk.services.sqs.model.Message;
+import software.amazon.awssdk.services.sqs.model.MessageAttributeValue;
 import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
@@ -43,6 +47,9 @@ class JobPollerTest {
     /** The same image as deploy/local/versions.env. */
     @Container
     static final LocalStackContainer AWS = new LocalStackContainer(DockerImageName.parse("localstack/localstack:4.14.0"));
+
+    @RegisterExtension
+    static final OpenTelemetryExtension OTEL = OpenTelemetryExtension.create();
 
     static SqsAsyncClient sqs;
     static final AtomicInteger QUEUES = new AtomicInteger();
@@ -269,5 +276,28 @@ class JobPollerTest {
         assertThat(JobPoller.receiveCount(Message.builder().build())).isEqualTo(1);
         assertThat(JobPoller.receiveCount(Message.builder().attributes(
                 Map.of(MessageSystemAttributeName.APPROXIMATE_RECEIVE_COUNT, "x")).build())).isEqualTo(1);
+    }
+
+    @Test
+    void theJobRunsInItsSpanAChildOfVideosTrace() {
+        String queue = queue(30);
+        String trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        sqs.sendMessage(request -> request.queueUrl(queue)
+                .messageBody(JobMessageTest.body(UUID.randomUUID(), UUID.randomUUID(), 1, "jpg"))
+                .messageAttributes(Map.of("traceparent", MessageAttributeValue.builder().dataType("String")
+                        .stringValue("00-" + trace + "-00f067aa0ba902b7-01").build()))).join();
+        List<String> current = new CopyOnWriteArrayList<>();
+        JobPoller poller = new JobPoller(sqs, queue, job -> current.add(JobTrace.currentTraceparent()),
+                Duration.ofSeconds(10), WAIT, meters, new JobTrace(OTEL.getOpenTelemetry()));
+        pollers.add(poller);
+        poller.start();
+
+        await().atMost(10, TimeUnit.SECONDS).until(() -> onQueue(queue) == 0);
+        await().atMost(5, TimeUnit.SECONDS).until(() -> !OTEL.getSpans().isEmpty());
+        SpanData span = OTEL.getSpans().getFirst();
+        assertThat(span.getName()).isEqualTo("process sparta-jobs");
+        assertThat(span.getTraceId()).isEqualTo(trace);
+        assertThat(span.getParentSpanId()).isEqualTo("00f067aa0ba902b7");
+        assertThat(current).containsExactly("00-" + trace + "-" + span.getSpanId() + "-01");
     }
 }
