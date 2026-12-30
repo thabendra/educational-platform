@@ -30,6 +30,9 @@ jacoco = "0.8.16"                     # coverage gate (PLT-09, NFR-MA-10); 0.8.1
 nimbus-jose-jwt = "10.11.1"            # Account signs access tokens (ACC-01); not in the Spring Boot BOM
 lombok = "1.18.48"                     # Account's entity getters (ACC-03); 1.18.40+ reads Java 25
 bouncycastle = "1.87"                  # Argon2id for Account's password hashes (ACC-03); not in the Spring Boot BOM
+# The Worker's CRT S3 client (WRK-05): the awscrt.version the AWS SDK of Spring Cloud AWS is built with (2.42.36);
+# not in the AWS BOM. Raise it with the SDK.
+aws-crt = "0.44.0"
 
 [libraries]
 # Gradle plugins, used by build-logic
@@ -86,6 +89,9 @@ testcontainers-localstack = { module = "org.testcontainers:testcontainers-locals
 spring-cloud-aws-starter-sns = { module = "io.awspring.cloud:spring-cloud-aws-starter-sns" }
 spring-cloud-aws-starter-sqs = { module = "io.awspring.cloud:spring-cloud-aws-starter-sqs" }
 spring-cloud-aws-starter-ses = { module = "io.awspring.cloud:spring-cloud-aws-starter-ses" }
+spring-cloud-aws-starter-s3 = { module = "io.awspring.cloud:spring-cloud-aws-starter-s3" }
+aws-s3-transfer-manager = { module = "software.amazon.awssdk:s3-transfer-manager" }   # version: the AWS BOM
+aws-crt = { module = "software.amazon.awssdk.crt:aws-crt", version.ref = "aws-crt" }
 rest-assured = { module = "io.rest-assured:rest-assured", version.ref = "rest-assured" }
 wiremock-standalone = { module = "org.wiremock:wiremock-standalone", version.ref = "wiremock" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

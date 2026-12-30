@@ -122,8 +122,15 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- /* /tmp, the only writable place (read-only root). tmp.sizeLimit caps it (the Worker: raw ≤ 4 GB plus
+               the renditions, WRK-01); unset, it has no limit of its own, as before. */}}
         - name: tmp
+          {{- with (.Values.tmp | default dict).sizeLimit }}
+          emptyDir:
+            sizeLimit: {{ . | quote }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}
         {{- range (.Values.secretFiles | default list) }}
         - name: {{ printf "file-%s" .secret }}
           secret:

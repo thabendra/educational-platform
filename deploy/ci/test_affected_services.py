@@ -116,11 +116,13 @@ class RealRepoTest(unittest.TestCase):
     repo = af.Repo(ROOT)
 
     def test_a_change_like_con_02s_needs_only_the_services_of_the_grpc_client(self):
-        # Only the services that use libs/platform-grpc-client: hello (CON-02), account (its Video call, ACC-07) and
-        # video (its Account sync call, VID-01).
+        # Only the services that use libs/contracts-grpc, which reads client-policies.yaml: hello (CON-02), account
+        # (its Video call, ACC-07) and video (its Account sync call, VID-01) through libs/platform-grpc-client, and
+        # worker through libs/contracts-test (its EventContract, WRK-01), whose GrpcStub brings libs/contracts-grpc
+        # along.
         files = ["libs/platform-grpc-client/src/main/java/X.java", "contracts/proto/client-policies.yaml",
                  "deploy/ci/platform-smoke.sh", "deploy/platform/allowed-calls.yaml", "services/hello/build.gradle.kts"]
-        self.assertEqual(["account", "hello", "video"], sorted(self.repo.affected(files, set())))
+        self.assertEqual(["account", "hello", "video", "worker"], sorted(self.repo.affected(files, set())))
 
     # Paths the service pipeline's files name that are no input of it, and why.
     NOT_INPUTS = {

@@ -79,9 +79,22 @@ locals {
       resources = ["${local.raw}/raw/*"]
       condition = []
       }, {
+      # Without ListBucket S3 answers 403, not 404, for a missing key: the Worker must see a deleted upload as 404
+      # (WRK-01 FR-PR-03, D81). Only the raw/ prefix.
+      sid       = "RawList"
+      actions   = ["s3:ListBucket"]
+      resources = [local.raw]
+      condition = [{ test = "StringLike", variable = "s3:prefix", values = ["raw/*"] }]
+      }, {
       sid       = "MediaWrite"
       actions   = ["s3:PutObject"]
       resources = ["${local.media}/*"]
+      condition = []
+      }, {
+      # The done marker (streams/{id}/master.m3u8, meta.json): a job delivered again reports DONE from it (WRK-01).
+      sid       = "MediaReadStreams"
+      actions   = ["s3:GetObject"]
+      resources = ["${local.media}/streams/*"]
       condition = []
     }])
 

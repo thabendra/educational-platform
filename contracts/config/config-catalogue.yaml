@@ -1578,6 +1578,16 @@ settings:
       unit: requests
       env: SPARTA_WORKER_S3_PARALLEL_PUTS
       source: §5.2
+    s3.raw-bucket:
+      default: sparta-raw
+      unit: '-'
+      env: SPARTA_WORKER_S3_RAW_BUCKET
+      source: 'PLT-02 (local); on AWS sparta-raw-<account id>, PLT-10 (WRK-01)'
+    s3.media-bucket:
+      default: sparta-media
+      unit: '-'
+      env: SPARTA_WORKER_S3_MEDIA_BUCKET
+      source: 'PLT-02 (local); on AWS sparta-media-<account id>, PLT-10 (WRK-01)'
     ladder.heights:
       default:
       - 1080
