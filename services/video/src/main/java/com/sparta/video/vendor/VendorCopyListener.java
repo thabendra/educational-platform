@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
@@ -41,6 +42,7 @@ import com.sparta.platform.listener.SpartaListener;
  * before the commit rolls the copy back too, and the event comes again.
  */
 @Component
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 class VendorCopyListener {
 
     static final String QUEUE = "sparta-video--account-events";
