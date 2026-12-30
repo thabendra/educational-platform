@@ -31,7 +31,9 @@ web server is the management port (health for the probes, metrics). FFmpeg is in
   `worker_retries_total`). The done marker is checked first, on every receive: a job that sent DONE and died
   before the delete is DONE again, never FAILED. A result SQS doesn't accept keeps the message hidden: it comes
   back after the visibility timeout (900 s). The job runs in the span `process sparta-jobs`, in Video's trace.
-- WRK-03 (encode): later; until then the Worker has no step pipeline (`JobSteps`) and only its tests run jobs.
+- WRK-03 (encode): later; until then the Worker has no step pipeline (`JobSteps`) and only its tests run jobs. The
+  deployed Worker starts all the same and runs idle: its poller is never started (`worker.idle` in the log), so
+  `sparta-jobs` is not read and no job is taken and failed. With a `JobSteps` bean the poller starts by itself.
 
 ## How to run it locally
 
@@ -47,6 +49,10 @@ the first run builds that image).
 Image (with FFmpeg): `docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=worker --build-arg EXTRA_PACKAGES=ffmpeg --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t sparta/worker:$(git rev-parse HEAD) .`
 
 On kind: `helm dependency build services/worker/chart && helm upgrade --install worker services/worker/chart --set image.digest=<digest>`
+
+Smoke tests (`smoke/smoke.sh`, run by `deploy/ci/service-smoke.sh` after the deploy on kind): the Worker has no API,
+so they run on the management port (`svc/worker-management`, the script's `# smoke-port: management` line): live,
+ready, `/actuator/info`, and nothing but health and info open there.
 
 On Kubernetes (`chart/values.yaml`):
 - one job per pod, on the worker nodes (`sparta-batch`); no CPU autoscaler. On AWS, KEDA runs 0 to 10 pods on the

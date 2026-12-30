@@ -11,6 +11,7 @@ import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -55,6 +56,10 @@ public class JobRunner implements JobHandler {
     /** worker_retries_total in Prometheus: tries let go to run again (WRK-06). */
     static final String RETRIES = "worker.retries";
     static final String FOLDER_PREFIX = "job-";
+    /** Never run: without steps the poller is idle. A job reaching it all the same fails its try, quietly retried. */
+    private static final JobSteps NO_STEPS = workspace -> {
+        throw new IllegalStateException("no job steps (WRK-03)");
+    };
 
     private final MediaStore store;
     private final JobSteps steps;
@@ -65,11 +70,17 @@ public class JobRunner implements JobHandler {
     private final Timer download;
     private final Counter retryCounter;
 
+    /**
+     * @param steps the step pipeline; none until WRK-03 joins it, and then the poller stays idle, so no job reaches
+     *              this runner ({@link JobConsumerConfiguration})
+     */
     @Autowired
-    public JobRunner(MediaStore store, JobSteps steps, ResultReporter reporter, WorkerProperties settings,
-            MeterRegistry meters) {
-        this(store, steps, reporter, settings.maxAttempts(), Path.of(System.getProperty("java.io.tmpdir")), meters);
+    public JobRunner(MediaStore store, ObjectProvider<JobSteps> steps, ResultReporter reporter,
+            WorkerProperties settings, MeterRegistry meters) {
+        this(store, steps.getIfAvailable(() -> NO_STEPS), reporter, settings.maxAttempts(),
+                Path.of(System.getProperty("java.io.tmpdir")), meters);
     }
+
 
     /** @param temp where the job folders go: /tmp, the emptyDir of tmp.sizeLimit (chart) */
     JobRunner(MediaStore store, JobSteps steps, ResultReporter reporter, int maxAttempts, Path temp,

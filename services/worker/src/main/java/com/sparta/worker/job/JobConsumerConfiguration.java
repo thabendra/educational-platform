@@ -2,6 +2,8 @@ package com.sparta.worker.job;
 
 import java.time.Duration;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -22,6 +24,8 @@ import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 @Configuration(proxyBeanMethods = false)
 class JobConsumerConfiguration {
 
+    private static final Logger log = LoggerFactory.getLogger(JobConsumerConfiguration.class);
+
     /** {@code https://sqs.eu-west-1.amazonaws.com/000000000000/sparta-jobs} (LocalStack reads it too). */
     static String queueUrl(String region, String accountId, String queue) {
         if (accountId == null || accountId.isBlank()) {
@@ -41,10 +45,22 @@ class JobConsumerConfiguration {
         return new JobTrace(openTelemetry.getIfAvailable(GlobalOpenTelemetry::get));
     }
 
+    /**
+     * The poller; idle (never started) while no {@link JobSteps} bean exists: the steps are joined in WRK-03, and a
+     * Worker without them would take every job and fail it. Checked when the beans are made, not with
+     * {@code @ConditionalOnBean}, which would depend on the order the bean definitions are read in.
+     */
     @Bean
-    JobPoller jobPoller(SqsAsyncClient sqs, JobHandler handler, WorkerProperties settings, MeterRegistry meters,
-            JobTrace trace, @Value("${sparta.aws.account-id:}") String accountId) {
-        return new JobPoller(sqs, queueUrl(sqs, accountId, Channels.JOBS), handler,
+    JobPoller jobPoller(SqsAsyncClient sqs, JobHandler handler, ObjectProvider<JobSteps> steps,
+            WorkerProperties settings, MeterRegistry meters, JobTrace trace,
+            @Value("${sparta.aws.account-id:}") String accountId) {
+        JobPoller poller = new JobPoller(sqs, queueUrl(sqs, accountId, Channels.JOBS), handler,
                 Duration.ofSeconds(settings.visibilityHeartbeatSec()), JobPoller.WAIT_TIME, meters, trace);
+        if (steps.getIfAvailable() != null) {
+            return poller;
+        }
+        log.atInfo().addKeyValue("event", "worker.idle")
+                .log("worker.idle: no job steps yet (WRK-03), sparta-jobs is not read");
+        return poller.idle();
     }
 }
