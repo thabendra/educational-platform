@@ -9,12 +9,14 @@ import org.springframework.stereotype.Service;
 
 import com.google.protobuf.Timestamp;
 import com.sparta.account.admin.AccountListQueries.ActionLogRow;
+import com.sparta.account.admin.AccountListQueries.AdminCounts;
 import com.sparta.account.admin.AccountListQueries.CustomerRow;
 import com.sparta.account.admin.AccountListQueries.Page;
 import com.sparta.account.admin.AccountListQueries.VendorRow;
 import com.sparta.account.user.UserStatus;
 import com.sparta.contracts.account.v1.AccountStatus;
 import com.sparta.contracts.account.v1.ActionLogEntry;
+import com.sparta.contracts.account.v1.AdminHome;
 import com.sparta.contracts.account.v1.Customer;
 import com.sparta.contracts.account.v1.InviteStatus;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
@@ -31,8 +33,9 @@ import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 
 /**
- * The Super Admin's Customers and Vendors pages (ACC-13, FR-CM-01 to FR-CM-03, FR-VM-01, FR-VM-02, CR-25): the
- * arguments checked, the reads of {@link AccountListQueries}, the replies of account.proto. The caller's role is
+ * The Super Admin's Customers and Vendors pages (ACC-13, FR-CM-01 to FR-CM-03, FR-VM-01, FR-VM-02, CR-25), the
+ * action log (ACC-18) and the admin home's counts (ACC-20): the arguments checked, the reads of
+ * {@link AccountListQueries}, the replies of account.proto. The caller's role is
  * checked before (SUPER_ADMIN, by AccountGrpcService).
  *
  * <ul>
@@ -60,6 +63,16 @@ public class AdminListService {
     public AdminListService(AccountListQueries lists, AccountAdminProperties settings) {
         this.lists = lists;
         this.defaultPageSize = settings.adminList().pageSize();
+    }
+
+    /**
+     * GetAdminHome (ACC-20, FR-FB-05): customers and vendors but the removed ones, and the NEW feedback items. A count
+     * above what int32 holds is shown as the largest it holds.
+     */
+    public AdminHome home() {
+        AdminCounts counts = lists.adminCounts();
+        return AdminHome.newBuilder().setCustomerCount(int32(counts.customers()))
+                .setVendorCount(int32(counts.vendors())).setNewFeedbackCount(int32(counts.newFeedback())).build();
     }
 
     /** ListCustomers: newest sign-ups first. */
@@ -155,8 +168,12 @@ public class AdminListService {
 
     private static OffsetPageInfo info(OffsetPage page, Page<?> rows) {
         return OffsetPageInfo.newBuilder().setPage(page.page()).setPageSize(page.pageSize())
-                .setTotalItems((int) Math.min(Integer.MAX_VALUE, rows.totalItems()))
+                .setTotalItems(int32(rows.totalItems()))
                 .setTotalPages(page.totalPages(rows.totalItems())).build();
+    }
+
+    private static int int32(long count) {
+        return (int) Math.min(Integer.MAX_VALUE, count);
     }
 
     private static Customer customer(CustomerRow row) {

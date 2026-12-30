@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # A service's smoke stage on kind (PLT-09 step 7, AC-10), after its image job on main. On a cluster from up.sh:
 #   1. every other service with a chart at its last green image (the GHCR tag main-green, resolved to a digest);
-#      one without main-green yet is skipped (stub images for those come with A-30)
+#      one without main-green yet is skipped (stub images for those come with A-30). Without Account's bootstrap Job
+#      (ACC-21): the chart is this commit's, the image may be older than the Job's profile and would never exit, and
+#      no other service's smoke needs the Super Admin; Account's own smoke (step 2) runs it
 #   2. this service at exactly the digest the image job pushed (deploy.sh --image: copied unchanged; Helm rolls a
 #      release that never gets ready back by itself, AC-12), then a check that the pods run that digest
 #   3. its smoke tests: services/<service>/smoke/smoke.sh. The gateway's through the Ingress at localhost:8080, like
@@ -31,7 +33,8 @@ for chart in "$ROOT"/services/*/chart; do
   other="$(basename "$(dirname "$chart")")"
   case "$other" in "$service"|_*) continue ;; esac
   if green="$(crane digest "$registry/sparta-$other:main-green" 2>/dev/null)"; then
-    bash "$ROOT/deploy/local/scripts/deploy.sh" "$other" --image "$registry/sparta-$other@$green" || fail "$other at main-green"
+    bash "$ROOT/deploy/local/scripts/deploy.sh" "$other" --image "$registry/sparta-$other@$green" \
+      --set bootstrap.adminEmail= || fail "$other at main-green"
     echo "| $other | main-green \`$green\` |" >>"$SUMMARY"
   else
     say "$other has no main-green image yet: not deployed"

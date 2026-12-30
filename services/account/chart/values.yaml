@@ -48,5 +48,11 @@ database:
 redis:
   enabled: true       # pending sign-ups, codes and username holds (ACC-03); sessions next (ACC-02)
 
+# The Super Admin's bootstrap Job (ACC-21, §8.15): after each install and upgrade it makes the one Super Admin as
+# INVITED and emails a set-password link (or does nothing when the Super Admin exists). Set per environment: the
+# owner's email, a setting and not a secret. Empty: no Job. Locally values-local.yaml sets admin@example.test.
+bootstrap:
+  adminEmail: ""
+
 otel:
   endpoint: ""        # the collector address comes with PLT-08

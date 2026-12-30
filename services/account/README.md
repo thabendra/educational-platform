@@ -15,7 +15,7 @@ check tokens without calling it (§8.5).
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
   lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link), ACC-16 (rename,
   suspend and reactivate a vendor), ACC-17 (remove a vendor), ACC-18 (the action
-  log), ACC-19 (submit feedback).
+  log), ACC-19 (submit feedback), ACC-20 (the Feedback page and the admin home).
 
 ## How to run it locally
 
@@ -59,7 +59,11 @@ http(s) address without a `#` part). Feedback (ACC-19) reads `feedback.per-day` 
 `feedback.title-length` (`5-100`) and `feedback.description-length` (`20-2000`: only narrower than the table's
 checks), and the CR-15 lists `feedback.problem-categories`, `improvement-categories`, `severities` and
 `priorities` (only the proto's names, without its prefix: `UPLOAD` for `CATEGORY_UPLOAD`). A wrong one stops
-start-up, naming it. The
+start-up, naming it. The retention purges (ACC-23) read `retention.action-log-days` (365), `retention.feedback-days`
+(365) and `retention.invite-links-days` (30), and the platform's `shared.purge.*` (02:00 UTC, batches of 1,000); 0
+or less stops start-up. The Super Admin's bootstrap Job (ACC-21) reads `bootstrap.admin-email`
+(`SPARTA_BOOTSTRAP_ADMIN_EMAIL`, the chart's `bootstrap.adminEmail`; empty: no Job) and the invite's
+`vendor-invite.*`. The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -81,7 +85,10 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
   `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
   `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`);
-  `ListActionLog` (ACC-18; GraphQL `actionLog`); `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `ListActionLog` (ACC-18; GraphQL `actionLog`); `AcceptContentRights` (ACC-22; GraphQL `acceptContentRights`);
+  `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `ListFeedback`, `GetFeedback`,
+  `MarkFeedbackReviewed` and `GetAdminHome` (ACC-20; GraphQL `feedbackItems`, `feedbackItem`,
+  `markFeedbackReviewed`, `adminHome`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
   `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
   `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -545,6 +552,106 @@ GraphQL submitFeedback (@auth CUSTOMER, 5 / min) ─ gRPC ─▶ AccountService/
 - Metric `account_feedback_submitted_total{type=problem|improvement, result=created|repeat|limit}`; log
   `feedback.submitted` INFO (feedbackId, customerId, type, category, repeat).
 - No smoke check: gRPC behind GraphQL.
+
+## The Feedback page and the admin home (ACC-20)
+
+```
+GraphQL (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService          caller not SUPER_ADMIN → FORBIDDEN
+  feedbackItems  ListFeedback   {type, category, severity, priority, status, page}
+                   one fixed statement: (:type IS NULL OR f.type = :type) AND … for the 5 filters
+                   JOIN users (the username) · created_at DESC, id DESC · page 1, account.admin-list.page-size
+  feedbackItem   GetFeedback    {id} → every field and the username · unknown, or no UUID → NOT_FOUND
+  markFeedbackReviewed  MarkFeedbackReviewed {id}
+                   UPDATE … SET status = 'REVIEWED', reviewed_at = now(), version = version + 1
+                     WHERE id = ? AND status = 'NEW'         then the item, as it is now
+  adminHome      GetAdminHome   one statement:
+                   count(*) FILTER (customers, not REMOVED), count(*) FILTER (vendors, not REMOVED),
+                   (SELECT count(*) FROM feedback WHERE status = 'NEW')     the partial index feedback_new_idx
+```
+
+- Filters: unset is any. The table keeps `UPLOAD`, `HIGH`, `NICE_TO_HAVE`; the reply puts the proto's prefix back
+  (`CATEGORY_UPLOAD`). A value of no contract is FIELD_INVALID naming the filter; filters that can't match together
+  (a severity with type IMPROVEMENT) are an empty page.
+- One fixed statement for every filter shape, no SQL built from text: the table stays small (at most 5 a day per
+  customer, kept 1 year).
+- Reviewed is safe to repeat, also for two admins at once: only a NEW item changes, both see REVIEWED. Only the call
+  that changes it logs `feedback.reviewed` INFO (feedbackId, actorId; the requestId from the log context). Never
+  logged: the title and the description. `reviewed_at` is stored; neither contract shows it.
+- The admin home: an invited vendor counts, a removed one doesn't (as the Vendors page's default); the Super Admin
+  is neither. 10,000 customers, 500 vendors and 3 new items answer in well under 2 s (AC-4).
+- No metric of its own (reads, and a rare click). No smoke check: gRPC behind GraphQL.
+
+## Content-rights acceptance (ACC-22)
+
+```
+GraphQL acceptContentRights (@auth VENDOR) ─ gRPC ─▶ AccountService/AcceptContentRights   not VENDOR → FORBIDDEN
+  ProfileService.acceptContentRights: the caller's ACTIVE row, else UNAUTHENTICATED
+    already accepted → Me as it is: no write, no event
+    one transaction: UPDATE users SET rights_accepted_at = now(), version = version + 1
+                       WHERE id = ? AND role = 'VENDOR' AND status = 'ACTIVE' AND rights_accepted_at IS NULL
+                       RETURNING version
+                     1 row → outbox account.content_rights_accepted {userId}, aggregateVersion = that version
+    → Me, read again: mustAcceptContentRights false
+```
+
+- The statement is FR-VM-11's "I own or have the rights to the videos I upload"; Me shows
+  `mustAcceptContentRights` true until it is accepted. Video's vendor copy follows the event, and a resync carries
+  `content_rights_accepted` (AccountSyncItem), so its start upload can refuse with CONTENT_RIGHTS_NOT_ACCEPTED (VID-02).
+- Safe to repeat: two devices at once, one update wins and both replies say accepted; one event, one version + 1.
+- Log `vendor.rights_accepted` INFO (vendorId; the requestId from the log context), only for the first accept. No
+  metric (once per vendor). No smoke check: gRPC behind GraphQL.
+
+## Retention purges (ACC-23)
+
+```
+daily at shared.purge.daily-cron (02:00 UTC) + jitter, one pod (job_lock) · PurgeRunner (PLT-07), batches of 1,000
+  account.purge-action-log  action_log      created_at < now() - 365 d                       index action_log_created_idx
+  account.purge-feedback    feedback        created_at < now() - 365 d   (NEW or REVIEWED)    index feedback_created_idx (V13)
+  account.purge-invites     vendor_invites  updated_at < now() - 30 d AND status <> 'SENT'    index vendor_invites_updated_idx
+```
+
+- The registrations are `jobs/AccountJobs` (NFR-PR-02, §8.12). Each batch takes the oldest rows through the time
+  column's index; safe to run late or twice. A SENT link is never purged: it ends as EXPIRED (at the accept, or the
+  next resend) and goes 30 days later. A removed vendor's action-log rows go after a year like the others.
+- Not purged here: users (tombstones, CR-10); the outbox and idempotency records (their libraries' purges);
+  sessions, codes, lockouts and pending sign-ups (Redis TTLs).
+- Metric `job_rows_deleted_total{job}`; the jobs list and "run now" on the management port:
+  `GET /actuator/jobs`, `curl -X POST localhost:8081/actuator/jobs/account.purge-feedback/run` (port-forward to
+  `svc/account-management`). No smoke check: the jobs endpoint is the platform's, checked by its own smoke.
+
+## The Super Admin's bootstrap Job (ACC-21)
+
+```
+helm upgrade --install account …     pre-upgrade: account-migrate (Flyway)  →  the new pods  →
+  post-install / post-upgrade: Job account-bootstrap   (only when bootstrap.adminEmail is set)
+    the Account image, SPRING_PROFILES_ACTIVE=bootstrap: no web or gRPC server, no outbox relay
+    SuperAdminBootstrap.run(SPARTA_BOOTSTRAP_ADMIN_EMAIL)
+      no Super Admin (any status but REMOVED)   → one transaction: users (SUPER_ADMIN, INVITED, no password)
+                                                   + vendor_invites (SENT, 48 h)  → the email   bootstrap.created
+      ACTIVE or SUSPENDED                       → nothing                                    bootstrap.skipped
+      INVITED, a SENT link not expired          → nothing                                    bootstrap.skipped
+      INVITED, no usable link                   → old links EXPIRED, a new one → the email   bootstrap.resent
+    exit 0 · exit 1: the email failed (that link EXPIRED) or the set-up is wrong            bootstrap.failed
+```
+
+- One Super Admin, ever (FR-LI-07): the partial unique index `users_one_super_admin_uk` (V12) on role, for
+  SUPER_ADMIN rows not REMOVED. Two Jobs at once: the second insert is refused and that run carries on with the
+  first one's row. An email that is already a customer's or vendor's fails the Job naming the setting.
+- Safe to run any number of times: every deploy runs it, and a lost or expired first email is fixed by the next
+  deploy. The accept is ACC-15's page; it makes the Super Admin ACTIVE with no `account.reactivated` (no other
+  service copies the Super Admin).
+- The Job (`chart/templates/bootstrap-job.yaml`): the pods' ConfigMap, database app user, Redis, secret keys and
+  files, and ServiceAccount (SES through its IAM role on AWS); outside the mesh, like the migration Job;
+  `backoffLimit: 2`, at most 300 s. A failed run is kept until the next deploy: `kubectl -n sparta logs
+  job/account-bootstrap`. The email and the link are never logged.
+- The email is a setting per environment, not a secret: `bootstrap.adminEmail` in the environment's values;
+  locally `values-local.yaml` sets `admin@example.test`. Its name and email change only in the database (FR-PF-06),
+  by the owner, with the runbook's SQL.
+- Locally the email lands in LocalStack SES: `deploy/local/scripts/admin-invite-link.sh` prints the newest link
+  (open it in the browser to set the password).
+- Smoke check (kind): the newest email to the Super Admin holds a link that inspects as SUPER_ADMIN (not used).
+  Another service's smoke deploys Account at main-green without the Job (`--set bootstrap.adminEmail=`): an image
+  older than ACC-21 has no bootstrap profile and would never exit.
 
 ## Owner
 

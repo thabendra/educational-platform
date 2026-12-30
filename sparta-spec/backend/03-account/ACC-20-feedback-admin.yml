@@ -41,7 +41,7 @@ traceability:
   use_cases: [UC-29]
   stories: [ST-22]
   journeys: []
-  decisions: ["E-7 Reviewed status", "§8.6 feedback indexes"]
+  decisions: ["E-7 Reviewed status", "§8.6 feedback indexes", "Built 2026-12-30: the reads are FeedbackQueries and FeedbackAdminService in the feedback package, the Reviewed update in FeedbackStore, the admin home in AdminListService and AccountListQueries next to the Customers and Vendors pages (D100 a); the five filters are one fixed statement with (:filter IS NULL OR column = :filter), no SQL built from text (D101 a); feedback.reviewed is logged only by the call that changes NEW to REVIEWED (D102 a); an id that is no UUID is NOT_FOUND, the only error of GetFeedback and MarkFeedbackReviewed; a filter value of no contract is FIELD_INVALID naming it, and feedbackItems' @errors now lists FIELD_INVALID (a page or pageSize below 1, as customers); an invited vendor counts on the admin home (not REMOVED)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

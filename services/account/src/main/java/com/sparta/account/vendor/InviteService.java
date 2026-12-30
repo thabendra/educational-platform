@@ -43,8 +43,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  *       longer INVITED (suspended or removed first) → INVITE_EXPIRED: nothing more about the account is shown.</li>
  *   <li>Accept: the password by FR-SU-04 (FIELD_INVALID password, PASSWORD_MISMATCH passwordConfirm; the link stays
  *       usable). One transaction with the link locked (FOR UPDATE, so of two accepts at once the second sees USED):
- *       link USED, the password, INVITED → ACTIVE, account.reactivated (the copies leave INVITED). Then a session
- *       without Remember me and 200 AuthTokens; a vendor's home is CONTENT_RIGHTS until ACC-22.</li>
+ *       link USED, the password, INVITED → ACTIVE, account.reactivated (the copies leave INVITED; not for the Super
+ *       Admin, whom no service copies: ACC-21, decision D105 a). Then a session without Remember me and 200
+ *       AuthTokens, the Super Admin's only one (FR-LI-07); a vendor's home is CONTENT_RIGHTS until ACC-22.</li>
  * </ul>
  * Neither the token, its hash, the password nor the email is ever logged.
  */
@@ -110,8 +111,10 @@ public class InviteService {
             invites.markUsed(invite.id());
             long version = users.acceptInvite(user.getId(), passwordHash)
                     .orElseThrow(() -> expired());   // changed since the read: the link is undone with it
-            outbox.add(EventTypes.ACCOUNT_REACTIVATED, user.getId(), version,
-                    new AccountReactivated(user.getId(), AccountReactivated.Role.valueOf(user.getRole().name())));
+            if (user.getRole() != Role.SUPER_ADMIN) {   // no copy of the Super Admin anywhere (ACC-21)
+                outbox.add(EventTypes.ACCOUNT_REACTIVATED, user.getId(), version,
+                        new AccountReactivated(user.getId(), AccountReactivated.Role.valueOf(user.getRole().name())));
+            }
             return user.getId();
         });
         User user = users.findById(userId).orElseThrow();

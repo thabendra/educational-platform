@@ -54,7 +54,7 @@ traceability:
   use_cases: [UC-10]
   stories: [ST-01]
   journeys: [J-2]
-  decisions: ["§8.8 vendor_copy", "§8.3 copy tables", "PLT-06 field groups"]
+  decisions: ["§8.8 vendor_copy", "§8.3 copy tables", "PLT-06 field groups", "Built 2026-12-30: Video made from the template first (the Initializr project removed; its own database, no Redis; the smoke on the management port); vendor_copy has one field group per thing an event carries, name (channel_name, name_version), status (status_version) and rights (rights_accepted, rights_version), plus Engagement's subscribers, since a group is written whole and no event carries all of them (D116 a); every version is Account's plus 1 (VendorCopy.version), because Account starts a row at 0 and PLT-06 copies at 1; the smoke starts the resync and waits for its last success in /actuator/jobs, the gRPC call to Account through the mesh (D117 a); the signals are records published with ApplicationEventPublisher in the event's transaction, only when the copy changed, and later listeners pick their phase with @TransactionalEventListener (D118 a); account.created writes the name and status INVITED, renamed the name, suspended SUSPENDED, reactivated ACTIVE, removed DELETED with markDeleted, content_rights_accepted rights true; the resync writes the three groups per vendor (D119 a)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

@@ -17,6 +17,7 @@ import com.sparta.account.signup.SignupStore;
 import com.sparta.account.user.User;
 import com.sparta.account.user.UserRepository;
 import com.sparta.account.user.UserStatus;
+import com.sparta.contracts.events.AccountContentRightsAccepted;
 import com.sparta.contracts.events.AccountRenamed;
 import com.sparta.contracts.events.EventTypes;
 import com.sparta.platform.conventions.TextNormalizer;
@@ -27,7 +28,8 @@ import com.sparta.platform.outbox.Outbox;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
- * The logged-in user's own profile (ACC-11, FR-PF-01 to FR-PF-09): read by any role, edited by customers.
+ * The logged-in user's own profile (ACC-11, FR-PF-01 to FR-PF-09): read by any role, edited by customers; a vendor's
+ * content-rights acceptance (ACC-22, decision D108 a).
  *
  * <p>Only the caller's own row, by the id their token carried. A token outlives its account by up to 60 s (removed,
  * suspended, or a row that is gone): that is UNAUTHENTICATED, as if the session had ended (decision D27 a).
@@ -104,6 +106,33 @@ public class ProfileService {
         meters.counter(METRIC, "renamed", String.valueOf(renamed)).increment();
         log.atInfo().addKeyValue("event", "profile.updated").addKeyValue("userId", user.getId())
                 .addKeyValue("usernameChanged", renamed).log("profile.updated");
+        return me(caller);
+    }
+
+    /**
+     * A vendor accepts "I own or have the rights to the videos I upload" (ACC-22, FR-VM-11; the role was checked by
+     * the caller). The first time, one transaction: rights_accepted_at, version + 1 and account.content_rights_accepted
+     * with that version, which Video's copy follows to allow uploads. Safe to repeat: already accepted is the account
+     * as it is, no write, no event (decision D110 a). A vendor suspended or removed meanwhile is UNAUTHENTICATED, as
+     * for {@link #me} (decision D111 a).
+     *
+     * @return the account, as it is now
+     */
+    public User acceptContentRights(Caller caller) {
+        User user = me(caller);
+        if (user.getRightsAcceptedAt() != null) {
+            return user;
+        }
+        boolean accepted = Boolean.TRUE.equals(transaction.execute(status -> users.acceptContentRights(user.getId())
+                .map(version -> {
+                    outbox.add(EventTypes.ACCOUNT_CONTENT_RIGHTS_ACCEPTED, user.getId(), version,
+                            new AccountContentRightsAccepted(user.getId()));
+                    return true;
+                }).orElse(false)));
+        if (accepted) {
+            log.atInfo().addKeyValue("event", "vendor.rights_accepted").addKeyValue("vendorId", user.getId())
+                    .log("vendor.rights_accepted");
+        }
         return me(caller);
     }
 

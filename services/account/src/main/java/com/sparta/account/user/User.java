@@ -102,6 +102,16 @@ public class User extends BaseEntity {
         return user;
     }
 
+    /**
+     * The one Super Admin, made by the bootstrap Job (ACC-21, §8.15, FR-PF-06): SUPER_ADMIN and INVITED, no name and no
+     * password until the emailed link is accepted.
+     */
+    public static User superAdmin(UUID id, String email) {
+        User user = new User(id, Role.SUPER_ADMIN, UserStatus.INVITED);
+        user.email = email;
+        return user;
+    }
+
     @Override
     public String toString() {   // never the email or the password hash (NFR-PR-01)
         return "User[id=" + getId() + ", role=" + role + ", status=" + status + "]";
