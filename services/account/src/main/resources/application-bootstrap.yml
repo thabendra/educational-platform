@@ -1,0 +1,16 @@
+# The bootstrap Job (ACC-21, decision D103 a): Account runs the Super Admin's bootstrap once and exits
+# (com.sparta.account.bootstrap.BootstrapRunner). It gets the pods' settings; this profile only turns off what serves
+# or sends in the background.
+spring:
+  main:
+    web-application-type: none   # no HTTP or management server
+  grpc:
+    server:
+      enabled: false
+sparta:
+  outbox:
+    enabled: false               # the pods' relay sends; the bootstrap writes no event
+  account:
+    bootstrap:
+      # The spec's variable name (§8.15); SPARTA_ACCOUNT_BOOTSTRAP_ADMIN_EMAIL works too.
+      admin-email: ${SPARTA_BOOTSTRAP_ADMIN_EMAIL:}

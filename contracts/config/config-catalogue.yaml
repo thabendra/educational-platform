@@ -555,6 +555,11 @@ settings:
       unit: url
       env: SPARTA_ACCOUNT_VENDOR_INVITE_LINK_URL
       source: §8.5 (the invite link; the token goes in its fragment, #token=..., never to a server; ACC-15 decision D60 a)
+    bootstrap.admin-email:
+      default: ''
+      unit: email
+      env: SPARTA_BOOTSTRAP_ADMIN_EMAIL
+      source: '§8.15 (ACC-21): the one Super Admin, set per environment as the Helm value bootstrap.adminEmail; empty is no bootstrap Job. Not a secret'
     feedback.per-day:
       default: 5
       unit: items
