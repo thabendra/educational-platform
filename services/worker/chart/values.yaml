@@ -28,7 +28,11 @@ tmp:
 
 # Settings (environment variables). Defaults come from contracts/config/config-catalogue.yaml;
 # only values that differ from the catalogue go here.
-env: {}
+env:
+  # Not a catalogue setting: a flag for the java launcher. The stream upload's CRT S3 client (WRK-05) loads native
+  # code; Java 25 only warns about that today and will refuse it in a later release unless it is allowed here.
+  # JDK_JAVA_OPTIONS adds to the image's JAVA_TOOL_OPTIONS (agent, memory, UTC); it does not replace them.
+  JDK_JAVA_OPTIONS: "--enable-native-access=ALL-UNNAMED"
 
 secretKeys: []
 

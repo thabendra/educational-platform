@@ -27,3 +27,11 @@ dependencies {
     testImplementation(libs.testcontainers.localstack)  // a real SQS queue: heartbeat, release, shutdown
     testImplementation(project(":libs:contracts-test"))  // EventContract: the test messages against events.yaml
 }
+
+// The CRT S3 client loads native code: allowed, as in the chart's JDK_JAVA_OPTIONS (Java 25 warns, later refuses).
+tasks.withType<Test>().configureEach {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
+tasks.withType<JavaExec>().configureEach {   // bootRun
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
