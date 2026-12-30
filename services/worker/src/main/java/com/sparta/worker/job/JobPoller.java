@@ -32,6 +32,7 @@ import software.amazon.awssdk.services.sqs.model.MessageSystemAttributeName;
  *   └─ heartbeat on → {@link JobHandler} in the job's span ({@link JobTrace}) → heartbeat off
  *        returned     → delete the message
  *        threw        → visibility 0: back at once (WRK-06's retry rule)
+ *        LeaveHidden  → left hidden: back after the visibility timeout (the result could not be sent, WRK-06)
  *        interrupted  → visibility 0 (the pod stops; another pod starts the job again)
  * </pre>
  *
@@ -186,6 +187,7 @@ public final class JobPoller implements SmartLifecycle {
                 .addKeyValue("videoId", job.videoId()).addKeyValue("receiveCount", receiveCount).log("job.started");
         String receipt = message.receiptHandle();
         boolean over = false;
+        boolean hidden = false;
         boolean stopping = false;
         Visibility.Heartbeat beat = visibility.heartbeat(receipt, heartbeatEvery, hide, scheduler, heartbeatCounter);
         try (JobTrace.Handling span = trace.open(message, Channels.JOBS)) {
@@ -194,6 +196,12 @@ public final class JobPoller implements SmartLifecycle {
                 over = true;
             } catch (InterruptedException e) {
                 stopping = true;
+            } catch (JobHandler.LeaveHidden e) {
+                span.failed(e);
+                hidden = true;
+                log.atWarn().addKeyValue("event", "job.left_hidden").addKeyValue("jobId", job.jobId())
+                        .addKeyValue("videoId", job.videoId()).addKeyValue("receiveCount", receiveCount)
+                        .log("job.left_hidden: back after the visibility timeout");
             } catch (IOException | RuntimeException | Error e) {     // never lose the loop over one job
                 span.failed(e);
                 log.atWarn().addKeyValue("event", "job.try_failed").addKeyValue("jobId", job.jobId())
@@ -205,7 +213,7 @@ public final class JobPoller implements SmartLifecycle {
         }
         if (over) {
             uninterrupted(() -> delete(receipt, job));
-        } else {
+        } else if (!hidden) {
             uninterrupted(() -> visibility.release(receipt));
         }
         if (stopping) {

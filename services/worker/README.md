@@ -25,7 +25,13 @@ web server is the management port (health for the probes, metrics). FFmpeg is in
   Content-Type and `public, max-age=31536000, immutable`; a file of another kind fails the try. After every folder:
   meta.json, manifest.mpd, then master.m3u8 last, so the done marker means every file is there. The CRT client loads
   native code: the chart sets `JDK_JAVA_OPTIONS=--enable-native-access=ALL-UNNAMED` (the tests and bootRun too).
-- WRK-03 (encode), WRK-06 (the result): later.
+- `sparta-spec/backend/05-worker/WRK-06-results-retries-dlq.yml` (result): every job ends with one
+  `processing.result` on `sparta-results` (`SqsResultReporter`): DONE from meta.json, REJECTED with its reason at
+  once, FAILED INTERNAL when the 3rd try fails. An error before that lets the message go at once (a quiet retry,
+  `worker_retries_total`). The done marker is checked first, on every receive: a job that sent DONE and died
+  before the delete is DONE again, never FAILED. A result SQS doesn't accept keeps the message hidden: it comes
+  back after the visibility timeout (900 s). The job runs in the span `process sparta-jobs`, in Video's trace.
+- WRK-03 (encode): later; until then the Worker has no step pipeline (`JobSteps`) and only its tests run jobs.
 
 ## How to run it locally
 
@@ -77,7 +83,7 @@ Secrets: none yet.
 - Serves: nothing (no API).
 - Consumes: `process.video` from `sparta-jobs` (`contracts/asyncapi/events.yaml`).
 - Calls: S3 (reads `sparta-raw/raw/*`, reads and writes `sparta-media/streams/*`, writes
-  `sparta-media/thumbnails/*`); the result to Video (WRK-06), later.
+  `sparta-media/thumbnails/*`); sends `processing.result` to `sparta-results` (WRK-06).
 
 ## Owner
 

@@ -19,6 +19,7 @@ import com.sparta.contracts.events.ProcessingResult;
 import com.sparta.contracts.events.ProcessingResult.Outcome;
 import com.sparta.contracts.events.ProcessingResult.Reason;
 
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import software.amazon.awssdk.services.sqs.model.MessageAttributeValue;
 import tools.jackson.databind.json.JsonMapper;
@@ -36,8 +37,9 @@ import tools.jackson.databind.json.JsonMapper;
  * traceparent    String  the job's span (D98), when there is a trace
  * </pre>
  *
- * It returns once SQS has accepted the message, so the job's message is deleted only after that (NFR-RE-07); a
- * failure throws. A result sent twice is harmless: Video's updates are conditional (VID-07).
+ * It returns once SQS has accepted the message, so the job's message is deleted only after that (NFR-RE-07); when SQS
+ * does not accept it, it throws {@link ResultReporter.Unsent}. A result sent twice is harmless: Video's updates are
+ * conditional (VID-07).
  */
 @Component
 public class SqsResultReporter implements ResultReporter {
@@ -97,8 +99,8 @@ public class SqsResultReporter implements ResultReporter {
         try {
             sqs.sendMessage(request -> request.queueUrl(queueUrl).messageBody(body).messageAttributes(attributes)
                     .overrideConfiguration(call -> call.apiCallTimeout(SEND_TIMEOUT))).join();
-        } catch (CompletionException e) {
-            throw e.getCause() instanceof RuntimeException cause ? cause : e;
+        } catch (CompletionException | SdkException e) {
+            throw new Unsent(e instanceof CompletionException && e.getCause() != null ? e.getCause() : e);
         }
     }
 

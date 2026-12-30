@@ -214,9 +214,18 @@ class SqsResultReporterTest {
     }
 
     @Test
-    void aResultsQueueThatCanNotBeReachedThrows() throws Exception {
+    void aResultsQueueThatCanNotBeReachedIsUnsent() throws Exception {
         SqsResultReporter lost = SqsResultReporter.toQueue(sqs, queue + "-gone");
 
-        assertThatThrownBy(() -> lost.failed(job(3))).isInstanceOf(QueueDoesNotExistException.class);
+        assertThatThrownBy(() -> lost.failed(job(3))).isInstanceOf(ResultReporter.Unsent.class)
+                .hasCauseInstanceOf(QueueDoesNotExistException.class)
+                .hasMessage("the result was not accepted by sparta-results (QueueDoesNotExistException)");
+    }
+
+    @Test
+    void anUnreadableMetaJsonIsNotUnsent() throws Exception {
+        ProcessVideo job = job(1);
+
+        assertThatThrownBy(() -> reporter.done(job, "not json")).isNotInstanceOf(ResultReporter.Unsent.class);
     }
 }

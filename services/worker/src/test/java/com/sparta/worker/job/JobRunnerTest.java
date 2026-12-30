@@ -22,6 +22,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.localstack.LocalStackContainer;
@@ -43,9 +45,10 @@ import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
 /**
- * The job rules on real S3 and SQS (LocalStack), with stand-ins for the steps (WRK-02 to WRK-05) and the result
- * (WRK-06), D79: attempts used (AC-6), the done marker (AC-3), the raw file deleted (AC-4), a whole job (AC-1, the
- * frame), a refused file (WRK-02, D88), and the temp folder always wiped.
+ * The job rules on real S3 and SQS (LocalStack), with stand-ins for the steps (WRK-02 to WRK-05) and the result,
+ * D79: attempts used (AC-6), the done marker (AC-3), the raw file deleted (AC-4), a whole job (AC-1, the frame), a
+ * refused file (WRK-02, D88), WRK-06's retry rule (the decision table, the done marker first: D97, a result SQS does
+ * not accept), and the temp folder always wiped. SqsResultsEndToEndTest runs the same rules with the real result.
  */
 @Testcontainers
 class JobRunnerTest {
@@ -74,11 +77,16 @@ class JobRunnerTest {
     static class Reports implements ResultReporter {
         final List<String> sent = new CopyOnWriteArrayList<>();
         volatile RuntimeException fail;
+        /** Only done() fails: a meta.json that can't be read. */
+        volatile RuntimeException failDone;
 
         @Override
         public void done(ProcessVideo job, String metaJson) {
             if (fail != null) {
                 throw fail;
+            }
+            if (failDone != null) {
+                throw failDone;
             }
             sent.add("DONE " + job.videoId() + " " + metaJson);
         }
@@ -93,6 +101,9 @@ class JobRunnerTest {
 
         @Override
         public void failed(ProcessVideo job) {
+            if (fail != null) {
+                throw fail;
+            }
             sent.add("FAILED " + job.videoId());
         }
     }
@@ -317,16 +328,22 @@ class JobRunnerTest {
         assertThat(tempEntries()).as("the job's temp folder is wiped").isZero();
     }
 
+    static ResultReporter.Unsent unreachable() {
+        return new ResultReporter.Unsent(new IllegalStateException("sparta-results unreachable"));
+    }
+
     @Test
-    void aRejectionThatCannotBeSentIsATryThatFailed() {
+    void aRejectionThatCannotBeSentLeavesTheMessageHidden() {
         UUID video = UUID.randomUUID();
         putRaw(video, 1024);
-        reports.fail = new IllegalStateException("sparta-results unreachable");
+        reports.fail = unreachable();
 
         assertThatThrownBy(() -> runner(workspace -> {
             throw new JobSteps.Rejected(Reason.NOT_MP4);
-        }).handle(received(job(video), 1))).isInstanceOf(IllegalStateException.class);
-        assertThat(outcome("retry")).isEqualTo(1);
+        }).handle(received(job(video), 1))).isInstanceOf(JobHandler.LeaveHidden.class)
+                .hasCauseInstanceOf(ResultReporter.Unsent.class);
+        assertThat(outcome("result_unsent")).isEqualTo(1);
+        assertThat(outcome("retry")).isZero();
         assertThat(outcome("rejected")).isZero();
         assertThat(rejections(Reason.NOT_MP4)).isZero();
     }
@@ -379,14 +396,94 @@ class JobRunnerTest {
     }
 
     @Test
-    void aResultThatCannotBeSentIsATryThatFailed() {
+    void aResultThatCannotBeSentLeavesTheMessageHiddenEvenOnTheLastTry() throws Exception {
+        for (int receive = 1; receive <= 4; receive++) {
+            UUID video = UUID.randomUUID();
+            byte[] raw = putRaw(video, 1024);
+            reports.fail = unreachable();
+            int count = receive;
+
+            assertThatThrownBy(() -> runner(encodes(raw)).handle(received(job(video), count)))
+                    .as("receive " + receive).isInstanceOf(JobHandler.LeaveHidden.class);
+        }
+        assertThat(outcome("result_unsent")).isEqualTo(4);
+        assertThat(outcome("retry")).isZero();
+        assertThat(outcome("failed")).as("never FAILED for a result that could not be sent").isZero();
+        assertThat(tempEntries()).isZero();
+    }
+
+    @Test
+    void aResultThatFailsBeforeItIsSentIsAnErrorLikeAnyOther() {
         UUID video = UUID.randomUUID();
         byte[] raw = putRaw(video, 1024);
-        reports.fail = new IllegalStateException("sparta-results unreachable");
+        reports.fail = new IllegalStateException("meta.json needs width, a positive number");
 
         assertThatThrownBy(() -> runner(encodes(raw)).handle(received(job(video), 1)))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(outcome("retry")).isEqualTo(1);
+    }
+
+    // ── WRK-06's retry rule ──────────────────────────────────────────────────────────────────────────────────
+
+    double retries() {
+        return meters.counter(JobRunner.RETRIES).count();
+    }
+
+    /** The retry decision table: a failing step on each receive (worker.max-attempts 3). */
+    @ParameterizedTest(name = "receive {0}: {1}")
+    @CsvSource({
+        "1, retry,  1",
+        "2, retry,  1",
+        "3, FAILED, 1",
+        "4, FAILED, 0",
+    })
+    void theRetryDecisionTable(int receive, String expected, int stepsRun) throws Exception {
+        UUID video = UUID.randomUUID();
+        putRaw(video, 1024);
+        JobRunner runner = runner(workspace -> {
+            throw new IOException("FFmpeg crashed");
+        });
+
+        if ("retry".equals(expected)) {
+            assertThatThrownBy(() -> runner.handle(received(job(video), receive))).isInstanceOf(IOException.class);
+            assertThat(reports.sent).isEmpty();
+            assertThat(retries()).isEqualTo(1);
+        } else {
+            runner.handle(received(job(video), receive));               // returns: the message is deleted
+            assertThat(reports.sent).containsExactly("FAILED " + video);
+            assertThat(retries()).isZero();
+            assertThat(outcome("failed")).isEqualTo(1);
+        }
+        assertThat(stepRuns).hasValue(stepsRun);
+        assertThat(tempEntries()).isZero();
+    }
+
+    @Test
+    void anUnreadableMarkerIsRetriedThenFailedOnTheLastTry() throws Exception {
+        UUID video = UUID.randomUUID();
+        writeMarker(video);
+        reports.failDone = new IllegalStateException("meta.json needs width, a positive number");
+
+        assertThatThrownBy(() -> runner(workspace -> { }).handle(received(job(video), 2)))
+                .isInstanceOf(IllegalStateException.class);
+        runner(workspace -> { }).handle(received(job(video), 3));
+
+        assertThat(reports.sent).containsExactly("FAILED " + video);
+        assertThat(retries()).isEqualTo(1);
+        assertThat(stepRuns).hasValue(0);
+    }
+
+    @Test
+    void d97AReceiveAboveMaxAttemptsWithItsMarkerIsDoneAgainNeverFailed() throws Exception {
+        UUID video = UUID.randomUUID();
+        writeMarker(video);                                             // try 3 sent DONE, then the pod died
+
+        runner(workspace -> { }).handle(received(job(video), 4));
+
+        assertThat(reports.sent).containsExactly("DONE " + video + " " + meta(video));
+        assertThat(outcome("done_again")).isEqualTo(1);
+        assertThat(outcome("failed")).isZero();
+        assertThat(stepRuns).hasValue(0);
     }
 
     @Test
@@ -441,7 +538,7 @@ class JobRunnerTest {
     }
 
     @Test
-    void ac6TheFourthReceiveIsReportedFailedWithoutWork() {
+    void everyTryFailingEndsFailedOnTheThirdReceive() {
         String queue = queue();
         UUID video = UUID.randomUUID();
         putRaw(video, 1024);
@@ -452,7 +549,7 @@ class JobRunnerTest {
             throw new IllegalStateException("FFmpeg crashes on this file");
         }));
 
-        // Tries 1 to 3 fail and come back at once (visibility 0); the 4th receive reports FAILED and deletes it.
+        // Tries 1 and 2 fail and come back at once (visibility 0); the 3rd fails, reports FAILED and deletes it.
         await().atMost(20, TimeUnit.SECONDS).until(() -> empty(queue));
         assertThat(stepRuns).hasValue(3);
         assertThat(reports.sent).containsExactly("FAILED " + video);
