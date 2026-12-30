@@ -1,0 +1,47 @@
+# The processing Worker on Kubernetes. Everything not set here takes the PLT-01 defaults of deploy/helm/sparta-service.
+name: worker
+
+image:
+  repository: sparta/worker
+  digest: ""          # set at deploy time: --set image.digest=sha256:...
+  # The image is built with FFmpeg: docker build ... --build-arg EXTRA_PACKAGES=ffmpeg (WRK-01, A-16).
+
+replicas: 1           # one pod without an autoscaler (kind)
+
+# Not the default CPU autoscaler: the Worker scales on its queue, not on CPU. On AWS a KEDA ScaledObject runs 0 to 10
+# pods on sparta-jobs' length, one message per pod (§9.2, PLT-11): deploy/helm/sparta-service/examples/worker-aws.yaml.
+scaling:
+  hpa:
+    enabled: false
+
+# Worker nodes (PLT-10: c6i.2xlarge); a job may wait while the general services may not.
+priorityClassName: sparta-batch
+
+# One job at a time: FFmpeg's encode is the work. ephemeral-storage asks for a node with room for the temp space.
+resources:
+  requests: {cpu: "2", memory: 2Gi, ephemeral-storage: 20Gi}
+  limits: {cpu: "4", memory: 4Gi, ephemeral-storage: 21Gi}
+
+# The job's files (raw ≤ 4 GB plus the renditions) in /tmp, wiped after each job (WRK-01).
+tmp:
+  sizeLimit: 20Gi
+
+# Settings (environment variables). Defaults come from contracts/config/config-catalogue.yaml;
+# only values that differ from the catalogue go here.
+env:
+  # Not a catalogue setting: a flag for the java launcher. The stream upload's CRT S3 client (WRK-05) loads native
+  # code; Java 25 only warns about that today and will refuse it in a later release unless it is allowed here.
+  # JDK_JAVA_OPTIONS adds to the image's JAVA_TOOL_OPTIONS (agent, memory, UTC); it does not replace them.
+  JDK_JAVA_OPTIONS: "--enable-native-access=ALL-UNNAMED"
+
+secretKeys: []
+
+secrets:
+  mode: local         # local (kind) or aws
+
+# No database (no Flyway Job) and no Redis.
+redis:
+  enabled: false
+
+otel:
+  endpoint: ""        # the collector address comes with PLT-08

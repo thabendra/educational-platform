@@ -1,0 +1,10 @@
+# Settings of the processing Worker.
+# Platform defaults (ports, graceful shutdown, probes, JSON logs) and the worker.* settings of
+# contracts/config/config-catalogue.yaml (as sparta.worker.*) come from libs/platform-base; environment variables
+# override every value. The Worker has no database, no Redis and no API: its one web server is the management port.
+spring:
+  application:
+    name: worker
+server:
+  # One web server, on the management port (health for the probes, metrics): the Worker serves nothing else.
+  port: ${sparta.service.management-port}

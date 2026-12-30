@@ -1,0 +1,15 @@
+# Stand-ins for the Spring tests (config/ wins over the service's own application.yml, which stays in use). The SQS
+# client needs a region and credentials to be built; the endpoint answers nothing, so the consumer only retries
+# quietly. The consumer itself is tested on LocalStack (JobPollerTest).
+spring:
+  cloud:
+    aws:
+      region:
+        static: eu-west-1
+      endpoint: http://localhost:1
+      credentials:
+        access-key: test
+        secret-key: test
+sparta:
+  aws:
+    account-id: "000000000000"
