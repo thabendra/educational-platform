@@ -1,0 +1,95 @@
+{{- /*
+The Super Admin's bootstrap (ACC-21, §8.15, §9.2; decision D104 a: Account's own, not the library's). After each
+install and upgrade, once the new pods run, the Account image starts with the profile bootstrap: no web or gRPC
+server, no outbox relay. It creates the one Super Admin as INVITED and emails a set-password link, or does nothing
+when the Super Admin exists; it exits 0, or 1 when the email or the set-up failed (the deploy shows it, and the next
+deploy sends a new link). No bootstrap.adminEmail, no Job. The email is a setting, not a secret (§8.15).
+It runs like the pods: their ConfigMap, the database app user (never the migration user), Redis, the secret keys and
+files, and their ServiceAccount (SES through its IAM role on AWS). Outside the mesh, like the migration Job: a
+proxy would keep the pod running after the app has exited.
+*/ -}}
+{{- with (.Values.bootstrap | default dict).adminEmail }}
+{{- $name := include "sparta-service.name" $ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-bootstrap
+  labels:
+    {{- include "sparta-service.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    # A failed run is kept, with its pods' logs, until the next deploy.
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2              # three tries in all (D106 a): one SES hiccup doesn't fail the deploy
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}-bootstrap
+      annotations:
+        linkerd.io/inject: disabled
+    spec:
+      restartPolicy: Never     # a new pod per try: each try's log stays
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: {{ ($.Values.serviceAccount | default dict).automountToken | default false }}
+      priorityClassName: {{ $.Values.priorityClassName | default "sparta-standard" }}
+      securityContext:
+        {{- include "sparta-service.podSecurityContext" $ | nindent 8 }}
+      containers:
+        - name: bootstrap
+          image: {{ include "sparta-service.image" $ }}
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: {{ $name }}
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: bootstrap
+            - name: SPARTA_BOOTSTRAP_ADMIN_EMAIL
+              value: {{ . | quote }}
+            {{- include "sparta-service.otelEnv" $ | nindent 12 }}
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef: {name: {{ include "sparta-service.dbSecretName" $ }}, key: app-username}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "sparta-service.dbSecretName" $ }}, key: app-password}
+            {{- if ($.Values.redis | default dict).enabled }}
+            - name: SPRING_DATA_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "sparta-service.redisSecretName" $ }}, key: password}
+            {{- end }}
+            {{- range ($.Values.secretKeys | default list) }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-secrets" $name }}
+                  key: {{ . }}
+            {{- end }}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          securityContext:
+            {{- include "sparta-service.containerSecurityContext" $ | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- range ($.Values.secretFiles | default list) }}
+            - name: {{ printf "file-%s" .secret }}
+              mountPath: {{ .mountPath }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- range ($.Values.secretFiles | default list) }}
+        - name: {{ printf "file-%s" .secret }}
+          secret:
+            secretName: {{ .secret }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .file }}, path: {{ .file }}}
+        {{- end }}
+{{- end }}

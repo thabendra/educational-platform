@@ -1,0 +1,4 @@
+# Stand-in for the value each aws environment sets (its owner's email), for deploy/ci/chart-check.sh only, so the
+# aws rendering has the bootstrap Job too. Never used to deploy.
+bootstrap:
+  adminEmail: owner@sparta.example

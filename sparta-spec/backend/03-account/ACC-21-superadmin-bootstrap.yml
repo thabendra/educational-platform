@@ -41,7 +41,7 @@ traceability:
   use_cases: []
   stories: [ST-12]
   journeys: [J-5]
-  decisions: ["§8.15 bootstrap seed", "§9.2 bootstrap Job", "§8.5 invite link"]
+  decisions: ["§8.15 bootstrap seed", "§9.2 bootstrap Job", "§8.5 invite link", "Built 2026-12-30: the same Account image with SPRING_PROFILES_ACTIVE=bootstrap (application-bootstrap.yml: no web or gRPC server, no outbox relay); BootstrapRunner runs SuperAdminBootstrap once and exits 0, or 1 when the email failed or the set-up is wrong (D103 a); the Job is Account's own chart template services/account/chart/templates/bootstrap-job.yaml, not the library's (D104 a), with the pods' ConfigMap, database app user, Redis, secret keys and files and ServiceAccount, outside the mesh like the migration Job; the accept of the Super Admin's link sends no account.reactivated (D105 a); backoffLimit 2 and at most 300 s (D106 a); the email is the catalogue setting account.bootstrap.admin-email (env SPARTA_BOOTSTRAP_ADMIN_EMAIL), the chart value bootstrap.adminEmail, empty is no Job, locally admin@example.test in values-local.yaml (D107 a); the migration is V12 (V10 and V11 were taken); the script is deploy/local/scripts/admin-invite-link.sh; a second Job's refused insert carries on with the first one's row, and an email that is another account's fails the Job naming the setting; Account's smoke inspects the newest link as SUPER_ADMIN, without using it"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

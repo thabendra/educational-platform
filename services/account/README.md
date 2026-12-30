@@ -59,7 +59,9 @@ http(s) address without a `#` part). Feedback (ACC-19) reads `feedback.per-day` 
 `feedback.title-length` (`5-100`) and `feedback.description-length` (`20-2000`: only narrower than the table's
 checks), and the CR-15 lists `feedback.problem-categories`, `improvement-categories`, `severities` and
 `priorities` (only the proto's names, without its prefix: `UPLOAD` for `CATEGORY_UPLOAD`). A wrong one stops
-start-up, naming it. The
+start-up, naming it. The Super Admin's bootstrap Job (ACC-21) reads `bootstrap.admin-email`
+(`SPARTA_BOOTSTRAP_ADMIN_EMAIL`, the chart's `bootstrap.adminEmail`; empty: no Job) and the invite's
+`vendor-invite.*`. The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
 for every service in `deploy/helm/values/local.yaml`): without it Account does not start.
 
@@ -575,6 +577,38 @@ GraphQL (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService          caller not S
 - The admin home: an invited vendor counts, a removed one doesn't (as the Vendors page's default); the Super Admin
   is neither. 10,000 customers, 500 vendors and 3 new items answer in well under 2 s (AC-4).
 - No metric of its own (reads, and a rare click). No smoke check: gRPC behind GraphQL.
+
+## The Super Admin's bootstrap Job (ACC-21)
+
+```
+helm upgrade --install account …     pre-upgrade: account-migrate (Flyway)  →  the new pods  →
+  post-install / post-upgrade: Job account-bootstrap   (only when bootstrap.adminEmail is set)
+    the Account image, SPRING_PROFILES_ACTIVE=bootstrap: no web or gRPC server, no outbox relay
+    SuperAdminBootstrap.run(SPARTA_BOOTSTRAP_ADMIN_EMAIL)
+      no Super Admin (any status but REMOVED)   → one transaction: users (SUPER_ADMIN, INVITED, no password)
+                                                   + vendor_invites (SENT, 48 h)  → the email   bootstrap.created
+      ACTIVE or SUSPENDED                       → nothing                                    bootstrap.skipped
+      INVITED, a SENT link not expired          → nothing                                    bootstrap.skipped
+      INVITED, no usable link                   → old links EXPIRED, a new one → the email   bootstrap.resent
+    exit 0 · exit 1: the email failed (that link EXPIRED) or the set-up is wrong            bootstrap.failed
+```
+
+- One Super Admin, ever (FR-LI-07): the partial unique index `users_one_super_admin_uk` (V12) on role, for
+  SUPER_ADMIN rows not REMOVED. Two Jobs at once: the second insert is refused and that run carries on with the
+  first one's row. An email that is already a customer's or vendor's fails the Job naming the setting.
+- Safe to run any number of times: every deploy runs it, and a lost or expired first email is fixed by the next
+  deploy. The accept is ACC-15's page; it makes the Super Admin ACTIVE with no `account.reactivated` (no other
+  service copies the Super Admin).
+- The Job (`chart/templates/bootstrap-job.yaml`): the pods' ConfigMap, database app user, Redis, secret keys and
+  files, and ServiceAccount (SES through its IAM role on AWS); outside the mesh, like the migration Job;
+  `backoffLimit: 2`, at most 300 s. A failed run is kept until the next deploy: `kubectl -n sparta logs
+  job/account-bootstrap`. The email and the link are never logged.
+- The email is a setting per environment, not a secret: `bootstrap.adminEmail` in the environment's values;
+  locally `values-local.yaml` sets `admin@example.test`. Its name and email change only in the database (FR-PF-06),
+  by the owner, with the runbook's SQL.
+- Locally the email lands in LocalStack SES: `deploy/local/scripts/admin-invite-link.sh` prints the newest link
+  (open it in the browser to set the password).
+- Smoke check (kind): the newest email to the Super Admin holds a link that inspects as SUPER_ADMIN (not used).
 
 ## Owner
 

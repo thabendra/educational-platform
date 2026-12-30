@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Account's smoke tests (PLT-09 step 7): one check per flow Account takes part in so far (ACC-01 the JWKS, ACC-03
 # start sign-up, whose code is read back from LocalStack SES at $LOCALSTACK_URL, default http://localhost:4566,
-# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout, ACC-08 to ACC-10 password reset, ACC-15 invite link).
+# ACC-02 refresh, ACC-05 resend, ACC-04 verify, ACC-06 login, ACC-07 logout, ACC-08 to ACC-10 password reset, ACC-15 invite link,
+# ACC-21 the Super Admin's bootstrap Job).
 # Run by deploy/ci/service-smoke.sh after Account is deployed on kind, on Account's own Service through kubectl
 # port-forward (only the gateway is public, GW-01); exits 1 when a check fails.
 #
@@ -346,6 +347,20 @@ if [ "$STATUS" = 404 ] && [[ "$BODY" == *'"code":"INVITE_NOT_FOUND"'* ]]; then
   ok "$name"
 else
   bad "$name" "HTTP $STATUS, wanted 404 INVITE_NOT_FOUND; body: ${BODY:0:300}"
+fi
+
+# 24. The Super Admin's bootstrap Job (ACC-21): the deploy ran it, so the newest email to bootstrap.adminEmail in
+#     LocalStack SES holds a link that inspects as the Super Admin's. Read-only: the link is not used. 409 INVITE_USED
+#     is the same proof on a local cluster where the password was already set.
+LINK="$(bash "$(dirname "$0")/../../../deploy/local/scripts/admin-invite-link.sh" 2>&1)"
+post_json "/v1/invites/inspect" "{\"token\":\"${LINK##*#token=}\"}"
+name="the bootstrap Job emailed the Super Admin a working set-password link"
+if [ "$STATUS" = 200 ] && [[ "$BODY" == *'"role":"SUPER_ADMIN"'* ]]; then
+  ok "$name"
+elif [ "$STATUS" = 409 ] && [[ "$BODY" == *'"code":"INVITE_USED"'* ]]; then
+  ok "$name (already used: the Super Admin has set a password)"
+else
+  bad "$name" "HTTP $STATUS, wanted 200 SUPER_ADMIN; link (token left out): ${LINK%%#token=*}; body: ${BODY:0:300}"
 fi
 
 [ "$FAILED" = 0 ] || { echo "$FAILED smoke check(s) failed"; exit 1; }
