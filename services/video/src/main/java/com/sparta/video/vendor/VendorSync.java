@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -35,6 +36,7 @@ import com.sparta.platform.grpc.client.GrpcClients;
  * so a resync never overwrites a newer event. A REMOVED vendor is DELETED; the resync never deletes a row.
  */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 class VendorSync {
 
     @Bean

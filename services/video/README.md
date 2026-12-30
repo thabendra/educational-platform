@@ -69,6 +69,8 @@ VendorSync: start-up when empty · weekly · POST /actuator/resync/vendor_copy (
   before it (VID-06, VID-18: their work commits with the copy; a failure rolls both back and the event comes again).
 - Readers never wait for the copy: a vendor not copied yet shows a placeholder and fills within a minute. The resync
   never deletes; deletions only come through `account.removed`.
+- The chart's Flyway Job (migrate-only mode) builds neither the listener nor the resync: the platform libraries they
+  need are off there (`MigrateOnlyTest`).
 - Metrics (PLT-06): `copy_apply_total{table=vendor_copy,group,result}`, `copy_apply_lag_seconds`,
   `copy_resync_rows_total`, `copy_resync_last_success_timestamp`; and the listener's (PLT-05).
 
