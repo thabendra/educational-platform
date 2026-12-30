@@ -15,7 +15,7 @@ check tokens without calling it (§8.5).
   ACC-11 (profile view and edit), ACC-12 (change password), ACC-13 (the Super Admin's Customers and Vendors
   lists), ACC-14 (suspend and reactivate a customer), ACC-15 (create a vendor and the invite link), ACC-16 (rename,
   suspend and reactivate a vendor), ACC-17 (remove a vendor), ACC-18 (the action
-  log), ACC-19 (submit feedback).
+  log), ACC-19 (submit feedback), ACC-20 (the Feedback page and the admin home).
 
 ## How to run it locally
 
@@ -81,7 +81,9 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
   `changePassword`); `SuspendAccount` and `ReactivateAccount` (ACC-14 customers, ACC-16 vendors; GraphQL
   `suspendCustomer`, `reactivateCustomer`, `suspendVendor`, `reactivateVendor`); `RenameVendor` (ACC-16; GraphQL
   `renameVendor`); `RemoveVendor` (ACC-17; GraphQL `removeVendor`);
-  `ListActionLog` (ACC-18; GraphQL `actionLog`); `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
+  `ListActionLog` (ACC-18; GraphQL `actionLog`); `SubmitFeedback` (ACC-19; GraphQL `submitFeedback`); `ListFeedback`, `GetFeedback`,
+  `MarkFeedbackReviewed` and `GetAdminHome` (ACC-20; GraphQL `feedbackItems`, `feedbackItem`,
+  `markFeedbackReviewed`, `adminHome`); `CreateVendor` and `ResendVendorInvite` (ACC-15; GraphQL `createVendor`,
   `resendVendorInvite`); `POST /v1/invites/inspect` and `POST /v1/invites/accept` (ACC-15, `#inspectInvite`,
   `#acceptInvite`); `ListCustomers`, `GetCustomer` and
   `ListVendors` (ACC-13; GraphQL `customers`, `customer`, `vendors`). The other AccountService methods answer
@@ -545,6 +547,34 @@ GraphQL submitFeedback (@auth CUSTOMER, 5 / min) ─ gRPC ─▶ AccountService/
 - Metric `account_feedback_submitted_total{type=problem|improvement, result=created|repeat|limit}`; log
   `feedback.submitted` INFO (feedbackId, customerId, type, category, repeat).
 - No smoke check: gRPC behind GraphQL.
+
+## The Feedback page and the admin home (ACC-20)
+
+```
+GraphQL (@auth SUPER_ADMIN) ─ gRPC ─▶ AccountService          caller not SUPER_ADMIN → FORBIDDEN
+  feedbackItems  ListFeedback   {type, category, severity, priority, status, page}
+                   one fixed statement: (:type IS NULL OR f.type = :type) AND … for the 5 filters
+                   JOIN users (the username) · created_at DESC, id DESC · page 1, account.admin-list.page-size
+  feedbackItem   GetFeedback    {id} → every field and the username · unknown, or no UUID → NOT_FOUND
+  markFeedbackReviewed  MarkFeedbackReviewed {id}
+                   UPDATE … SET status = 'REVIEWED', reviewed_at = now(), version = version + 1
+                     WHERE id = ? AND status = 'NEW'         then the item, as it is now
+  adminHome      GetAdminHome   one statement:
+                   count(*) FILTER (customers, not REMOVED), count(*) FILTER (vendors, not REMOVED),
+                   (SELECT count(*) FROM feedback WHERE status = 'NEW')     the partial index feedback_new_idx
+```
+
+- Filters: unset is any. The table keeps `UPLOAD`, `HIGH`, `NICE_TO_HAVE`; the reply puts the proto's prefix back
+  (`CATEGORY_UPLOAD`). A value of no contract is FIELD_INVALID naming the filter; filters that can't match together
+  (a severity with type IMPROVEMENT) are an empty page.
+- One fixed statement for every filter shape, no SQL built from text: the table stays small (at most 5 a day per
+  customer, kept 1 year).
+- Reviewed is safe to repeat, also for two admins at once: only a NEW item changes, both see REVIEWED. Only the call
+  that changes it logs `feedback.reviewed` INFO (feedbackId, actorId; the requestId from the log context). Never
+  logged: the title and the description. `reviewed_at` is stored; neither contract shows it.
+- The admin home: an invited vendor counts, a removed one doesn't (as the Vendors page's default); the Super Admin
+  is neither. 10,000 customers, 500 vendors and 3 new items answer in well under 2 s (AC-4).
+- No metric of its own (reads, and a rare click). No smoke check: gRPC behind GraphQL.
 
 ## Owner
 

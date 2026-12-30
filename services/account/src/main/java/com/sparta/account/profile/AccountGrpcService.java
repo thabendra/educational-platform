@@ -10,6 +10,7 @@ import com.google.protobuf.Timestamp;
 import com.sparta.account.admin.AccountStatusService;
 import com.sparta.account.admin.AccountStatusService.StatusChange;
 import com.sparta.account.admin.AdminListService;
+import com.sparta.account.feedback.FeedbackAdminService;
 import com.sparta.account.feedback.FeedbackService;
 import com.sparta.account.grpc.Callers;
 import com.sparta.account.jwt.Role;
@@ -19,21 +20,25 @@ import com.sparta.account.user.User;
 import com.sparta.account.vendor.VendorService;
 import com.sparta.contracts.account.v1.AccountChanged;
 import com.sparta.contracts.account.v1.AccountServiceGrpc;
+import com.sparta.contracts.account.v1.AdminHome;
 import com.sparta.contracts.account.v1.ChangePasswordRequest;
 import com.sparta.contracts.account.v1.ChangePasswordResponse;
 import com.sparta.contracts.account.v1.CreateVendorRequest;
 import com.sparta.contracts.account.v1.Customer;
+import com.sparta.contracts.account.v1.FeedbackItem;
 import com.sparta.contracts.account.v1.ListAccountsRequest;
 import com.sparta.contracts.account.v1.ListActionLogRequest;
 import com.sparta.contracts.account.v1.ListActionLogResponse;
 import com.sparta.contracts.account.v1.ListCustomersResponse;
+import com.sparta.contracts.account.v1.ListFeedbackRequest;
+import com.sparta.contracts.account.v1.ListFeedbackResponse;
 import com.sparta.contracts.account.v1.ListVendorsResponse;
 import com.sparta.contracts.account.v1.Me;
 import com.sparta.contracts.account.v1.ReactivateAccountRequest;
 import com.sparta.contracts.account.v1.RemoveVendorRequest;
+import com.sparta.contracts.account.v1.RenameVendorRequest;
 import com.sparta.contracts.account.v1.SubmitFeedbackRequest;
 import com.sparta.contracts.account.v1.SubmitFeedbackResponse;
-import com.sparta.contracts.account.v1.RenameVendorRequest;
 import com.sparta.contracts.account.v1.SuspendAccountRequest;
 import com.sparta.contracts.account.v1.UpdateProfileRequest;
 import com.sparta.contracts.account.v1.Vendor;
@@ -56,6 +61,11 @@ import io.grpc.stub.StreamObserver;
  *       ({@link PasswordChangeService}).</li>
  *   <li>RenameVendor (ACC-16, GraphQL renameVendor): SUPER_ADMIN only; FIELD_INVALID, NOT_FOUND, VENDOR_NAME_TAKEN;
  *       the reply's changed is false for the same name ({@link VendorService}).</li>
+ *   <li>GetAdminHome (ACC-20, GraphQL adminHome): SUPER_ADMIN only; the customers and vendors but the removed
+ *       ones, and the NEW feedback items, in one statement ({@link AdminListService}).</li>
+ *   <li>ListFeedback, GetFeedback, MarkFeedbackReviewed (ACC-20, GraphQL feedbackItems, feedbackItem,
+ *       markFeedbackReviewed): SUPER_ADMIN only; FIELD_INVALID (a filter, page, pageSize), NOT_FOUND; Reviewed is
+ *       safe to repeat ({@link FeedbackAdminService}).</li>
  *   <li>SubmitFeedback (ACC-19, GraphQL submitFeedback): CUSTOMER only; FIELD_INVALID, FEEDBACK_LIMIT; a repeat
  *       of the idempotency_key gives the first id ({@link FeedbackService}).</li>
  *   <li>ListActionLog (ACC-18, GraphQL actionLog): SUPER_ADMIN only; FIELD_INVALID (targetId, page, pageSize);
@@ -84,15 +94,18 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     private final AccountStatusService statuses;
     private final VendorService vendors;
     private final FeedbackService feedback;
+    private final FeedbackAdminService feedbackAdmin;
 
     public AccountGrpcService(ProfileService profiles, AdminListService admin, PasswordChangeService passwords,
-            AccountStatusService statuses, VendorService vendors, FeedbackService feedback) {
+            AccountStatusService statuses, VendorService vendors, FeedbackService feedback,
+            FeedbackAdminService feedbackAdmin) {
         this.profiles = profiles;
         this.admin = admin;
         this.passwords = passwords;
         this.statuses = statuses;
         this.vendors = vendors;
         this.feedback = feedback;
+        this.feedbackAdmin = feedbackAdmin;
     }
 
     @Override
@@ -213,6 +226,34 @@ public class AccountGrpcService extends AccountServiceGrpc.AccountServiceImplBas
     public void submitFeedback(SubmitFeedbackRequest request, StreamObserver<SubmitFeedbackResponse> reply) {
         UUID id = feedback.submit(Callers.user(Role.CUSTOMER), request);
         reply.onNext(SubmitFeedbackResponse.newBuilder().setFeedbackId(id.toString()).build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getAdminHome(Empty request, StreamObserver<AdminHome> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(admin.home());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listFeedback(ListFeedbackRequest request, StreamObserver<ListFeedbackResponse> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(feedbackAdmin.list(request));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getFeedback(IdRequest request, StreamObserver<FeedbackItem> reply) {
+        Callers.user(Role.SUPER_ADMIN);
+        reply.onNext(feedbackAdmin.get(request.getId()));
+        reply.onCompleted();
+    }
+
+    /** Safe to repeat: an item already REVIEWED is returned unchanged (FR-FB-05). */
+    @Override
+    public void markFeedbackReviewed(IdRequest request, StreamObserver<FeedbackItem> reply) {
+        reply.onNext(feedbackAdmin.markReviewed(Callers.user(Role.SUPER_ADMIN), request.getId()));
         reply.onCompleted();
     }
 

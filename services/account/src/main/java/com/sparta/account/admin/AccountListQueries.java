@@ -196,6 +196,24 @@ public class AccountListQueries {
         return new Page<>(items, total);
     }
 
+    /** The admin home's numbers (ACC-20): customers and vendors but the removed ones, and NEW feedback items. */
+    public record AdminCounts(long customers, long vendors, long newFeedback) {
+    }
+
+    /**
+     * The admin home (ACC-20, FR-FB-05, NFR-PE-08): the three counts in one statement, with FILTER clauses. An
+     * invited vendor counts (not REMOVED, as the Vendors page's default); the Super Admin is neither. The New count
+     * reads the partial index feedback_new_idx.
+     */
+    public AdminCounts adminCounts() {
+        return sql.queryForObject("SELECT "
+                + "count(*) FILTER (WHERE role = 'CUSTOMER' AND status <> 'REMOVED') AS customers, "
+                + "count(*) FILTER (WHERE role = 'VENDOR' AND status <> 'REMOVED') AS vendors, "
+                + "(SELECT count(*) FROM feedback WHERE status = 'NEW') AS new_feedback FROM users",
+                new MapSqlParameterSource(), (row, n) -> new AdminCounts(row.getLong("customers"),
+                        row.getLong("vendors"), row.getLong("new_feedback")));
+    }
+
     /** The four shapes of one list, in the order of {@link #shape}. */
     private static List<Statements> statements(String select, String from, String role, String statusColumn,
             String search, String order) {
