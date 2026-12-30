@@ -609,6 +609,8 @@ helm upgrade --install account â€¦     pre-upgrade: account-migrate (Flyway)  â†
 - Locally the email lands in LocalStack SES: `deploy/local/scripts/admin-invite-link.sh` prints the newest link
   (open it in the browser to set the password).
 - Smoke check (kind): the newest email to the Super Admin holds a link that inspects as SUPER_ADMIN (not used).
+  Another service's smoke deploys Account at main-green without the Job (`--set bootstrap.adminEmail=`): an image
+  older than ACC-21 has no bootstrap profile and would never exit.
 
 ## Owner
 
