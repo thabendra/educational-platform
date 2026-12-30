@@ -59,7 +59,9 @@ http(s) address without a `#` part). Feedback (ACC-19) reads `feedback.per-day` 
 `feedback.title-length` (`5-100`) and `feedback.description-length` (`20-2000`: only narrower than the table's
 checks), and the CR-15 lists `feedback.problem-categories`, `improvement-categories`, `severities` and
 `priorities` (only the proto's names, without its prefix: `UPLOAD` for `CATEGORY_UPLOAD`). A wrong one stops
-start-up, naming it. The Super Admin's bootstrap Job (ACC-21) reads `bootstrap.admin-email`
+start-up, naming it. The retention purges (ACC-23) read `retention.action-log-days` (365), `retention.feedback-days`
+(365) and `retention.invite-links-days` (30), and the platform's `shared.purge.*` (02:00 UTC, batches of 1,000); 0
+or less stops start-up. The Super Admin's bootstrap Job (ACC-21) reads `bootstrap.admin-email`
 (`SPARTA_BOOTSTRAP_ADMIN_EMAIL`, the chart's `bootstrap.adminEmail`; empty: no Job) and the invite's
 `vendor-invite.*`. The
 outbox (ACC-04 on) reads `sparta.outbox.*` and needs `SPARTA_AWS_ACCOUNT_ID` (`000000000000` on LocalStack, set
@@ -598,6 +600,24 @@ GraphQL acceptContentRights (@auth VENDOR) ─ gRPC ─▶ AccountService/Accept
 - Safe to repeat: two devices at once, one update wins and both replies say accepted; one event, one version + 1.
 - Log `vendor.rights_accepted` INFO (vendorId; the requestId from the log context), only for the first accept. No
   metric (once per vendor). No smoke check: gRPC behind GraphQL.
+
+## Retention purges (ACC-23)
+
+```
+daily at shared.purge.daily-cron (02:00 UTC) + jitter, one pod (job_lock) · PurgeRunner (PLT-07), batches of 1,000
+  account.purge-action-log  action_log      created_at < now() - 365 d                       index action_log_created_idx
+  account.purge-feedback    feedback        created_at < now() - 365 d   (NEW or REVIEWED)    index feedback_created_idx (V13)
+  account.purge-invites     vendor_invites  updated_at < now() - 30 d AND status <> 'SENT'    index vendor_invites_updated_idx
+```
+
+- The registrations are `jobs/AccountJobs` (NFR-PR-02, §8.12). Each batch takes the oldest rows through the time
+  column's index; safe to run late or twice. A SENT link is never purged: it ends as EXPIRED (at the accept, or the
+  next resend) and goes 30 days later. A removed vendor's action-log rows go after a year like the others.
+- Not purged here: users (tombstones, CR-10); the outbox and idempotency records (their libraries' purges);
+  sessions, codes, lockouts and pending sign-ups (Redis TTLs).
+- Metric `job_rows_deleted_total{job}`; the jobs list and "run now" on the management port:
+  `GET /actuator/jobs`, `curl -X POST localhost:8081/actuator/jobs/account.purge-feedback/run` (port-forward to
+  `svc/account-management`). No smoke check: the jobs endpoint is the platform's, checked by its own smoke.
 
 ## The Super Admin's bootstrap Job (ACC-21)
 
