@@ -31,9 +31,41 @@ web server is the management port (health for the probes, metrics). FFmpeg is in
   `worker_retries_total`). The done marker is checked first, on every receive: a job that sent DONE and died
   before the delete is DONE again, never FAILED. A result SQS doesn't accept keeps the message hidden: it comes
   back after the visibility timeout (900 s). The job runs in the span `process sparta-jobs`, in Video's trace.
-- WRK-03 (encode): later; until then the Worker has no step pipeline (`JobSteps`) and only its tests run jobs. The
-  deployed Worker starts all the same and runs idle: its poller is never started (`worker.idle` in the log), so
-  `sparta-jobs` is not read and no job is taken and failed. With a `JobSteps` bean the poller starts by itself.
+- `sparta-spec/backend/05-worker/WRK-03-encode-cmaf.yml` (encode): the ladder and the CMAF streams (`encode/`),
+  and the steps joined (`job/MediaPipeline`). The Worker reads `sparta-jobs` from its start.
+
+## A job's steps (WRK-03)
+
+```
+download (WRK-01) ─▶ thumbnail (WRK-04) ─▶ probe (WRK-02) ─▶ Ladder: the source's height and every lower step
+  ─▶ raw check ─▶ FFmpeg audio  → streams/audio/  ─▶ upload starts (WRK-05)
+  ─▶ raw check ─▶ FFmpeg v1080  → streams/v1080/  ─▶ upload starts      … each rendition, highest first
+  ─▶ master.m3u8 + manifest.mpd + meta.json ─▶ every folder uploaded ─▶ meta.json → manifest.mpd → master.m3u8
+  ─▶ DONE from meta.json (WRK-06)        a refusal → REJECTED · raw gone → no result · an error → the retry rule
+```
+
+- Each rendition: H.264 High, `scale=W:H` (the source's aspect ratio, an even width), at most 30 fps (fixed rate),
+  `worker.ladder.video-kbps` with maxrate 1.07× and bufsize 2×, keyframes forced every `worker.cmaf.keyframe-sec`
+  (2 s) and no scene-cut keyframes, so every 4 s segment starts on a keyframe at the same moment in every rendition.
+  The H.264 level is the lowest whose limits hold the size, the rate and maxrate (`Ladder`); FFmpeg is given it, so
+  the `CODECS` values are known (1080 → `avc1.640028`; 720 and 480 at 30 fps → `avc1.64001f`; 360 and 240 →
+  `avc1.64001e`). Audio: AAC-LC stereo 48 kHz at `worker.audio.bitrate-kbps` (128).
+- FFmpeg's DASH muxer cuts `init.mp4` and `seg_00001.m4s` … and writes the HLS media playlist (`index.m3u8`); its own
+  per-rendition manifest is deleted. `Manifests` writes the whole ladder's `master.m3u8` (HLS 7, one audio group)
+  and `manifest.mpd` (one video AdaptationSet, one audio): both list the same files.
+- FFmpeg runs without a shell, local files only (`-protocol_whitelist file`), its progress on stdout. The stall
+  watchdog kills it when the position has not moved for `worker.encode.stall-timeout-min` (10 min); there is no
+  overall limit. A stall or an error fails the try (WRK-06's retry rule).
+- A raw file deleted while it encodes stops the job before the next rendition, without a result; folders already
+  uploaded stay until Video's delete removes the video's files (FR-PR-03).
+- Metrics: `worker_job_seconds{step=encode}` (one sample per rendition), `worker_encode_speed_ratio{rendition}`
+  (the source's length over the run's time; 1 is real time). Log: `rendition.done` (jobId, videoId, rendition,
+  seconds).
+- Checked by: `encode/LadderTest`, `ManifestsTest`, `FfmpegTest` (the watchdog), `EncodeRealFfmpegTest` (the
+  Worker's FFmpeg in a container on generated clips: AC-1 to AC-4, and D122's AC-3 checks: every file named in the
+  manifests exists, FFmpeg plays HLS and DASH to the end, the codec values match the files) and
+  `job/MediaPipelineEndToEndTest` (a whole job on LocalStack). Playing in hls.js, dash.js and Safari is checked by
+  hand: open `master.m3u8` / `manifest.mpd` of a processed video in the frontend's player.
 
 ## How to run it locally
 
@@ -75,12 +107,16 @@ The shared `sparta.service.*` settings and the `worker.*` settings of `contracts
 | worker.ladder.heights | SPARTA_WORKER_LADDER_HEIGHTS | 1080, 720, 480, 360, 240 | the heights a video may have (else RESOLUTION_NOT_ACCEPTED) |
 | worker.thumbnail.width | SPARTA_WORKER_THUMBNAIL_WIDTH | 1280 | the card image fits within width × width·9/16 (1280 × 720) |
 | worker.thumbnail.jpeg-quality | SPARTA_WORKER_THUMBNAIL_JPEG_QUALITY | 85 | the card image's JPG quality (1 to 100) |
+| worker.s3.parallel-puts | SPARTA_WORKER_S3_PARALLEL_PUTS | 32 | stream file PUTs at once (WRK-05) |
+| worker.ladder.video-kbps | SPARTA_WORKER_LADDER_VIDEO_KBPS | 5000, 2800, 1400, 800, 400 | each height's video bitrate, in the heights' order |
+| worker.cmaf.segment-sec | SPARTA_WORKER_CMAF_SEGMENT_SEC | 4 | the segments' length: a whole number of keyframe intervals |
+| worker.cmaf.keyframe-sec | SPARTA_WORKER_CMAF_KEYFRAME_SEC | 2 | the forced keyframe interval, the same in every rendition |
+| worker.audio.bitrate-kbps | SPARTA_WORKER_AUDIO_BITRATE_KBPS | 128 | the one AAC-LC stereo rendition |
+| worker.encode.preset | SPARTA_WORKER_ENCODE_PRESET | veryfast | libx264's preset (speed against quality per bit) |
+| worker.encode.stall-timeout-min | SPARTA_WORKER_ENCODE_STALL_TIMEOUT_MIN | 10 | FFmpeg without progress this long fails the try |
 
 On AWS the buckets are `sparta-raw-<account id>` and `sparta-media-<account id>` (PLT-10): the AWS deploy sets both
 with `SPARTA_AWS_ACCOUNT_ID` (the queue URL of `sparta-jobs` is built from it and the region).
-
-The other encode and upload settings (`worker.ladder.video-kbps`, `worker.encode.*`, ...) are read
-by their own specs.
 
 Secrets: none yet.
 

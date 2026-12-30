@@ -2,8 +2,9 @@
 # The Worker's smoke tests (PLT-09 step 7). The Worker has no API: its one web server is the management port, so
 # deploy/ci/service-smoke.sh port-forwards svc/worker-management (the line below says so) instead of the http port.
 # smoke-port: management
-# Until WRK-03 joins the job steps the Worker runs idle (sparta-jobs is not read): these checks show that the image
-# starts on kind with its settings (LocalStack SQS and S3 clients, the CRT client's native code) and stays healthy.
+# The Worker reads sparta-jobs from its start (WRK-03); the queue is empty on kind. These checks show that the image
+# starts on kind with its settings (LocalStack SQS and S3 clients, the CRT client's native code) and stays healthy
+# while it polls.
 #
 #   kubectl -n sparta port-forward svc/worker-management 18080:management &  services/worker/smoke/smoke.sh http://localhost:18080
 set -u

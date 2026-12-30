@@ -21,6 +21,9 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.images.builder.ImageFromDockerfile;
 
 import com.github.dockerjava.api.DockerClient;
+import com.sparta.worker.WorkerProperties;
+
+import io.micrometer.core.instrument.MeterRegistry;
 import com.github.dockerjava.api.async.ResultCallback;
 
 /**
@@ -32,7 +35,7 @@ import com.github.dockerjava.api.async.ResultCallback;
  *
  * <p>On Linux the container runs as this user, so the files it writes can be deleted by the test.
  */
-final class FfmpegContainer implements AutoCloseable {
+public final class FfmpegContainer implements AutoCloseable {
 
     static final ImageFromDockerfile IMAGE = new ImageFromDockerfile("sparta-worker-ffmpeg-test", false)
             .withDockerfileFromBuilder(image -> image.from("eclipse-temurin:25-jre")
@@ -40,10 +43,10 @@ final class FfmpegContainer implements AutoCloseable {
                             + "&& rm -rf /var/lib/apt/lists/*")
                     .build());
 
-    final Path folder;
+    public final Path folder;
     private final GenericContainer<?> container;
 
-    FfmpegContainer() throws IOException {
+    public FfmpegContainer() throws IOException {
         folder = Files.createTempDirectory("sparta-encode-");
         String user = user(folder);
         container = new GenericContainer<>(IMAGE).withNetworkMode("none").withCommand("sleep", "infinity")
@@ -66,29 +69,30 @@ final class FfmpegContainer implements AutoCloseable {
     }
 
     /** The /work path of a file under {@link #folder}. */
-    String inside(Path path) {
+    public String inside(Path path) {
         String relative = folder.toAbsolutePath().relativize(path.toAbsolutePath()).toString().replace('\\', '/');
         return relative.isEmpty() ? "/work" : "/work/" + relative;
     }
 
     /** A shell command in the container; it must succeed. */
-    ExecResult shell(String command) throws IOException, InterruptedException {
+    public ExecResult shell(String command) throws IOException, InterruptedException {
         ExecResult result = container.execInContainer("sh", "-c", command);
         assertThat(result.getExitCode()).as(result.getStderr()).isZero();
         return result;
     }
 
     /** Runs a command to its end, without checking it. */
-    ExecResult exec(String... command) throws IOException, InterruptedException {
+    public ExecResult exec(String... command) throws IOException, InterruptedException {
         return container.execInContainer(command);
     }
 
     /** The {@link Ffmpeg.Launcher} that runs the Worker's commands in the container. */
-    Ffmpeg.Launcher launcher() {
+    public Ffmpeg.Launcher launcher() {
         return (command, logs) -> start(command.stream().map(this::translate).toList());
     }
 
-    private String translate(String argument) {
+    /** A host path under {@link #folder} inside an argument, as its /work path. */
+    public String translate(String argument) {
         String host = folder.toAbsolutePath().toString();
         int at = argument.indexOf(host);
         return at < 0 ? argument
@@ -176,6 +180,16 @@ final class FfmpegContainer implements AutoCloseable {
 
     private static boolean running(DockerClient docker, String exec) {
         return Boolean.TRUE.equals(docker.inspectExecCmd(exec).exec().isRunning());
+    }
+
+    /** The Worker's Encoder on this container's FFmpeg, with the settings' stall timeout. */
+    public Encoder encoder(WorkerProperties settings, MeterRegistry meters) {
+        return encoder(launcher(), settings, meters);
+    }
+
+    /** The Worker's Encoder on another launcher (one that wraps {@link #launcher}, say). */
+    public static Encoder encoder(Ffmpeg.Launcher launcher, WorkerProperties settings, MeterRegistry meters) {
+        return new Encoder(new Ffmpeg(launcher, settings.encode().stallTimeout()), settings, meters);
     }
 
     @Override

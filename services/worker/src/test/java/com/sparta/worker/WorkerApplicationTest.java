@@ -13,7 +13,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.context.ApplicationContext;
-import org.springframework.context.annotation.Import;
 
 import com.sparta.worker.job.JobPoller;
 import com.sparta.worker.thumbnail.Thumbnail;
@@ -25,7 +24,6 @@ import software.amazon.awssdk.transfer.s3.S3TransferManager;
  * port, for the probes; the worker.* settings are the catalogue's.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import(TestJobs.class)
 class WorkerApplicationTest {
 
     @LocalManagementPort
