@@ -43,7 +43,8 @@ class MigrateOnlyTest {
                     "mediaFiles", "processingStore", "processingResultListener",
                     "videoSyncGrpcService",
                     "myVideosStore", "videoGrpcService",
-                    "streamKey", "streamSigner")) {
+                    "streamKey", "streamSigner",
+                    "watchStore", "watchAccess", "streamViewers", "streamAccessController")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

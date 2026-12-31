@@ -8,8 +8,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import com.google.protobuf.Timestamp;
+import com.sparta.contracts.common.v1.IdRequest;
 import com.sparta.contracts.common.v1.OffsetPageInfo;
 import com.sparta.contracts.common.v1.OffsetPageRequest;
+import com.sparta.contracts.video.v1.Channel;
 import com.sparta.contracts.video.v1.MyVideo;
 import com.sparta.contracts.video.v1.MyVideoPage;
 import com.sparta.contracts.video.v1.MyVideosRequest;
@@ -17,11 +19,16 @@ import com.sparta.contracts.video.v1.SuggestionsResponse;
 import com.sparta.contracts.video.v1.TextRequest;
 import com.sparta.contracts.video.v1.VideoServiceGrpc;
 import com.sparta.contracts.video.v1.VideoStatus;
+import com.sparta.contracts.video.v1.WatchVideo;
+import com.sparta.platform.core.grpc.CallerContext;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 import com.sparta.video.myvideos.ListSettings;
 import com.sparta.video.myvideos.MyVideosStore;
 import com.sparta.video.myvideos.MyVideosStore.Row;
+import com.sparta.video.watch.WatchAccess;
+import com.sparta.video.watch.WatchAccess.Allowed;
+import com.sparta.video.watch.WatchStore;
 
 import io.grpc.stub.StreamObserver;
 
@@ -38,6 +45,10 @@ import io.grpc.stub.StreamObserver;
  *   <li>Each row: the card image's unsigned address (none while PREPARING, D148 a), the reason only for REJECTED, the
  *       description always: GraphQL returns it when the query asks (D151 a).</li>
  * </ul>
+ *
+ * <p>VID-10, GetWatchVideo: the rules of {@link WatchAccess} (customers any AVAILABLE video, a vendor their own, the
+ * Super Admin none). uploadedAt only for the video's vendor (FR-UP-03, CR-24); resumePositionSec unset and playedSec 0
+ * until VID-11; likeCount is Video's copy (GraphQL prefers Engagement's).
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -47,10 +58,41 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
 
     private final MyVideosStore myVideos;
     private final ListSettings settings;
+    private final WatchAccess watch;
 
-    public VideoGrpcService(MyVideosStore myVideos, ListSettings settings) {
+    public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch) {
         this.myVideos = myVideos;
         this.settings = settings;
+        this.watch = watch;
+    }
+
+    @Override
+    public void getWatchVideo(IdRequest request, StreamObserver<WatchVideo> reply) {
+        CallerContext caller = CallerContext.current();
+        Allowed allowed = watch.check(caller.userId(), caller.role(), request.getId());
+        reply.onNext(watchVideo(allowed, settings.media()));
+        reply.onCompleted();
+    }
+
+    static WatchVideo watchVideo(Allowed allowed, ListSettings.Media media) {
+        WatchStore.Video video = allowed.video();
+        WatchVideo.Builder answer = WatchVideo.newBuilder()
+                .setId(video.id().toString())
+                .setTitle(video.title())
+                .setDescription(video.description())
+                .setChannel(Channel.newBuilder().setId(video.vendorId().toString()).setName(video.channelName())
+                        .setSubscriberCount(video.subscribers()))
+                .setPublishedAt(timestamp(video.publishedAt()))
+                .setDurationSec(video.durationSec())
+                .setViewCount(video.viewCount())
+                .addAllQualities(video.qualities())
+                .setLikeCount(video.likeCount())
+                .setPlayedSec(0)
+                .setThumbnailUrl(media.url(video.thumbnailKey()));
+        if (allowed.own()) {
+            answer.setUploadedAt(timestamp(video.uploadedAt()));
+        }
+        return answer.build();
     }
 
     @Override

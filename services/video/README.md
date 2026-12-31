@@ -17,7 +17,9 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-06-upload-sweeper.yml`: the sweeper and the vendor's suspension or removal (below).
 - `VID-07-processing-dispatch-results.yml`: the Worker's results and the videos' sync pages (below).
 - `VID-08-vendor-video-list.yml`: the vendor's own list and its suggestions (below).
-- VID-09 to VID-20: later.
+- VID-09: later.
+- `VID-10-watch-stream-access.yml`: the watch page's data and the stream cookies (below).
+- VID-11 to VID-20: later.
 
 ## How to run it locally
 
@@ -226,6 +228,28 @@ gRPC VideoSyncService/ListVideosForSync: AVAILABLE and DELETED videos in id orde
 - Settings: `video.s3.media-bucket` (sparta-media). The S3 deletes have 3 attempts each.
 - Metric: `video_processing_results_total{outcome}`. Logs: `video.published`, `video.rejected`,
   `processing.late_result`, `processing.result_ignored`.
+
+## Watch data and stream access (VID-10)
+
+```
+GraphQL video(id) ── gRPC GetWatchVideo ──┐
+                                          ├─ WatchAccess: CUSTOMER any AVAILABLE · VENDOR own only (else NOT_FOUND)
+Browser ── POST /v1/videos/{id}/stream-access (gateway: CORS with credentials, 10/min/video)
+                                          │  SUPER_ADMIN FORBIDDEN · not AVAILABLE 410 VIDEO_UNAVAILABLE
+                                          ▼
+StreamSigner: CloudFront policy <media>/streams/{id}/* for 60 s, signed with the mounted key
+  → 3 cookies (Policy, Signature, Key-Pair-Id; Domain, Path=/streams/{id}/, Secure, HttpOnly, SameSite=Strict,
+    Max-Age=60) + {manifests {hls, dash}, expiresInSec 60, renewAfterSec 40, qualities}
+Redis: stream_start:{user}:{video} (SET NX, life 2 × duration, at least 1 h) · stream_viewers (last 90 s)
+```
+
+- The key: the Secret `video-cloudfront-key` (`sparta/video/cloudfront-key` on AWS), mounted at
+  `video.stream.key-file` and read again every `video.secrets.refresh-sec`. Video doesn't start without a valid key;
+  `deploy/local/scripts/up.sh` makes a local one. Locally there is no CDN: the cookies are host-only and the streams
+  come from LocalStack's bucket.
+- Settings: `video.stream.cookie-ttl-sec` (60), `video.stream.renew-after-sec` (40), `video.stream.cookie-domain`.
+- Metrics: `video_stream_access_total{result}`, `video_active_viewers`. Logs: `stream.key_loaded`,
+  `stream.key_refused`, `stream.start_not_recorded`. The key and the signature are never logged.
 
 ## The vendor's list (VID-08)
 
