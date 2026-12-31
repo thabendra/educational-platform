@@ -17,6 +17,8 @@ dependencies {
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.spring.boot.starter.data.redis) // Video Redis: the upload credentials (VID-02, A-12)
     implementation(libs.spring.cloud.aws.starter.s3)    // sparta-raw: multipart uploads and presigned URLs (VID-02)
+    implementation(libs.aws.cloudfront)                 // CloudFrontUtilities: the signed stream cookies (VID-10, D152)
+    implementation(libs.caffeine)                       // the 5 s AVAILABLE cache of the position saves (VID-11, D158)
     implementation(libs.flyway.postgresql)
     runtimeOnly(libs.postgresql)
 

@@ -27,6 +27,23 @@ env: {}
 # External Secrets on AWS). Other secrets: list their names here; values never go in a file.
 secretKeys: []
 
+# The stream signing key (VID-10), mounted as a file: Video reads it again every video.secrets.refresh-sec, so a
+# rotation needs no restart. Locally up.sh makes the Secret; on AWS External Secrets copies sparta/video/cloudfront-key
+# every minute. The path is video.stream.key-file's default.
+secretFiles:
+  - secret: video-cloudfront-key
+    file: cloudfront-key.json
+    mountPath: /var/run/secrets/sparta/cloudfront-key
+    remoteKey: sparta/video/cloudfront-key
+    refreshInterval: 1m
+  # The cursor key of the History list (CON-04, VID-11): the file's name is the setting it fills
+  # (application.yml imports the folder). Read at start only; the rotation (previous key) comes later.
+  - secret: video-cursor-key
+    file: sparta.cursor.current-key
+    mountPath: /var/run/secrets/sparta/cursor-key
+    remoteKey: sparta/video/cursor-key
+    refreshInterval: 1h
+
 secrets:
   mode: local         # local (kind) or aws
 

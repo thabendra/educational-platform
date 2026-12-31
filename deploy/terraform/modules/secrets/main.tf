@@ -86,6 +86,24 @@ resource "aws_secretsmanager_secret_version" "cloudfront_key" {
   secret_string = jsonencode({ "key-pair-id" = var.cloudfront_key_pair_id, "private-key" = var.cloudfront_private_key })
 }
 
+# Video's cursor key (CON-04, VID-11): signs the History list's cursors. The secret's whole value is the key (32 random
+# bytes in base64), mounted as the file sparta.cursor.current-key. The rotation (a previous key) comes later.
+resource "random_bytes" "video_cursor_key" {
+  length = 32
+}
+
+resource "aws_secretsmanager_secret" "video_cursor_key" {
+  name                    = "sparta/video/cursor-key"
+  description             = "video: the HMAC key of its list cursors (CON-04)"
+  kms_key_id              = var.data_key_arn
+  recovery_window_in_days = var.recovery_window_days
+}
+
+resource "aws_secretsmanager_secret_version" "video_cursor_key" {
+  secret_id     = aws_secretsmanager_secret.video_cursor_key.id
+  secret_string = random_bytes.video_cursor_key.base64
+}
+
 # The header that proves a request to the ALB came through the web distribution (CR-27); the web Ingress checks it
 # (W00-08).
 resource "aws_secretsmanager_secret" "web_origin_header" {

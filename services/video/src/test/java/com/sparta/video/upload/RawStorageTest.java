@@ -172,6 +172,28 @@ class RawStorageTest {
     }
 
     @Test
+    void aFailedVideosRawFilesGo_byTheirKeys() {   // VID-07, D145 a
+        UUID videoId = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        for (String key : java.util.List.of(RawStorage.sourceKey(videoId), RawStorage.thumbnailKey(videoId, "png"),
+                RawStorage.sourceKey(other))) {
+            s3.putObject(r -> r.bucket(TestAws.RAW_BUCKET).key(key),
+                    software.amazon.awssdk.core.sync.RequestBody.fromBytes(new byte[3]));
+        }
+        assertThat(storage.deleteRaw(videoId)).isTrue();   // thumbnail.jpg was never there
+        assertThat(s3.listObjectsV2(r -> r.bucket(TestAws.RAW_BUCKET).prefix("raw/" + videoId)).contents()).isEmpty();
+        assertThat(s3.listObjectsV2(r -> r.bucket(TestAws.RAW_BUCKET).prefix("raw/" + other)).contents()).hasSize(1);
+        assertThat(storage.deleteRaw(videoId)).as("again: nothing to delete").isTrue();
+
+        try (S3Client down = RawS3.limit(S3Client.builder().endpointOverride(URI.create("http://127.0.0.1:1"))
+                .region(Region.EU_WEST_1).forcePathStyle(true).credentialsProvider(credentials()), SETTINGS)
+                .build()) {
+            assertThat(new RawStorage(down, presigner, SETTINGS, UploadPropertiesTest.defaults()).deleteRaw(videoId))
+                    .as("logged, not thrown").isFalse();
+        }
+    }
+
+    @Test
     void theCallLimitsAreOnTheClient() {
         var config = RawS3.limit(S3Client.builder(), new RawS3.Settings(" sparta-raw ", 1_500, 3, 10_000))
                 .overrideConfiguration();

@@ -1,0 +1,53 @@
+package com.sparta.video.myvideos;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * The vendor list's settings (VID-08), defaults in contracts/config/config-catalogue.yaml.
+ *
+ * @param myVideos rows per page when the call asks for none (video.my-videos.page-size, 20, CR-14)
+ * @param search   titles a suggestion list holds (video.search.suggestions-max, 10, FR-VL-06)
+ * @param media    the unsigned address of sparta-media (video.media.base-url, D148 a)
+ */
+@ConfigurationProperties("sparta.video")
+public record ListSettings(MyVideos myVideos, Search search, Media media) {
+
+    /** The most rows a page may ask for (OffsetPageRequest, common.proto). */
+    public static final int MAX_PAGE_SIZE = 100;
+
+    public ListSettings {
+        if (myVideos == null || search == null || media == null) {
+            throw new IllegalArgumentException("sparta.video.my-videos, search and media must be set");
+        }
+    }
+
+    public record MyVideos(Integer pageSize) {
+        public MyVideos {
+            if (pageSize == null || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+                throw new IllegalArgumentException("sparta.video.my-videos.page-size must be 1 to " + MAX_PAGE_SIZE);
+            }
+        }
+    }
+
+    public record Search(Integer suggestionsMax) {
+        public Search {
+            if (suggestionsMax == null || suggestionsMax < 1) {
+                throw new IllegalArgumentException("sparta.video.search.suggestions-max must be at least 1");
+            }
+        }
+    }
+
+    public record Media(String baseUrl) {
+        public Media {
+            if (baseUrl == null || !(baseUrl.strip().startsWith("http://") || baseUrl.strip().startsWith("https://"))) {
+                throw new IllegalArgumentException("sparta.video.media.base-url must be an http(s) address");
+            }
+            baseUrl = baseUrl.strip().replaceAll("/+$", "");
+        }
+
+        /** The unsigned address of a key in sparta-media; empty when there is no key. */
+        public String url(String key) {
+            return key == null || key.isBlank() ? "" : baseUrl + "/" + key;
+        }
+    }
+}

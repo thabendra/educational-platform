@@ -39,7 +39,14 @@ class MigrateOnlyTest {
                     "uploadCredentials", "uploadService", "uploadController", "videoLookupGrpcService",
                     "uploadGauge", "uploadAccess", "partUrlService",
                     "completeService", "pauseCancelService",
-                    "uploadVendorSignals", "uploadEnding", "uploadSweeper")) {
+                    "uploadVendorSignals", "uploadEnding", "uploadSweeper",
+                    "mediaFiles", "processingStore", "processingResultListener",
+                    "videoSyncGrpcService",
+                    "myVideosStore", "videoGrpcService",
+                    "streamKey", "streamSigner",
+                    "watchStore", "watchAccess", "streamViewers", "streamAccessController",
+                    "historyStore", "availableVideos", "historyService",
+                    "viewStore", "viewService")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

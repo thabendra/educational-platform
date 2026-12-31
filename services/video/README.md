@@ -15,7 +15,13 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-04-upload-complete.yml`: complete, `processing_jobs` and the first two outbox messages (below).
 - `VID-05-upload-pause-resume-cancel.yml`: pause, resume and cancel (below).
 - `VID-06-upload-sweeper.yml`: the sweeper and the vendor's suspension or removal (below).
-- VID-07 to VID-20: later.
+- `VID-07-processing-dispatch-results.yml`: the Worker's results and the videos' sync pages (below).
+- `VID-08-vendor-video-list.yml`: the vendor's own list and its suggestions (below).
+- VID-09: later.
+- `VID-10-watch-stream-access.yml`: the watch page's data and the stream cookies (below).
+- `VID-11-resume-history.yml`: resume points and the History list (below).
+- `VID-12-views.yml`: view counting (below).
+- VID-13 to VID-20: later.
 
 ## How to run it locally
 
@@ -206,3 +212,91 @@ account.suspended / account.removed (VID-01's signals, the event's transaction)
 
 - Metric: `video_upload_ended_total{reason=manual_pause|network|vendor_suspended|vendor_removed}`. Log: `upload.swept`.
 - A resume or heartbeat that arrives just after the sweeper read the row wins: the delete checks the rule again.
+
+## Processing results and the sync pages (VID-07)
+
+```
+sparta-results ── processing.result (the Worker's plain payload, dedupe off; every change only from PREPARING)
+  DONE      → AVAILABLE, published_at, ladder (1080p…), duration, size, card image · job DONE
+              outbox video.published (channel name + version from vendor_copy) · after commit DEL feed:latest:p1
+  REJECTED  → REJECTED + plain reason · job FAILED · video.rejected · after commit: streams/ + thumbnails/ go
+              (the raw file stays until the vendor deletes the video)
+  FAILED    → DELETING + FAILED's words · video.rejected · after commit: raw files (by key) + streams/ + thumbnails/
+              → DELETED (tombstone), or DELETE_FAILED when S3 keeps failing
+  late DONE for DELETING / DELETED → no change, no event; its streams/ and thumbnails/ go again
+gRPC VideoSyncService/ListVideosForSync: AVAILABLE and DELETED videos in id order (page 500, at most 1000)
+```
+
+- Settings: `video.s3.media-bucket` (sparta-media). The S3 deletes have 3 attempts each.
+- Metric: `video_processing_results_total{outcome}`. Logs: `video.published`, `video.rejected`,
+  `processing.late_result`, `processing.result_ignored`.
+
+## Watch data and stream access (VID-10)
+
+```
+GraphQL video(id) ── gRPC GetWatchVideo ──┐
+                                          ├─ WatchAccess: CUSTOMER any AVAILABLE · VENDOR own only (else NOT_FOUND)
+Browser ── POST /v1/videos/{id}/stream-access (gateway: CORS with credentials, 10/min/video)
+                                          │  SUPER_ADMIN FORBIDDEN · not AVAILABLE 410 VIDEO_UNAVAILABLE
+                                          ▼
+StreamSigner: CloudFront policy <media>/streams/{id}/* for 60 s, signed with the mounted key
+  → 3 cookies (Policy, Signature, Key-Pair-Id; Domain, Path=/streams/{id}/, Secure, HttpOnly, SameSite=Strict,
+    Max-Age=60) + {manifests {hls, dash}, expiresInSec 60, renewAfterSec 40, qualities}
+Redis: stream_start:{user}:{video} (SET NX, life 2 × duration, at least 1 h) · stream_viewers (last 90 s)
+```
+
+- The key: the Secret `video-cloudfront-key` (`sparta/video/cloudfront-key` on AWS), mounted at
+  `video.stream.key-file` and read again every `video.secrets.refresh-sec`. Video doesn't start without a valid key;
+  `deploy/local/scripts/up.sh` makes a local one. Locally there is no CDN: the cookies are host-only and the streams
+  come from LocalStack's bucket.
+- Settings: `video.stream.cookie-ttl-sec` (60), `video.stream.renew-after-sec` (40), `video.stream.cookie-domain`.
+- Metrics: `video_stream_access_total{result}`, `video_active_viewers`. Logs: `stream.key_loaded`,
+  `stream.key_refused`, `stream.start_not_recorded`. The key and the signature are never logged.
+
+## View counting (VID-12)
+
+```
+GraphQL recordView (CUSTOMER) ── gRPC RecordView {videoId, playedSec}
+  AVAILABLE + duration (5 s cache) · stream_start (Redis; none → not counted)
+  playedSec ≥ 0.75 × duration
+  transaction: watch_history row FOR UPDATE
+    playedSec ≤ played_s (0 after 7 days) + now − later(stream_start, last save) + 5 s
+    played_s = 0 · views upsert (once per 24 h) · videos.view_count + 1 (AVAILABLE only)
+  → {counted: true | false}
+```
+
+- Settings: `video.views.threshold` (0.75), `video.views.window-hours` (24).
+- Metric: `video_views_total{counted}`. Log: `view.not_counted` (DEBUG, with the reason).
+
+## Resume points and History (VID-11)
+
+```
+GraphQL (CUSTOMER) ── gRPC VideoService
+  SavePosition      video AVAILABLE? (Caffeine, 5 s) · 0 ≤ position ≤ duration · stream_start (Redis)
+                    → one upsert on watch_history (user, video): position (none if ended), finished,
+                      played_s grows at most by the time since stream_start and the last save; last save wins
+  GetWatchVideo     resumePositionSec (within 7 days, unfinished) · playedSec (0 after 7 days)
+  ListHistory       AVAILABLE videos, newest first, 15 a page, signed cursor; search title or channel;
+                    continueWatching = a position, unfinished, within 7 days
+  RemoveHistoryEntry / ClearHistory (1,000 a batch) → {removed}; views and likes stay
+```
+
+- The cursor key: the Secret `video-cursor-key` (`sparta/video/cursor-key` on AWS), mounted as the file
+  `sparta.cursor.current-key` in `/var/run/secrets/sparta/cursor-key/`, which `application.yml` imports.
+  `deploy/local/scripts/up.sh` makes a local one. Read at start only (no rotation yet).
+- Settings: `video.watch.resume-retention-days` (7), `video.history.page-size` (15).
+- Metric: `video_position_saves_total`. Log: `stream.start_not_read`. The search text is never logged.
+
+## The vendor's list (VID-08)
+
+```
+GraphQL myVideos / myVideoSuggestions (VENDOR)  ── gRPC VideoService (x-user-id, x-user-role; VENDOR again)
+  ListMyVideos      my PREPARING, AVAILABLE, DELETE_FAILED, REJECTED videos, newest upload first
+                    [title holds the search, any capitals] · page 1.., 20 rows unless asked (1 to 100) · page info
+  MyVideoSuggestions up to 10 of my titles holding the text, closest first; blank text → none
+```
+
+- Settings: `video.my-videos.page-size` (20), `video.search.suggestions-max` (10), `video.media.base-url`
+  (the card image's address = base + `/` + `thumbnails/{id}/1.jpg`; none while PREPARING).
+- Errors: no user UNAUTHENTICATED, not a vendor FORBIDDEN; more than 100 characters, a negative page or more
+  than 100 rows FIELD_INVALID.

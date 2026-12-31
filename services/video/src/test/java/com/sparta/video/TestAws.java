@@ -24,8 +24,14 @@ public final class TestAws {
 
     public static final String ACCOUNT_EVENTS = "sparta-video--account-events";
     public static final String RAW_BUCKET = "sparta-raw";
+    public static final String MEDIA_BUCKET = "sparta-media";
+    /** A cursor key made per test run (32 random bytes, base64): no key is kept in git. */
+    public static final String CURSOR_KEY = java.util.Base64.getEncoder().encodeToString(
+            new java.security.SecureRandom().generateSeed(32));
     /** The Worker's queue: process.video (VID-04). */
     public static final String JOBS = "sparta-jobs";
+    /** The Worker's answers: processing.result (VID-07). */
+    public static final String RESULTS = "sparta-results";
     /** Video's topic, and a test queue subscribed to it (what Notification would get). */
     public static final String VIDEO_EVENTS = "sparta-video-events";
     public static final String VIDEO_EVENTS_READER = "video-test--video-events";
@@ -39,6 +45,8 @@ public final class TestAws {
 
     /** The settings, and the queues made before the application starts (the values are read at its start). */
     public static void settings(DynamicPropertyRegistry registry, LocalStackContainer aws) {
+        registry.add("sparta.video.stream.key-file", () -> TestStreamKey.file().toString());   // VID-10
+        registry.add("sparta.cursor.current-key", () -> CURSOR_KEY);   // VID-11: the History cursors (CON-04)
         registry.add("spring.cloud.aws.endpoint", () -> aws.getEndpoint().toString());
         registry.add("spring.cloud.aws.region.static", aws::getRegion);
         registry.add("spring.cloud.aws.credentials.access-key", aws::getAccessKey);
@@ -46,8 +54,10 @@ public final class TestAws {
         registry.add("spring.cloud.aws.s3.path-style-access-enabled", () -> "true");
         registry.add("sparta.video.s3.raw-bucket", () -> {
             try (S3Client s3 = s3(aws)) {
-                if (s3.listBuckets().buckets().stream().noneMatch(b -> b.name().equals(RAW_BUCKET))) {
-                    s3.createBucket(b -> b.bucket(RAW_BUCKET));
+                for (String bucket : java.util.List.of(RAW_BUCKET, MEDIA_BUCKET)) {
+                    if (s3.listBuckets().buckets().stream().noneMatch(b -> b.name().equals(bucket))) {
+                        s3.createBucket(b -> b.bucket(bucket));
+                    }
                 }
             }
             return RAW_BUCKET;
@@ -57,6 +67,8 @@ public final class TestAws {
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS + "-dlq"));
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS));
                 sqs.createQueue(q -> q.queueName(JOBS));
+                sqs.createQueue(q -> q.queueName(RESULTS + "-dlq"));
+                sqs.createQueue(q -> q.queueName(RESULTS));
                 String reader = sqs.createQueue(q -> q.queueName(VIDEO_EVENTS_READER)).queueUrl();
                 String readerArn = sqs.getQueueAttributes(a -> a.queueUrl(reader)
                         .attributeNames(QueueAttributeName.QUEUE_ARN)).attributes().get(QueueAttributeName.QUEUE_ARN);

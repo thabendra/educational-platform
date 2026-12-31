@@ -94,8 +94,11 @@ public class RawStorage {
     /** The attempts of an abort, the first one included (VID-05 resilience: "3 for abort"). */
     static final int ABORT_ATTEMPTS = 3;
 
-    /** This request only: 3 attempts instead of the client's video.s3.max-attempts (decision D139 a). */
-    private static final SdkPlugin ABORT_RETRIES = config -> config.overrideConfiguration(c -> c.retryStrategy(
+    /**
+     * This request only: 3 attempts instead of the client's video.s3.max-attempts (decision D139 a); the clean-ups'
+     * "3 tries" (the abort, VID-05; the deletes of a rejected or failed video, VID-07).
+     */
+    public static final SdkPlugin CLEANUP_RETRIES = config -> config.overrideConfiguration(c -> c.retryStrategy(
             AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts(ABORT_ATTEMPTS).build()));
 
     /**
@@ -105,7 +108,7 @@ public class RawStorage {
     public boolean abort(UUID videoId, String s3UploadId) {
         try {
             s3.abortMultipartUpload(r -> r.bucket(bucket).key(sourceKey(videoId)).uploadId(s3UploadId)
-                    .overrideConfiguration(o -> o.addPlugin(ABORT_RETRIES)));
+                    .overrideConfiguration(o -> o.addPlugin(CLEANUP_RETRIES)));
             return true;
         } catch (NoSuchUploadException e) {
             return true;
@@ -113,6 +116,32 @@ public class RawStorage {
             log.atWarn().addKeyValue("event", "upload.abort_failed").addKeyValue("videoId", videoId)
                     .addKeyValue("error", e.getClass().getSimpleName())
                     .log("upload.abort_failed: the lifecycle rule removes the parts within 1 day");
+            return false;
+        }
+    }
+
+    /**
+     * Deletes a video's raw files (a FAILED video, VID-07): source.mp4 and both possible thumbnails, by their keys, in
+     * one call with 3 attempts. Video may not list sparta-raw, and the thumbnail's extension left with the uploads row,
+     * so both are named; a key that isn't there counts as deleted (decision D145 a). False when S3 kept failing.
+     */
+    public boolean deleteRaw(UUID videoId) {
+        List<software.amazon.awssdk.services.s3.model.ObjectIdentifier> keys = java.util.stream.Stream.of(
+                sourceKey(videoId), thumbnailKey(videoId, "jpg"), thumbnailKey(videoId, "png"))
+                .map(key -> software.amazon.awssdk.services.s3.model.ObjectIdentifier.builder().key(key).build())
+                .toList();
+        try {
+            var reply = s3.deleteObjects(r -> r.bucket(bucket).delete(d -> d.objects(keys).quiet(true))
+                    .overrideConfiguration(o -> o.addPlugin(CLEANUP_RETRIES)));
+            if (reply.hasErrors() && !reply.errors().isEmpty()) {
+                log.atWarn().addKeyValue("event", "video.raw_not_deleted").addKeyValue("videoId", videoId)
+                        .addKeyValue("error", reply.errors().getFirst().code()).log("video.raw_not_deleted");
+                return false;
+            }
+            return true;
+        } catch (SdkException e) {
+            log.atWarn().addKeyValue("event", "video.raw_not_deleted").addKeyValue("videoId", videoId)
+                    .addKeyValue("error", e.getClass().getSimpleName()).log("video.raw_not_deleted");
             return false;
         }
     }

@@ -54,7 +54,7 @@ traceability:
   use_cases: [UC-12]
   stories: [ST-03]
   journeys: [J-2]
-  decisions: ["§8.8 index (vendor_id, created_at DESC)", "CR-09", "CR-14 page size 20"]
+  decisions: ["§8.8 index (vendor_id, created_at DESC)", "CR-09", "CR-14 page size 20", "Built 2026-12-31: thumbnailUrl = video.media.base-url (env SPARTA_VIDEO_MEDIA_BASE_URL, a new setting; LocalStack's bucket address locally) + / + the stored thumbnail_key (the Worker's thumbnails/{id}/1.jpg), empty while PREPARING or without a key (D148 a); page 0 is 1 and page_size 0 is video.my-videos.page-size, 1 to 100 rows as asked, a negative value or more than 100 is FIELD_INVALID (page or page_size), a page past the end is empty with the right page info (D149 a); search and suggestions both match 'the title holds the text' ignoring capitals, %, _ and \ matching only themselves, suggestions closest first by similarity then by title; the text is trimmed, a blank search lists everything and a blank text suggests nothing, more than 100 characters is FIELD_INVALID (D150 a); the description is always sent and GraphQL returns it when asked (D151 a); rejectedReason only for REJECTED (a DELETE_FAILED row keeps FAILED's words, not shown); Video checks the role again (no user UNAUTHENTICATED, not VENDOR FORBIDDEN), as Account does; VideoService starts here, the other methods answer UNIMPLEMENTED until their specs"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

@@ -1,0 +1,5 @@
+# Video on kind (deploy/local/scripts/deploy.sh adds this file after deploy/helm/values/local.yaml).
+env:
+  # No CDN locally (§9.3): the stream cookies are host-only (a Domain=sparta.example cookie from localhost would be
+  # refused by the browser); the streams come from LocalStack's bucket (VID-10, D154 a).
+  SPARTA_VIDEO_STREAM_COOKIE_DOMAIN: ""

@@ -8,3 +8,7 @@
 # GW-02 step 5: no token, a made-up one for the smoke check "a bad token is 401 invalid_token": its payload is {}
 # and its signature the word "sig", so it can't pass any key. This commit only.
 49ab11acf52ec267062bb5c8a114d5e226a1e58e:services/gateway/smoke/smoke.sh:curl-auth-header:35
+
+# VID-10 step 1: no key, a made-up PEM for StreamKeyTest's "not base64" case: its body is "@@@", so it can't be any
+# key; the test's keys are made at run time. The test now builds the markers (fakePem), so this commit only.
+e323ab8f0d1cbb1b0c9f689a33652fe7e8f3fa84:services/video/src/test/java/com/sparta/video/stream/StreamKeyTest.java:private-key:57

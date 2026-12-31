@@ -91,6 +91,8 @@ spring-cloud-aws-starter-sqs = { module = "io.awspring.cloud:spring-cloud-aws-st
 spring-cloud-aws-starter-ses = { module = "io.awspring.cloud:spring-cloud-aws-starter-ses" }
 spring-cloud-aws-starter-s3 = { module = "io.awspring.cloud:spring-cloud-aws-starter-s3" }
 aws-s3-transfer-manager = { module = "software.amazon.awssdk:s3-transfer-manager" }   # version: the AWS BOM
+caffeine = { module = "com.github.ben-manes.caffeine:caffeine" }   # version: Spring Boot's BOM; Video's 5 s caches (VID-11)
+aws-cloudfront = { module = "software.amazon.awssdk:cloudfront" }   # version: the AWS BOM; Video's stream cookies (VID-10)
 aws-crt = { module = "software.amazon.awssdk.crt:aws-crt", version.ref = "aws-crt" }
 rest-assured = { module = "io.rest-assured:rest-assured", version.ref = "rest-assured" }
 wiremock-standalone = { module = "org.wiremock:wiremock-standalone", version.ref = "wiremock" }
