@@ -27,6 +27,16 @@ env: {}
 # External Secrets on AWS). Other secrets: list their names here; values never go in a file.
 secretKeys: []
 
+# The stream signing key (VID-10), mounted as a file: Video reads it again every video.secrets.refresh-sec, so a
+# rotation needs no restart. Locally up.sh makes the Secret; on AWS External Secrets copies sparta/video/cloudfront-key
+# every minute. The path is video.stream.key-file's default.
+secretFiles:
+  - secret: video-cloudfront-key
+    file: cloudfront-key.json
+    mountPath: /var/run/secrets/sparta/cloudfront-key
+    remoteKey: sparta/video/cloudfront-key
+    refreshInterval: 1m
+
 secrets:
   mode: local         # local (kind) or aws
 

@@ -42,6 +42,7 @@ public final class TestAws {
 
     /** The settings, and the queues made before the application starts (the values are read at its start). */
     public static void settings(DynamicPropertyRegistry registry, LocalStackContainer aws) {
+        registry.add("sparta.video.stream.key-file", () -> TestStreamKey.file().toString());   // VID-10
         registry.add("spring.cloud.aws.endpoint", () -> aws.getEndpoint().toString());
         registry.add("spring.cloud.aws.region.static", aws::getRegion);
         registry.add("spring.cloud.aws.credentials.access-key", aws::getAccessKey);

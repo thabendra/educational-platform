@@ -374,8 +374,8 @@ class ProcessingResultTest {
         List<JsonPath> rejected = events(video, "video.rejected");
         assertThat(rejected).hasSize(1);
         assertThat(rejected.get(0).getString("payload.reason")).startsWith("The video must be wider than it is tall.");
-        waitFor(() -> files(TestAws.MEDIA_BUCKET, "streams/" + video.videoId()) == 0);
-        assertThat(files(TestAws.MEDIA_BUCKET, "thumbnails/" + video.videoId())).isZero();
+        waitFor(() -> files(TestAws.MEDIA_BUCKET, "streams/" + video.videoId()) == 0   // streams/, then thumbnails/
+                && files(TestAws.MEDIA_BUCKET, "thumbnails/" + video.videoId()) == 0);
         assertThat(files(TestAws.RAW_BUCKET, "raw/" + video.videoId())).as("the raw file is kept").isEqualTo(2);
     }
 
@@ -409,11 +409,11 @@ class ProcessingResultTest {
     void ac5_aLateDoneForAVideoBeingDeleted(CapturedOutput output) {
         Waiting video = waiting("DELETING");
         send(result(video, "DONE", null));
-        waitFor(() -> files(TestAws.MEDIA_BUCKET, "streams/" + video.videoId()) == 0);
+        waitFor(() -> files(TestAws.MEDIA_BUCKET, "streams/" + video.videoId()) == 0   // streams/, then thumbnails/
+                && files(TestAws.MEDIA_BUCKET, "thumbnails/" + video.videoId()) == 0);
 
         assertThat(status(video)).isEqualTo("DELETING");
         assertThat(outbox(video)).as("no event").isZero();
-        assertThat(files(TestAws.MEDIA_BUCKET, "thumbnails/" + video.videoId())).isZero();
         waitFor(() -> output.getAll().contains("processing.late_result"));
         Waiting gone = waiting("DELETED");
         send(result(gone, "DONE", null));

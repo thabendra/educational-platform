@@ -217,6 +217,26 @@ jwt_keys() {
 }
 step "account signing keys" jwt_keys
 
+# Video's stream signing key (VID-10), mounted into its pods as a file. Locally there is no CDN (§9.3), so the key only
+# has to be a valid RSA key: made once with openssl and never overwritten here. As above, it goes to the Secret
+# through a file only this user can read, deleted at once.
+cloudfront_key() {
+  k -n sparta get secret video-cloudfront-key >/dev/null 2>&1 && return $SKIP
+  local py=python3 file pem
+  is_windows && py=python
+  pem="$(openssl genrsa 2048 2>/dev/null)"
+  case "$pem" in *"BEGIN"*"PRIVATE KEY"*) ;; *) echo "openssl genrsa failed" >&2; return 1 ;; esac
+  file="$(umask 077 && mktemp)"
+  if ! printf '%s\n' "$pem" |"$py" -c 'import json, sys; print(json.dumps({"key-pair-id": "LOCALSTREAMKEY", "private-key": sys.stdin.read()}))' >"$file"; then
+    rm -f "$file"; return 1
+  fi
+  k -n sparta create secret generic video-cloudfront-key --from-file=cloudfront-key.json="$(is_windows && cygpath -m "$file" || echo "$file")" >/dev/null
+  local rc=$?
+  rm -f "$file"
+  [ "$rc" = 0 ] && k -n sparta label secret video-cloudfront-key app.kubernetes.io/part-of=sparta >/dev/null
+}
+step "video stream key" cloudfront_key
+
 # ── 9. Local registry: pods pull localhost:5001/<svc>@sha256:... from sparta-registry. ──────────
 connect_registry() {
   local node changed=0 dir=/etc/containerd/certs.d/localhost:5001

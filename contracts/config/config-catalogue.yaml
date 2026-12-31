@@ -797,6 +797,21 @@ settings:
       unit: requests
       env: SPARTA_VIDEO_STREAM_PER_USER_PER_MIN
       source: video-api.yaml
+    stream.cookie-domain:
+      default: sparta.example
+      unit: domain
+      env: SPARTA_VIDEO_STREAM_COOKIE_DOMAIN
+      source: 'A-35 (the parent domain of api. and media.; empty = a host-only cookie, as on kind where there is no CDN, VID-10 D154 a)'
+    stream.key-file:
+      default: /var/run/secrets/sparta/cloudfront-key/cloudfront-key.json
+      unit: path
+      env: SPARTA_VIDEO_STREAM_KEY_FILE
+      source: 'VID-10 (the secret sparta/video/cloudfront-key, mounted as a file: {key-pair-id, private-key}; the key itself never here, D153 a)'
+    secrets.refresh-sec:
+      default: 300
+      unit: s
+      env: SPARTA_VIDEO_SECRETS_REFRESH_SEC
+      source: 'VID-10 (the stream key file is read again this often: a rotated key is used without a restart)'
     watch.position-save-interval-sec:
       default: 10
       unit: s
