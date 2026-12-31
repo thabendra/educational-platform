@@ -36,13 +36,38 @@ public class UploadStore {
             CheckedUpload checked) {
     }
 
-    /** A running upload with its video's declared size (VID-03). pauseKind MANUAL or null. */
+    /**
+     * A running upload with its video's declared size (VID-03). pauseKind MANUAL or null; endReason VENDOR_SUSPENDED,
+     * VENDOR_REMOVED (VID-06) or null.
+     */
     public record UploadRow(UUID uploadId, UUID videoId, UUID vendorId, String s3UploadId, String credentialHash,
-            Instant lastActivityAt, String pauseKind, Instant pausedAt, long fileSize, String thumbnailExt) {
+            Instant lastActivityAt, String pauseKind, Instant pausedAt, long fileSize, String thumbnailExt,
+            String endReason) {
 
         public boolean pausedManually() {
             return "MANUAL".equals(pauseKind);
         }
+    }
+
+    /** Why the sweeper ends an upload (VID-06). */
+    public enum SweepRule { MANUAL_PAUSE, NETWORK, VENDOR_SUSPENDED, VENDOR_REMOVED }
+
+    /** An upload the sweeper ends, and why. */
+    public record Sweepable(UploadRow upload, SweepRule rule) {
+    }
+
+    /** A video that left UPLOADING: its new version (for the event) and its title. */
+    public record EndedVideo(long version, String title) {
+    }
+
+    private static final String ROW = "SELECT u.id, u.video_id, u.vendor_id, u.s3_upload_id, u.credential_hash,"
+            + " u.last_activity_at, u.pause_kind, u.paused_at, v.file_size, u.thumbnail_ext, u.end_reason";
+
+    private static UploadRow row(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new UploadRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                rs.getString(4), rs.getString(5).strip(), rs.getTimestamp(6).toInstant(), rs.getString(7),
+                rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant(), rs.getLong(9), rs.getString(10),
+                rs.getString(11));
     }
 
     private final JdbcTemplate sql;
@@ -71,15 +96,36 @@ public class UploadStore {
 
     /** The running upload of this id, joined with its video. */
     public Optional<UploadRow> upload(UUID uploadId) {
-        return sql.query("SELECT u.id, u.video_id, u.vendor_id, u.s3_upload_id, u.credential_hash, u.last_activity_at,"
-                + " u.pause_kind, u.paused_at, v.file_size, u.thumbnail_ext FROM uploads u"
-                + " JOIN videos v ON v.id = u.video_id"
-                + " WHERE u.id = ?", (rs, n) -> new UploadRow(rs.getObject(1, UUID.class),
-                        rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4),
-                        rs.getString(5).strip(), rs.getTimestamp(6).toInstant(), rs.getString(7),
-                        rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant(), rs.getLong(9),
-                        rs.getString(10)),
-                uploadId).stream().findFirst();
+        return sql.query(ROW + " FROM uploads u JOIN videos v ON v.id = u.video_id WHERE u.id = ?",
+                (rs, n) -> row(rs), uploadId).stream().findFirst();
+    }
+
+    /**
+     * The uploads the sweeper ends (VID-06), oldest activity first, at most {@code limit}: a vendor suspended or removed
+     * (end_reason), a manual pause older than {@code manualPause} (FR-UP-11), or no heartbeat for {@code silence} and
+     * not paused by hand (FR-UP-12). The database's clock decides, as it wrote the times.
+     */
+    public List<Sweepable> sweepable(java.time.Duration manualPause, java.time.Duration silence, int limit) {
+        return sql.query(ROW + " FROM uploads u JOIN videos v ON v.id = u.video_id"
+                + " WHERE u.end_reason IS NOT NULL"
+                + " OR (u.pause_kind = 'MANUAL' AND u.paused_at < now() - make_interval(secs => ?))"
+                + " OR (u.pause_kind IS NULL AND u.last_activity_at < now() - make_interval(secs => ?))"
+                + " ORDER BY u.last_activity_at LIMIT ?", (rs, n) -> {
+                    UploadRow upload = row(rs);
+                    SweepRule rule = upload.endReason() != null ? SweepRule.valueOf(upload.endReason())
+                            : upload.pausedManually() ? SweepRule.MANUAL_PAUSE : SweepRule.NETWORK;
+                    return new Sweepable(upload, rule);
+                }, manualPause.toSeconds(), silence.toSeconds(), limit);
+    }
+
+    /**
+     * The vendor was suspended or removed (VID-06, FR-VM-08): their upload gets this end reason (the first one stays).
+     * The credential hashes of the uploads it marked, to delete them at once.
+     */
+    public List<String> markEndReason(UUID vendorId, String reason) {
+        return sql.queryForList("UPDATE uploads SET end_reason = ?, version = version + 1 WHERE vendor_id = ?"
+                + " AND end_reason IS NULL RETURNING credential_hash", String.class, reason, vendorId).stream()
+                .map(String::strip).toList();
     }
 
     /**
@@ -107,12 +153,13 @@ public class UploadStore {
     }
 
     /**
-     * A cancel's transaction, step 1 (VID-05, decision D137 a): UPLOADING → UPLOAD_ENDED, only from UPLOADING, so a
-     * complete or a sweeper that moved the video first wins (false).
+     * The end's transaction, step 1 (cancel VID-05 and the sweeper VID-06, decisions D137 a and D142 a): UPLOADING →
+     * UPLOAD_ENDED, only from UPLOADING, so whoever moved the video first wins (empty).
      */
-    public boolean endUpload(UUID videoId) {
-        return sql.update("UPDATE videos SET status = 'UPLOAD_ENDED', version = version + 1 WHERE id = ?"
-                + " AND status = 'UPLOADING'", videoId) == 1;
+    public Optional<EndedVideo> endUpload(UUID videoId) {
+        return sql.query("UPDATE videos SET status = 'UPLOAD_ENDED', version = version + 1 WHERE id = ?"
+                + " AND status = 'UPLOADING' RETURNING version, title",
+                (rs, n) -> new EndedVideo(rs.getLong(1), rs.getString(2)), videoId).stream().findFirst();
     }
 
     /** A video moved to PREPARING: its new version (for the events) and its title. */

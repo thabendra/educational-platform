@@ -101,6 +101,16 @@ class UploadAccessTest {
     }
 
     @Test
+    void aVendorSuspendedDuringTheUploadEndsItAtOnce() {   // VID-06, D143 a
+        Running upload = running();
+        sql.update("UPDATE uploads SET end_reason = 'VENDOR_SUSPENDED', version = version + 1 WHERE id = ?",
+                upload.uploadId());
+        assertThat(access.open(upload.credential(), upload.uploadId(), false))
+                .isEqualTo(new UploadAccess.Ended(upload.videoId(), upload.vendorId(), EndState.ENDED));
+        refused(upload, ErrorCode.UPLOAD_ENDED);
+    }
+
+    @Test
     void pausedByHandIsNotActive() {   // AC-4
         Running upload = running();
         sql.update("UPDATE uploads SET pause_kind = 'MANUAL', paused_at = now(), version = version + 1 WHERE id = ?",

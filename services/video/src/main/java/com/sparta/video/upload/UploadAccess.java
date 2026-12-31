@@ -73,12 +73,17 @@ public class UploadAccess {
         return open(credential, uploadId, extend ? settings.credentialIdle() : null);
     }
 
-    /** The same, setting the credential's life to {@code life} (null: unchanged); a manual pause gives 20 minutes. */
+    /**
+     * The same, setting the credential's life to {@code life} (null: unchanged); a manual pause gives 20 minutes. A row
+     * whose vendor was suspended or removed (end_reason, VID-06) is already Ended ENDED: the sweeper removes it within
+     * 60 s, and nothing may go on meanwhile (decision D143 a).
+     */
     public Access open(String credential, UUID uploadId, Duration life) {
         Touched touched = credentials.touch(credential, uploadId, life, clock.instant());
         return switch (touched) {
             case UploadCredentials.Ended ended -> new Ended(ended.videoId(), ended.vendorId(), ended.state());
-            case UploadCredentials.Valid valid -> store.upload(uploadId).<Access>map(Live::new).orElseGet(() -> {
+            case UploadCredentials.Valid valid -> store.upload(uploadId).<Access>map(row -> row.endReason() == null
+                    ? new Live(row) : new Ended(row.videoId(), row.vendorId(), EndState.ENDED)).orElseGet(() -> {
                 String status = store.videoStatus(valid.videoId()).orElse(null);
                 return UPLOAD_ENDED.equals(status) ? new Ended(valid.videoId(), valid.vendorId(), EndState.ENDED)
                         : new Gone(valid.videoId(), valid.vendorId(), status);

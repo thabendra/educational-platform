@@ -38,7 +38,8 @@ class MigrateOnlyTest {
             for (String name : List.of("vendorCopyListener", "uploadRules", "uploadStore", "rawStorage",
                     "uploadCredentials", "uploadService", "uploadController", "videoLookupGrpcService",
                     "uploadGauge", "uploadAccess", "partUrlService",
-                    "completeService", "pauseCancelService")) {
+                    "completeService", "pauseCancelService",
+                    "uploadVendorSignals")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

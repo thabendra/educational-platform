@@ -105,7 +105,7 @@ public class PauseCancelService {
 
     private UploadState cancelled(UploadRow upload) {
         Boolean won = transaction.execute(status -> {
-            if (!store.endUpload(upload.videoId())) {
+            if (store.endUpload(upload.videoId()).isEmpty()) {
                 return false;
             }
             store.deleteUpload(upload.uploadId());

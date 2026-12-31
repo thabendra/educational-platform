@@ -3,6 +3,7 @@ package com.sparta.video.upload;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -141,14 +142,56 @@ class UploadTablesTest {
         assertThat(resumed.lastActivityAt()).isAfter(paused.lastActivityAt());
         assertThat(store.resume(uploadId)).as("resume after a network loss: no pause to clear").isTrue();
 
-        assertThat(store.endUpload(video)).isTrue();
+        assertThat(store.endUpload(video)).contains(new UploadStore.EndedVideo(1, "pause"));
         assertThat(store.videoStatus(video)).contains("UPLOAD_ENDED");
-        assertThat(store.endUpload(video)).as("only from UPLOADING").isFalse();
+        assertThat(store.endUpload(video)).as("only from UPLOADING").isEmpty();
         assertThat(store.deleteUpload(uploadId)).isTrue();
         assertThat(store.pause(uploadId)).isFalse();
         assertThat(store.resume(uploadId)).isFalse();
         UUID preparing = video(vendor, "PREPARING", "won", "won");
-        assertThat(store.endUpload(preparing)).as("complete won").isFalse();
+        assertThat(store.endUpload(preparing)).as("complete won").isEmpty();
+    }
+
+    /** An upload of its own vendor, its activity and pause set back by these many seconds (null: not paused). */
+    private UUID aged(long silentSec, Long pausedSec) {
+        UUID vendor = UUID.randomUUID();
+        UUID video = video(vendor, "UPLOADING", "s" + vendor, "s" + vendor);
+        upload(vendor, video);
+        sql.update("UPDATE uploads SET last_activity_at = now() - make_interval(secs => ?), pause_kind = ?,"
+                + " paused_at = CASE WHEN ? THEN now() - make_interval(secs => ?) END, version = version + 1"
+                + " WHERE vendor_id = ?", silentSec, pausedSec == null ? null : "MANUAL", pausedSec != null,
+                pausedSec == null ? 0 : pausedSec, vendor);
+        return vendor;
+    }
+
+    @Test
+    void theRowsTheSweeperEnds() {   // VID-06
+        UploadStore store = new UploadStore(sql);
+        UUID silent = aged(11 * 60, null);               // AC-2
+        UUID alive = aged(2 * 60, null);                 // AC-3
+        UUID pausedLong = aged(30 * 60, 21L * 60);       // AC-1
+        UUID pausedShort = aged(30 * 60, 5L * 60);       // silent too, but a manual pause has its own 20 minutes
+        UUID suspended = aged(0, null);
+
+        assertThat(store.markEndReason(suspended, "VENDOR_SUSPENDED")).hasSize(1).allMatch(h -> h.length() == 64);
+        assertThat(store.markEndReason(suspended, "VENDOR_REMOVED")).as("the first reason stays").isEmpty();
+        assertThat(store.markEndReason(UUID.randomUUID(), "VENDOR_REMOVED")).isEmpty();
+        assertThatThrownBy(() -> sql.update("UPDATE uploads SET end_reason = 'OTHER', version = version + 1"
+                + " WHERE vendor_id = ?", alive)).hasMessageContaining("uploads_end_reason_ck");
+
+        var swept = store.sweepable(Duration.ofMinutes(20), Duration.ofMinutes(10), 100);
+        java.util.Map<UUID, UploadStore.SweepRule> rules = new java.util.HashMap<>();
+        swept.forEach(s -> rules.put(s.upload().vendorId(), s.rule()));
+        assertThat(rules).containsEntry(silent, UploadStore.SweepRule.NETWORK)
+                .containsEntry(pausedLong, UploadStore.SweepRule.MANUAL_PAUSE)
+                .containsEntry(suspended, UploadStore.SweepRule.VENDOR_SUSPENDED)
+                .doesNotContainKeys(alive, pausedShort);
+        assertThat(swept).allSatisfy(s -> assertThat(s.upload().thumbnailExt()).isEqualTo("jpg"));
+        assertThat(swept.stream().filter(s -> s.upload().vendorId().equals(suspended)).findFirst().orElseThrow()
+                .upload().endReason()).isEqualTo("VENDOR_SUSPENDED");
+        var activity = swept.stream().map(s -> s.upload().lastActivityAt()).toList();
+        assertThat(activity).as("oldest first").isSortedAccordingTo(java.util.Comparator.naturalOrder());
+        assertThat(store.sweepable(Duration.ofMinutes(20), Duration.ofMinutes(10), 1)).hasSize(1);
     }
 
     @Test
