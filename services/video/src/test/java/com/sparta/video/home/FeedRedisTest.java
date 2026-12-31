@@ -129,6 +129,7 @@ class FeedRedisTest {
         factory.afterPropertiesSet();
         FeedRedis down = new FeedRedis(new StringRedisTemplate(factory), SETTINGS);
         try {
+            down.warm();   // a Redis that isn't there: a WARN, no error, and the breaker untouched
             for (int i = 0; i < FeedRedis.BREAKER_IN_A_ROW; i++) {
                 assertThatThrownBy(() -> down.get("a")).isInstanceOf(FeedRedis.Down.class).hasCauseInstanceOf(
                         Exception.class);

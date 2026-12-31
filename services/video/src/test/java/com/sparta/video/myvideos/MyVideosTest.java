@@ -56,7 +56,7 @@ class MyVideosTest {
                 "--SPRING_DATASOURCE_PASSWORD=" + db.getPassword());
         sql = new JdbcTemplate(new DriverManagerDataSource(db.getJdbcUrl(), db.getUsername(), db.getPassword()));
         service = new VideoGrpcService(new MyVideosStore(sql), ListSettingsTest.defaults(),
-                new com.sparta.video.watch.WatchAccess(new com.sparta.video.watch.WatchStore(sql)), null, null);
+                new com.sparta.video.watch.WatchAccess(new com.sparta.video.watch.WatchStore(sql)), null, null, null);
     }
 
     /** A video of {@code vendor}, uploaded {@code minutesAgo} before NOW. */

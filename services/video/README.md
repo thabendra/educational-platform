@@ -21,7 +21,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-10-watch-stream-access.yml`: the watch page's data and the stream cookies (below).
 - `VID-11-resume-history.yml`: resume points and the History list (below).
 - `VID-12-views.yml`: view counting (below).
-- VID-13 to VID-20: later.
+- `VID-13-home-latest-cache.yml`: Latest videos with its cache (below).
+- VID-14 to VID-20: later.
 
 ## How to run it locally
 
@@ -252,6 +253,27 @@ Redis: stream_start:{user}:{video} (SET NX, life 2 × duration, at least 1 h) ·
 - Settings: `video.stream.cookie-ttl-sec` (60), `video.stream.renew-after-sec` (40), `video.stream.cookie-domain`.
 - Metrics: `video_stream_access_total{result}`, `video_active_viewers`. Logs: `stream.key_loaded`,
   `stream.key_refused`, `stream.start_not_recorded`. The key and the signature are never logged.
+
+## Home: Latest videos (VID-13)
+
+```
+gRPC ListLatest (CUSTOMER) {first 0 = 12, 1–24; after}
+  page 1, 12 cards ── L1 Caffeine 5 s (per pod, one load at a time)
+                        └─ feed_get (Lua, Video Redis, ≤ 50 ms, breaker)
+                             HIT < 10 s · STALE ≤ 60 s · REFRESH (stale + lock: rebuild in background)
+                             BUILD (lock lock:feed:latest:p1, 3 s) → DB → feed_put (frees only its own lock)
+                             WAIT → poll 50 ms up to 500 ms → DB
+                        Redis down → DB (one query per pod per 5 s)
+  later pages ── signed cursor (publishedAt, id) → DB "< (p, id)"
+gRPC GetVideoCards {ids ≤ 100} → AVAILABLE cards in the order asked
+Evictions: publish (VID-07), rename (after the copy's commit), delete (VID-16, VID-18)
+```
+
+- Settings: `video.home.page-size` (12), `video.feed.*` (l1-cache-sec 5, redis-fresh-sec 10, redis-keep-sec 60,
+  lock-ttl-ms 3000, wait-poll-ms 50, wait-max-ms 500).
+- Metric: `video_feed_cache_total{layer=l1|redis|db, result=hit|stale|build|wait|fallback}`.
+- Logs: `feed.warm_failed`, `feed.evict_failed`, `feed.redis_write_failed`, `feed.refresh_failed`,
+  `feed.build_failed`, `feed.value_unreadable` (all WARN).
 
 ## View counting (VID-12)
 

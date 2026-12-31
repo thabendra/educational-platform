@@ -11,7 +11,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -33,7 +37,8 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
  * </ul>
  *
  * Each call waits at most 50 ms; 5 failures in a row open a breaker for 30 s (D163 a). Then {@link Down} is thrown at
- * once and {@link FeedCache} uses its own copy and the database.
+ * once and {@link FeedCache} uses its own copy and the database. At the start the scripts and the connection are
+ * warmed once without that limit, so a new pod's first calls don't open the breaker.
  */
 @Component
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -44,6 +49,9 @@ public class FeedRedis implements AutoCloseable {
     static final Duration TIMEOUT = Duration.ofMillis(50);
     static final int BREAKER_IN_A_ROW = 5;
     static final Duration BREAKER_OPEN = Duration.ofSeconds(30);
+    static final Duration WARM_MAX = Duration.ofSeconds(5);
+    private static final List<String> WARM_KEYS = List.of("feed:warm", "lock:feed:warm");
+    private static final Logger log = LoggerFactory.getLogger(FeedRedis.class);
 
     /** What feed_get found. */
     public enum State { HIT, STALE, REFRESH, BUILD, WAIT }
@@ -101,6 +109,23 @@ public class FeedRedis implements AutoCloseable {
     public FeedRedis(StringRedisTemplate redis, FeedSettings settings) {
         this.redis = redis;
         this.settings = settings.feed();
+    }
+
+    /** Loads the scripts and opens the connection once, outside the 50 ms limit and the breaker. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void warm() {
+        try {
+            CompletableFuture.runAsync(() -> {
+                redis.execute(FEED_GET, WARM_KEYS, "warm", "1000", "0");
+                redis.execute(FEED_PUT, WARM_KEYS, "warm", "1000", "warm");
+                redis.execute(RELEASE, List.of(WARM_KEYS.get(1)), "warm");
+            }, calls).get(WARM_MAX.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (ExecutionException | TimeoutException e) {   // Redis not there yet: the breaker deals with it later
+            log.atWarn().addKeyValue("event", "feed.warm_failed").addKeyValue("error", e.getClass().getSimpleName())
+                    .log("feed.warm_failed");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     public Got get(String token) {
