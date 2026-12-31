@@ -119,6 +119,39 @@ class UploadTablesTest {
     }
 
     @Test
+    void pauseResumeAndCancelsSql() {
+        UUID vendor = UUID.randomUUID();
+        UUID video = video(vendor, "UPLOADING", "pause", "pause");
+        upload(vendor, video);
+        UUID uploadId = sql.queryForObject("SELECT id FROM uploads WHERE video_id = ?", UUID.class, video);
+        UploadStore store = new UploadStore(sql);
+        sql.update("UPDATE uploads SET last_activity_at = now() - interval '5 minutes', version = version + 1"
+                + " WHERE id = ?", uploadId);
+
+        assertThat(store.pause(uploadId)).isTrue();
+        var paused = store.upload(uploadId).orElseThrow();
+        assertThat(paused.pausedManually()).isTrue();
+        assertThat(store.pause(uploadId)).as("a repeat keeps the first paused_at").isFalse();
+        assertThat(store.upload(uploadId).orElseThrow().pausedAt()).isEqualTo(paused.pausedAt());
+
+        assertThat(store.resume(uploadId)).isTrue();
+        var resumed = store.upload(uploadId).orElseThrow();
+        assertThat(resumed.pausedManually()).isFalse();
+        assertThat(resumed.pausedAt()).isNull();
+        assertThat(resumed.lastActivityAt()).isAfter(paused.lastActivityAt());
+        assertThat(store.resume(uploadId)).as("resume after a network loss: no pause to clear").isTrue();
+
+        assertThat(store.endUpload(video)).isTrue();
+        assertThat(store.videoStatus(video)).contains("UPLOAD_ENDED");
+        assertThat(store.endUpload(video)).as("only from UPLOADING").isFalse();
+        assertThat(store.deleteUpload(uploadId)).isTrue();
+        assertThat(store.pause(uploadId)).isFalse();
+        assertThat(store.resume(uploadId)).isFalse();
+        UUID preparing = video(vendor, "PREPARING", "won", "won");
+        assertThat(store.endUpload(preparing)).as("complete won").isFalse();
+    }
+
+    @Test
     void completesTransactionSql() {
         UUID vendor = UUID.randomUUID();
         UUID video = video(vendor, "UPLOADING", "tx", "tx");

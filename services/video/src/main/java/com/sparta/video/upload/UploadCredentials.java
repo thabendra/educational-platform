@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -115,12 +116,20 @@ public class UploadCredentials {
      * request, resume): missing, malformed, another upload's or past its longest life → UPLOAD_CREDENTIAL_INVALID.
      */
     public Touched touch(String credential, UUID uploadId, boolean extend, Instant now) {
+        return touch(credential, uploadId, extend ? settings.credentialIdle() : null, now);
+    }
+
+    /**
+     * The same check, setting the credential's life to {@code life} (never past its longest life); null leaves it as
+     * it is. A manual pause gives it manual-pause-delete-min, so it lives as long as the pause may (decision D138 a).
+     */
+    public Touched touch(String credential, UUID uploadId, Duration life, Instant now) {
         if (credential == null || credential.length() != LENGTH) {
             throw invalid();
         }
         List<?> reply = redis.execute(TOUCH, List.of(key(hash(credential))), uploadId.toString(),
                 Long.toString(now.toEpochMilli()), Long.toString(settings.credentialMaxAge().toMillis()),
-                Long.toString(settings.credentialIdle().toMillis()), extend ? "1" : "0");
+                Long.toString(life == null ? 0 : life.toMillis()), life == null ? "0" : "1");
         String result = reply == null || reply.isEmpty() ? "INVALID" : String.valueOf(reply.getFirst());
         return switch (result) {
             case "OK" -> new Valid(uuid(reply.get(1)), uuid(reply.get(2)));

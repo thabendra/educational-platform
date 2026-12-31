@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 
+import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
+import software.amazon.awssdk.core.SdkPlugin;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CompletedPart;
@@ -89,13 +91,21 @@ public class RawStorage {
         }
     }
 
+    /** The attempts of an abort, the first one included (VID-05 resilience: "3 for abort"). */
+    static final int ABORT_ATTEMPTS = 3;
+
+    /** This request only: 3 attempts instead of the client's video.s3.max-attempts (decision D139 a). */
+    private static final SdkPlugin ABORT_RETRIES = config -> config.overrideConfiguration(c -> c.retryStrategy(
+            AwsRetryStrategy.standardRetryStrategy().toBuilder().maxAttempts(ABORT_ATTEMPTS).build()));
+
     /**
-     * AbortMultipartUpload; true when it is gone (an upload S3 doesn't know is gone too). A failure is only logged:
-     * the bucket's lifecycle rule aborts unfinished uploads after 1 day (§8.11).
+     * AbortMultipartUpload, with {@value #ABORT_ATTEMPTS} attempts; true when it is gone (an upload S3 doesn't know is
+     * gone too). A failure is only logged: the bucket's lifecycle rule aborts unfinished uploads after 1 day (§8.11).
      */
     public boolean abort(UUID videoId, String s3UploadId) {
         try {
-            s3.abortMultipartUpload(r -> r.bucket(bucket).key(sourceKey(videoId)).uploadId(s3UploadId));
+            s3.abortMultipartUpload(r -> r.bucket(bucket).key(sourceKey(videoId)).uploadId(s3UploadId)
+                    .overrideConfiguration(o -> o.addPlugin(ABORT_RETRIES)));
             return true;
         } catch (NoSuchUploadException e) {
             return true;
@@ -103,6 +113,23 @@ public class RawStorage {
             log.atWarn().addKeyValue("event", "upload.abort_failed").addKeyValue("videoId", videoId)
                     .addKeyValue("error", e.getClass().getSimpleName())
                     .log("upload.abort_failed: the lifecycle rule removes the parts within 1 day");
+            return false;
+        }
+    }
+
+    /**
+     * Deletes the raw thumbnail (a cancel, VID-05); true when it is gone (S3 answers the same for a key that never
+     * was). A failure is only logged (decision D140 a): the upload ends anyway, and the raw cleanup (VID-22) removes
+     * what is left.
+     */
+    public boolean deleteThumbnail(UUID videoId, String extension) {
+        try {
+            s3.deleteObject(r -> r.bucket(bucket).key(thumbnailKey(videoId, extension)));
+            return true;
+        } catch (SdkException e) {
+            log.atWarn().addKeyValue("event", "upload.thumbnail_not_deleted").addKeyValue("videoId", videoId)
+                    .addKeyValue("error", e.getClass().getSimpleName())
+                    .log("upload.thumbnail_not_deleted: the raw cleanup removes it");
             return false;
         }
     }

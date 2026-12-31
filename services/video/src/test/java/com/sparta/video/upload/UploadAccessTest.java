@@ -3,8 +3,10 @@ package com.sparta.video.upload;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -50,7 +52,7 @@ class UploadAccessTest {
         sql = new JdbcTemplate(new DriverManagerDataSource(db.getJdbcUrl(), db.getUsername(), db.getPassword()));
         redis = TestRedis.template(redisContainer);
         credentials = new UploadCredentials(redis, UploadPropertiesTest.defaults());
-        access = new UploadAccess(credentials, new UploadStore(sql));
+        access = new UploadAccess(credentials, new UploadStore(sql), UploadPropertiesTest.defaults());
     }
 
     /** A running upload: its video, its row and its credential. */
@@ -85,6 +87,17 @@ class UploadAccessTest {
         assertThat(row.fileSize()).isEqualTo(123_456_789L);
         assertThat(row.pausedManually()).isFalse();
         assertThat(access.open(upload.credential(), upload.uploadId(), false)).isInstanceOf(Live.class);
+    }
+
+    @Test
+    void openCanSetALongerLife() {   // D138 a: a manual pause lives as long as its credential
+        Running upload = running();
+        assertThat(access.open(upload.credential(), upload.uploadId(), Duration.ofMinutes(20))).isInstanceOf(Live.class);
+        assertThat(redis.getExpire(UploadCredentials.key(upload.hash()), TimeUnit.SECONDS)).isBetween(1199L, 1200L);
+        access.open(upload.credential(), upload.uploadId(), true);
+        assertThat(redis.getExpire(UploadCredentials.key(upload.hash()), TimeUnit.SECONDS)).isBetween(899L, 900L);
+        access.open(upload.credential(), upload.uploadId(), (Duration) null);
+        assertThat(redis.getExpire(UploadCredentials.key(upload.hash()), TimeUnit.SECONDS)).isBetween(899L, 900L);
     }
 
     @Test

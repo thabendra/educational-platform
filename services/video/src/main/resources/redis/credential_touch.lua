@@ -1,12 +1,12 @@
 -- credential_touch (VID-03, A-12, NFR-SE-15, CR-24): check an upload credential, and extend it, in one step.
 -- KEYS: 1 upcred:{hash}
--- ARGV: 1 uploadId of the call  2 now (epoch ms)  3 longest life (ms, 24 h)  4 idle life (ms, 900 s)
---       5 '1' to extend (a part-URL request, resume), '0' not (GET)
+-- ARGV: 1 uploadId of the call  2 now (epoch ms)  3 longest life (ms, 24 h)  4 the life to set (ms: the idle life, 900 s;
+--       20 min for a manual pause, VID-05)  5 '1' to extend (a part-URL request, resume, pause), '0' not (GET)
 -- Returns {'OK', videoId, vendorId} | {'ENDED', videoId, vendorId, state} | {'INVALID'}.
 --   missing, or another upload's            → INVALID
 --   ended (COMPLETED, CANCELLED, ENDED)     → ENDED, never extended: it lives out its own short TTL
 --   createdAt + longest life passed         → deleted, INVALID
---   else                                    → OK, extended to min(idle life, the time left of its longest life)
+--   else                                    → OK, extended to min(the life, the time left of its longest life)
 if redis.call('EXISTS', KEYS[1]) == 0 then
   return {'INVALID'}
 end

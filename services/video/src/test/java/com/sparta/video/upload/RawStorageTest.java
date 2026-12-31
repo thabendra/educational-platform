@@ -143,6 +143,35 @@ class RawStorageTest {
     }
 
     @Test
+    void cancelsAbortHasThreeAttempts_andTheThumbnailGoes() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var counting = new software.amazon.awssdk.core.interceptor.ExecutionInterceptor() {
+            @Override
+            public void beforeTransmission(software.amazon.awssdk.core.interceptor.Context.BeforeTransmission context,
+                    software.amazon.awssdk.core.interceptor.ExecutionAttributes attributes) {
+                attempts.incrementAndGet();
+            }
+        };
+        try (S3Client down = RawS3.limit(S3Client.builder().endpointOverride(URI.create("http://127.0.0.1:1"))
+                .region(Region.EU_WEST_1).forcePathStyle(true).credentialsProvider(credentials())
+                .overrideConfiguration(o -> o.addExecutionInterceptor(counting)), SETTINGS).build()) {
+            RawStorage broken = new RawStorage(down, presigner, SETTINGS, UploadPropertiesTest.defaults());
+            assertThat(broken.abort(UUID.randomUUID(), "x")).isFalse();
+            assertThat(attempts.get()).as("D139 a").isEqualTo(RawStorage.ABORT_ATTEMPTS);
+            attempts.set(0);
+            assertThat(broken.deleteThumbnail(UUID.randomUUID(), "jpg")).as("logged, not thrown").isFalse();
+            assertThat(attempts.get()).as("other calls keep max-attempts").isEqualTo(SETTINGS.maxAttempts());
+        }
+
+        UUID videoId = UUID.randomUUID();
+        s3.putObject(r -> r.bucket(TestAws.RAW_BUCKET).key(RawStorage.thumbnailKey(videoId, "png")),
+                software.amazon.awssdk.core.sync.RequestBody.fromBytes(new byte[10]));
+        assertThat(storage.deleteThumbnail(videoId, "png")).isTrue();
+        assertThat(s3.listObjectsV2(r -> r.bucket(TestAws.RAW_BUCKET).prefix("raw/" + videoId)).contents()).isEmpty();
+        assertThat(storage.deleteThumbnail(videoId, "png")).as("never there: also gone").isTrue();
+    }
+
+    @Test
     void theCallLimitsAreOnTheClient() {
         var config = RawS3.limit(S3Client.builder(), new RawS3.Settings(" sparta-raw ", 1_500, 3, 10_000))
                 .overrideConfiguration();

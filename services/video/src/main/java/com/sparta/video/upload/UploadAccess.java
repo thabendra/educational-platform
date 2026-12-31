@@ -1,6 +1,7 @@
 package com.sparta.video.upload;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,22 +53,29 @@ public class UploadAccess {
 
     private final UploadCredentials credentials;
     private final UploadStore store;
+    private final UploadProperties settings;
     private final Clock clock;
 
     @Autowired
-    public UploadAccess(UploadCredentials credentials, UploadStore store) {
-        this(credentials, store, Clock.systemUTC());
+    public UploadAccess(UploadCredentials credentials, UploadStore store, UploadProperties settings) {
+        this(credentials, store, settings, Clock.systemUTC());
     }
 
-    UploadAccess(UploadCredentials credentials, UploadStore store, Clock clock) {
+    UploadAccess(UploadCredentials credentials, UploadStore store, UploadProperties settings, Clock clock) {
         this.credentials = credentials;
         this.store = store;
+        this.settings = settings;
         this.clock = clock;
     }
 
     /** The upload behind this credential; extend: a part-URL request or a resume (the heartbeat). */
     public Access open(String credential, UUID uploadId, boolean extend) {
-        Touched touched = credentials.touch(credential, uploadId, extend, clock.instant());
+        return open(credential, uploadId, extend ? settings.credentialIdle() : null);
+    }
+
+    /** The same, setting the credential's life to {@code life} (null: unchanged); a manual pause gives 20 minutes. */
+    public Access open(String credential, UUID uploadId, Duration life) {
+        Touched touched = credentials.touch(credential, uploadId, life, clock.instant());
         return switch (touched) {
             case UploadCredentials.Ended ended -> new Ended(ended.videoId(), ended.vendorId(), ended.state());
             case UploadCredentials.Valid valid -> store.upload(uploadId).<Access>map(Live::new).orElseGet(() -> {

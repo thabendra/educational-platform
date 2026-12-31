@@ -104,6 +104,20 @@ class UploadCredentialsTest {
     }
 
     @Test
+    void touchCanSetAnotherLife_neverPastTheLongest() {   // D138 a
+        UUID id = UUID.randomUUID();
+        Instant created = Instant.now();
+        var issued = credentials.issue(id, id, id, created);
+        credentials.touch(issued.credential(), id, Duration.ofMinutes(20), created);
+        assertThat(ttl(issued)).isBetween(1_199_000L, 1_200_000L);
+        credentials.touch(issued.credential(), id, Duration.ofMinutes(20), created.plus(Duration.ofHours(24))
+                .minusSeconds(60));
+        assertThat(ttl(issued)).isBetween(59_000L, 60_000L);
+        credentials.touch(issued.credential(), id, (Duration) null, created);
+        assertThat(ttl(issued)).as("null leaves it").isBetween(59_000L, 60_000L);
+    }
+
+    @Test
     void neverPastItsLongestLife() {
         UUID id = UUID.randomUUID();
         Instant created = Instant.now();

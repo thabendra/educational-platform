@@ -91,6 +91,30 @@ public class UploadStore {
                 uploadId) == 1;
     }
 
+    /** A manual pause (VID-05, FR-UP-09): only when not paused yet, so a repeat keeps the first paused_at. */
+    public boolean pause(UUID uploadId) {
+        return sql.update("UPDATE uploads SET pause_kind = 'MANUAL', paused_at = now(), version = version + 1"
+                + " WHERE id = ? AND pause_kind IS NULL", uploadId) == 1;
+    }
+
+    /**
+     * Resume (VID-05, FR-UP-09, FR-UP-10): no pause any more, and the activity is now (the 10-minute rule starts again).
+     * False when the upload ended meanwhile (the row is gone).
+     */
+    public boolean resume(UUID uploadId) {
+        return sql.update("UPDATE uploads SET pause_kind = NULL, paused_at = NULL, last_activity_at = now(),"
+                + " version = version + 1 WHERE id = ?", uploadId) == 1;
+    }
+
+    /**
+     * A cancel's transaction, step 1 (VID-05, decision D137 a): UPLOADING → UPLOAD_ENDED, only from UPLOADING, so a
+     * complete or a sweeper that moved the video first wins (false).
+     */
+    public boolean endUpload(UUID videoId) {
+        return sql.update("UPDATE videos SET status = 'UPLOAD_ENDED', version = version + 1 WHERE id = ?"
+                + " AND status = 'UPLOADING'", videoId) == 1;
+    }
+
     /** A video moved to PREPARING: its new version (for the events) and its title. */
     public record Prepared(long version, String title) {
     }
