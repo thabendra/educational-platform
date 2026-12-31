@@ -17,7 +17,8 @@ import com.sparta.platform.core.error.SpartaException;
 import com.sparta.video.upload.CompleteService.VideoStatus;
 
 /**
- * POST /v1/videos/{videoId}/delete (deleteVideo of contracts/openapi/video-api.yaml, VID-16), as the gateway calls it:
+ * POST /v1/videos/{videoId}/delete (deleteVideo of contracts/openapi/video-api.yaml, VID-16) and …/delete-again
+ * (deleteVideoAgain, VID-17), as the gateway calls them:
  * X-User-Id and X-Role from the access token. VENDOR only (others FORBIDDEN, no user UNAUTHENTICATED); 202 DELETING.
  * The Idempotency-Key is required (the contract): a repeat with the same key gets the same reply.
  */
@@ -43,6 +44,15 @@ public class DeleteController {
             @RequestBody(required = false) DeleteVideoRequest body) {
         UUID vendor = vendor(userId, role);   // who first: a call without the gateway is 401, never 400
         return deletes.delete(vendor, video(videoId), body);
+    }
+
+    /** Delete again (deleteVideoAgain, VID-17): no body and no Idempotency-Key, as the contract says (D175 a). */
+    @PostMapping("/v1/videos/{videoId}/delete-again")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public VideoStatus deleteVideoAgain(@RequestHeader(name = USER, required = false) String userId,
+            @RequestHeader(name = ROLE, required = false) String role, @PathVariable String videoId) {
+        UUID vendor = vendor(userId, role);
+        return deletes.deleteAgain(vendor, video(videoId));
     }
 
     static UUID vendor(String userId, String role) {

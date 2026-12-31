@@ -47,6 +47,21 @@ public class DeleteStore {
                 vendorId).stream().findFirst();
     }
 
+    /**
+     * Delete again (VID-17): DELETE_FAILED → DELETING; false when the video was in no such state. The reason and the
+     * time of the first delete stay.
+     */
+    public boolean hideAgain(UUID videoId, UUID vendorId) {
+        return sql.update("UPDATE videos SET status = 'DELETING', version = version + 1 WHERE id = ? AND vendor_id = ?"
+                + " AND status = 'DELETE_FAILED'", videoId, vendorId) == 1;
+    }
+
+    /** A fresh clean-up, due now; a row still there starts again from 0 tries, its old error gone (D176 a). */
+    public void addJobAgain(UUID videoId) {
+        sql.update("INSERT INTO delete_jobs (video_id, attempts, next_try_at) VALUES (?, 0, now())"
+                + " ON CONFLICT (video_id) DO UPDATE SET attempts = 0, next_try_at = now(), last_error = NULL", videoId);
+    }
+
     /** The clean-up to do, due now. */
     public void addJob(UUID videoId) {
         sql.update("INSERT INTO delete_jobs (video_id, attempts, next_try_at) VALUES (?, 0, now())", videoId);

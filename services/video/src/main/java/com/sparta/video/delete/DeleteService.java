@@ -20,7 +20,7 @@ import com.sparta.video.upload.CompleteService.VideoStatus;
 
 /**
  * Deleting one of the vendor's videos (VID-16, FR-DL-01 to FR-DL-06, FR-PR-03, FR-UP-15, BR-UP-05, BR-DL-02, CR-24):
- * hidden first, the files later.
+ * hidden first, the files later; and deleting a failed one again (VID-17).
  *
  * <p>Rules (D174 a): the reason is trimmed, at most 500 characters, and required when reportToSuperAdmin is true
  * (FIELD_INVALID reason); reportToSuperAdmin must be there (FIELD_INVALID reportToSuperAdmin). Another vendor's or an
@@ -68,6 +68,24 @@ public class DeleteService {
         AfterCommit.run(feed::evict);
         log.atInfo().addKeyValue("event", "video.deleting").addKeyValue("videoId", videoId)
                 .addKeyValue("vendorId", vendorId).addKeyValue("reported", reported).log("video.deleting");
+        return new VideoStatus(videoId, DELETING);
+    }
+
+    /**
+     * Delete again (VID-17, FR-UP-15, §5.7): only a DELETE_FAILED video of the vendor's own (another's or an unknown
+     * one NOT_FOUND, any other state INVALID_STATE, so a second press too). DELETING and a fresh job row in one
+     * transaction; no second video.deleted, as the listeners ran when it was first hidden, and no cache to drop: it was
+     * hidden all along.
+     */
+    @Transactional
+    public VideoStatus deleteAgain(UUID vendorId, UUID videoId) {
+        if (!store.hideAgain(videoId, vendorId)) {
+            throw store.ownStatus(videoId, vendorId).isPresent() ? new SpartaException(ErrorCode.INVALID_STATE)
+                    : new SpartaException(ErrorCode.NOT_FOUND);
+        }
+        store.addJobAgain(videoId);
+        log.atInfo().addKeyValue("event", "video.delete_again").addKeyValue("videoId", videoId)
+                .addKeyValue("vendorId", vendorId).log("video.delete_again");
         return new VideoStatus(videoId, DELETING);
     }
 }

@@ -299,6 +299,17 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## Delete again (VID-17)
+
+```
+POST /v1/videos/{videoId}/delete-again   VENDOR, own video, no body → 202 DELETING
+  one transaction: DELETE_FAILED → DELETING + delete_jobs row (attempts 0, due now; a row still there is reset)
+  then the job of VID-16; no second video.deleted (the listeners ran when it was first hidden)
+```
+
+- Errors: another vendor's, unknown or no-UUID video NOT_FOUND; any state but DELETE_FAILED INVALID_STATE (so a
+  second press too: the contract has no Idempotency-Key). Log: `video.delete_again` (INFO, videoId).
+
 ## Search and channels (VID-15)
 
 ```
