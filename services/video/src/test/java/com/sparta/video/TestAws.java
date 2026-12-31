@@ -24,6 +24,7 @@ public final class TestAws {
 
     public static final String ACCOUNT_EVENTS = "sparta-video--account-events";
     public static final String RAW_BUCKET = "sparta-raw";
+    public static final String MEDIA_BUCKET = "sparta-media";
     /** The Worker's queue: process.video (VID-04). */
     public static final String JOBS = "sparta-jobs";
     /** Video's topic, and a test queue subscribed to it (what Notification would get). */
@@ -46,8 +47,10 @@ public final class TestAws {
         registry.add("spring.cloud.aws.s3.path-style-access-enabled", () -> "true");
         registry.add("sparta.video.s3.raw-bucket", () -> {
             try (S3Client s3 = s3(aws)) {
-                if (s3.listBuckets().buckets().stream().noneMatch(b -> b.name().equals(RAW_BUCKET))) {
-                    s3.createBucket(b -> b.bucket(RAW_BUCKET));
+                for (String bucket : java.util.List.of(RAW_BUCKET, MEDIA_BUCKET)) {
+                    if (s3.listBuckets().buckets().stream().noneMatch(b -> b.name().equals(bucket))) {
+                        s3.createBucket(b -> b.bucket(bucket));
+                    }
                 }
             }
             return RAW_BUCKET;

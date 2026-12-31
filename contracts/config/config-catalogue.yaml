@@ -757,6 +757,11 @@ settings:
       unit: '-'
       env: SPARTA_VIDEO_S3_RAW_BUCKET
       source: 'PLT-02 (local); on AWS sparta-raw-<account id>, PLT-10 (VID-02)'
+    s3.media-bucket:
+      default: sparta-media
+      unit: '-'
+      env: SPARTA_VIDEO_S3_MEDIA_BUCKET
+      source: 'PLT-02 (local); on AWS sparta-media-<account id>, PLT-10 (VID-07)'
     s3.timeout-ms:
       default: 2000
       unit: ms
