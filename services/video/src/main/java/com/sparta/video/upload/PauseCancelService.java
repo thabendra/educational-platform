@@ -55,20 +55,17 @@ public class PauseCancelService {
 
     private final UploadAccess access;
     private final UploadStore store;
-    private final RawStorage storage;
-    private final UploadCredentials credentials;
+    private final UploadEnding ending;
     private final PartUrlService states;
     private final TransactionTemplate transaction;
     private final UploadProperties settings;
     private final MeterRegistry meters;
 
-    public PauseCancelService(UploadAccess access, UploadStore store, RawStorage storage,
-            UploadCredentials credentials, PartUrlService states, PlatformTransactionManager transactions,
-            UploadProperties settings, MeterRegistry meters) {
+    public PauseCancelService(UploadAccess access, UploadStore store, UploadEnding ending, PartUrlService states,
+            PlatformTransactionManager transactions, UploadProperties settings, MeterRegistry meters) {
         this.access = access;
         this.store = store;
-        this.storage = storage;
-        this.credentials = credentials;
+        this.ending = ending;
         this.states = states;
         this.transaction = new TransactionTemplate(transactions);
         this.settings = settings;
@@ -117,14 +114,7 @@ public class PauseCancelService {
             }
             throw new SpartaException(ErrorCode.INVALID_STATE);   // complete won
         }
-        storage.abort(upload.videoId(), upload.s3UploadId());
-        storage.deleteThumbnail(upload.videoId(), upload.thumbnailExt());
-        try {
-            credentials.end(upload.credentialHash(), EndState.CANCELLED);
-        } catch (RuntimeException e) {   // Redis down: the row is gone, so a repeat finds the video UPLOAD_ENDED
-            log.atWarn().addKeyValue("event", "upload.credential_not_ended").addKeyValue("videoId", upload.videoId())
-                    .log("upload.credential_not_ended: a repeat answers ENDED");
-        }
+        ending.cleanUp(upload, EndState.CANCELLED);   // S3 and the credential (decision D144 a)
         meters.counter(METRIC, "reason", "cancel").increment();
         log.atInfo().addKeyValue("event", "upload.cancelled").addKeyValue("videoId", upload.videoId())
                 .addKeyValue("uploadId", upload.uploadId()).addKeyValue("requestId", MDC.get(RequestIds.MDC_KEY))

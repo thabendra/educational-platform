@@ -119,6 +119,17 @@ public class UploadStore {
     }
 
     /**
+     * The sweeper's transaction, step 1 (VID-06): the row goes only while its rule still holds, so a resume, a heartbeat,
+     * a complete or a cancel that came first wins (false). The row stays locked to the end of the transaction.
+     */
+    public boolean deleteIfSweepable(UUID uploadId, java.time.Duration manualPause, java.time.Duration silence) {
+        return sql.update("DELETE FROM uploads WHERE id = ? AND (end_reason IS NOT NULL"
+                + " OR (pause_kind = 'MANUAL' AND paused_at < now() - make_interval(secs => ?))"
+                + " OR (pause_kind IS NULL AND last_activity_at < now() - make_interval(secs => ?)))", uploadId,
+                manualPause.toSeconds(), silence.toSeconds()) == 1;
+    }
+
+    /**
      * The vendor was suspended or removed (VID-06, FR-VM-08): their upload gets this end reason (the first one stays).
      * The credential hashes of the uploads it marked, to delete them at once.
      */

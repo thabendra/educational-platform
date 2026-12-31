@@ -14,7 +14,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-03-upload-part-urls.yml`: the part URLs and the upload's state, and the ended credentials (below).
 - `VID-04-upload-complete.yml`: complete, `processing_jobs` and the first two outbox messages (below).
 - `VID-05-upload-pause-resume-cancel.yml`: pause, resume and cancel (below).
-- VID-06 to VID-20: later.
+- `VID-06-upload-sweeper.yml`: the sweeper and the vendor's suspension or removal (below).
+- VID-07 to VID-20: later.
 
 ## How to run it locally
 
@@ -187,3 +188,20 @@ after the end   pause / resume → 410 UPLOAD_ENDED · cancel again → the same
 ```
 
 - No notification. Metric: `video_upload_ended_total{reason=cancel}`. Log: `upload.cancelled`.
+
+## The upload sweeper (VID-06)
+
+```
+job video.upload-sweeper   cron from video.upload.sweeper-interval-sec (60 → 0 * * * * *), one pod, no start delay
+  uploads to end (oldest first, 100 a batch):
+    manual pause > 20 min   → MANUAL_PAUSE_20_MIN   ┐ outbox video.upload_auto_deleted (Notification, list only)
+    silent > 10 min         → NETWORK_10_MIN        ┘ credential ended ENDED (the browser hears 410)
+    end_reason set          → vendor suspended / removed: no event, credential deleted
+  each: one transaction (row deleted only while its rule still holds, then UPLOADING → UPLOAD_ENDED, the event)
+        then UploadEnding (shared with cancel): S3 abort (3 attempts), raw thumbnail, the credential
+account.suspended / account.removed (VID-01's signals, the event's transaction)
+  → uploads.end_reason, credential deleted at once; the access check refuses the row; the next sweep ends it
+```
+
+- Metric: `video_upload_ended_total{reason=manual_pause|network|vendor_suspended|vendor_removed}`. Log: `upload.swept`.
+- A resume or heartbeat that arrives just after the sweeper read the row wins: the delete checks the rule again.

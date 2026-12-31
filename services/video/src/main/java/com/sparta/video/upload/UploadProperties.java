@@ -47,7 +47,7 @@ public record UploadProperties(Long maxFileBytes, Integer titleMaxLength, Intege
         Long thumbnailMaxBytes, List<String> thumbnailTypes, List<Integer> acceptedHeights, Long partMinBytes,
         Long partMaxBytes, Integer partUrlTtlSec, Integer credentialIdleSec, Integer credentialMaxHours,
         Integer maxParallelParts, Integer endedCredentialTtlSec, Integer manualPauseDeleteMin,
-        Integer networkSilentDeleteMin) {
+        Integer networkSilentDeleteMin, Integer sweeperIntervalSec) {
 
     /** S3's most parts in one multipart upload. */
     public static final int MAX_PARTS = 10_000;
@@ -68,6 +68,7 @@ public record UploadProperties(Long maxFileBytes, Integer titleMaxLength, Intege
     private static final int PRESIGN_MAX_SEC = 7 * 24 * 3600;
     private static final int DAY_SEC = 24 * 3600;
     private static final int DAY_MIN = 24 * 60;
+    private static final int MINUTE_SEC = 60;
 
     public UploadProperties {
         between("title-max-length", titleMaxLength, 1, TITLE_COLUMN);
@@ -85,6 +86,17 @@ public record UploadProperties(Long maxFileBytes, Integer titleMaxLength, Intege
         between("ended-credential-ttl-sec", endedCredentialTtlSec, 1, DAY_SEC);
         between("manual-pause-delete-min", manualPauseDeleteMin, 1, DAY_MIN);
         between("network-silent-delete-min", networkSilentDeleteMin, 1, DAY_MIN);
+        between("sweeper-interval-sec", sweeperIntervalSec, 1, MINUTE_SEC);
+        if (MINUTE_SEC % sweeperIntervalSec != 0) {
+            // The jobs library runs by cron (PLT-07): only an interval that divides a minute is a fixed rate.
+            throw new IllegalArgumentException("setting sparta.video.upload.sweeper-interval-sec must divide 60"
+                    + " (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 or 60), not " + sweeperIntervalSec);
+        }
+    }
+
+    /** The sweeper's cron (decision D141 a): 60 → each minute at :00; 30 → at :00 and :30; and so on. */
+    public String sweeperCron() {
+        return sweeperIntervalSec == MINUTE_SEC ? "0 * * * * *" : "*/" + sweeperIntervalSec + " * * * * *";
     }
 
     public Duration partUrlTtl() {
