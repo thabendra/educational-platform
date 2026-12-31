@@ -27,6 +27,8 @@ public final class TestAws {
     public static final String MEDIA_BUCKET = "sparta-media";
     /** The Worker's queue: process.video (VID-04). */
     public static final String JOBS = "sparta-jobs";
+    /** The Worker's answers: processing.result (VID-07). */
+    public static final String RESULTS = "sparta-results";
     /** Video's topic, and a test queue subscribed to it (what Notification would get). */
     public static final String VIDEO_EVENTS = "sparta-video-events";
     public static final String VIDEO_EVENTS_READER = "video-test--video-events";
@@ -60,6 +62,8 @@ public final class TestAws {
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS + "-dlq"));
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS));
                 sqs.createQueue(q -> q.queueName(JOBS));
+                sqs.createQueue(q -> q.queueName(RESULTS + "-dlq"));
+                sqs.createQueue(q -> q.queueName(RESULTS));
                 String reader = sqs.createQueue(q -> q.queueName(VIDEO_EVENTS_READER)).queueUrl();
                 String readerArn = sqs.getQueueAttributes(a -> a.queueUrl(reader)
                         .attributeNames(QueueAttributeName.QUEUE_ARN)).attributes().get(QueueAttributeName.QUEUE_ARN);
