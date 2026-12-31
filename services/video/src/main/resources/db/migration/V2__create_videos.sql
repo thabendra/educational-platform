@@ -37,7 +37,11 @@ CREATE TABLE videos (
 -- the videos that still count: a rejected, ended or deleted video's title can be used again (CR-09).
 CREATE UNIQUE INDEX videos_title_uk ON videos (vendor_id, title_key)
     WHERE status IN ('UPLOADING', 'PREPARING', 'AVAILABLE', 'DELETE_FAILED');
-CREATE UNIQUE INDEX videos_description_uk ON videos (vendor_id, description_key)
+-- The description's key on its md5, not the key itself: a btree entry holds at most about 2.7 KB, and a key of 5,000
+-- characters can be up to 15 KB (3 bytes each in UTF-8), which fails every insert when it doesn't compress (random
+-- text, most scripts other than Latin). The same text has the same md5; two different keys sharing one is not a
+-- concern here (a vendor only ever clashes with their own channel). The duplicate check queries md5(...) too.
+CREATE UNIQUE INDEX videos_description_uk ON videos (vendor_id, md5(description_key))
     WHERE status IN ('UPLOADING', 'PREPARING', 'AVAILABLE', 'DELETE_FAILED');
 
 -- Home Latest (§5.11), the subscriptions feed and the channel page.

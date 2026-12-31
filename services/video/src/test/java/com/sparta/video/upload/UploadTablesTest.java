@@ -71,6 +71,20 @@ class UploadTablesTest {
     }
 
     @Test
+    void aLongDescriptionKeyFitsItsIndex() {
+        // Random CJK characters: 5,000 of 3 bytes each, which PostgreSQL can't compress below the btree limit.
+        java.util.Random random = new java.util.Random(11);
+        StringBuilder key = new StringBuilder();
+        while (key.length() < 5_000) {
+            key.appendCodePoint(0x4E00 + random.nextInt(20_000));
+        }
+        UUID vendor = UUID.randomUUID();
+        video(vendor, "AVAILABLE", "long", key.toString());
+        assertThatThrownBy(() -> video(vendor, "UPLOADING", "other", key.toString()))
+                .hasMessageContaining("videos_description_uk");
+    }
+
+    @Test
     void oneUploadAtATimePerVendor() {
         UUID vendor = UUID.randomUUID();
         upload(vendor, video(vendor, "UPLOADING", "a", "a"));
