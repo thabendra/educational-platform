@@ -13,7 +13,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
   the upload credential, and gRPC `HasActiveUpload` for Account (below).
 - `VID-03-upload-part-urls.yml`: the part URLs and the upload's state, and the ended credentials (below).
 - `VID-04-upload-complete.yml`: complete, `processing_jobs` and the first two outbox messages (below).
-- VID-05 to VID-20: later.
+- `VID-05-upload-pause-resume-cancel.yml`: pause, resume and cancel (below).
+- VID-06 to VID-20: later.
 
 ## How to run it locally
 
@@ -172,3 +173,17 @@ POST /v1/uploads/{id}/complete   X-Upload-Token, {parts: [{partNumber, etag, siz
   also brings its two nightly purge jobs.
 - Metric: `video_upload_completed_total{result}` (completed, repeated, or the refusal's code). Log: `upload.completed`
   with videoId, uploadId, parts, requestId.
+
+## Pause, resume and cancel (VID-05)
+
+```
+POST …/pause    paused once (a repeat keeps paused_at); the credential lives 20 min → 200 UploadState PAUSED
+POST …/resume   no pause, activity now; the credential back to 15 min → 200 UPLOADING, partsStored from ListParts
+                (also after a network loss: the browser never called pause)
+DELETE …        one transaction: videos UPLOADING → UPLOAD_ENDED (only from UPLOADING) + delete the uploads row
+                then S3 abort (3 attempts) + the raw thumbnail (failures logged only) + credential ended CANCELLED
+                → 202 CANCELLED · sweeper first → 202 ENDED · complete first → 409 INVALID_STATE (nothing deleted)
+after the end   pause / resume → 410 UPLOAD_ENDED · cancel again → the same 202
+```
+
+- No notification. Metric: `video_upload_ended_total{reason=cancel}`. Log: `upload.cancelled`.

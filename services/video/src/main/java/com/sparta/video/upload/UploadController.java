@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -36,6 +37,8 @@ import com.sparta.video.upload.UploadService.UploadStarted;
  *       per upload (GW-03). Not idempotent: safe to repeat. An uploadId that is not a UUID is 404 UPLOAD_NOT_FOUND.</li>
  *   <li>POST /v1/uploads/{uploadId}/complete (completeUpload, VID-04): the upload credential too; no Idempotency-Key in
  *       the contract, since the ended credential repeats the same 202 for 10 minutes (CR-24).</li>
+ *   <li>POST …/pause, POST …/resume (200 UploadState) and DELETE /v1/uploads/{uploadId} (cancelUpload, 202), VID-05:
+ *       the upload credential too; all safe to repeat.</li>
  * </ul>
  */
 @RestController
@@ -50,11 +53,14 @@ public class UploadController {
     private final UploadService uploads;
     private final PartUrlService parts;
     private final CompleteService completes;
+    private final PauseCancelService pauses;
 
-    public UploadController(UploadService uploads, PartUrlService parts, CompleteService completes) {
+    public UploadController(UploadService uploads, PartUrlService parts, CompleteService completes,
+            PauseCancelService pauses) {
         this.uploads = uploads;
         this.parts = parts;
         this.completes = completes;
+        this.pauses = pauses;
     }
 
     @PostMapping("/v1/uploads")
@@ -82,6 +88,26 @@ public class UploadController {
     public VideoStatus completeUpload(@RequestHeader(name = TOKEN, required = false) String credential,
             @PathVariable String uploadId, @RequestBody(required = false) CompleteUploadRequest body) {
         return completes.complete(credential, upload(uploadId), body);
+    }
+
+    @PostMapping("/v1/uploads/{uploadId}/pause")
+    public UploadState pauseUpload(@RequestHeader(name = TOKEN, required = false) String credential,
+            @PathVariable String uploadId) {
+        return pauses.pause(credential, upload(uploadId));
+    }
+
+    @PostMapping("/v1/uploads/{uploadId}/resume")
+    public UploadState resumeUpload(@RequestHeader(name = TOKEN, required = false) String credential,
+            @PathVariable String uploadId) {
+        return pauses.resume(credential, upload(uploadId));
+    }
+
+    /** 202 when everything is deleted (the page waits for it); also sent with keepalive when the tab closes. */
+    @DeleteMapping("/v1/uploads/{uploadId}")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public UploadState cancelUpload(@RequestHeader(name = TOKEN, required = false) String credential,
+            @PathVariable String uploadId) {
+        return pauses.cancel(credential, upload(uploadId));
     }
 
     @GetMapping("/v1/uploads/{uploadId}")

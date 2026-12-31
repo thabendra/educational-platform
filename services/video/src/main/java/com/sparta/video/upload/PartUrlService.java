@@ -110,7 +110,8 @@ public class PartUrlService {
         };
     }
 
-    private UploadState running(UploadRow upload) {
+    /** A running upload's state from S3 ListParts; also the reply of pause and resume (VID-05). */
+    UploadState running(UploadRow upload) {
         List<StoredPart> stored = storage.storedParts(upload.videoId(), upload.s3UploadId());
         long bytes = stored.stream().mapToLong(StoredPart::sizeBytes).sum();
         List<Integer> numbers = stored.stream().map(StoredPart::partNumber).toList();
