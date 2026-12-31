@@ -23,7 +23,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-12-views.yml`: view counting (below).
 - `VID-13-home-latest-cache.yml`: Latest videos with its cache (below).
 - `VID-14-subscriptions-feed.yml`: From your subscriptions and See all (below).
-- VID-15 to VID-20: later.
+- `VID-15-search-channel-page.yml`: search and the channel page (below).
+- VID-16 to VID-20: later.
 
 ## How to run it locally
 
@@ -275,6 +276,20 @@ Evictions: publish (VID-07), rename (after the copy's commit), delete (VID-16, V
 - Metric: `video_feed_cache_total{layer=l1|redis|db, result=hit|stale|build|wait|fallback}`.
 - Logs: `feed.warm_failed`, `feed.evict_failed`, `feed.redis_write_failed`, `feed.refresh_failed`,
   `feed.build_failed`, `feed.value_unreadable` (all WARN).
+
+## Search and channels (VID-15)
+
+```
+gRPC (CUSTOMER), only vendors whose copy is ACTIVE or SUSPENDED
+  SearchSuggestions {text}  → ≤ 10 distinct titles, closest first (pg_trgm); empty text → none
+  Search {text 1–100, page} → page 1: ≤ 3 channels by name; videos: title UNION channel name, newest first, cursor
+  GetChannel {id}           → name, subscribers; unknown / removed / invited / no id → NOT_FOUND
+  ListChannelVideos         → the channel's AVAILABLE videos, 12 a page, cursor tied to the channel
+  GetChannels {ids ≤ 100}   → name, subscribers, available_video_count, in the order asked
+```
+
+- Settings: `video.search.suggestions-max` (10), `video.search.channels-max` (3), `video.home.page-size` (12).
+- Metric: `video_search_total{kind=suggestions|search}`. The search text is never logged.
 
 ## Home: From your subscriptions (VID-14)
 

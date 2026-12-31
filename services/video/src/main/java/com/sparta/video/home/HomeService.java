@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -25,11 +26,14 @@ import com.sparta.platform.conventions.PageArgs;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 import com.sparta.video.home.FeedStore.After;
+import com.sparta.video.home.ChannelStore.ChannelRow;
 import com.sparta.video.home.FeedStore.Card;
 import com.sparta.video.home.SubscriptionFeed.Section;
+import com.sparta.video.myvideos.ListSettings;
 import com.sparta.video.vendor.VendorSignals;
 
 import io.grpc.Context;
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * Latest videos and cards by ids (VID-13, FR-HF-01, FR-HF-03, FR-HF-06 to FR-HF-09). The caller comes checked
@@ -50,12 +54,20 @@ import io.grpc.Context;
  * call's gRPC context: caller and deadline). The section never fails home (CR-05); one that isn't there in
  * {@link #SUBSCRIPTIONS_WAIT} is hidden too. See all pages the same videos by a signed (publishedAt, id) cursor, not
  * tied to the channel list (D168 a); Engagement failing there is SERVICE_UNAVAILABLE.
+ *
+ * <p>VID-15, search and channels (D169–D171 a): the text is trimmed and compared without capitals; Search needs 1 to
+ * 100 characters, suggestions give nothing for an empty text. Page 1 of a search also has up to
+ * video.search.channels-max channels. A search cursor is tied to its text, a channel cursor to its channel. A channel
+ * that is unknown, removed, not yet active or no id is NOT_FOUND. The search text is never logged. Metric
+ * {@code video_search_total{kind=suggestions|search}}.
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class HomeService implements AutoCloseable {
 
     static final int IDS_MAX = 100;
+    static final int TEXT_MAX = 100;
+    static final String SEARCH_METRIC = "video.search";
     /** Engagement's 1 s deadline and the query, within GraphQL's 2 s for home. */
     static final Duration SUBSCRIPTIONS_WAIT = Duration.ofMillis(1500);
     private static final String LATEST = "latest";
@@ -65,20 +77,103 @@ public class HomeService implements AutoCloseable {
     public record Home(Section subscriptions, LatestPage latest) {
     }
 
+    /** A search's page: the matching channels (page 1 only) and the matching videos. */
+    public record Results(List<ChannelRow> channels, LatestPage videos) {
+    }
+
     private final FeedStore store;
     private final FeedCache feed;
     private final CursorCodec cursors;
     private final FeedSettings settings;
     private final SubscriptionFeed subscriptions;
+    private final ChannelStore channels;
+    private final ListSettings.Search search;
+    private final MeterRegistry meters;
     private final ExecutorService parts = Executors.newVirtualThreadPerTaskExecutor();
 
     public HomeService(FeedStore store, FeedCache feed, CursorCodec cursors, FeedSettings settings,
-            SubscriptionFeed subscriptions) {
+            SubscriptionFeed subscriptions, ChannelStore channels, ListSettings lists, MeterRegistry meters) {
         this.store = store;
         this.feed = feed;
         this.cursors = cursors;
         this.settings = settings;
         this.subscriptions = subscriptions;
+        this.channels = channels;
+        this.search = lists.search();
+        this.meters = meters;
+    }
+
+    /** Up to video.search.suggestions-max titles; an empty text has none. */
+    public List<String> suggestions(String text) {
+        String clean = text == null ? "" : text.strip();
+        if (clean.length() > TEXT_MAX) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "text");
+        }
+        searched("suggestions");
+        if (clean.isEmpty()) {
+            return List.of();
+        }
+        String lower = clean.toLowerCase(Locale.ROOT);
+        return store.suggestions(FeedStore.like(lower), lower, search.suggestionsMax());
+    }
+
+    public Results search(String text, int first, String after) {
+        String clean = text == null ? "" : text.strip();
+        if (clean.isEmpty() || clean.length() > TEXT_MAX) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "text");
+        }
+        String lower = clean.toLowerCase(Locale.ROOT);
+        String like = FeedStore.like(lower);
+        PageArgs.CursorPage page = page(first, after);
+        String list = "search:" + lower;
+        After from = page.after() == null ? null : after(page.after(), list);
+        LatestPage videos = build((a, limit) -> store.search(like, a, limit), from, page, list);
+        searched("search");
+        return new Results(from == null ? channels.search(like, lower, search.channelsMax()) : List.of(), videos);
+    }
+
+    public ChannelRow channel(String id) {
+        return channels.channel(channelId(id)).orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));
+    }
+
+    public LatestPage channelVideos(String id, int first, String after) {
+        UUID channel = channel(id).id();
+        PageArgs.CursorPage page = page(first, after);
+        String list = "channel:" + channel;
+        After from = page.after() == null ? null : after(page.after(), list);
+        return build((a, limit) -> store.ofChannels(List.of(channel), a, limit), from, page, list);
+    }
+
+    /** My subscriptions' cards: at most 100 ids (else FIELD_INVALID ids), in the order asked, others left out. */
+    public List<ChannelRow> channels(List<String> ids) {
+        if (ids.size() > IDS_MAX) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "ids");
+        }
+        return channels.byIds(uuids(ids));
+    }
+
+    private void searched(String kind) {
+        meters.counter(SEARCH_METRIC, "kind", kind).increment();
+    }
+
+    private static UUID channelId(String id) {
+        try {
+            return UUID.fromString(id == null ? "" : id.strip());
+        } catch (IllegalArgumentException e) {
+            throw new SpartaException(ErrorCode.NOT_FOUND);   // no id is no channel (D171 a)
+        }
+    }
+
+    private static List<UUID> uuids(List<String> ids) {
+        List<UUID> wanted = new ArrayList<>();
+        for (String id : ids) {
+            try {
+                wanted.add(UUID.fromString(id.strip()));
+            } catch (IllegalArgumentException e) {
+                // not an id: left out like a missing one
+            }
+        }
+        return wanted;
     }
 
     public LatestPage latest(int first, String after) {
@@ -134,15 +229,7 @@ public class HomeService implements AutoCloseable {
         if (ids.size() > IDS_MAX) {
             throw new SpartaException(ErrorCode.FIELD_INVALID, "ids");
         }
-        List<UUID> wanted = new ArrayList<>();
-        for (String id : ids) {
-            try {
-                wanted.add(UUID.fromString(id.strip()));
-            } catch (IllegalArgumentException e) {
-                // not an id: left out like a missing video
-            }
-        }
-        return store.cards(wanted);
+        return store.cards(uuids(ids));
     }
 
     /** After the copy's commit: the cached first page shows the channel's old name no longer. */

@@ -19,7 +19,8 @@ import org.springframework.stereotype.Repository;
 /**
  * The cards of home (VID-13, FR-HF-01, FR-HF-06): AVAILABLE videos only, with the channel's name from Video's copy.
  * Latest is newest published first, then the id, on videos_latest_idx; a later page starts after the last card.
- * The subscribed channels' videos are the same order, on videos_channel_idx (VID-14).
+ * The subscribed channels' videos are the same order, on videos_channel_idx (VID-14), and so are a channel's page and
+ * the search results (VID-15).
  */
 @Repository
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -33,6 +34,10 @@ public class FeedStore {
     /** Where a later page starts: after this card. */
     public record After(Instant publishedAt, UUID id) {
     }
+
+    /** A shown vendor: a removed or not yet active one is in no search, channel page or channel list (D170 a). */
+    static final String SHOWN = "('ACTIVE', 'SUSPENDED')";
+    private static final String NEWEST = " ORDER BY v.published_at DESC, v.id DESC LIMIT ?";
 
     private static final String CARD = "SELECT v.id, v.title, v.thumbnail_key, v.vendor_id,"
             + " coalesce(c.channel_name, '') AS channel_name, coalesce(v.duration_s, 0) AS duration_s, v.view_count,"
@@ -60,12 +65,44 @@ public class FeedStore {
             return List.of();
         }
         String channels = array(vendorIds);
-        String order = " ORDER BY v.published_at DESC, v.id DESC LIMIT ?";
+        String order = NEWEST;
         if (after == null) {
             return sql.query(CARD + " AND v.vendor_id = ANY (?::uuid[])" + order, FeedStore::card, channels, limit);
         }
         return sql.query(CARD + " AND v.vendor_id = ANY (?::uuid[]) AND (v.published_at, v.id) < (?, ?)" + order,
                 FeedStore::card, channels, after.publishedAt().atOffset(ZoneOffset.UTC), after.id(), limit);
+    }
+
+    /**
+     * Search results (D169 a): videos whose title contains {@code like}, and videos of shown channels whose name
+     * contains it, as two indexed parts (the trigram indexes), then newest first after {@code after}.
+     *
+     * @param like the lower-case text, escaped ({@link #like}), within %…%
+     */
+    public List<Card> search(String like, After after, int limit) {
+        String matches = "SELECT m.id FROM (SELECT t.id FROM videos t WHERE t.status = 'AVAILABLE'"
+                + " AND lower(t.title) LIKE ? UNION SELECT n.id FROM videos n JOIN vendor_copy nc"
+                + " ON nc.vendor_id = n.vendor_id WHERE n.status = 'AVAILABLE' AND nc.status IN " + SHOWN
+                + " AND lower(nc.channel_name) LIKE ?) m";
+        String shown = CARD + " AND c.status IN " + SHOWN + " AND v.id IN (" + matches + ")";
+        if (after == null) {
+            return sql.query(shown + NEWEST, FeedStore::card, like, like, limit);
+        }
+        return sql.query(shown + " AND (v.published_at, v.id) < (?, ?)" + NEWEST, FeedStore::card, like, like,
+                after.publishedAt().atOffset(ZoneOffset.UTC), after.id(), limit);
+    }
+
+    /** Up to {@code max} distinct titles of shown AVAILABLE videos containing {@code like}, closest to {@code text} first. */
+    public List<String> suggestions(String like, String text, int max) {
+        return sql.queryForList("SELECT title FROM (SELECT v.title, max(similarity(lower(v.title), ?)) AS closeness"
+                + " FROM videos v JOIN vendor_copy c ON c.vendor_id = v.vendor_id WHERE v.status = 'AVAILABLE'"
+                + " AND c.status IN " + SHOWN + " AND lower(v.title) LIKE ? GROUP BY v.title) s"
+                + " ORDER BY closeness DESC, title LIMIT ?", String.class, text, like, max);
+    }
+
+    /** {@code text} for LIKE: %, _ and \ match only themselves, within %…%. */
+    public static String like(String text) {
+        return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     /** The AVAILABLE cards of {@code ids}, in the order asked; a missing or other id is left out. */

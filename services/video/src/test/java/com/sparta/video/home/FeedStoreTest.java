@@ -128,6 +128,70 @@ class FeedStoreTest {
         assertThat(store.cards(List.of())).isEmpty();
     }
 
+    static UUID titled(UUID vendor, String title, Instant published) {
+        UUID id = video(vendor, "AVAILABLE", published);
+        sql.update("UPDATE videos SET title = ?, version = version + 1 WHERE id = ?", title, id);
+        return id;
+    }
+
+    static void status(UUID vendor, String status) {
+        sql.update("UPDATE vendor_copy SET status = ?, status_version = status_version + 1 WHERE vendor_id = ?", status,
+                vendor);
+    }
+
+    @Test
+    void likeEscapesItsWildcards() {
+        assertThat(FeedStore.like("java")).isEqualTo("%java%");
+        assertThat(FeedStore.like("100%")).isEqualTo("%100\\%%");
+        assertThat(FeedStore.like("a_b")).isEqualTo("%a\\_b%");
+        assertThat(FeedStore.like("c:\\x")).isEqualTo("%c:\\\\x%");
+    }
+
+    @Test
+    void searchFindsTitlesAndChannels_newestFirst_shownVendorsOnly() {
+        UUID hub = vendor("Java Hub");
+        UUID cooks = vendor("Cooks");
+        UUID gone = vendor("Java Gone");
+        status(gone, "DELETED");
+        UUID suspended = vendor("Java Paused");
+        status(suspended, "SUSPENDED");
+        UUID byTitle = titled(cooks, "Coffee and JAVA", T0.plusSeconds(3));
+        UUID byChannel = titled(hub, "Spring tips", T0.plusSeconds(2));
+        UUID ofSuspended = titled(suspended, "Pause", T0.plusSeconds(1));
+        titled(cooks, "Pasta", T0.plusSeconds(4));
+        titled(gone, "Java of a removed vendor", T0.plusSeconds(5));
+        UUID preparing = video(hub, "PREPARING", null);
+
+        assertThat(store.search(FeedStore.like("java"), null, 12)).extracting(Card::id)
+                .containsExactly(byTitle, byChannel, ofSuspended).doesNotContain(preparing);
+        List<Card> first = store.search(FeedStore.like("java"), null, 2);
+        assertThat(store.search(FeedStore.like("java"), new After(first.getLast().publishedAt(), first.getLast().id()),
+                12)).extracting(Card::id).containsExactly(ofSuspended);
+    }
+
+    @Test
+    void wildcardsMatchOnlyThemselves() {
+        UUID kim = vendor("Kim Films");
+        UUID percent = titled(kim, "100% java", T0);
+        UUID underscore = titled(kim, "java_basics", T0.plusSeconds(1));
+        titled(kim, "java basics", T0.plusSeconds(2));
+        assertThat(store.search(FeedStore.like("%"), null, 12)).extracting(Card::id).containsExactly(percent);
+        assertThat(store.search(FeedStore.like("_"), null, 12)).extracting(Card::id).containsExactly(underscore);
+    }
+
+    @Test
+    void suggestionsAreDistinctTitles_closestFirst_atMostMax() {
+        UUID kim = vendor("Kim Films");
+        titled(kim, "Java", T0);
+        titled(vendor("Other"), "Java", T0.plusSeconds(1));
+        titled(kim, "Java streams in depth", T0.plusSeconds(2));
+        titled(kim, "Learn Java", T0.plusSeconds(3));
+        titled(kim, "Python", T0.plusSeconds(4));
+        assertThat(store.suggestions(FeedStore.like("java"), "java", 10)).containsExactly("Java", "Learn Java",
+                "Java streams in depth");
+        assertThat(store.suggestions(FeedStore.like("java"), "java", 2)).hasSize(2);
+    }
+
     @Test
     void aVendorWithoutACopyYetHasAnEmptyChannelName() {
         UUID video = video(UUID.randomUUID(), UUID.randomUUID(), "AVAILABLE", T0);

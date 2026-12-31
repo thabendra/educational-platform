@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 class ListSettingsTest {
 
     static ListSettings defaults() {
-        return new ListSettings(new ListSettings.MyVideos(20), new ListSettings.Search(10),
+        return new ListSettings(new ListSettings.MyVideos(20), new ListSettings.Search(10, 3),
                 new ListSettings.Media("https://media.sparta.example"));
     }
 
@@ -29,8 +29,9 @@ class ListSettingsTest {
         assertThatThrownBy(() -> new ListSettings.MyVideos(0)).hasMessageContaining("page-size must be 1 to 100");
         assertThatThrownBy(() -> new ListSettings.MyVideos(101)).hasMessageContaining("page-size");
         assertThatThrownBy(() -> new ListSettings.MyVideos(null)).hasMessageContaining("page-size");
-        assertThatThrownBy(() -> new ListSettings.Search(0)).hasMessageContaining("suggestions-max");
-        assertThatThrownBy(() -> new ListSettings(null, new ListSettings.Search(1), null))
+        assertThatThrownBy(() -> new ListSettings.Search(0, 3)).hasMessageContaining("suggestions-max");
+        assertThatThrownBy(() -> new ListSettings.Search(10, 0)).hasMessageContaining("channels-max");
+        assertThatThrownBy(() -> new ListSettings(null, new ListSettings.Search(1, 3), null))
                 .hasMessageContaining("must be set");
         assertThat(defaults().myVideos().pageSize()).isEqualTo(20);
     }

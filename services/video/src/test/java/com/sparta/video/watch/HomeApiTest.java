@@ -63,6 +63,10 @@ class HomeApiTest extends WatchApiSupport {
     @Autowired
     com.sparta.video.home.SubscriptionFeed subscriptionFeed;
     @Autowired
+    com.sparta.video.home.ChannelStore channelStore;
+    @Autowired
+    com.sparta.video.myvideos.ListSettings listSettings;
+    @Autowired
     TransactionTemplate transactions;
 
     ManagedChannel channel;
@@ -220,7 +224,8 @@ class HomeApiTest extends WatchApiSupport {
         stopped.afterPropertiesSet();
         FeedRedis down = new FeedRedis(new StringRedisTemplate(stopped), feedSettings);
         FeedCache cache = new FeedCache(down, feedSettings, meters);
-        HomeService home = new HomeService(feedStore, cache, cursors, feedSettings, subscriptionFeed);
+        HomeService home = new HomeService(feedStore, cache, cursors, feedSettings, subscriptionFeed,
+                channelStore, listSettings, meters);
         try {
             double fallbacks = count("db", "fallback");
             LatestPage first = home.latest(0, "");
