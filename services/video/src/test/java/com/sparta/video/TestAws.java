@@ -1,6 +1,7 @@
 package com.sparta.video;
 
 import java.net.URI;
+import java.util.Map;
 
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.localstack.LocalStackContainer;
@@ -9,16 +10,25 @@ import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
 /**
  * LocalStack for Video's Spring tests: SQS with the queue Video listens on, as PLT-12 makes it on kind (its DLQ too),
- * and the settings that point Video at it. Every whole-Video test needs it: the listener refuses to start without
+ * the raw bucket (VID-02), and the settings that point Video at it. Every whole-Video test needs it: the listener refuses to start without
  * sparta.aws.account-id or its queue (VID-01).
  */
 public final class TestAws {
 
     public static final String ACCOUNT_EVENTS = "sparta-video--account-events";
+    public static final String RAW_BUCKET = "sparta-raw";
+    /** The Worker's queue: process.video (VID-04). */
+    public static final String JOBS = "sparta-jobs";
+    /** Video's topic, and a test queue subscribed to it (what Notification would get). */
+    public static final String VIDEO_EVENTS = "sparta-video-events";
+    public static final String VIDEO_EVENTS_READER = "video-test--video-events";
 
     private TestAws() {
     }
@@ -33,13 +43,44 @@ public final class TestAws {
         registry.add("spring.cloud.aws.region.static", aws::getRegion);
         registry.add("spring.cloud.aws.credentials.access-key", aws::getAccessKey);
         registry.add("spring.cloud.aws.credentials.secret-key", aws::getSecretKey);
+        registry.add("spring.cloud.aws.s3.path-style-access-enabled", () -> "true");
+        registry.add("sparta.video.s3.raw-bucket", () -> {
+            try (S3Client s3 = s3(aws)) {
+                if (s3.listBuckets().buckets().stream().noneMatch(b -> b.name().equals(RAW_BUCKET))) {
+                    s3.createBucket(b -> b.bucket(RAW_BUCKET));
+                }
+            }
+            return RAW_BUCKET;
+        });
         registry.add("sparta.aws.account-id", () -> {
             try (SqsClient sqs = sqs(aws)) {
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS + "-dlq"));
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS));
+                sqs.createQueue(q -> q.queueName(JOBS));
+                String reader = sqs.createQueue(q -> q.queueName(VIDEO_EVENTS_READER)).queueUrl();
+                String readerArn = sqs.getQueueAttributes(a -> a.queueUrl(reader)
+                        .attributeNames(QueueAttributeName.QUEUE_ARN)).attributes().get(QueueAttributeName.QUEUE_ARN);
+                try (SnsClient sns = sns(aws)) {
+                    String topic = sns.createTopic(t -> t.name(VIDEO_EVENTS)).topicArn();
+                    sns.subscribe(s -> s.topicArn(topic).protocol("sqs").endpoint(readerArn)
+                            .attributes(Map.of("RawMessageDelivery", "true")));
+                }
             }
             return "000000000000";
         });
+    }
+
+    /** A plain S3 client on LocalStack (path style: the bucket in the path, not the host name). */
+    public static S3Client s3(LocalStackContainer aws) {
+        return S3Client.builder().endpointOverride(aws.getEndpoint()).region(Region.of(aws.getRegion()))
+                .forcePathStyle(true).credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(aws.getAccessKey(), aws.getSecretKey()))).build();
+    }
+
+    public static SnsClient sns(LocalStackContainer aws) {
+        return SnsClient.builder().endpointOverride(aws.getEndpoint()).region(Region.of(aws.getRegion()))
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(aws.getAccessKey(), aws.getSecretKey()))).build();
     }
 
     public static SqsClient sqs(LocalStackContainer aws) {

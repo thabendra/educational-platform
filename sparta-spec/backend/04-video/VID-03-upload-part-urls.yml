@@ -52,7 +52,7 @@ traceability:
   use_cases: [UC-10]
   stories: [ST-01]
   journeys: [J-2]
-  decisions: ["CR-02 adaptive parts", "A-12", "§5.1 part URLs are the heartbeat"]
+  decisions: ["CR-02 adaptive parts", "A-12", "§5.1 part URLs are the heartbeat", "Built 2026-12-31: a part under part-min-bytes is accepted only as the highest part number of its request (so at most one), and no part may be larger than the whole file, since Video can't know which part the browser makes last; complete checks the sizes S3 has (D130 a); GET on an ended upload answers from the credential's state without S3: the whole file as bytesStored for COMPLETED, nothing for CANCELLED and ENDED, and a row gone without the mark answers ENDED when the video is UPLOAD_ENDED, else COMPLETED (D131 a); UploadAccess is the one check of every call after the start: the credential (credential_touch, one Redis call), then the row, Live, Ended or Gone (D132 a); part URLs sign the declared size as Content-Length (D133 a); partsStored is the list of part numbers, as the contract has it (the spec's AC-6 said a count); a header that is not 43 characters is refused without Redis; uploadCredentialIdleTtlSec is the setting (900), also in the credential's last 15 minutes; an uploadId that is not a UUID is 404 UPLOAD_NOT_FOUND"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

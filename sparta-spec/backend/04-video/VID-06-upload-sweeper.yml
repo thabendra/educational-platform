@@ -50,7 +50,7 @@ traceability:
   use_cases: [UC-10]
   stories: [ST-01]
   journeys: []
-  decisions: ["§5.1 clean-up job every minute", "§5.6 vendor suspended during an upload", "PLT-07"]
+  decisions: ["§5.1 clean-up job every minute", "§5.6 vendor suspended during an upload", "PLT-07", "Built 2026-12-31: the jobs library runs by cron, so sweeper-interval-sec must divide 60 and becomes the cron (60 → 0 * * * * *, 30 → */30 * * * * *); jobs of a minute or less get no start delay (D141 a); each upload in its own transaction first, as cancel (D137): the uploads row is deleted only while its rule still holds, so a resume, heartbeat, complete or cancel that came first wins, then UPLOADING → UPLOAD_ENDED and the event; S3 and the credential only after the commit, for the winner (D142 a); the suspension or removal signal also deletes the credential at once, and the access check refuses a marked row, so the upload stops before the sweep (D143 a); UploadEnding is the after-commit part shared with cancel: abort, thumbnail, credential ended or deleted (D144 a); batches of 100, oldest activity first, until none is left or nothing in a batch could be ended; an upload that fails is logged (upload.sweep_failed) and left to the next run; the video's new version is the event's aggregate version"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

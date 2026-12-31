@@ -752,6 +752,26 @@ settings:
       unit: attempts
       env: SPARTA_VIDEO_DELETE_MAX_ATTEMPTS
       source: FR-UP-15
+    s3.raw-bucket:
+      default: sparta-raw
+      unit: '-'
+      env: SPARTA_VIDEO_S3_RAW_BUCKET
+      source: 'PLT-02 (local); on AWS sparta-raw-<account id>, PLT-10 (VID-02)'
+    s3.timeout-ms:
+      default: 2000
+      unit: ms
+      env: SPARTA_VIDEO_S3_TIMEOUT_MS
+      source: 'VID-02 resilience: each S3 call attempt'
+    s3.max-attempts:
+      default: 2
+      unit: attempts
+      env: SPARTA_VIDEO_S3_MAX_ATTEMPTS
+      source: 'VID-02 resilience: the first try and 1 SDK retry'
+    s3.complete-timeout-ms:
+      default: 10000
+      unit: ms
+      env: SPARTA_VIDEO_S3_COMPLETE_TIMEOUT_MS
+      source: 'VID-04 resilience: each attempt of CompleteMultipartUpload (many parts)'
     raw.retention-days-after-available:
       default: 7
       unit: days

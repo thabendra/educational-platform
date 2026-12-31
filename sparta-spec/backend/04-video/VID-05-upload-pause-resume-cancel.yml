@@ -48,7 +48,7 @@ traceability:
   use_cases: [UC-10]
   stories: [ST-01]
   journeys: []
-  decisions: ["§5.1 Flow 1 diagram 2", "§8.11 lifecycle rule"]
+  decisions: ["§5.1 Flow 1 diagram 2", "§8.11 lifecycle rule", "Built 2026-12-31: cancel runs its transaction first (UPLOADING → UPLOAD_ENDED only from UPLOADING, and the row deleted), then S3: only the winner of a race cleans, so a complete that committed first keeps its thumbnail (409 INVALID_STATE) and a sweeper that was first does its own cleanup (202 ENDED) (D137 a); a manual pause sets the credential's life to manual-pause-delete-min (20 min), never past its 24 h, and resume brings it back to the idle life (D138 a); the abort alone has 3 attempts, as a plugin on that request; every other S3 call keeps video.s3.max-attempts (D139 a); a failed thumbnail delete is only logged, the upload ends anyway and VID-22 removes what is left (D140 a); pause and resume reply with the S3 ListParts state of VID-03; a completed upload: pause and resume 410 UPLOAD_ENDED, cancel 409 INVALID_STATE; cancel replies bytesStored 0 and partsStored []"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

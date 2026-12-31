@@ -10,9 +10,13 @@ dependencies {
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
     implementation(project(":libs:platform-listener"))  // Account's events on sparta-video--account-events (VID-01, PLT-05)
     implementation(project(":libs:platform-copy"))      // vendor_copy and its resync (VID-01, PLT-06)
+    implementation(project(":libs:platform-outbox"))    // process.video and video.* in the same transaction (VID-04)
+    implementation(project(":libs:contracts-grpc"))     // the services Video serves: VideoLookupService (VID-02)
     implementation(project(":libs:platform-grpc-client")) // the calls it makes, with their policies: Account's sync
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.spring.boot.starter.data.redis) // Video Redis: the upload credentials (VID-02, A-12)
+    implementation(libs.spring.cloud.aws.starter.s3)    // sparta-raw: multipart uploads and presigned URLs (VID-02)
     implementation(libs.flyway.postgresql)
     runtimeOnly(libs.postgresql)
 
@@ -22,7 +26,8 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
-    testImplementation(libs.testcontainers.localstack)  // SQS: the account events queue
+    testImplementation(libs.testcontainers.localstack)  // SQS: the account events queue; S3: sparta-raw
     testImplementation(libs.spring.cloud.aws.starter.sqs) // the tests make the queue and send to it
+    testImplementation(libs.spring.cloud.aws.starter.sns) // the video events topic, read through a test queue (VID-04)
     testImplementation(project(":libs:contracts-test"))  // EventExamples, GrpcStub (a stand-in Account)
 }

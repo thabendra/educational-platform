@@ -9,7 +9,13 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 
 - `sparta-spec/backend/04-video/VID-01-vendor-copy-listener.yml`: the service from the template, and
   `vendor_copy` with its listener, resync and signals (below).
-- VID-02 to VID-20: later.
+- `VID-02-upload-start-credential.yml`: start an upload (`POST /v1/uploads`), the `videos` and `uploads` tables,
+  the upload credential, and gRPC `HasActiveUpload` for Account (below).
+- `VID-03-upload-part-urls.yml`: the part URLs and the upload's state, and the ended credentials (below).
+- `VID-04-upload-complete.yml`: complete, `processing_jobs` and the first two outbox messages (below).
+- `VID-05-upload-pause-resume-cancel.yml`: pause, resume and cancel (below).
+- `VID-06-upload-sweeper.yml`: the sweeper and the vendor's suspension or removal (below).
+- VID-07 to VID-20: later.
 
 ## How to run it locally
 
@@ -28,11 +34,13 @@ Image: `docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=vid
 On kind: `deploy/local/scripts/deploy.sh video` (builds the image, runs the Flyway Job, then the pods).
 
 On Kubernetes (`chart/values.yaml`): its own database `video` (the migration Job runs before each deploy, with the
-migration user; the pods use `video_app`), no Redis yet, priority `sparta-standard`, and the default autoscaler
+migration user; the pods use `video_app`), its own Redis (`sparta-redis-video` on kind: the upload
+credentials, VID-02), priority `sparta-standard`, and the default autoscaler
 (2 to 4 pods at 70 % CPU; one pod locally).
 
-Smoke tests (`smoke/smoke.sh`, run by `deploy/ci/service-smoke.sh` after the deploy on kind): Video has no API yet,
-so they run on the management port (`svc/video-management`, the script's `# smoke-port: management` line): live,
+Smoke tests (`smoke/smoke.sh`, run by `deploy/ci/service-smoke.sh` after the deploy on kind): Video's only API so far
+is the upload (VID-02 to VID-06), which needs a vendor behind the gateway or an upload credential, so they still run
+on the management port (`svc/video-management`, the script's `# smoke-port: management` line): live,
 ready (the database answers and the migrations ran), `/actuator/info`, no other endpoint open there, and the vendor
 copy's resync: started (202, or 409 while the start-up run goes), then `/actuator/jobs` shows its last success,
 which needs the gRPC call to Account through the mesh.
@@ -100,3 +108,101 @@ Secrets (environment variables from the Kubernetes Secret `video-db`, never in f
 ## Owner
 
 Video (VID specs).
+
+## Start an upload (VID-02)
+
+```
+POST /v1/uploads  (gateway: X-User-Id, X-Role; Idempotency-Key required; 10 a minute per user)
+  not VENDOR → 403 · vendor_copy not ACTIVE → FORBIDDEN · rights not accepted → CONTENT_RIGHTS_NOT_ACCEPTED
+  UploadRules: title, description, file (MP4, ≤ 4 GB, an accepted height, landscape), thumbnail (JPG/PNG ≤ 2 MB)
+  ── one transaction with the idempotency record ──────────────────────────────────────────────
+  vendor lock → an upload running? UPLOAD_IN_PROGRESS → same title/description key? DUPLICATE_* {videoId, title}
+  S3 CreateMultipartUpload raw/{videoId}/source.mp4 → credential in Redis upcred:{sha256} → INSERT videos, uploads
+  presigned PUT raw/{videoId}/thumbnail.{jpg|png} (Content-Type and Content-Length signed) → 201 UploadStarted
+  not committed, for any reason after S3 → abort the S3 upload, delete the credential
+gRPC VideoLookupService/HasActiveUpload(vendorId) → active while an uploads row exists (Account: logout, password)
+```
+
+- Keys: the title and description in lower case with every space removed, counted only over UPLOADING, PREPARING,
+  AVAILABLE and DELETE_FAILED videos (`videos_title_uk`, `videos_description_uk`). The description's index is on
+  `md5(description_key)`: a 5,000-character key can be 15 KB, above a btree entry's 2.7 KB.
+- The credential: 256 random bits, sent once in the 201 (and in the stored idempotency reply). Only its SHA-256 is
+  kept, in Redis and in `uploads.credential_hash`; its idle life is 900 s, never past 24 h. Never logged, nor are the
+  presigned URLs.
+- S3 (`video.s3.*`): 2 s per attempt, 2 attempts, then 503 SERVICE_UNAVAILABLE. A failed abort is a WARN
+  (`upload.abort_failed`): the bucket's lifecycle rule ends unfinished uploads after a day. On kind S3 is LocalStack,
+  path style (`deploy/helm/values/local.yaml`).
+- Metrics: `video_upload_started_total{result=started|<error code>}`, `video_uploads_in_progress` (counted every
+  60 s). Log: `upload.started` (videoId, uploadId, vendorId, sizeBytes, height).
+- The Flyway Job (migrate-only mode) builds none of it (`MigrateOnlyTest`).
+
+## Part URLs and the upload's state (VID-03)
+
+```
+X-Upload-Token (never the JWT: an upload survives a logout)  ─▶  UploadAccess
+  Redis credential_touch   missing / another upload's / 24 h old → 401 UPLOAD_CREDENTIAL_INVALID
+                           ended (COMPLETED, CANCELLED, ENDED: 600 s, never extended) → only the result again
+                           else extended to 900 s (part URLs, resume), never past 24 h
+  uploads row              there → running · gone, video UPLOAD_ENDED → ended · gone, other → completed
+POST /v1/uploads/{id}/part-urls  {parts: 1..4 of {partNumber, sizeBytes}}
+  ended → 410 UPLOAD_ENDED · gone → 404 · paused by hand → 409 UPLOAD_NOT_ACTIVE
+  rules: numbers 1..10000, none twice; 5..50 MiB, at most the file; one smaller part, as the request's highest
+  presigned UploadPart per part (Content-Length signed, 900 s) · last_activity_at = now (the 10-minute heartbeat)
+GET /v1/uploads/{id}   running: S3 ListParts → UPLOADING | PAUSED, bytesStored, partsStored [numbers], autoDeleteAt
+                       ended: COMPLETED (bytesStored = the file) | CANCELLED | ENDED, without S3
+```
+
+- `credential_end` (Lua) marks a credential ended; complete (VID-04), cancel (VID-05) and the sweeper (VID-06) call
+  it. The first end stays.
+- Metric: `video_part_urls_total` (URLs handed out). The URLs and the credential are never logged.
+
+## Complete (VID-04)
+
+```
+POST /v1/uploads/{id}/complete   X-Upload-Token, {parts: [{partNumber, etag, sizeBytes}, …]}
+  credential ended COMPLETED, or row gone after a crash → 202 again (no S3, no second job)
+  ended CANCELLED / ENDED → 410 · paused → 409 · shape → 400 FIELD_INVALID
+  S3 ListParts vs the list: 1..n, same ETag and size, all but the last ≥ 5 MiB, sum = file size
+     → else 400 PARTS_MISMATCH {details.part: the one to send again}
+  S3 CompleteMultipartUpload (10 s per attempt)   ── no such upload but source.mp4 has the size → skip (D135)
+  one transaction: videos UPLOADING → PREPARING (only from UPLOADING, else 410) · delete uploads row
+                   processing_jobs attempt 1 QUEUED · outbox process.video → queue sparta-jobs (the Worker)
+                                                    · outbox video.upload_completed → topic sparta-video-events
+  after commit: credential_end COMPLETED (10 min) → 202 {videoId, status: PREPARING}
+```
+
+- The relay sends the outbox rows later (`platform-outbox`, PLT-04): the vendor never waits for SQS or SNS. The outbox
+  also brings its two nightly purge jobs.
+- Metric: `video_upload_completed_total{result}` (completed, repeated, or the refusal's code). Log: `upload.completed`
+  with videoId, uploadId, parts, requestId.
+
+## Pause, resume and cancel (VID-05)
+
+```
+POST …/pause    paused once (a repeat keeps paused_at); the credential lives 20 min → 200 UploadState PAUSED
+POST …/resume   no pause, activity now; the credential back to 15 min → 200 UPLOADING, partsStored from ListParts
+                (also after a network loss: the browser never called pause)
+DELETE …        one transaction: videos UPLOADING → UPLOAD_ENDED (only from UPLOADING) + delete the uploads row
+                then S3 abort (3 attempts) + the raw thumbnail (failures logged only) + credential ended CANCELLED
+                → 202 CANCELLED · sweeper first → 202 ENDED · complete first → 409 INVALID_STATE (nothing deleted)
+after the end   pause / resume → 410 UPLOAD_ENDED · cancel again → the same 202
+```
+
+- No notification. Metric: `video_upload_ended_total{reason=cancel}`. Log: `upload.cancelled`.
+
+## The upload sweeper (VID-06)
+
+```
+job video.upload-sweeper   cron from video.upload.sweeper-interval-sec (60 → 0 * * * * *), one pod, no start delay
+  uploads to end (oldest first, 100 a batch):
+    manual pause > 20 min   → MANUAL_PAUSE_20_MIN   ┐ outbox video.upload_auto_deleted (Notification, list only)
+    silent > 10 min         → NETWORK_10_MIN        ┘ credential ended ENDED (the browser hears 410)
+    end_reason set          → vendor suspended / removed: no event, credential deleted
+  each: one transaction (row deleted only while its rule still holds, then UPLOADING → UPLOAD_ENDED, the event)
+        then UploadEnding (shared with cancel): S3 abort (3 attempts), raw thumbnail, the credential
+account.suspended / account.removed (VID-01's signals, the event's transaction)
+  → uploads.end_reason, credential deleted at once; the access check refuses the row; the next sweep ends it
+```
+
+- Metric: `video_upload_ended_total{reason=manual_pause|network|vendor_suspended|vendor_removed}`. Log: `upload.swept`.
+- A resume or heartbeat that arrives just after the sweeper read the row wins: the delete checks the rule again.
