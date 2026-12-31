@@ -34,11 +34,18 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.sparta.contracts.common.v1.IdRequest;
+import com.sparta.contracts.video.v1.HasActiveUploadResponse;
+import com.sparta.contracts.video.v1.VideoLookupServiceGrpc;
 import com.sparta.platform.testing.ErrorSchema;
 import com.sparta.video.TestAccount;
 import com.sparta.video.TestAws;
 import com.sparta.video.TestRedis;
 
+import io.grpc.ManagedChannel;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.inprocess.InProcessChannelBuilder;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.restassured.response.Response;
 
@@ -48,12 +55,15 @@ import software.amazon.awssdk.services.s3.S3Client;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.flyway.enabled=true", // stands in for the migration Job
         "spring.grpc.server.port=0",
+        "spring.grpc.server.inprocess.name=" + UploadApiTest.SERVER,
         "SPRING_DATASOURCE_PASSWORD=set-by-service-connection",
 })
 @Testcontainers
 @Import(TestAccount.class)
 @ExtendWith(OutputCaptureExtension.class)
 class UploadApiTest {
+
+    static final String SERVER = "video-upload-test";
 
     @Container
     @ServiceConnection
@@ -94,6 +104,9 @@ class UploadApiTest {
 
     @Autowired
     MeterRegistry meters;
+
+    @Autowired
+    UploadGauge gauge;
 
     static Map<String, Object> form(String title, String description) {
         return Map.of("title", title, "description", description,
@@ -275,6 +288,39 @@ class UploadApiTest {
         assertThat(again).isEqualTo(first);
         assertThat(count("videos", vendor)).isEqualTo(1);
         refused(start(vendor, "VENDOR", "not-a-uuid", form("x", "x")), 400, "FIELD_INVALID");
+    }
+
+    @Test
+    void ac5_hasActiveUploadTellsAccount() {
+        UUID vendor = vendor("ACTIVE", true);
+        ManagedChannel channel = InProcessChannelBuilder.forName(SERVER).build();
+        try {
+            var lookup = VideoLookupServiceGrpc.newBlockingStub(channel);
+            IdRequest asked = IdRequest.newBuilder().setId(vendor.toString()).build();
+            assertThat(lookup.hasActiveUpload(asked)).isEqualTo(HasActiveUploadResponse.newBuilder()
+                    .setActive(false).build());
+
+            String uploadId = start(vendor, form("Running", "running")).then().statusCode(201).extract()
+                    .path("uploadId");
+            HasActiveUploadResponse running = lookup.hasActiveUpload(asked);
+            assertThat(running.getActive()).isTrue();
+            assertThat(running.getUploadId()).isEqualTo(uploadId);
+
+            assertThat(org.assertj.core.api.Assertions.catchThrowableOfType(StatusRuntimeException.class,
+                    () -> lookup.hasActiveUpload(IdRequest.newBuilder().setId("nope").build())).getStatus()
+                    .getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+        } finally {
+            channel.shutdownNow();
+        }
+    }
+
+    @Test
+    void theGaugeCountsTheRunningUploads() {
+        start(vendor("ACTIVE", true), form("Counted", "counted")).then().statusCode(201);
+        gauge.count();
+        long rows = sql.queryForObject("SELECT count(*) FROM uploads", Long.class);
+        assertThat(gauge.value()).isEqualTo(rows).isPositive();
+        assertThat(meters.get("video.uploads.in_progress").gauge().value()).isEqualTo(rows);
     }
 
     @Test

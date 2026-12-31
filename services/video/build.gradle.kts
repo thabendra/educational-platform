@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
     implementation(project(":libs:platform-listener"))  // Account's events on sparta-video--account-events (VID-01, PLT-05)
     implementation(project(":libs:platform-copy"))      // vendor_copy and its resync (VID-01, PLT-06)
+    implementation(project(":libs:contracts-grpc"))     // the services Video serves: VideoLookupService (VID-02)
     implementation(project(":libs:platform-grpc-client")) // the calls it makes, with their policies: Account's sync
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)

@@ -9,7 +9,9 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 
 - `sparta-spec/backend/04-video/VID-01-vendor-copy-listener.yml`: the service from the template, and
   `vendor_copy` with its listener, resync and signals (below).
-- VID-02 to VID-20: later.
+- `VID-02-upload-start-credential.yml`: start an upload (`POST /v1/uploads`), the `videos` and `uploads` tables,
+  the upload credential, and gRPC `HasActiveUpload` for Account (below).
+- VID-03 to VID-20: later.
 
 ## How to run it locally
 
@@ -101,3 +103,30 @@ Secrets (environment variables from the Kubernetes Secret `video-db`, never in f
 ## Owner
 
 Video (VID specs).
+
+## Start an upload (VID-02)
+
+```
+POST /v1/uploads  (gateway: X-User-Id, X-Role; Idempotency-Key required; 10 a minute per user)
+  not VENDOR → 403 · vendor_copy not ACTIVE → FORBIDDEN · rights not accepted → CONTENT_RIGHTS_NOT_ACCEPTED
+  UploadRules: title, description, file (MP4, ≤ 4 GB, an accepted height, landscape), thumbnail (JPG/PNG ≤ 2 MB)
+  ── one transaction with the idempotency record ──────────────────────────────────────────────
+  vendor lock → an upload running? UPLOAD_IN_PROGRESS → same title/description key? DUPLICATE_* {videoId, title}
+  S3 CreateMultipartUpload raw/{videoId}/source.mp4 → credential in Redis upcred:{sha256} → INSERT videos, uploads
+  presigned PUT raw/{videoId}/thumbnail.{jpg|png} (Content-Type and Content-Length signed) → 201 UploadStarted
+  not committed, for any reason after S3 → abort the S3 upload, delete the credential
+gRPC VideoLookupService/HasActiveUpload(vendorId) → active while an uploads row exists (Account: logout, password)
+```
+
+- Keys: the title and description in lower case with every space removed, counted only over UPLOADING, PREPARING,
+  AVAILABLE and DELETE_FAILED videos (`videos_title_uk`, `videos_description_uk`). The description's index is on
+  `md5(description_key)`: a 5,000-character key can be 15 KB, above a btree entry's 2.7 KB.
+- The credential: 256 random bits, sent once in the 201 (and in the stored idempotency reply). Only its SHA-256 is
+  kept, in Redis and in `uploads.credential_hash`; its idle life is 900 s, never past 24 h. Never logged, nor are the
+  presigned URLs.
+- S3 (`video.s3.*`): 2 s per attempt, 2 attempts, then 503 SERVICE_UNAVAILABLE. A failed abort is a WARN
+  (`upload.abort_failed`): the bucket's lifecycle rule ends unfinished uploads after a day. On kind S3 is LocalStack,
+  path style (`deploy/helm/values/local.yaml`).
+- Metrics: `video_upload_started_total{result=started|<error code>}`, `video_uploads_in_progress` (counted every
+  60 s). Log: `upload.started` (videoId, uploadId, vendorId, sizeBytes, height).
+- The Flyway Job (migrate-only mode) builds none of it (`MigrateOnlyTest`).

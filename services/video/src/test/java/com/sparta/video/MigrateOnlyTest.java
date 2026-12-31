@@ -35,7 +35,9 @@ class MigrateOnlyTest {
         app.addListeners((ApplicationStartedEvent started) -> {   // before the migrate-only runner closes the context
             var built = started.getApplicationContext();
             appBeans.addAll(List.of(built.getBeanNamesForType(ResyncJob.class)));
-            for (String name : List.of("vendorCopyListener", "uploadRules")) {
+            for (String name : List.of("vendorCopyListener", "uploadRules", "uploadStore", "rawStorage",
+                    "uploadCredentials", "uploadService", "uploadController", "videoLookupGrpcService",
+                    "uploadGauge")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }
