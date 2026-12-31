@@ -15,7 +15,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-04-upload-complete.yml`: complete, `processing_jobs` and the first two outbox messages (below).
 - `VID-05-upload-pause-resume-cancel.yml`: pause, resume and cancel (below).
 - `VID-06-upload-sweeper.yml`: the sweeper and the vendor's suspension or removal (below).
-- VID-07 to VID-20: later.
+- `VID-07-processing-dispatch-results.yml`: the Worker's results and the videos' sync pages (below).
+- VID-08 to VID-20: later.
 
 ## How to run it locally
 
@@ -206,3 +207,21 @@ account.suspended / account.removed (VID-01's signals, the event's transaction)
 
 - Metric: `video_upload_ended_total{reason=manual_pause|network|vendor_suspended|vendor_removed}`. Log: `upload.swept`.
 - A resume or heartbeat that arrives just after the sweeper read the row wins: the delete checks the rule again.
+
+## Processing results and the sync pages (VID-07)
+
+```
+sparta-results ── processing.result (the Worker's plain payload, dedupe off; every change only from PREPARING)
+  DONE      → AVAILABLE, published_at, ladder (1080p…), duration, size, card image · job DONE
+              outbox video.published (channel name + version from vendor_copy) · after commit DEL feed:latest:p1
+  REJECTED  → REJECTED + plain reason · job FAILED · video.rejected · after commit: streams/ + thumbnails/ go
+              (the raw file stays until the vendor deletes the video)
+  FAILED    → DELETING + FAILED's words · video.rejected · after commit: raw files (by key) + streams/ + thumbnails/
+              → DELETED (tombstone), or DELETE_FAILED when S3 keeps failing
+  late DONE for DELETING / DELETED → no change, no event; its streams/ and thumbnails/ go again
+gRPC VideoSyncService/ListVideosForSync: AVAILABLE and DELETED videos in id order (page 500, at most 1000)
+```
+
+- Settings: `video.s3.media-bucket` (sparta-media). The S3 deletes have 3 attempts each.
+- Metric: `video_processing_results_total{outcome}`. Logs: `video.published`, `video.rejected`,
+  `processing.late_result`, `processing.result_ignored`.

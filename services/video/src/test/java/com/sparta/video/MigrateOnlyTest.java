@@ -40,7 +40,8 @@ class MigrateOnlyTest {
                     "uploadGauge", "uploadAccess", "partUrlService",
                     "completeService", "pauseCancelService",
                     "uploadVendorSignals", "uploadEnding", "uploadSweeper",
-                    "mediaFiles", "processingStore", "processingResultListener")) {
+                    "mediaFiles", "processingStore", "processingResultListener",
+                    "videoSyncGrpcService")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

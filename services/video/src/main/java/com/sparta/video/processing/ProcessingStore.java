@@ -87,6 +87,25 @@ public class ProcessingStore {
                 (rs, n) -> new Channel(rs.getString(1), rs.getLong(2)), vendorId).stream().findFirst();
     }
 
+    /** One video of a sync page; thumbKey and publishedAt are null for a video deleted before it was published. */
+    public record SyncRow(UUID videoId, UUID vendorId, String status, String title, String thumbKey,
+            String channelName, long channelNameVersion, Instant publishedAt, long version) {
+    }
+
+    /**
+     * A page of ListVideosForSync (VID-07, PLT-06): AVAILABLE and DELETED videos after {@code afterId}, in id order,
+     * with the channel's name and version from vendor_copy (empty and 0 when the copy has no row).
+     */
+    public List<SyncRow> syncPage(UUID afterId, int size) {
+        return sql.query("SELECT v.id, v.vendor_id, v.status, v.title, v.thumbnail_key, c.channel_name, c.name_version,"
+                + " v.published_at, v.version FROM videos v LEFT JOIN vendor_copy c ON c.vendor_id = v.vendor_id"
+                + " WHERE v.status IN ('AVAILABLE', 'DELETED') AND v.id > ? ORDER BY v.id LIMIT ?",
+                (rs, n) -> new SyncRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
+                        rs.getString(4), rs.getString(5), rs.getString(6), rs.getLong(7),
+                        rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant(), rs.getLong(9)),
+                afterId, size);
+    }
+
     private Optional<Changed> one(String statement, Object... args) {
         return sql.query(statement, (rs, n) -> new Changed(rs.getObject(1, UUID.class), rs.getString(2),
                 rs.getString(3), rs.getLong(4), rs.getTimestamp(5) == null ? null : rs.getTimestamp(5).toInstant()),

@@ -214,6 +214,85 @@ class ProcessingResultTest {
         return found;
     }
 
+    // ── AC-6: VideoSyncService/ListVideosForSync ─────────────────────────────────────────────────────────────
+
+    static final List<String> STATUSES = List.of("UPLOADING", "PREPARING", "AVAILABLE", "REJECTED", "DELETING",
+            "DELETE_FAILED", "DELETED", "UPLOAD_ENDED");
+
+    @Test
+    void ac6_theSyncPagesHoldOnlyAvailableAndDeleted_inIdOrder() {
+        UUID vendor = UUID.randomUUID();
+        sql.update("INSERT INTO vendor_copy (vendor_id, channel_name, name_version, status, status_version,"
+                + " rights_accepted, rights_version) VALUES (?, 'Sync Films', 4, 'ACTIVE', 1, true, 1)", vendor);
+        Map<UUID, String> mine = new HashMap<>();
+        List<Object[]> rows = new ArrayList<>();
+        for (int i = 0; i < 1234; i++) {
+            UUID id = UUID.randomUUID();
+            String status = STATUSES.get(i % STATUSES.size());
+            mine.put(id, status);
+            rows.add(new Object[] {id, vendor, status, "Sync " + i, "s" + id, "d" + id,
+                "AVAILABLE".equals(status) ? "thumbnails/" + id + "/1.jpg" : null});
+        }
+        sql.batchUpdate("INSERT INTO videos (id, vendor_id, status, title, description, title_key, description_key,"
+                + " file_size, width, height, thumbnail_key, published_at) VALUES (?, ?, ?, ?, 'd', ?, ?, 1, 1280, 720,"
+                + " ?, CASE WHEN ?::text IS NULL THEN NULL ELSE now() END)", rows.stream()
+                .map(r -> new Object[] {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[6]}).toList());
+
+        io.grpc.ManagedChannel channel = io.grpc.inprocess.InProcessChannelBuilder.forName("video-processing-test")
+                .build();
+        try {
+            var sync = com.sparta.contracts.video.v1.VideoSyncServiceGrpc.newBlockingStub(channel);
+            List<com.sparta.contracts.video.v1.VideoSyncItem> seen = new ArrayList<>();
+            String after = "";
+            int pages = 0;
+            do {
+                var page = sync.listVideosForSync(com.sparta.contracts.common.v1.SyncPageRequest.newBuilder()
+                        .setAfterId(after).setPageSize(100).build());
+                assertThat(page.getItemsCount()).isLessThanOrEqualTo(100);
+                seen.addAll(page.getItemsList());
+                after = page.getNextAfterId();
+                pages++;
+            } while (!after.isEmpty());
+            assertThat(pages).as("309 of mine (2 of the 8 statuses) and others' rows, 100 a page")
+                    .isGreaterThanOrEqualTo(4);
+
+            List<String> ids = seen.stream().map(com.sparta.contracts.video.v1.VideoSyncItem::getVideoId).toList();
+            assertThat(ids).as("ids ascending, as PostgreSQL orders uuid")
+                    .isSortedAccordingTo(java.util.Comparator.naturalOrder()).doesNotHaveDuplicates();   // byte order
+            var ofMine = seen.stream().filter(item -> mine.containsKey(UUID.fromString(item.getVideoId()))).toList();
+            long expected = mine.values().stream().filter(st -> st.equals("AVAILABLE") || st.equals("DELETED"))
+                    .count();
+            assertThat(ofMine).hasSize((int) expected);
+            assertThat(ofMine).allSatisfy(item -> {
+                assertThat(item.getStatus().name()).isEqualTo(mine.get(UUID.fromString(item.getVideoId())));
+                assertThat(item.getVendorId()).isEqualTo(vendor.toString());
+                assertThat(item.getChannelName()).isEqualTo("Sync Films");
+                assertThat(item.getChannelNameVersion()).isEqualTo(4);
+            });
+            var available = ofMine.stream().filter(item -> item.getStatus().name().equals("AVAILABLE")).findFirst()
+                    .orElseThrow();
+            assertThat(available.getThumbKey()).startsWith("thumbnails/");
+            assertThat(available.hasPublishedAt()).isTrue();
+            var deleted = ofMine.stream().filter(item -> item.getStatus().name().equals("DELETED")).findFirst()
+                    .orElseThrow();
+            assertThat(deleted.getThumbKey()).isEmpty();
+            assertThat(deleted.hasPublishedAt()).isFalse();
+
+            var whole = sync.listVideosForSync(com.sparta.contracts.common.v1.SyncPageRequest.getDefaultInstance());
+            assertThat(whole.getItemsCount()).as("unset: 500").isLessThanOrEqualTo(500);
+            assertThat(org.assertj.core.api.Assertions.catchThrowableOfType(io.grpc.StatusRuntimeException.class,
+                    () -> sync.listVideosForSync(com.sparta.contracts.common.v1.SyncPageRequest.newBuilder()
+                            .setAfterId("nope").build())).getStatus().getCode())
+                    .isEqualTo(io.grpc.Status.Code.INVALID_ARGUMENT);
+        } finally {
+            channel.shutdownNow();
+        }
+        assertThat(VideoSyncGrpcService.pageSize(0)).isEqualTo(500);
+        assertThat(VideoSyncGrpcService.pageSize(-3)).isEqualTo(500);
+        assertThat(VideoSyncGrpcService.pageSize(5000)).isEqualTo(1000);
+        assertThat(VideoSyncGrpcService.pageSize(7)).isEqualTo(7);
+    }
+
     @Test
     void ac1_ac2_doneTwice_publishesOnce() {
         Waiting video = waiting("PREPARING");
