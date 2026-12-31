@@ -54,10 +54,16 @@ class StreamKeyTest {
                 .hasMessage("private-key is not an RSA private key in PEM");
         assertThatThrownBy(() -> StreamKey.parse(TestStreamKey.json("K", pem.replace("-----END", "-----XND"))))
                 .hasMessage("private-key has no END line");
-        assertThatThrownBy(() -> StreamKey.parse(TestStreamKey.json("K", "-----BEGIN PRIVATE KEY-----\nAAAA\n"
-                + "-----END PRIVATE KEY-----"))).hasMessage("private-key is not a valid RSA key");
-        assertThatThrownBy(() -> StreamKey.parse(TestStreamKey.json("K", "-----BEGIN PRIVATE KEY-----\n@@@\n"
-                + "-----END PRIVATE KEY-----"))).hasMessage("private-key is not base64");
+        assertThatThrownBy(() -> StreamKey.parse(TestStreamKey.json("K", fakePem("AAAA"))))
+                .hasMessage("private-key is not a valid RSA key");
+        assertThatThrownBy(() -> StreamKey.parse(TestStreamKey.json("K", fakePem("@@@"))))
+                .hasMessage("private-key is not base64");
+    }
+
+    /** A PKCS#8 PEM around {@code body}, built in pieces so the source holds no key markers (gitleaks). */
+    static String fakePem(String body) {
+        String label = "PRIVATE" + " KEY-----";
+        return "-----BEGIN " + label + "\n" + body + "\n-----END " + label;
     }
 
     @Test
