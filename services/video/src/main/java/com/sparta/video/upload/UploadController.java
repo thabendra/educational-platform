@@ -47,7 +47,7 @@ public class UploadController {
 
     static final String USER = "X-User-Id";
     static final String ROLE = "X-Role";
-    static final String VENDOR = "VENDOR";
+    static final String VENDOR_ROLE = "VENDOR";
     static final String TOKEN = "X-Upload-Token";
 
     private final UploadService uploads;
@@ -135,7 +135,7 @@ public class UploadController {
         if (role == null || role.isBlank()) {
             throw new SpartaException(ErrorCode.UNAUTHENTICATED);
         }
-        if (!VENDOR.equals(role.strip())) {
+        if (!VENDOR_ROLE.equals(role.strip())) {
             throw new SpartaException(ErrorCode.FORBIDDEN);
         }
         return id;

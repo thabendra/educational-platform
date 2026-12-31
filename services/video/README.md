@@ -38,8 +38,9 @@ migration user; the pods use `video_app`), its own Redis (`sparta-redis-video` o
 credentials, VID-02), priority `sparta-standard`, and the default autoscaler
 (2 to 4 pods at 70 % CPU; one pod locally).
 
-Smoke tests (`smoke/smoke.sh`, run by `deploy/ci/service-smoke.sh` after the deploy on kind): Video has no API yet,
-so they run on the management port (`svc/video-management`, the script's `# smoke-port: management` line): live,
+Smoke tests (`smoke/smoke.sh`, run by `deploy/ci/service-smoke.sh` after the deploy on kind): Video's only API so far
+is the upload (VID-02 to VID-06), which needs a vendor behind the gateway or an upload credential, so they still run
+on the management port (`svc/video-management`, the script's `# smoke-port: management` line): live,
 ready (the database answers and the migrations ran), `/actuator/info`, no other endpoint open there, and the vendor
 copy's resync: started (202, or 409 while the start-up run goes), then `/actuator/jobs` shows its last success,
 which needs the gRPC call to Account through the mesh.

@@ -153,12 +153,20 @@ class UploadApiTest extends UploadApiSupport {
 
     @Test
     void ac7_theVendorMustBeActiveWithRightsAccepted() {
-        refused(start(vendor("ACTIVE", false), form("t", "d")), 403, "CONTENT_RIGHTS_NOT_ACCEPTED");
-        refused(start(vendor("SUSPENDED", true), form("t", "d")), 403, "FORBIDDEN");
-        refused(start(vendor("INVITED", true), form("t", "d")), 403, "FORBIDDEN");
-        refused(start(UUID.randomUUID(), form("t", "d")), 403, "FORBIDDEN");   // not copied yet
-        refused(start(vendor("ACTIVE", true), "CUSTOMER", UUID.randomUUID().toString(), form("t", "d")), 403,
-                "FORBIDDEN");
+        UUID noRights = vendor("ACTIVE", false);
+        UUID suspended = vendor("SUSPENDED", true);
+        UUID invited = vendor("INVITED", true);
+        UUID notCopied = UUID.randomUUID();
+        UUID customer = vendor("ACTIVE", true);
+        refused(start(noRights, form("t", "d")), 403, "CONTENT_RIGHTS_NOT_ACCEPTED");
+        refused(start(suspended, form("t", "d")), 403, "FORBIDDEN");
+        refused(start(invited, form("t", "d")), 403, "FORBIDDEN");
+        refused(start(notCopied, form("t", "d")), 403, "FORBIDDEN");   // not copied yet
+        refused(start(customer, "CUSTOMER", UUID.randomUUID().toString(), form("t", "d")), 403, "FORBIDDEN");
+        for (UUID vendor : List.of(noRights, suspended, invited, notCopied, customer)) {
+            assertThat(count("videos", vendor)).as("a refused start makes nothing").isZero();
+            assertThat(count("uploads", vendor)).isZero();
+        }
         refused(given().port(port).contentType("application/json").header("Idempotency-Key",
                 UUID.randomUUID().toString()).body(form("t", "d")).post("/v1/uploads"), 401, "UNAUTHENTICATED");
     }
