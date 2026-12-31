@@ -26,12 +26,12 @@ public final class Callers {
     public static final String CUSTOMER = "CUSTOMER";
 
     /** The vendor the call is for (their own videos only, FR-VL-02). */
-    public static UUID vendor() {
+    public static UUID vendorId() {
         return user(VENDOR);
     }
 
     /** The customer the call is for (their own history only, VID-11). */
-    public static UUID customer() {
+    public static UUID customerId() {
         return user(CUSTOMER);
     }
 

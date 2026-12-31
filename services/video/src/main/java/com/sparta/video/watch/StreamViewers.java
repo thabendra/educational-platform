@@ -35,7 +35,7 @@ public final class StreamViewers {
 
     static final String VIEWERS = "stream_viewers";
     static final String GAUGE = "video.active.viewers";
-    static final Duration ACTIVE = Duration.ofSeconds(90);
+    static final Duration ACTIVE_WINDOW = Duration.ofSeconds(90);
     static final Duration COUNT_EVERY = Duration.ofSeconds(15);
     static final Duration MIN_LIFE = Duration.ofHours(1);
 
@@ -91,7 +91,7 @@ public final class StreamViewers {
             countedAt = now;
             try {
                 redis.opsForZSet().removeRangeByScore(VIEWERS, Double.NEGATIVE_INFINITY,
-                        now.minus(ACTIVE).toEpochMilli() - 1.0);
+                        now.minus(ACTIVE_WINDOW).toEpochMilli() - 1.0);
                 Long count = redis.opsForZSet().zCard(VIEWERS);
                 active = count == null ? 0 : count;
             } catch (RuntimeException e) {

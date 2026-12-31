@@ -94,7 +94,7 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
 
     @Override
     public void recordView(RecordViewRequest request, StreamObserver<RecordViewResponse> reply) {
-        boolean counted = views.record(Callers.customer(), request.getVideoId(), request.getPlayedSec());
+        boolean counted = views.record(Callers.customerId(), request.getVideoId(), request.getPlayedSec());
         reply.onNext(RecordViewResponse.newBuilder().setCounted(counted).build());
         reply.onCompleted();
     }
@@ -111,7 +111,7 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
 
     @Override
     public void savePosition(SavePositionRequest request, StreamObserver<SavePositionResponse> reply) {
-        history.save(Callers.customer(), request.getVideoId(), request.getPositionSec(), request.getPlayedSec(),
+        history.save(Callers.customerId(), request.getVideoId(), request.getPositionSec(), request.getPlayedSec(),
                 request.getEnded());
         reply.onNext(SavePositionResponse.newBuilder().setSaved(true).build());
         reply.onCompleted();
@@ -119,7 +119,7 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
 
     @Override
     public void listHistory(HistoryRequest request, StreamObserver<HistoryPage> reply) {
-        UUID customer = Callers.customer();
+        UUID customer = Callers.customerId();
         HistoryService.Page page = history.list(customer, request.getSearch(), request.getContinueWatching(),
                 request.getPage().getFirst(), request.getPage().getAfter());
         HistoryPage.Builder answer = HistoryPage.newBuilder().setPageInfo(PageInfo.newBuilder()
@@ -131,14 +131,14 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
 
     @Override
     public void removeHistoryEntry(IdRequest request, StreamObserver<RemovedCount> reply) {
-        int removed = history.remove(Callers.customer(), request.getId());
+        int removed = history.remove(Callers.customerId(), request.getId());
         reply.onNext(RemovedCount.newBuilder().setRemoved(removed).build());
         reply.onCompleted();
     }
 
     @Override
     public void clearHistory(Empty request, StreamObserver<RemovedCount> reply) {
-        int removed = history.clear(Callers.customer());
+        int removed = history.clear(Callers.customerId());
         reply.onNext(RemovedCount.newBuilder().setRemoved(removed).build());
         reply.onCompleted();
     }
@@ -189,7 +189,7 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
 
     @Override
     public void listMyVideos(MyVideosRequest request, StreamObserver<MyVideoPage> reply) {
-        UUID vendor = Callers.vendor();
+        UUID vendor = Callers.vendorId();
         String search = text(request.getSearch(), "search");
         OffsetPageRequest asked = request.getPage();
         int page = page(asked.getPage());
@@ -206,7 +206,7 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
 
     @Override
     public void myVideoSuggestions(TextRequest request, StreamObserver<SuggestionsResponse> reply) {
-        UUID vendor = Callers.vendor();
+        UUID vendor = Callers.vendorId();
         String text = text(request.getText(), "text");
         SuggestionsResponse.Builder answer = SuggestionsResponse.newBuilder();
         if (text != null) {
