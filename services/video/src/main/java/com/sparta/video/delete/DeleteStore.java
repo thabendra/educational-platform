@@ -8,12 +8,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * The SQL of a delete request (VID-16, §5.7 Flow 7): the video hidden by one conditional update, so of two requests
- * at once only one passes (BR-DL-02), and its delete_jobs row.
+ * The SQL of a delete (VID-16, §5.7 Flow 7, §8.8): the request hides the video by one conditional update, so of two
+ * requests at once only one passes (BR-DL-02), and adds its delete_jobs row; the job video.delete-jobs claims the due
+ * rows one by one (FOR UPDATE SKIP LOCKED, so a paused pod coming back skips a row another run holds), then ends each
+ * as DELETED or tries it again later.
  */
 @Repository
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class DeleteStore {
+
+    /** A due clean-up: its video and the tries it has had. */
+    public record Job(UUID videoId, int attempts) {
+    }
 
     /** The hidden video as the event needs it. */
     public record Hidden(UUID videoId, UUID vendorId, String title, long version) {
@@ -44,5 +50,43 @@ public class DeleteStore {
     /** The clean-up to do, due now. */
     public void addJob(UUID videoId) {
         sql.update("INSERT INTO delete_jobs (video_id, attempts, next_try_at) VALUES (?, 0, now())", videoId);
+    }
+
+    /** The oldest due row, locked until the transaction ends; empty when none is due or the others are held. */
+    public Optional<Job> claimDue() {
+        return sql.query("SELECT video_id, attempts FROM delete_jobs WHERE next_try_at <= now()"
+                + " ORDER BY next_try_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+                (rs, n) -> new Job(rs.getObject("video_id", UUID.class), rs.getInt("attempts"))).stream().findFirst();
+    }
+
+    /**
+     * The files are gone: the video's history and view rows deleted (FR-HI-07, NFR-DI-08), the video the tombstone
+     * DELETED (FR-DL-14) and the row removed.
+     */
+    public void finish(UUID videoId) {
+        sql.update("DELETE FROM watch_history WHERE video_id = ?", videoId);
+        sql.update("DELETE FROM views WHERE video_id = ?", videoId);
+        sql.update("UPDATE videos SET status = 'DELETED', version = version + 1 WHERE id = ? AND status = 'DELETING'",
+                videoId);
+        sql.update("DELETE FROM delete_jobs WHERE video_id = ?", videoId);
+    }
+
+    /** A failed try: counted, the next one after {@code waitSec}, and what failed (an error code, never a reason). */
+    public void retry(UUID videoId, int attempts, int waitSec, String error) {
+        sql.update("UPDATE delete_jobs SET attempts = ?, next_try_at = now() + make_interval(secs => ?), last_error = ?"
+                + " WHERE video_id = ?", attempts, waitSec, error, videoId);
+    }
+
+    /** The last try failed: DELETE_FAILED, still hidden; delete-again (VID-17) adds a new row. */
+    public void fail(UUID videoId) {
+        sql.update("UPDATE videos SET status = 'DELETE_FAILED', version = version + 1 WHERE id = ?"
+                + " AND status = 'DELETING'", videoId);
+        sql.update("DELETE FROM delete_jobs WHERE video_id = ?", videoId);
+    }
+
+    /** The rows still to do, for video_delete_jobs_pending. */
+    public long pending() {
+        Long n = sql.queryForObject("SELECT count(*) FROM delete_jobs", Long.class);
+        return n == null ? 0 : n;
     }
 }

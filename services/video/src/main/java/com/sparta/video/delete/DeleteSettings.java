@@ -16,6 +16,7 @@ public record DeleteSettings(Delete delete) {
 
     /** delete_jobs_attempts_ck allows 0 to 3. */
     static final int MAX_ATTEMPTS = 3;
+    static final int MINUTE_SEC = 60;
 
     public DeleteSettings {
         if (delete == null) {
@@ -28,8 +29,10 @@ public record DeleteSettings(Delete delete) {
             if (maxAttempts == null || maxAttempts < 1 || maxAttempts > MAX_ATTEMPTS) {
                 throw new IllegalArgumentException("sparta.video.delete.max-attempts must be 1 to " + MAX_ATTEMPTS);
             }
-            if (jobIntervalSec == null || jobIntervalSec < 1) {
-                throw new IllegalArgumentException("sparta.video.delete.job-interval-sec must be at least 1");
+            if (jobIntervalSec == null || jobIntervalSec < 1 || MINUTE_SEC % jobIntervalSec != 0) {
+                // The jobs library runs by cron (PLT-07): only an interval that divides a minute is a fixed rate.
+                throw new IllegalArgumentException("sparta.video.delete.job-interval-sec must divide 60 (1, 2, 3, 4,"
+                        + " 5, 6, 10, 12, 15, 20, 30 or 60), not " + jobIntervalSec);
             }
             if (retryBackoffSec == null || retryBackoffSec.size() < maxAttempts - 1
                     || retryBackoffSec.stream().anyMatch(s -> s == null || s < 1)) {
@@ -37,6 +40,11 @@ public record DeleteSettings(Delete delete) {
                         + " each try after the first (" + (maxAttempts - 1) + ")");
             }
             retryBackoffSec = List.copyOf(retryBackoffSec);
+        }
+
+        /** The job's cron: 10 → at :00, :10, … each minute; 60 → each minute at :00. */
+        public String jobCron() {
+            return jobIntervalSec == MINUTE_SEC ? "0 * * * * *" : "*/" + jobIntervalSec + " * * * * *";
         }
 
         /** The wait after failed try {@code attempt} (1 = the first). */

@@ -49,7 +49,8 @@ class MigrateOnlyTest {
                     "viewStore", "viewService",
                     "feedStore", "feedRedis", "feedCache", "homeService",
                     "subscriptionFeed", "channelStore",
-                    "deleteStore", "deleteService", "deleteController")) {
+                    "deleteStore", "deleteService", "deleteController", "deleteJob",
+                    "cdnInvalidation", "deleteGauge")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

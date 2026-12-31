@@ -752,6 +752,11 @@ settings:
       unit: attempts
       env: SPARTA_VIDEO_DELETE_MAX_ATTEMPTS
       source: FR-UP-15
+    cdn.media-distribution-id:
+      default: ''
+      unit: id
+      env: SPARTA_VIDEO_CDN_MEDIA_DISTRIBUTION_ID
+      source: 'VID-16 D172 a (the media distribution, invalidated for a deleted video; empty = no CDN, as on kind)'
     s3.raw-bucket:
       default: sparta-raw
       unit: '-'

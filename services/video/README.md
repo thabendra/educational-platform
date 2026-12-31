@@ -277,6 +277,28 @@ Evictions: publish (VID-07), rename (after the copy's commit), delete (VID-16, V
 - Logs: `feed.warm_failed`, `feed.evict_failed`, `feed.redis_write_failed`, `feed.refresh_failed`,
   `feed.build_failed`, `feed.value_unreadable` (all WARN).
 
+## Deleting a video (VID-16)
+
+```
+POST /v1/videos/{videoId}/delete {reason?, reportToSuperAdmin}   VENDOR, own video, Idempotency-Key → 202 DELETING
+  one transaction: AVAILABLE | PREPARING | REJECTED → DELETING (reason, reported) + delete_jobs row + video.deleted
+  after the commit: the cached Latest page dropped
+job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE SKIP LOCKED in its own transaction)
+  raw/{id}/ files → streams/{id}/ + thumbnails/{id}/ (batches of 1,000) → CloudFront /streams/{id}/* /thumbnails/{id}/*
+  ok:   watch_history + views rows deleted, DELETED (tombstone), row removed
+  fail: attempts + 1, next try after 60 s, then 300 s; the 3rd → DELETE_FAILED (still hidden; delete-again, VID-17)
+```
+
+- Errors: another vendor's, unknown or no-UUID video NOT_FOUND; DELETING, DELETED, DELETE_FAILED, UPLOADING,
+  UPLOAD_ENDED INVALID_STATE; reported without a reason, a reason over 500, or no `reportToSuperAdmin` FIELD_INVALID.
+  A double click: one passes, the other gets INVALID_STATE; the same Idempotency-Key gets the same 202.
+- Settings: `video.delete.max-attempts` (3), `video.delete.job-interval-sec` (10, must divide 60),
+  `video.delete.retry-backoff-sec` ([60, 300]), `video.cdn.media-distribution-id` (empty = no CDN, as on kind; on
+  AWS the media distribution: still to wire into the chart with the other AWS values).
+- Metrics: `video_delete_jobs_pending` (rows in delete_jobs, counted every 60 s),
+  `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
+  The reason is never logged.
+
 ## Search and channels (VID-15)
 
 ```

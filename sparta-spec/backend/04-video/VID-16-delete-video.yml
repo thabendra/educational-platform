@@ -63,7 +63,7 @@ traceability:
   use_cases: [UC-13]
   stories: [ST-04]
   journeys: []
-  decisions: ["§5.7 Flow 7", "§8.8 delete_jobs", "BR-UP-05"]
+  decisions: ["§5.7 Flow 7", "§8.8 delete_jobs", "BR-UP-05", "Built 2026-12-31: the CloudFront invalidation uses the new setting video.cdn.media-distribution-id, empty by default (kind and the tests have no CDN: skipped); on AWS a failed invalidation is a failed try like S3, and the caller reference is the video, so a try again asks for the same invalidation; the AWS value is wired into the chart with the other AWS settings later (D172 a); each due row is claimed in its own transaction FOR UPDATE SKIP LOCKED, at most 10 a run; first the raw files by their keys (Video may not list sparta-raw, D145 a), then the media prefixes, then the invalidation; all done: the history and view rows deleted, the video DELETED and the row removed in that transaction; a failed step: attempts + 1, the next try after retry-backoff-sec[attempt], last_error an error code; the last try: DELETE_FAILED and the row removed (VID-17 adds a new one); job-interval-sec must divide 60, as the jobs run by cron (D173 a); VENDOR only, the reason trimmed, missing = empty (NULL in the row, an empty string in video.deleted), at most 500, required when reported; reportToSuperAdmin required (FIELD_INVALID reportToSuperAdmin); others' or unknown videos and an id that is no UUID NOT_FOUND; the Idempotency-Key as the contract says (@Idempotent): the same key gets the same 202, a new one INVALID_STATE (D174 a)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

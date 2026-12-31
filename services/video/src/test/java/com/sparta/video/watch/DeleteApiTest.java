@@ -37,7 +37,15 @@ class DeleteApiTest extends WatchApiSupport {
 
     @BeforeEach
     void open() {
+        holdTheLease(sql);
         channel = InProcessChannelBuilder.forName(SERVER).build();
+    }
+
+    /** The test holds the job's lease (PLT-07), so the scheduler can't take the rows these tests look at. */
+    static void holdTheLease(org.springframework.jdbc.core.JdbcTemplate sql) {
+        sql.update("INSERT INTO job_lock (name, locked_until, locked_by, locked_at) VALUES ('video.delete-jobs',"
+                + " now() + interval '1 hour', 'test', now()) ON CONFLICT (name) DO UPDATE SET locked_until ="
+                + " EXCLUDED.locked_until, locked_by = EXCLUDED.locked_by, locked_at = EXCLUDED.locked_at");
     }
 
     @AfterEach
