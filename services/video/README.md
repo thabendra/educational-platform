@@ -19,7 +19,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-08-vendor-video-list.yml`: the vendor's own list and its suggestions (below).
 - VID-09: later.
 - `VID-10-watch-stream-access.yml`: the watch page's data and the stream cookies (below).
-- VID-11 to VID-20: later.
+- `VID-11-resume-history.yml`: resume points and the History list (below).
+- VID-12 to VID-20: later.
 
 ## How to run it locally
 
@@ -250,6 +251,25 @@ Redis: stream_start:{user}:{video} (SET NX, life 2 × duration, at least 1 h) ·
 - Settings: `video.stream.cookie-ttl-sec` (60), `video.stream.renew-after-sec` (40), `video.stream.cookie-domain`.
 - Metrics: `video_stream_access_total{result}`, `video_active_viewers`. Logs: `stream.key_loaded`,
   `stream.key_refused`, `stream.start_not_recorded`. The key and the signature are never logged.
+
+## Resume points and History (VID-11)
+
+```
+GraphQL (CUSTOMER) ── gRPC VideoService
+  SavePosition      video AVAILABLE? (Caffeine, 5 s) · 0 ≤ position ≤ duration · stream_start (Redis)
+                    → one upsert on watch_history (user, video): position (none if ended), finished,
+                      played_s grows at most by the time since stream_start and the last save; last save wins
+  GetWatchVideo     resumePositionSec (within 7 days, unfinished) · playedSec (0 after 7 days)
+  ListHistory       AVAILABLE videos, newest first, 15 a page, signed cursor; search title or channel;
+                    continueWatching = a position, unfinished, within 7 days
+  RemoveHistoryEntry / ClearHistory (1,000 a batch) → {removed}; views and likes stay
+```
+
+- The cursor key: the Secret `video-cursor-key` (`sparta/video/cursor-key` on AWS), mounted as the file
+  `sparta.cursor.current-key` in `/var/run/secrets/sparta/cursor-key/`, which `application.yml` imports.
+  `deploy/local/scripts/up.sh` makes a local one. Read at start only (no rotation yet).
+- Settings: `video.watch.resume-retention-days` (7), `video.history.page-size` (15).
+- Metric: `video_position_saves_total`. Log: `stream.start_not_read`. The search text is never logged.
 
 ## The vendor's list (VID-08)
 

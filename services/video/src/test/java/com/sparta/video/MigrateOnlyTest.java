@@ -45,7 +45,7 @@ class MigrateOnlyTest {
                     "myVideosStore", "videoGrpcService",
                     "streamKey", "streamSigner",
                     "watchStore", "watchAccess", "streamViewers", "streamAccessController",
-                    "historyStore")) {
+                    "historyStore", "availableVideos", "historyService")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

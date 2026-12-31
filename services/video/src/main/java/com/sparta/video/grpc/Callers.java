@@ -23,13 +23,24 @@ public final class Callers {
     private Callers() {
     }
 
+    public static final String CUSTOMER = "CUSTOMER";
+
     /** The vendor the call is for (their own videos only, FR-VL-02). */
     public static UUID vendor() {
+        return user(VENDOR);
+    }
+
+    /** The customer the call is for (their own history only, VID-11). */
+    public static UUID customer() {
+        return user(CUSTOMER);
+    }
+
+    private static UUID user(String role) {
         CallerContext caller = CallerContext.current();
         if (!caller.hasUser() || caller.role() == null) {
             throw new SpartaException(ErrorCode.UNAUTHENTICATED);
         }
-        if (!VENDOR.equals(caller.role())) {
+        if (!role.equals(caller.role())) {
             throw new SpartaException(ErrorCode.FORBIDDEN);
         }
         return UUID.fromString(caller.userId());   // CallerContext keeps only a well-formed UUID

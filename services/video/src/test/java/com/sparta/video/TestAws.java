@@ -25,6 +25,9 @@ public final class TestAws {
     public static final String ACCOUNT_EVENTS = "sparta-video--account-events";
     public static final String RAW_BUCKET = "sparta-raw";
     public static final String MEDIA_BUCKET = "sparta-media";
+    /** A cursor key made per test run (32 random bytes, base64): no key is kept in git. */
+    public static final String CURSOR_KEY = java.util.Base64.getEncoder().encodeToString(
+            new java.security.SecureRandom().generateSeed(32));
     /** The Worker's queue: process.video (VID-04). */
     public static final String JOBS = "sparta-jobs";
     /** The Worker's answers: processing.result (VID-07). */
@@ -43,6 +46,7 @@ public final class TestAws {
     /** The settings, and the queues made before the application starts (the values are read at its start). */
     public static void settings(DynamicPropertyRegistry registry, LocalStackContainer aws) {
         registry.add("sparta.video.stream.key-file", () -> TestStreamKey.file().toString());   // VID-10
+        registry.add("sparta.cursor.current-key", () -> CURSOR_KEY);   // VID-11: the History cursors (CON-04)
         registry.add("spring.cloud.aws.endpoint", () -> aws.getEndpoint().toString());
         registry.add("spring.cloud.aws.region.static", aws::getRegion);
         registry.add("spring.cloud.aws.credentials.access-key", aws::getAccessKey);

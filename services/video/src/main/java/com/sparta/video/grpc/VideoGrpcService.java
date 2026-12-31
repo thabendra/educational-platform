@@ -8,13 +8,22 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import com.google.protobuf.Timestamp;
+import com.sparta.contracts.common.v1.Empty;
 import com.sparta.contracts.common.v1.IdRequest;
 import com.sparta.contracts.common.v1.OffsetPageInfo;
 import com.sparta.contracts.common.v1.OffsetPageRequest;
+import com.sparta.contracts.common.v1.PageInfo;
+import com.sparta.contracts.common.v1.VideoCard;
 import com.sparta.contracts.video.v1.Channel;
+import com.sparta.contracts.video.v1.HistoryEntry;
+import com.sparta.contracts.video.v1.HistoryPage;
+import com.sparta.contracts.video.v1.HistoryRequest;
 import com.sparta.contracts.video.v1.MyVideo;
 import com.sparta.contracts.video.v1.MyVideoPage;
 import com.sparta.contracts.video.v1.MyVideosRequest;
+import com.sparta.contracts.video.v1.RemovedCount;
+import com.sparta.contracts.video.v1.SavePositionRequest;
+import com.sparta.contracts.video.v1.SavePositionResponse;
 import com.sparta.contracts.video.v1.SuggestionsResponse;
 import com.sparta.contracts.video.v1.TextRequest;
 import com.sparta.contracts.video.v1.VideoServiceGrpc;
@@ -23,6 +32,9 @@ import com.sparta.contracts.video.v1.WatchVideo;
 import com.sparta.platform.core.grpc.CallerContext;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
+import com.sparta.video.history.HistoryService;
+import com.sparta.video.history.HistoryStore.Entry;
+import com.sparta.video.history.HistoryStore.Resume;
 import com.sparta.video.myvideos.ListSettings;
 import com.sparta.video.myvideos.MyVideosStore;
 import com.sparta.video.myvideos.MyVideosStore.Row;
@@ -49,6 +61,10 @@ import io.grpc.stub.StreamObserver;
  * <p>VID-10, GetWatchVideo: the rules of {@link WatchAccess} (customers any AVAILABLE video, a vendor their own, the
  * Super Admin none). uploadedAt only for the video's vendor (FR-UP-03, CR-24); resumePositionSec unset and playedSec 0
  * until VID-11; likeCount is Video's copy (GraphQL prefers Engagement's).
+ *
+ * <p>VID-11, the customer's resume points and History (CUSTOMER only, their own rows): SavePosition, ListHistory,
+ * RemoveHistoryEntry, ClearHistory; GetWatchVideo gives a customer their resumePositionSec and playedSec (a vendor
+ * none and 0).
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -59,22 +75,80 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
     private final MyVideosStore myVideos;
     private final ListSettings settings;
     private final WatchAccess watch;
+    private final HistoryService history;
 
-    public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch) {
+    public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch, HistoryService history) {
         this.myVideos = myVideos;
         this.settings = settings;
         this.watch = watch;
+        this.history = history;
     }
 
     @Override
     public void getWatchVideo(IdRequest request, StreamObserver<WatchVideo> reply) {
         CallerContext caller = CallerContext.current();
         Allowed allowed = watch.check(caller.userId(), caller.role(), request.getId());
-        reply.onNext(watchVideo(allowed, settings.media()));
+        Resume resume = Callers.CUSTOMER.equals(allowed.role())
+                ? history.resume(allowed.userId(), allowed.video().id()) : new Resume(null, 0);
+        reply.onNext(watchVideo(allowed, settings.media(), resume));
         reply.onCompleted();
     }
 
-    static WatchVideo watchVideo(Allowed allowed, ListSettings.Media media) {
+    @Override
+    public void savePosition(SavePositionRequest request, StreamObserver<SavePositionResponse> reply) {
+        history.save(Callers.customer(), request.getVideoId(), request.getPositionSec(), request.getPlayedSec(),
+                request.getEnded());
+        reply.onNext(SavePositionResponse.newBuilder().setSaved(true).build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listHistory(HistoryRequest request, StreamObserver<HistoryPage> reply) {
+        UUID customer = Callers.customer();
+        HistoryService.Page page = history.list(customer, request.getSearch(), request.getContinueWatching(),
+                request.getPage().getFirst(), request.getPage().getAfter());
+        HistoryPage.Builder answer = HistoryPage.newBuilder().setPageInfo(PageInfo.newBuilder()
+                .setEndCursor(page.endCursor()).setHasNextPage(page.hasNextPage()));
+        page.entries().forEach(entry -> answer.addItems(entry(entry, settings.media())));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void removeHistoryEntry(IdRequest request, StreamObserver<RemovedCount> reply) {
+        int removed = history.remove(Callers.customer(), request.getId());
+        reply.onNext(RemovedCount.newBuilder().setRemoved(removed).build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void clearHistory(Empty request, StreamObserver<RemovedCount> reply) {
+        int removed = history.clear(Callers.customer());
+        reply.onNext(RemovedCount.newBuilder().setRemoved(removed).build());
+        reply.onCompleted();
+    }
+
+    static HistoryEntry entry(Entry entry, ListSettings.Media media) {
+        VideoCard.Builder card = VideoCard.newBuilder()
+                .setId(entry.videoId().toString())
+                .setTitle(entry.title())
+                .setThumbnailUrl(media.url(entry.thumbnailKey()))
+                .setChannelId(entry.vendorId().toString())
+                .setChannelName(entry.channelName())
+                .setDurationSec(entry.durationSec())
+                .setViewCount(entry.viewCount());
+        if (entry.publishedAt() != null) {
+            card.setPublishedAt(timestamp(entry.publishedAt()));
+        }
+        HistoryEntry.Builder answer = HistoryEntry.newBuilder().setVideo(card)
+                .setLastWatchedAt(timestamp(entry.lastWatchedAt())).setFinished(entry.finished());
+        if (entry.resumePositionSec() != null) {
+            answer.setResumePositionSec(entry.resumePositionSec());
+        }
+        return answer.build();
+    }
+
+    static WatchVideo watchVideo(Allowed allowed, ListSettings.Media media, Resume resume) {
         WatchStore.Video video = allowed.video();
         WatchVideo.Builder answer = WatchVideo.newBuilder()
                 .setId(video.id().toString())
@@ -87,10 +161,13 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
                 .setViewCount(video.viewCount())
                 .addAllQualities(video.qualities())
                 .setLikeCount(video.likeCount())
-                .setPlayedSec(0)
+                .setPlayedSec(resume.playedSec())
                 .setThumbnailUrl(media.url(video.thumbnailKey()));
         if (allowed.own()) {
             answer.setUploadedAt(timestamp(video.uploadedAt()));
+        }
+        if (resume.positionSec() != null) {
+            answer.setResumePositionSec(resume.positionSec());
         }
         return answer.build();
     }

@@ -72,6 +72,18 @@ public final class StreamViewers {
         }
     }
 
+    /** The first access time of {@code userId} to {@code videoId}'s stream; null when there is none or Redis fails. */
+    public Instant startOf(UUID userId, UUID videoId) {
+        try {
+            String millis = redis.opsForValue().get(startKey(userId, videoId));
+            return millis == null ? null : Instant.ofEpochMilli(Long.parseLong(millis));
+        } catch (RuntimeException e) {   // Redis down, or a value that is no number: no played time counts (CR-20)
+            log.atWarn().addKeyValue("event", "stream.start_not_read").addKeyValue("videoId", videoId)
+                    .addKeyValue("error", e.getClass().getSimpleName()).log("stream.start_not_read");
+            return null;
+        }
+    }
+
     /** The viewers of the last 90 s, counted again when the last count is 15 s old; a failure keeps the last. */
     double active() {
         Instant now = clock.instant();
