@@ -12,7 +12,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-02-upload-start-credential.yml`: start an upload (`POST /v1/uploads`), the `videos` and `uploads` tables,
   the upload credential, and gRPC `HasActiveUpload` for Account (below).
 - `VID-03-upload-part-urls.yml`: the part URLs and the upload's state, and the ended credentials (below).
-- VID-04 to VID-20: later.
+- `VID-04-upload-complete.yml`: complete, `processing_jobs` and the first two outbox messages (below).
+- VID-05 to VID-20: later.
 
 ## How to run it locally
 
@@ -151,3 +152,23 @@ GET /v1/uploads/{id}   running: S3 ListParts → UPLOADING | PAUSED, bytesStored
 - `credential_end` (Lua) marks a credential ended; complete (VID-04), cancel (VID-05) and the sweeper (VID-06) call
   it. The first end stays.
 - Metric: `video_part_urls_total` (URLs handed out). The URLs and the credential are never logged.
+
+## Complete (VID-04)
+
+```
+POST /v1/uploads/{id}/complete   X-Upload-Token, {parts: [{partNumber, etag, sizeBytes}, …]}
+  credential ended COMPLETED, or row gone after a crash → 202 again (no S3, no second job)
+  ended CANCELLED / ENDED → 410 · paused → 409 · shape → 400 FIELD_INVALID
+  S3 ListParts vs the list: 1..n, same ETag and size, all but the last ≥ 5 MiB, sum = file size
+     → else 400 PARTS_MISMATCH {details.part: the one to send again}
+  S3 CompleteMultipartUpload (10 s per attempt)   ── no such upload but source.mp4 has the size → skip (D135)
+  one transaction: videos UPLOADING → PREPARING (only from UPLOADING, else 410) · delete uploads row
+                   processing_jobs attempt 1 QUEUED · outbox process.video → queue sparta-jobs (the Worker)
+                                                    · outbox video.upload_completed → topic sparta-video-events
+  after commit: credential_end COMPLETED (10 min) → 202 {videoId, status: PREPARING}
+```
+
+- The relay sends the outbox rows later (`platform-outbox`, PLT-04): the vendor never waits for SQS or SNS. The outbox
+  also brings its two nightly purge jobs.
+- Metric: `video_upload_completed_total{result}` (completed, repeated, or the refusal's code). Log: `upload.completed`
+  with videoId, uploadId, parts, requestId.

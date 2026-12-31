@@ -1,6 +1,7 @@
 package com.sparta.video;
 
 import java.net.URI;
+import java.util.Map;
 
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.localstack.LocalStackContainer;
@@ -10,7 +11,9 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.sqs.SqsClient;
+import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 
 /**
  * LocalStack for Video's Spring tests: SQS with the queue Video listens on, as PLT-12 makes it on kind (its DLQ too),
@@ -21,6 +24,11 @@ public final class TestAws {
 
     public static final String ACCOUNT_EVENTS = "sparta-video--account-events";
     public static final String RAW_BUCKET = "sparta-raw";
+    /** The Worker's queue: process.video (VID-04). */
+    public static final String JOBS = "sparta-jobs";
+    /** Video's topic, and a test queue subscribed to it (what Notification would get). */
+    public static final String VIDEO_EVENTS = "sparta-video-events";
+    public static final String VIDEO_EVENTS_READER = "video-test--video-events";
 
     private TestAws() {
     }
@@ -48,6 +56,15 @@ public final class TestAws {
             try (SqsClient sqs = sqs(aws)) {
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS + "-dlq"));
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS));
+                sqs.createQueue(q -> q.queueName(JOBS));
+                String reader = sqs.createQueue(q -> q.queueName(VIDEO_EVENTS_READER)).queueUrl();
+                String readerArn = sqs.getQueueAttributes(a -> a.queueUrl(reader)
+                        .attributeNames(QueueAttributeName.QUEUE_ARN)).attributes().get(QueueAttributeName.QUEUE_ARN);
+                try (SnsClient sns = sns(aws)) {
+                    String topic = sns.createTopic(t -> t.name(VIDEO_EVENTS)).topicArn();
+                    sns.subscribe(s -> s.topicArn(topic).protocol("sqs").endpoint(readerArn)
+                            .attributes(Map.of("RawMessageDelivery", "true")));
+                }
             }
             return "000000000000";
         });
@@ -57,6 +74,12 @@ public final class TestAws {
     public static S3Client s3(LocalStackContainer aws) {
         return S3Client.builder().endpointOverride(aws.getEndpoint()).region(Region.of(aws.getRegion()))
                 .forcePathStyle(true).credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(aws.getAccessKey(), aws.getSecretKey()))).build();
+    }
+
+    public static SnsClient sns(LocalStackContainer aws) {
+        return SnsClient.builder().endpointOverride(aws.getEndpoint()).region(Region.of(aws.getRegion()))
+                .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(aws.getAccessKey(), aws.getSecretKey()))).build();
     }
 

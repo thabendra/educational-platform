@@ -28,5 +28,6 @@ dependencies {
     testImplementation(testFixtures(project(":libs:platform-starter")))
     testImplementation(libs.testcontainers.localstack)  // SQS: the account events queue; S3: sparta-raw
     testImplementation(libs.spring.cloud.aws.starter.sqs) // the tests make the queue and send to it
+    testImplementation(libs.spring.cloud.aws.starter.sns) // the video events topic, read through a test queue (VID-04)
     testImplementation(project(":libs:contracts-test"))  // EventExamples, GrpcStub (a stand-in Account)
 }

@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.sparta.platform.conventions.Idempotent;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
+import com.sparta.video.upload.CompleteService.CompleteUploadRequest;
+import com.sparta.video.upload.CompleteService.VideoStatus;
 import com.sparta.video.upload.PartUrlService.PartUrls;
 import com.sparta.video.upload.PartUrlService.PartUrlsRequest;
 import com.sparta.video.upload.PartUrlService.UploadState;
@@ -32,6 +34,8 @@ import com.sparta.video.upload.UploadService.UploadStarted;
  *   <li>POST /v1/uploads/{uploadId}/part-urls (getPartUrls) and GET /v1/uploads/{uploadId} (getUpload), VID-03: the
  *       upload credential in X-Upload-Token, which the gateway passes untouched (A-12); 60 part-URL requests a minute
  *       per upload (GW-03). Not idempotent: safe to repeat. An uploadId that is not a UUID is 404 UPLOAD_NOT_FOUND.</li>
+ *   <li>POST /v1/uploads/{uploadId}/complete (completeUpload, VID-04): the upload credential too; no Idempotency-Key in
+ *       the contract, since the ended credential repeats the same 202 for 10 minutes (CR-24).</li>
  * </ul>
  */
 @RestController
@@ -45,10 +49,12 @@ public class UploadController {
 
     private final UploadService uploads;
     private final PartUrlService parts;
+    private final CompleteService completes;
 
-    public UploadController(UploadService uploads, PartUrlService parts) {
+    public UploadController(UploadService uploads, PartUrlService parts, CompleteService completes) {
         this.uploads = uploads;
         this.parts = parts;
+        this.completes = completes;
     }
 
     @PostMapping("/v1/uploads")
@@ -68,6 +74,14 @@ public class UploadController {
     public PartUrls getPartUrls(@RequestHeader(name = TOKEN, required = false) String credential,
             @PathVariable String uploadId, @RequestBody(required = false) PartUrlsRequest body) {
         return parts.partUrls(credential, upload(uploadId), body);
+    }
+
+    /** 202: processing starts later (the outbox sends process.video); a repeat within 10 minutes gets the same. */
+    @PostMapping("/v1/uploads/{uploadId}/complete")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public VideoStatus completeUpload(@RequestHeader(name = TOKEN, required = false) String credential,
+            @PathVariable String uploadId, @RequestBody(required = false) CompleteUploadRequest body) {
+        return completes.complete(credential, upload(uploadId), body);
     }
 
     @GetMapping("/v1/uploads/{uploadId}")
