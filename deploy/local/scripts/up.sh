@@ -237,6 +237,23 @@ cloudfront_key() {
 }
 step "video stream key" cloudfront_key
 
+# Video's cursor key (CON-04, VID-11): 32 random bytes in base64, the file sparta.cursor.current-key of the Secret
+# video-cursor-key. Made once and never overwritten, so the History cursors stay valid across reruns.
+cursor_key() {
+  k -n sparta get secret video-cursor-key >/dev/null 2>&1 && return $SKIP
+  local py=python3 file
+  is_windows && py=python
+  file="$(umask 077 && mktemp)"
+  if ! "$py" -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode(), end="")' >"$file"; then
+    rm -f "$file"; return 1
+  fi
+  k -n sparta create secret generic video-cursor-key --from-file=sparta.cursor.current-key="$(is_windows && cygpath -m "$file" || echo "$file")" >/dev/null
+  local rc=$?
+  rm -f "$file"
+  [ "$rc" = 0 ] && k -n sparta label secret video-cursor-key app.kubernetes.io/part-of=sparta >/dev/null
+}
+step "video cursor key" cursor_key
+
 # ── 9. Local registry: pods pull localhost:5001/<svc>@sha256:... from sparta-registry. ──────────
 connect_registry() {
   local node changed=0 dir=/etc/containerd/certs.d/localhost:5001

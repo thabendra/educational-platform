@@ -36,6 +36,13 @@ secretFiles:
     mountPath: /var/run/secrets/sparta/cloudfront-key
     remoteKey: sparta/video/cloudfront-key
     refreshInterval: 1m
+  # The cursor key of the History list (CON-04, VID-11): the file's name is the setting it fills
+  # (application.yml imports the folder). Read at start only; the rotation (previous key) comes later.
+  - secret: video-cursor-key
+    file: sparta.cursor.current-key
+    mountPath: /var/run/secrets/sparta/cursor-key
+    remoteKey: sparta/video/cursor-key
+    refreshInterval: 1h
 
 secrets:
   mode: local         # local (kind) or aws

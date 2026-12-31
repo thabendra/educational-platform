@@ -5,6 +5,10 @@
 spring:
   application:
     name: video
+  config:
+    # The cursor key (CON-04, VID-11 D157 a): the Secret video-cursor-key mounted as a folder whose file
+    # sparta.cursor.current-key becomes that setting. Optional: tests and migrate-only runs have no such folder.
+    import: optional:configtree:/var/run/secrets/sparta/cursor-key/
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/video}
     username: ${SPRING_DATASOURCE_USERNAME:video_app}
