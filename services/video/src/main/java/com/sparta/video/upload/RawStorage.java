@@ -1,6 +1,8 @@
 package com.sparta.video.upload;
 
 import java.time.Duration;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -43,6 +45,10 @@ public class RawStorage {
         public String toString() {
             return "PresignedPut[url=<hidden>, headers=" + headers + ", expiresInSec=" + expiresInSec + "]";
         }
+    }
+
+    /** A part S3 has stored (ListParts): its number, ETag and size. */
+    public record StoredPart(int partNumber, String etag, long sizeBytes) {
     }
 
     static final String SOURCE_TYPE = "video/mp4";
@@ -94,6 +100,38 @@ public class RawStorage {
                     .addKeyValue("error", e.getClass().getSimpleName())
                     .log("upload.abort_failed: the lifecycle rule removes the parts within 1 day");
             return false;
+        }
+    }
+
+    /**
+     * A presigned UploadPart URL for one part of the source (VID-03): this upload, this part number, and its declared
+     * size signed as Content-Length (decision D133 a), so S3 refuses a part of another size. It lives
+     * video.upload.part-url-ttl-sec. Asked again for the same number, it is a new URL; S3 keeps the last part sent.
+     */
+    public PresignedPut partPut(UUID videoId, String s3UploadId, int partNumber, long sizeBytes) {
+        try {
+            var signed = presigner.presignUploadPart(p -> p.signatureDuration(urlTtl).uploadPartRequest(r -> r
+                    .bucket(bucket).key(sourceKey(videoId)).uploadId(s3UploadId).partNumber(partNumber)
+                    .contentLength(sizeBytes)));
+            return new PresignedPut(signed.url().toString(), Map.of(), urlTtl.toSeconds());
+        } catch (SdkException e) {
+            throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
+        }
+    }
+
+    /**
+     * The parts S3 has stored for the upload, in part-number order: S3 is the source of truth (§5.1). Every page (1,000
+     * parts each, up to 10,000). An upload S3 doesn't know (aborted) is UPLOAD_NOT_FOUND.
+     */
+    public List<StoredPart> storedParts(UUID videoId, String s3UploadId) {
+        try {
+            return s3.listPartsPaginator(r -> r.bucket(bucket).key(sourceKey(videoId)).uploadId(s3UploadId)).parts()
+                    .stream().map(part -> new StoredPart(part.partNumber(), part.eTag(), part.size()))
+                    .sorted(Comparator.comparingInt(StoredPart::partNumber)).toList();
+        } catch (NoSuchUploadException e) {
+            throw new SpartaException(ErrorCode.UPLOAD_NOT_FOUND, null, null, e);
+        } catch (SdkException e) {
+            throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
         }
     }
 

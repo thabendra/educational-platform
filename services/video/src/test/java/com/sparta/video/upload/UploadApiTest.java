@@ -13,138 +13,21 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.localstack.LocalStackContainer;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.sparta.contracts.common.v1.IdRequest;
 import com.sparta.contracts.video.v1.HasActiveUploadResponse;
 import com.sparta.contracts.video.v1.VideoLookupServiceGrpc;
-import com.sparta.platform.testing.ErrorSchema;
-import com.sparta.video.TestAccount;
-import com.sparta.video.TestAws;
-import com.sparta.video.TestRedis;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.inprocess.InProcessChannelBuilder;
-import io.micrometer.core.instrument.MeterRegistry;
 import io.restassured.response.Response;
 
-import software.amazon.awssdk.services.s3.S3Client;
-
-/** POST /v1/uploads on the whole Video: PostgreSQL, LocalStack S3, Redis (VID-02, AC-1 to AC-8). */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.flyway.enabled=true", // stands in for the migration Job
-        "spring.grpc.server.port=0",
-        "spring.grpc.server.inprocess.name=" + UploadApiTest.SERVER,
-        "SPRING_DATASOURCE_PASSWORD=set-by-service-connection",
-})
-@Testcontainers
-@Import(TestAccount.class)
-@ExtendWith(OutputCaptureExtension.class)
-class UploadApiTest {
-
-    static final String SERVER = "video-upload-test";
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer db = new PostgreSQLContainer("postgres:17-alpine");
-
-    @Container
-    static LocalStackContainer aws = TestAws.create();
-
-    @Container
-    static GenericContainer<?> redisContainer = TestRedis.create();
-
-    @DynamicPropertySource
-    static void settings(DynamicPropertyRegistry registry) {
-        TestAws.settings(registry, aws);
-        TestRedis.settings(registry, redisContainer);
-    }
-
-    static S3Client s3;
-
-    @BeforeAll
-    static void s3() {
-        s3 = TestAws.s3(aws);
-    }
-
-    @AfterAll
-    static void close() {
-        s3.close();
-    }
-
-    @LocalServerPort
-    int port;
-
-    @Autowired
-    JdbcTemplate sql;
-
-    @Autowired
-    StringRedisTemplate redis;
-
-    @Autowired
-    MeterRegistry meters;
-
-    @Autowired
-    UploadGauge gauge;
-
-    static Map<String, Object> form(String title, String description) {
-        return Map.of("title", title, "description", description,
-                "file", Map.of("fileName", "intro.mp4", "contentType", "video/mp4", "sizeBytes", 734_003_200L,
-                        "width", 1280, "height", 720, "durationSec", 3540),
-                "thumbnail", Map.of("contentType", "image/jpeg", "sizeBytes", 182_340));
-    }
-
-    UUID vendor(String status, boolean rights) {
-        UUID id = UUID.randomUUID();
-        sql.update("INSERT INTO vendor_copy (vendor_id, channel_name, name_version, status, status_version,"
-                + " rights_accepted, rights_version) VALUES (?, 'Channel', 1, ?, 1, ?, 1)", id, status, rights);
-        return id;
-    }
-
-    Response start(UUID vendor, String role, String key, Object body) {
-        var request = given().port(port).contentType("application/json").header("X-User-Id", vendor.toString())
-                .header("X-Role", role).header("Idempotency-Key", key);
-        return (body == null ? request : request.body(body)).post("/v1/uploads");
-    }
-
-    Response start(UUID vendor, Object body) {
-        return start(vendor, "VENDOR", UUID.randomUUID().toString(), body);
-    }
-
-    void refused(Response reply, int status, String code) {
-        reply.then().statusCode(status).body("error.code", equalTo(code));
-        ErrorSchema.assertValid(reply.asString());
-    }
-
-    long count(String table, UUID vendor) {
-        return sql.queryForObject("SELECT count(*) FROM " + table + " WHERE vendor_id = ?", Long.class, vendor);
-    }
-
-    List<String> openUploads() {
-        return s3.listMultipartUploads(r -> r.bucket(TestAws.RAW_BUCKET)).uploads().stream()
-                .map(u -> u.uploadId()).toList();
-    }
+/** POST /v1/uploads and gRPC HasActiveUpload on the whole Video (VID-02, AC-1 to AC-8). */
+class UploadApiTest extends UploadApiSupport {
 
     @Test
     void ac1_aValidFormStartsTheUpload(CapturedOutput output) {

@@ -11,7 +11,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
   `vendor_copy` with its listener, resync and signals (below).
 - `VID-02-upload-start-credential.yml`: start an upload (`POST /v1/uploads`), the `videos` and `uploads` tables,
   the upload credential, and gRPC `HasActiveUpload` for Account (below).
-- VID-03 to VID-20: later.
+- `VID-03-upload-part-urls.yml`: the part URLs and the upload's state, and the ended credentials (below).
+- VID-04 to VID-20: later.
 
 ## How to run it locally
 
@@ -130,3 +131,23 @@ gRPC VideoLookupService/HasActiveUpload(vendorId) → active while an uploads ro
 - Metrics: `video_upload_started_total{result=started|<error code>}`, `video_uploads_in_progress` (counted every
   60 s). Log: `upload.started` (videoId, uploadId, vendorId, sizeBytes, height).
 - The Flyway Job (migrate-only mode) builds none of it (`MigrateOnlyTest`).
+
+## Part URLs and the upload's state (VID-03)
+
+```
+X-Upload-Token (never the JWT: an upload survives a logout)  ─▶  UploadAccess
+  Redis credential_touch   missing / another upload's / 24 h old → 401 UPLOAD_CREDENTIAL_INVALID
+                           ended (COMPLETED, CANCELLED, ENDED: 600 s, never extended) → only the result again
+                           else extended to 900 s (part URLs, resume), never past 24 h
+  uploads row              there → running · gone, video UPLOAD_ENDED → ended · gone, other → completed
+POST /v1/uploads/{id}/part-urls  {parts: 1..4 of {partNumber, sizeBytes}}
+  ended → 410 UPLOAD_ENDED · gone → 404 · paused by hand → 409 UPLOAD_NOT_ACTIVE
+  rules: numbers 1..10000, none twice; 5..50 MiB, at most the file; one smaller part, as the request's highest
+  presigned UploadPart per part (Content-Length signed, 900 s) · last_activity_at = now (the 10-minute heartbeat)
+GET /v1/uploads/{id}   running: S3 ListParts → UPLOADING | PAUSED, bytesStored, partsStored [numbers], autoDeleteAt
+                       ended: COMPLETED (bytesStored = the file) | CANCELLED | ENDED, without S3
+```
+
+- `credential_end` (Lua) marks a credential ended; complete (VID-04), cancel (VID-05) and the sweeper (VID-06) call
+  it. The first end stays.
+- Metric: `video_part_urls_total` (URLs handed out). The URLs and the credential are never logged.

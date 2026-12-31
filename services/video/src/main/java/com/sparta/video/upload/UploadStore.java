@@ -80,6 +80,20 @@ public class UploadStore {
                 uploadId).stream().findFirst();
     }
 
+    /**
+     * The heartbeat of a part-URL request (FR-UP-12): last_activity_at = now. False when the upload ended meanwhile
+     * (the row is gone).
+     */
+    public boolean touchActivity(UUID uploadId) {
+        return sql.update("UPDATE uploads SET last_activity_at = now(), version = version + 1 WHERE id = ?",
+                uploadId) == 1;
+    }
+
+    /** The video's declared file size, or nothing when there is no such video. */
+    public Optional<Long> fileSize(UUID videoId) {
+        return sql.queryForList("SELECT file_size FROM videos WHERE id = ?", Long.class, videoId).stream().findFirst();
+    }
+
     /** The video's status, or nothing when there is no such video. */
     public Optional<String> videoStatus(UUID videoId) {
         return sql.queryForList("SELECT status FROM videos WHERE id = ?", String.class, videoId).stream().findFirst();

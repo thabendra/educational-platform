@@ -4,6 +4,8 @@ import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -13,14 +15,24 @@ import org.springframework.web.bind.annotation.RestController;
 import com.sparta.platform.conventions.Idempotent;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
+import com.sparta.video.upload.PartUrlService.PartUrls;
+import com.sparta.video.upload.PartUrlService.PartUrlsRequest;
+import com.sparta.video.upload.PartUrlService.UploadState;
 import com.sparta.video.upload.UploadService.UploadStarted;
 
 /**
- * POST /v1/uploads (contracts/openapi/video-api.yaml#startUpload): a bearer route, so the gateway checked the access
- * token and sent X-User-Id and X-Role (GW-02), and it limits starts to 10 a minute per user (GW-03). Only a vendor
- * may start (FR-UP-01); the channel is the caller (FR-UP-04). The Idempotency-Key is required, and the reply is stored
- * in the database in the same transaction as the rows (CON-04, decision D127 a: the credential is in it, so a repeat
- * gets the same one).
+ * The upload's REST calls (contracts/openapi/video-api.yaml, tag uploads).
+ *
+ * <ul>
+ *   <li>POST /v1/uploads (startUpload, VID-02): a bearer route, so the gateway checked the access token and sent
+ *       X-User-Id and X-Role (GW-02), and it limits starts to 10 a minute per user (GW-03). Only a vendor may start
+ *       (FR-UP-01); the channel is the caller (FR-UP-04). The Idempotency-Key is required, and the reply is stored in
+ *       the database in the same transaction as the rows (CON-04, decision D127 a: the credential is in it, so a
+ *       repeat gets the same one).</li>
+ *   <li>POST /v1/uploads/{uploadId}/part-urls (getPartUrls) and GET /v1/uploads/{uploadId} (getUpload), VID-03: the
+ *       upload credential in X-Upload-Token, which the gateway passes untouched (A-12); 60 part-URL requests a minute
+ *       per upload (GW-03). Not idempotent: safe to repeat. An uploadId that is not a UUID is 404 UPLOAD_NOT_FOUND.</li>
+ * </ul>
  */
 @RestController
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -29,11 +41,14 @@ public class UploadController {
     static final String USER = "X-User-Id";
     static final String ROLE = "X-Role";
     static final String VENDOR = "VENDOR";
+    static final String TOKEN = "X-Upload-Token";
 
     private final UploadService uploads;
+    private final PartUrlService parts;
 
-    public UploadController(UploadService uploads) {
+    public UploadController(UploadService uploads, PartUrlService parts) {
         this.uploads = uploads;
+        this.parts = parts;
     }
 
     @PostMapping("/v1/uploads")
@@ -47,6 +62,26 @@ public class UploadController {
             throw new SpartaException(ErrorCode.FIELD_INVALID, "body");
         }
         return uploads.start(vendorId, body);
+    }
+
+    @PostMapping("/v1/uploads/{uploadId}/part-urls")
+    public PartUrls getPartUrls(@RequestHeader(name = TOKEN, required = false) String credential,
+            @PathVariable String uploadId, @RequestBody(required = false) PartUrlsRequest body) {
+        return parts.partUrls(credential, upload(uploadId), body);
+    }
+
+    @GetMapping("/v1/uploads/{uploadId}")
+    public UploadState getUpload(@RequestHeader(name = TOKEN, required = false) String credential,
+            @PathVariable String uploadId) {
+        return parts.state(credential, upload(uploadId));
+    }
+
+    static UUID upload(String uploadId) {
+        try {
+            return UUID.fromString(uploadId);
+        } catch (IllegalArgumentException e) {
+            throw new SpartaException(ErrorCode.UPLOAD_NOT_FOUND);
+        }
     }
 
     /** The caller's id when they are a vendor: no or a wrong user id, or no role, is 401; another role 403. */
