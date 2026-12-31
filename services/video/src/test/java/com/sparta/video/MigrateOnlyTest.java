@@ -41,7 +41,8 @@ class MigrateOnlyTest {
                     "completeService", "pauseCancelService",
                     "uploadVendorSignals", "uploadEnding", "uploadSweeper",
                     "mediaFiles", "processingStore", "processingResultListener",
-                    "videoSyncGrpcService")) {
+                    "videoSyncGrpcService",
+                    "myVideosStore", "videoGrpcService")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

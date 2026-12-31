@@ -293,6 +293,40 @@ class ProcessingResultTest {
         assertThat(VideoSyncGrpcService.pageSize(7)).isEqualTo(7);
     }
 
+    // ── VID-08: VideoService/ListMyVideos through the real gRPC server (the caller from the headers) ──────────
+
+    @Test
+    void theVendorListAnswersOnlyAVendor_fromTheHeaders() {
+        Waiting video = waiting("AVAILABLE");
+        io.grpc.ManagedChannel channel = io.grpc.inprocess.InProcessChannelBuilder.forName("video-processing-test")
+                .build();
+        try {
+            var asVendor = com.sparta.contracts.video.v1.VideoServiceGrpc.newBlockingStub(channel)
+                    .withInterceptors(io.grpc.stub.MetadataUtils.newAttachHeadersInterceptor(headers(video.vendorId(),
+                            "VENDOR")));
+            var page = asVendor.listMyVideos(com.sparta.contracts.video.v1.MyVideosRequest.getDefaultInstance());
+            assertThat(page.getItemsList()).extracting(com.sparta.contracts.video.v1.MyVideo::getId)
+                    .containsExactly(video.videoId().toString());
+            assertThat(page.getPageInfo().getPageSize()).isEqualTo(20);
+
+            var asCustomer = com.sparta.contracts.video.v1.VideoServiceGrpc.newBlockingStub(channel)
+                    .withInterceptors(io.grpc.stub.MetadataUtils.newAttachHeadersInterceptor(headers(video.vendorId(),
+                            "CUSTOMER")));
+            assertThat(org.assertj.core.api.Assertions.catchThrowableOfType(io.grpc.StatusRuntimeException.class,
+                    () -> asCustomer.listMyVideos(com.sparta.contracts.video.v1.MyVideosRequest.getDefaultInstance()))
+                    .getStatus().getCode()).isEqualTo(io.grpc.Status.Code.PERMISSION_DENIED);
+        } finally {
+            channel.shutdownNow();
+        }
+    }
+
+    static io.grpc.Metadata headers(UUID user, String role) {
+        io.grpc.Metadata headers = new io.grpc.Metadata();
+        headers.put(com.sparta.platform.core.grpc.CallerContext.USER_ID, user.toString());
+        headers.put(com.sparta.platform.core.grpc.CallerContext.USER_ROLE, role);
+        return headers;
+    }
+
     @Test
     void ac1_ac2_doneTwice_publishesOnce() {
         Waiting video = waiting("PREPARING");

@@ -16,7 +16,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-05-upload-pause-resume-cancel.yml`: pause, resume and cancel (below).
 - `VID-06-upload-sweeper.yml`: the sweeper and the vendor's suspension or removal (below).
 - `VID-07-processing-dispatch-results.yml`: the Worker's results and the videos' sync pages (below).
-- VID-08 to VID-20: later.
+- `VID-08-vendor-video-list.yml`: the vendor's own list and its suggestions (below).
+- VID-09 to VID-20: later.
 
 ## How to run it locally
 
@@ -225,3 +226,17 @@ gRPC VideoSyncService/ListVideosForSync: AVAILABLE and DELETED videos in id orde
 - Settings: `video.s3.media-bucket` (sparta-media). The S3 deletes have 3 attempts each.
 - Metric: `video_processing_results_total{outcome}`. Logs: `video.published`, `video.rejected`,
   `processing.late_result`, `processing.result_ignored`.
+
+## The vendor's list (VID-08)
+
+```
+GraphQL myVideos / myVideoSuggestions (VENDOR)  ── gRPC VideoService (x-user-id, x-user-role; VENDOR again)
+  ListMyVideos      my PREPARING, AVAILABLE, DELETE_FAILED, REJECTED videos, newest upload first
+                    [title holds the search, any capitals] · page 1.., 20 rows unless asked (1 to 100) · page info
+  MyVideoSuggestions up to 10 of my titles holding the text, closest first; blank text → none
+```
+
+- Settings: `video.my-videos.page-size` (20), `video.search.suggestions-max` (10), `video.media.base-url`
+  (the card image's address = base + `/` + `thumbnails/{id}/1.jpg`; none while PREPARING).
+- Errors: no user UNAUTHENTICATED, not a vendor FORBIDDEN; more than 100 characters, a negative page or more
+  than 100 rows FIELD_INVALID.
