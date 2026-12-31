@@ -13,6 +13,8 @@ dependencies {
     implementation(project(":libs:platform-grpc-client")) // the calls it makes, with their policies: Account's sync
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.spring.boot.starter.data.redis) // Video Redis: the upload credentials (VID-02, A-12)
+    implementation(libs.spring.cloud.aws.starter.s3)    // sparta-raw: multipart uploads and presigned URLs (VID-02)
     implementation(libs.flyway.postgresql)
     runtimeOnly(libs.postgresql)
 
@@ -22,7 +24,7 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
-    testImplementation(libs.testcontainers.localstack)  // SQS: the account events queue
+    testImplementation(libs.testcontainers.localstack)  // SQS: the account events queue; S3: sparta-raw
     testImplementation(libs.spring.cloud.aws.starter.sqs) // the tests make the queue and send to it
     testImplementation(project(":libs:contracts-test"))  // EventExamples, GrpcStub (a stand-in Account)
 }

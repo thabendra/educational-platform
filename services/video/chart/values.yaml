@@ -36,7 +36,7 @@ database:
   host: postgres
 
 redis:
-  enabled: false
+  enabled: true       # the upload credentials (VID-02, A-12)
 
 otel:
   endpoint: ""        # the collector address comes with PLT-08

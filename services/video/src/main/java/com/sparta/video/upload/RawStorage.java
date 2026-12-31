@@ -1,0 +1,112 @@
+package com.sparta.video.upload;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import com.sparta.platform.core.error.ErrorCode;
+import com.sparta.platform.core.error.SpartaException;
+
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.NoSuchUploadException;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+
+/**
+ * The raw upload in sparta-raw (VID-02, §5.1, §8.11): the browser sends the file and the thumbnail straight to S3,
+ * Video only starts and ends the multipart upload and signs the URLs. The keys:
+ *
+ * <pre>
+ *   raw/{videoId}/source.mp4                multipart, its parts through presigned UploadPart URLs (VID-03)
+ *   raw/{videoId}/thumbnail.{jpg|png}       one presigned PUT
+ * </pre>
+ *
+ * A failed or too slow S3 call is 503 SERVICE_UNAVAILABLE (S3's limits: {@link RawS3}). The presigned URLs are secrets
+ * for their life: never logged.
+ */
+@Component
+@ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
+public class RawStorage {
+
+    /**
+     * A presigned PUT and the headers the browser must send with it. Content-Length is signed too, as the declared
+     * size: the browser sets it itself (it can't be set by a script), and S3 refuses a file of another size.
+     */
+    public record PresignedPut(String url, Map<String, String> headers, long expiresInSec) {
+
+        @Override
+        public String toString() {
+            return "PresignedPut[url=<hidden>, headers=" + headers + ", expiresInSec=" + expiresInSec + "]";
+        }
+    }
+
+    static final String SOURCE_TYPE = "video/mp4";
+
+    private static final Logger log = LoggerFactory.getLogger(RawStorage.class);
+
+    private final S3Client s3;
+    private final S3Presigner presigner;
+    private final String bucket;
+    private final Duration urlTtl;
+
+    RawStorage(S3Client s3, S3Presigner presigner, RawS3.Settings s3Settings, UploadProperties settings) {
+        this.s3 = s3;
+        this.presigner = presigner;
+        this.bucket = s3Settings.rawBucket();
+        this.urlTtl = settings.partUrlTtl();
+    }
+
+    public static String sourceKey(UUID videoId) {
+        return "raw/" + videoId + "/source.mp4";
+    }
+
+    public static String thumbnailKey(UUID videoId, String extension) {
+        return "raw/" + videoId + "/thumbnail." + extension;
+    }
+
+    /** CreateMultipartUpload of the video's source.mp4: S3's upload id. */
+    public String start(UUID videoId) {
+        try {
+            return s3.createMultipartUpload(r -> r.bucket(bucket).key(sourceKey(videoId)).contentType(SOURCE_TYPE))
+                    .uploadId();
+        } catch (SdkException e) {
+            throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
+        }
+    }
+
+    /**
+     * AbortMultipartUpload; true when it is gone (an upload S3 doesn't know is gone too). A failure is only logged:
+     * the bucket's lifecycle rule aborts unfinished uploads after 1 day (§8.11).
+     */
+    public boolean abort(UUID videoId, String s3UploadId) {
+        try {
+            s3.abortMultipartUpload(r -> r.bucket(bucket).key(sourceKey(videoId)).uploadId(s3UploadId));
+            return true;
+        } catch (NoSuchUploadException e) {
+            return true;
+        } catch (SdkException e) {
+            log.atWarn().addKeyValue("event", "upload.abort_failed").addKeyValue("videoId", videoId)
+                    .addKeyValue("error", e.getClass().getSimpleName())
+                    .log("upload.abort_failed: the lifecycle rule removes the parts within 1 day");
+            return false;
+        }
+    }
+
+    /** The thumbnail's presigned PUT, for its declared type and size; it lives video.upload.part-url-ttl-sec. */
+    public PresignedPut thumbnailPut(UUID videoId, String contentType, String extension, long sizeBytes) {
+        try {
+            var signed = presigner.presignPutObject(p -> p.signatureDuration(urlTtl).putObjectRequest(r -> r
+                    .bucket(bucket).key(thumbnailKey(videoId, extension)).contentType(contentType)
+                    .contentLength(sizeBytes)));
+            return new PresignedPut(signed.url().toString(), Map.of("Content-Type", contentType),
+                    urlTtl.toSeconds());
+        } catch (SdkException e) {
+            throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
+        }
+    }
+}

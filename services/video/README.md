@@ -28,7 +28,8 @@ Image: `docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=vid
 On kind: `deploy/local/scripts/deploy.sh video` (builds the image, runs the Flyway Job, then the pods).
 
 On Kubernetes (`chart/values.yaml`): its own database `video` (the migration Job runs before each deploy, with the
-migration user; the pods use `video_app`), no Redis yet, priority `sparta-standard`, and the default autoscaler
+migration user; the pods use `video_app`), its own Redis (`sparta-redis-video` on kind: the upload
+credentials, VID-02), priority `sparta-standard`, and the default autoscaler
 (2 to 4 pods at 70 % CPU; one pod locally).
 
 Smoke tests (`smoke/smoke.sh`, run by `deploy/ci/service-smoke.sh` after the deploy on kind): Video has no API yet,
