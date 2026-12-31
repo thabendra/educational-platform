@@ -61,6 +61,8 @@ class HomeApiTest extends WatchApiSupport {
     @Autowired
     ApplicationEventPublisher events;
     @Autowired
+    com.sparta.video.home.SubscriptionFeed subscriptionFeed;
+    @Autowired
     TransactionTemplate transactions;
 
     ManagedChannel channel;
@@ -218,8 +220,8 @@ class HomeApiTest extends WatchApiSupport {
         stopped.afterPropertiesSet();
         FeedRedis down = new FeedRedis(new StringRedisTemplate(stopped), feedSettings);
         FeedCache cache = new FeedCache(down, feedSettings, meters);
+        HomeService home = new HomeService(feedStore, cache, cursors, feedSettings, subscriptionFeed);
         try {
-            HomeService home = new HomeService(feedStore, cache, cursors, feedSettings);
             double fallbacks = count("db", "fallback");
             LatestPage first = home.latest(0, "");
             assertThat(first.items()).extracting(FeedStore.Card::id).containsExactlyElementsOf(videos.subList(0, 12));
@@ -227,6 +229,7 @@ class HomeApiTest extends WatchApiSupport {
                     .containsExactlyElementsOf(videos.subList(12, 14));
             assertThat(count("db", "fallback") - fallbacks).isEqualTo(1);
         } finally {
+            home.close();
             cache.close();
             down.close();
             stopped.destroy();

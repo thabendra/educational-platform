@@ -44,7 +44,7 @@ traceability:
   use_cases: [UC-06]
   stories: [ST-19]
   journeys: [J-1]
-  decisions: ["§5.11 Flow 12", "CR-05", "§4.3 call 3 (Video → Engagement)"]
+  decisions: ["§5.11 Flow 12", "CR-05", "§4.3 call 3 (Video → Engagement)", "Built 2026-12-31: the Engagement call follows client-policies.yaml (caller video: 1 s deadline, maxAttempts 1 = no retry, the shared breaker, FAIL_OPEN), not this spec's 'retry 1': a retry could use all of GraphQL's 2 s for a part that hides anyway (D166 a); on home every failure of the subscriptions part (Engagement down, slow or refused by the breaker, a bad answer, the query failing, or no answer within 1.5 s) gives an empty section, video_home_subscriptions_total{result=hidden_error} and the WARN home.subscriptions_unavailable at most once a minute per pod, never with channel ids; a Latest failure still fails the call; 'hidden' is no field of HomeFeed: an empty subscriptions list is hidden, as the GraphQL contract says; the request's first sizes Latest only, the section is up to video.home.subscriptions-max (1 to 24) and hasMoreSubscriptions is true when one more video exists; the parts run in parallel on a virtual thread that keeps the call's gRPC context (caller, deadline) (D167 a); See all: first 0 is video.home.page-size, 1 to 24 kept, else FIELD_INVALID; the cursor is the signed (publishedAt, id) for the list 'subscriptions' and holds no channel list, so a new subscription between pages is no error; channel ids that are no UUID are left out, at most 1,000 used; Engagement failing is SERVICE_UNAVAILABLE (D168 a)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

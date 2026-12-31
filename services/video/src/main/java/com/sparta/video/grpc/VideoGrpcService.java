@@ -23,6 +23,8 @@ import com.sparta.contracts.video.v1.HistoryRequest;
 import com.sparta.contracts.video.v1.MyVideo;
 import com.sparta.contracts.video.v1.MyVideoPage;
 import com.sparta.contracts.video.v1.MyVideosRequest;
+import com.sparta.contracts.video.v1.HomeFeed;
+import com.sparta.contracts.video.v1.HomeFeedRequest;
 import com.sparta.contracts.video.v1.RecordViewRequest;
 import com.sparta.contracts.video.v1.VideoCardPage;
 import com.sparta.contracts.video.v1.VideoCardsResponse;
@@ -79,7 +81,8 @@ import io.grpc.stub.StreamObserver;
  * <p>VID-12, RecordView (CUSTOMER only): {@code counted} true when the report is the window's view.
  *
  * <p>VID-13, home (CUSTOMER only): ListLatest (12 a page, the first one cached) and GetVideoCards (the Liked list's
- * cards, in the order asked).
+ * cards, in the order asked). VID-14: GetHomeFeed (From your subscriptions, empty when hidden, and Latest) and
+ * ListSubscriptionFeed (See all).
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -107,12 +110,33 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
     @Override
     public void listLatest(PageRequest request, StreamObserver<VideoCardPage> reply) {
         Callers.customerId();
-        LatestPage page = home.latest(request.getFirst(), request.getAfter());
-        VideoCardPage.Builder answer = VideoCardPage.newBuilder().setPageInfo(PageInfo.newBuilder()
-                .setEndCursor(page.endCursor()).setHasNextPage(page.hasNextPage()));
-        page.items().forEach(card -> answer.addItems(card(card, settings.media())));
+        reply.onNext(page(home.latest(request.getFirst(), request.getAfter()), settings.media()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getHomeFeed(HomeFeedRequest request, StreamObserver<HomeFeed> reply) {
+        HomeService.Home feed = home.home(Callers.customerId(), request.getFirst());
+        HomeFeed.Builder answer = HomeFeed.newBuilder()
+                .setHasMoreSubscriptions(feed.subscriptions().hasMore())
+                .setLatest(page(feed.latest(), settings.media()));
+        feed.subscriptions().cards().forEach(card -> answer.addSubscriptions(card(card, settings.media())));
         reply.onNext(answer.build());
         reply.onCompleted();
+    }
+
+    @Override
+    public void listSubscriptionFeed(PageRequest request, StreamObserver<VideoCardPage> reply) {
+        UUID customer = Callers.customerId();
+        reply.onNext(page(home.subscriptionPage(customer, request.getFirst(), request.getAfter()), settings.media()));
+        reply.onCompleted();
+    }
+
+    static VideoCardPage page(LatestPage page, ListSettings.Media media) {
+        VideoCardPage.Builder answer = VideoCardPage.newBuilder().setPageInfo(PageInfo.newBuilder()
+                .setEndCursor(page.endCursor()).setHasNextPage(page.hasNextPage()));
+        page.items().forEach(card -> answer.addItems(card(card, media)));
+        return answer.build();
     }
 
     @Override

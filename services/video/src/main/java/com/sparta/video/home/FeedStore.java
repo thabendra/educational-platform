@@ -19,6 +19,7 @@ import org.springframework.stereotype.Repository;
 /**
  * The cards of home (VID-13, FR-HF-01, FR-HF-06): AVAILABLE videos only, with the channel's name from Video's copy.
  * Latest is newest published first, then the id, on videos_latest_idx; a later page starts after the last card.
+ * The subscribed channels' videos are the same order, on videos_channel_idx (VID-14).
  */
 @Repository
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -53,14 +54,27 @@ public class FeedStore {
                 FeedStore::card, after.publishedAt().atOffset(ZoneOffset.UTC), after.id(), limit);
     }
 
+    /** Up to {@code limit} cards of the channels {@code vendorIds}, newest first, after {@code after} (null: the top). */
+    public List<Card> ofChannels(List<UUID> vendorIds, After after, int limit) {
+        if (vendorIds.isEmpty()) {
+            return List.of();
+        }
+        String channels = array(vendorIds);
+        String order = " ORDER BY v.published_at DESC, v.id DESC LIMIT ?";
+        if (after == null) {
+            return sql.query(CARD + " AND v.vendor_id = ANY (?::uuid[])" + order, FeedStore::card, channels, limit);
+        }
+        return sql.query(CARD + " AND v.vendor_id = ANY (?::uuid[]) AND (v.published_at, v.id) < (?, ?)" + order,
+                FeedStore::card, channels, after.publishedAt().atOffset(ZoneOffset.UTC), after.id(), limit);
+    }
+
     /** The AVAILABLE cards of {@code ids}, in the order asked; a missing or other id is left out. */
     public List<Card> cards(List<UUID> ids) {
         if (ids.isEmpty()) {
             return List.of();
         }
-        String array = ids.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}"));
         Map<UUID, Card> found = new HashMap<>();
-        sql.query(CARD + " AND v.id = ANY (?::uuid[])", FeedStore::card, array).forEach(c -> found.put(c.id(), c));
+        sql.query(CARD + " AND v.id = ANY (?::uuid[])", FeedStore::card, array(ids)).forEach(c -> found.put(c.id(), c));
         List<Card> ordered = new ArrayList<>();
         for (UUID id : ids) {
             Card card = found.get(id);
@@ -69,6 +83,11 @@ public class FeedStore {
             }
         }
         return ordered;
+    }
+
+    /** A PostgreSQL uuid[] literal; UUIDs hold only hex digits and dashes. */
+    private static String array(List<UUID> ids) {
+        return ids.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}"));
     }
 
     private static Card card(ResultSet rs, int row) throws SQLException {

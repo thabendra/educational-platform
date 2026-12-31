@@ -28,7 +28,7 @@ class FeedRedisTest {
 
     static StringRedisTemplate redis;
     /** Fresh for 1 s, kept 3 s: the stale case in a short test. */
-    static final FeedSettings SETTINGS = new FeedSettings(new FeedSettings.Home(12),
+    static final FeedSettings SETTINGS = new FeedSettings(new FeedSettings.Home(12, 12),
             new FeedSettings.Feed(5, 1, 3, 3000, 50, 500));
 
     FeedRedis feed;

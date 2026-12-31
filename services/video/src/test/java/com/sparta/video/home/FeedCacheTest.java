@@ -28,7 +28,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 /** The first page's two layers (VID-13): what each feed_get answer leads to, with Redis played by a fake. */
 class FeedCacheTest {
 
-    static final FeedSettings SETTINGS = new FeedSettings(new FeedSettings.Home(12),
+    static final FeedSettings SETTINGS = new FeedSettings(new FeedSettings.Home(12, 12),
             new FeedSettings.Feed(5, 10, 60, 3000, 20, 100));
 
     /** Answers feed_get from a queue (the last one repeats) and records the writes. */

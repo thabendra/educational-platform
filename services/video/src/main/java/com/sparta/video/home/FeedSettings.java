@@ -5,7 +5,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * The home feed settings (VID-13, §5.11), defaults in contracts/config/config-catalogue.yaml.
  *
- * @param home cards per Latest page (video.home.page-size, 12, FR-HF-03), also the most a caller may ask (24)
+ * @param home cards per Latest page (video.home.page-size, 12, FR-HF-03; a caller may ask up to 24) and the most
+ *             cards of From your subscriptions (video.home.subscriptions-max, 12, FR-HF-02)
  * @param feed the first page's cache: Caffeine per pod, then Video Redis (fresh, then kept), the build lock and the
  *             wait of the other callers
  */
@@ -21,10 +22,13 @@ public record FeedSettings(Home home, Feed feed) {
         }
     }
 
-    public record Home(Integer pageSize) {
+    public record Home(Integer pageSize, Integer subscriptionsMax) {
         public Home {
             if (pageSize == null || pageSize < 1 || pageSize > MAX_FIRST) {
                 throw new IllegalArgumentException("sparta.video.home.page-size must be 1 to " + MAX_FIRST);
+            }
+            if (subscriptionsMax == null || subscriptionsMax < 1 || subscriptionsMax > MAX_FIRST) {
+                throw new IllegalArgumentException("sparta.video.home.subscriptions-max must be 1 to " + MAX_FIRST);
             }
         }
     }

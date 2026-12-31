@@ -14,7 +14,7 @@ class FeedSettingsTest {
 
     @Test
     void theDefaultsPass() {
-        FeedSettings settings = new FeedSettings(new FeedSettings.Home(12), feed());
+        FeedSettings settings = new FeedSettings(new FeedSettings.Home(12, 12), feed());
         assertThat(settings.home().pageSize()).isEqualTo(12);
         assertThat(settings.feed().redisKeepSec()).isEqualTo(60);
     }
@@ -22,8 +22,10 @@ class FeedSettingsTest {
     @Test
     void wrongValuesStopTheStart() {
         assertThatThrownBy(() -> new FeedSettings(null, feed())).hasMessageContaining("must be set");
-        assertThatThrownBy(() -> new FeedSettings.Home(0)).hasMessageContaining("page-size must be 1 to 24");
-        assertThatThrownBy(() -> new FeedSettings.Home(25)).hasMessageContaining("page-size must be 1 to 24");
+        assertThatThrownBy(() -> new FeedSettings.Home(0, 12)).hasMessageContaining("page-size must be 1 to 24");
+        assertThatThrownBy(() -> new FeedSettings.Home(25, 12)).hasMessageContaining("page-size must be 1 to 24");
+        assertThatThrownBy(() -> new FeedSettings.Home(12, 0)).hasMessageContaining("subscriptions-max must be 1 to 24");
+        assertThatThrownBy(() -> new FeedSettings.Home(12, null)).hasMessageContaining("subscriptions-max");
         assertThatThrownBy(() -> new FeedSettings.Feed(0, 10, 60, 3000, 50, 500)).hasMessageContaining("l1-cache-sec");
         assertThatThrownBy(() -> new FeedSettings.Feed(5, 60, 60, 3000, 50, 500))
                 .hasMessageContaining("redis-fresh-sec must be below redis-keep-sec");

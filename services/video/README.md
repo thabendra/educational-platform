@@ -22,7 +22,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-11-resume-history.yml`: resume points and the History list (below).
 - `VID-12-views.yml`: view counting (below).
 - `VID-13-home-latest-cache.yml`: Latest videos with its cache (below).
-- VID-14 to VID-20: later.
+- `VID-14-subscriptions-feed.yml`: From your subscriptions and See all (below).
+- VID-15 to VID-20: later.
 
 ## How to run it locally
 
@@ -274,6 +275,22 @@ Evictions: publish (VID-07), rename (after the copy's commit), delete (VID-16, V
 - Metric: `video_feed_cache_total{layer=l1|redis|db, result=hit|stale|build|wait|fallback}`.
 - Logs: `feed.warm_failed`, `feed.evict_failed`, `feed.redis_write_failed`, `feed.refresh_failed`,
   `feed.build_failed`, `feed.value_unreadable` (all WARN).
+
+## Home: From your subscriptions (VID-14)
+
+```
+gRPC GetHomeFeed {first} (CUSTOMER)
+  ├─ Latest's first page (VID-13)
+  └─ (virtual thread, the call's context) Engagement GetSubscribedChannels → ≤ 1,000 channels
+       → AVAILABLE videos of those channels, newest first, up to video.home.subscriptions-max (12) + 1
+  any failure there, or nothing in 1.5 s → subscriptions [] (hidden); home has no error
+gRPC ListSubscriptionFeed {first, after} (See all): the same videos by signed cursor; Engagement down → SERVICE_UNAVAILABLE
+```
+
+- Engagement call: `client-policies.yaml`, caller `video` (1 s, no retry, breaker, FAIL_OPEN). The tests' stand-in
+  is `TestAccount.ENGAGEMENT`.
+- Setting: `video.home.subscriptions-max` (12). Metric: `video_home_subscriptions_total{result=shown|empty|hidden_error}`.
+  Log: `home.subscriptions_unavailable` (WARN, at most once a minute per pod; never the channel ids).
 
 ## View counting (VID-12)
 
