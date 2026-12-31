@@ -28,7 +28,7 @@ public class DeleteController {
 
     static final String USER = "X-User-Id";
     static final String ROLE = "X-Role";
-    static final String VENDOR = "VENDOR";
+    static final String VENDOR_ROLE = "VENDOR";
 
     private final DeleteService deletes;
 
@@ -65,7 +65,7 @@ public class DeleteController {
         if (role == null || role.isBlank()) {
             throw new SpartaException(ErrorCode.UNAUTHENTICATED);
         }
-        if (!VENDOR.equals(role.strip())) {
+        if (!VENDOR_ROLE.equals(role.strip())) {
             throw new SpartaException(ErrorCode.FORBIDDEN);
         }
         return id;

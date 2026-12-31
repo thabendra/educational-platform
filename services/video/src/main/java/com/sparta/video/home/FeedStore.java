@@ -44,6 +44,19 @@ public class FeedStore {
             + " v.published_at FROM videos v LEFT JOIN vendor_copy c ON c.vendor_id = v.vendor_id"
             + " WHERE v.status = 'AVAILABLE'";
 
+    /** The cards of some channels (VID-14), newest first; the second form after a card. */
+    private static final String OF_CHANNELS = CARD + " AND v.vendor_id = ANY (?::uuid[])";
+    private static final String OF_CHANNELS_FIRST = OF_CHANNELS + NEWEST;
+    private static final String OF_CHANNELS_AFTER = OF_CHANNELS + " AND (v.published_at, v.id) < (?, ?)" + NEWEST;
+
+    /** Search (VID-15, D169 a): title matches UNION the videos of matching shown channels, newest first. */
+    private static final String SEARCH = CARD + " AND c.status IN " + SHOWN + " AND v.id IN (SELECT m.id FROM"
+            + " (SELECT t.id FROM videos t WHERE t.status = 'AVAILABLE' AND lower(t.title) LIKE ? UNION SELECT n.id"
+            + " FROM videos n JOIN vendor_copy nc ON nc.vendor_id = n.vendor_id WHERE n.status = 'AVAILABLE'"
+            + " AND nc.status IN " + SHOWN + " AND lower(nc.channel_name) LIKE ?) m)";
+    private static final String SEARCH_FIRST = SEARCH + NEWEST;
+    private static final String SEARCH_AFTER = SEARCH + " AND (v.published_at, v.id) < (?, ?)" + NEWEST;
+
     private final JdbcTemplate sql;
 
     public FeedStore(JdbcTemplate sql) {
@@ -65,12 +78,10 @@ public class FeedStore {
             return List.of();
         }
         String channels = array(vendorIds);
-        String order = NEWEST;
         if (after == null) {
-            return sql.query(CARD + " AND v.vendor_id = ANY (?::uuid[])" + order, FeedStore::card, channels, limit);
+            return sql.query(OF_CHANNELS_FIRST, FeedStore::card, channels, limit);
         }
-        return sql.query(CARD + " AND v.vendor_id = ANY (?::uuid[]) AND (v.published_at, v.id) < (?, ?)" + order,
-                FeedStore::card, channels, after.publishedAt().atOffset(ZoneOffset.UTC), after.id(), limit);
+        return sql.query(OF_CHANNELS_AFTER, FeedStore::card, channels, after.publishedAt().atOffset(ZoneOffset.UTC), after.id(), limit);
     }
 
     /**
@@ -80,15 +91,10 @@ public class FeedStore {
      * @param like the lower-case text, escaped ({@link #like}), within %…%
      */
     public List<Card> search(String like, After after, int limit) {
-        String matches = "SELECT m.id FROM (SELECT t.id FROM videos t WHERE t.status = 'AVAILABLE'"
-                + " AND lower(t.title) LIKE ? UNION SELECT n.id FROM videos n JOIN vendor_copy nc"
-                + " ON nc.vendor_id = n.vendor_id WHERE n.status = 'AVAILABLE' AND nc.status IN " + SHOWN
-                + " AND lower(nc.channel_name) LIKE ?) m";
-        String shown = CARD + " AND c.status IN " + SHOWN + " AND v.id IN (" + matches + ")";
         if (after == null) {
-            return sql.query(shown + NEWEST, FeedStore::card, like, like, limit);
+            return sql.query(SEARCH_FIRST, FeedStore::card, like, like, limit);
         }
-        return sql.query(shown + " AND (v.published_at, v.id) < (?, ?)" + NEWEST, FeedStore::card, like, like,
+        return sql.query(SEARCH_AFTER, FeedStore::card, like, like,
                 after.publishedAt().atOffset(ZoneOffset.UTC), after.id(), limit);
     }
 

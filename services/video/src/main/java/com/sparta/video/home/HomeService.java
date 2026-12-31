@@ -71,7 +71,7 @@ public class HomeService implements AutoCloseable {
     /** Engagement's 1 s deadline and the query, within GraphQL's 2 s for home. */
     static final Duration SUBSCRIPTIONS_WAIT = Duration.ofMillis(1500);
     private static final String LATEST = "latest";
-    private static final String SUBSCRIPTIONS = "subscriptions";
+    private static final String SUBSCRIPTIONS_LIST = "subscriptions";
 
     /** Home: the subscriptions section (empty: hidden) and Latest's first page. */
     public record Home(Section subscriptions, LatestPage latest) {
@@ -212,9 +212,9 @@ public class HomeService implements AutoCloseable {
     /** See all: the subscribed channels' videos, a page at a time. */
     public LatestPage subscriptionPage(UUID customer, int first, String after) {
         PageArgs.CursorPage page = page(first, after);
-        After from = page.after() == null ? null : after(page.after(), SUBSCRIPTIONS);
+        After from = page.after() == null ? null : after(page.after(), SUBSCRIPTIONS_LIST);
         List<UUID> channels = subscriptions.channels(customer);
-        return build((a, limit) -> store.ofChannels(channels, a, limit), from, page, SUBSCRIPTIONS);
+        return build((a, limit) -> store.ofChannels(channels, a, limit), from, page, SUBSCRIPTIONS_LIST);
     }
 
     /** first 0 is video.home.page-size, 1 to 24 kept, anything else FIELD_INVALID first (D165 a, D168 a). */
