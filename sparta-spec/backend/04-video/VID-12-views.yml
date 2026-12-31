@@ -47,7 +47,7 @@ traceability:
   use_cases: [UC-08]
   stories: [ST-06]
   journeys: []
-  decisions: ["§5.3 views", "§8.8 views table", "§8.12 views rows 24 h"]
+  decisions: ["§5.3 views", "§8.8 views table", "§8.12 views rows 24 h", "Built 2026-12-31: the time check runs inside the transaction on the watch_history row locked FOR UPDATE, so a save can't slip between the check and the reset; without a row the base is 0 and the time runs from stream_start (D160 a); the AVAILABLE check and the duration come from VID-11's 5 s cache (unknown or not AVAILABLE: VIDEO_UNAVAILABLE), and UPDATE videos … WHERE status = 'AVAILABLE' guards the count: a video that left meanwhile rolls the transaction back and gives counted false (D161 a); only CUSTOMER (VENDOR and SUPER_ADMIN FORBIDDEN, no user UNAUTHENTICATED), playedSec < 0 is FIELD_INVALID played_sec, a video id that is not a UUID FIELD_INVALID video_id; every other refusal (no stream_start or Redis down, under the threshold, more than the time that passed, inside the window, the video gone) is counted false with the reason in the DEBUG log view.not_counted, and video_views_total has counted=true|false only (D162 a); the threshold check is playedSec ≥ threshold × duration (exactly 75 % counts); a refused check changes nothing, an accepted one resets played_s also inside the 24 h; the window is video.views.window-hours, compared with the database's now()"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

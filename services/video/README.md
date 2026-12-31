@@ -20,7 +20,8 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - VID-09: later.
 - `VID-10-watch-stream-access.yml`: the watch page's data and the stream cookies (below).
 - `VID-11-resume-history.yml`: resume points and the History list (below).
-- VID-12 to VID-20: later.
+- `VID-12-views.yml`: view counting (below).
+- VID-13 to VID-20: later.
 
 ## How to run it locally
 
@@ -251,6 +252,21 @@ Redis: stream_start:{user}:{video} (SET NX, life 2 × duration, at least 1 h) ·
 - Settings: `video.stream.cookie-ttl-sec` (60), `video.stream.renew-after-sec` (40), `video.stream.cookie-domain`.
 - Metrics: `video_stream_access_total{result}`, `video_active_viewers`. Logs: `stream.key_loaded`,
   `stream.key_refused`, `stream.start_not_recorded`. The key and the signature are never logged.
+
+## View counting (VID-12)
+
+```
+GraphQL recordView (CUSTOMER) ── gRPC RecordView {videoId, playedSec}
+  AVAILABLE + duration (5 s cache) · stream_start (Redis; none → not counted)
+  playedSec ≥ 0.75 × duration
+  transaction: watch_history row FOR UPDATE
+    playedSec ≤ played_s (0 after 7 days) + now − later(stream_start, last save) + 5 s
+    played_s = 0 · views upsert (once per 24 h) · videos.view_count + 1 (AVAILABLE only)
+  → {counted: true | false}
+```
+
+- Settings: `video.views.threshold` (0.75), `video.views.window-hours` (24).
+- Metric: `video_views_total{counted}`. Log: `view.not_counted` (DEBUG, with the reason).
 
 ## Resume points and History (VID-11)
 

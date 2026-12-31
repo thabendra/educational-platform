@@ -21,6 +21,8 @@ import com.sparta.contracts.video.v1.HistoryRequest;
 import com.sparta.contracts.video.v1.MyVideo;
 import com.sparta.contracts.video.v1.MyVideoPage;
 import com.sparta.contracts.video.v1.MyVideosRequest;
+import com.sparta.contracts.video.v1.RecordViewRequest;
+import com.sparta.contracts.video.v1.RecordViewResponse;
 import com.sparta.contracts.video.v1.RemovedCount;
 import com.sparta.contracts.video.v1.SavePositionRequest;
 import com.sparta.contracts.video.v1.SavePositionResponse;
@@ -38,6 +40,7 @@ import com.sparta.video.history.HistoryStore.Resume;
 import com.sparta.video.myvideos.ListSettings;
 import com.sparta.video.myvideos.MyVideosStore;
 import com.sparta.video.myvideos.MyVideosStore.Row;
+import com.sparta.video.views.ViewService;
 import com.sparta.video.watch.WatchAccess;
 import com.sparta.video.watch.WatchAccess.Allowed;
 import com.sparta.video.watch.WatchStore;
@@ -65,6 +68,8 @@ import io.grpc.stub.StreamObserver;
  * <p>VID-11, the customer's resume points and History (CUSTOMER only, their own rows): SavePosition, ListHistory,
  * RemoveHistoryEntry, ClearHistory; GetWatchVideo gives a customer their resumePositionSec and playedSec (a vendor
  * none and 0).
+ *
+ * <p>VID-12, RecordView (CUSTOMER only): {@code counted} true when the report is the window's view.
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -76,12 +81,22 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
     private final ListSettings settings;
     private final WatchAccess watch;
     private final HistoryService history;
+    private final ViewService views;
 
-    public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch, HistoryService history) {
+    public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch, HistoryService history,
+            ViewService views) {
         this.myVideos = myVideos;
         this.settings = settings;
         this.watch = watch;
         this.history = history;
+        this.views = views;
+    }
+
+    @Override
+    public void recordView(RecordViewRequest request, StreamObserver<RecordViewResponse> reply) {
+        boolean counted = views.record(Callers.customer(), request.getVideoId(), request.getPlayedSec());
+        reply.onNext(RecordViewResponse.newBuilder().setCounted(counted).build());
+        reply.onCompleted();
     }
 
     @Override
