@@ -48,8 +48,8 @@ class UploadTablesTest {
     }
 
     private static void upload(UUID vendor, UUID video) {
-        sql.update("INSERT INTO uploads (id, video_id, vendor_id, s3_upload_id, credential_hash, last_activity_at)"
-                + " VALUES (?, ?, ?, 's3', ?, now())", UUID.randomUUID(), video, vendor, "a".repeat(64));
+        sql.update("INSERT INTO uploads (id, video_id, vendor_id, s3_upload_id, credential_hash, thumbnail_ext,"
+                + " last_activity_at) VALUES (?, ?, ?, 's3', ?, 'jpg', now())", UUID.randomUUID(), video, vendor, "a".repeat(64));
     }
 
     @Test
@@ -92,6 +92,49 @@ class UploadTablesTest {
         assertThatThrownBy(() -> upload(vendor, second)).hasMessageContaining("uploads_vendor_uk");
         assertThatThrownBy(() -> upload(UUID.randomUUID(), UUID.randomUUID()))
                 .hasMessageContaining("uploads_video_id_fk");
+    }
+
+    @Test
+    void processingJobs_andTheThumbnailsExtension() {
+        UUID vendor = UUID.randomUUID();
+        UUID video = video(vendor, "PREPARING", "job", "job");
+        sql.update("INSERT INTO processing_jobs (id, video_id, attempt, status) VALUES (?, ?, 1, 'QUEUED')",
+                UUID.randomUUID(), video);
+        assertThatThrownBy(() -> sql.update("INSERT INTO processing_jobs (id, video_id, attempt, status)"
+                + " VALUES (?, ?, 1, 'QUEUED')", UUID.randomUUID(), video))
+                .hasMessageContaining("processing_jobs_attempt_uk");
+        assertThatThrownBy(() -> sql.update("INSERT INTO processing_jobs (id, video_id, attempt, status)"
+                + " VALUES (?, ?, 4, 'QUEUED')", UUID.randomUUID(), video))
+                .hasMessageContaining("processing_jobs_attempt_ck");
+        assertThatThrownBy(() -> sql.update("INSERT INTO processing_jobs (id, video_id, attempt, status)"
+                + " VALUES (?, ?, 2, 'WAITING')", UUID.randomUUID(), video))
+                .hasMessageContaining("processing_jobs_status_ck");
+        assertThatThrownBy(() -> sql.update("UPDATE processing_jobs SET status = 'RUNNING' WHERE video_id = ?",
+                video)).hasMessageContaining("version not raised");
+        UUID uploading = video(vendor, "UPLOADING", "ext", "ext");
+        assertThatThrownBy(() -> sql.update("INSERT INTO uploads (id, video_id, vendor_id, s3_upload_id,"
+                + " credential_hash, thumbnail_ext, last_activity_at) VALUES (?, ?, ?, 's3', ?, 'gif', now())",
+                UUID.randomUUID(), uploading, vendor, "a".repeat(64)))
+                .hasMessageContaining("uploads_thumbnail_ext_ck");
+    }
+
+    @Test
+    void completesTransactionSql() {
+        UUID vendor = UUID.randomUUID();
+        UUID video = video(vendor, "UPLOADING", "tx", "tx");
+        upload(vendor, video);
+        UUID uploadId = sql.queryForObject("SELECT id FROM uploads WHERE video_id = ?", UUID.class, video);
+        UploadStore store = new UploadStore(sql);
+        assertThat(store.upload(uploadId)).hasValueSatisfying(row -> assertThat(row.thumbnailExt()).isEqualTo("jpg"));
+        assertThat(store.markPreparing(video)).contains(new UploadStore.Prepared(1, "tx"));
+        assertThat(store.markPreparing(video)).as("only from UPLOADING").isEmpty();
+        assertThat(store.deleteUpload(uploadId)).isTrue();
+        assertThat(store.deleteUpload(uploadId)).isFalse();
+        UUID job = UUID.randomUUID();
+        store.insertJob(job, video, 1);
+        assertThat(sql.queryForMap("SELECT video_id, attempt, status FROM processing_jobs WHERE id = ?", job))
+                .containsEntry("video_id", video).containsEntry("attempt", 1).containsEntry("status",
+                        "QUEUED");
     }
 
     @Test

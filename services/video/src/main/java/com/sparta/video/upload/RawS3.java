@@ -27,9 +27,11 @@ class RawS3 {
      * @param rawBucket   the raw uploads' bucket (sparta-raw; on AWS sparta-raw-&lt;account id&gt;)
      * @param timeoutMs   the longest time of one attempt of a call
      * @param maxAttempts the attempts of a call, the first one included
+     * @param completeTimeoutMs the longest time of one attempt of CompleteMultipartUpload, which can take long for
+     *                          many parts (VID-04)
      */
     @ConfigurationProperties("sparta.video.s3")
-    record Settings(String rawBucket, Integer timeoutMs, Integer maxAttempts) {
+    record Settings(String rawBucket, Integer timeoutMs, Integer maxAttempts, Integer completeTimeoutMs) {
 
         Settings {
             if (rawBucket == null || rawBucket.isBlank()) {
@@ -44,10 +46,18 @@ class RawS3 {
                 throw new IllegalArgumentException("setting sparta.video.s3.max-attempts must be from 1 to 10, not "
                         + maxAttempts);
             }
+            if (completeTimeoutMs == null || completeTimeoutMs < timeoutMs) {
+                throw new IllegalArgumentException("setting sparta.video.s3.complete-timeout-ms must be at least"
+                        + " timeout-ms (" + timeoutMs + "), not " + completeTimeoutMs);
+            }
         }
 
         Duration attemptTimeout() {
             return Duration.ofMillis(timeoutMs);
+        }
+
+        Duration completeAttemptTimeout() {
+            return Duration.ofMillis(completeTimeoutMs);
         }
     }
 

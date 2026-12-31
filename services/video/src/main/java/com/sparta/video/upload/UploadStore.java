@@ -38,7 +38,7 @@ public class UploadStore {
 
     /** A running upload with its video's declared size (VID-03). pauseKind MANUAL or null. */
     public record UploadRow(UUID uploadId, UUID videoId, UUID vendorId, String s3UploadId, String credentialHash,
-            Instant lastActivityAt, String pauseKind, Instant pausedAt, long fileSize) {
+            Instant lastActivityAt, String pauseKind, Instant pausedAt, long fileSize, String thumbnailExt) {
 
         public boolean pausedManually() {
             return "MANUAL".equals(pauseKind);
@@ -72,11 +72,13 @@ public class UploadStore {
     /** The running upload of this id, joined with its video. */
     public Optional<UploadRow> upload(UUID uploadId) {
         return sql.query("SELECT u.id, u.video_id, u.vendor_id, u.s3_upload_id, u.credential_hash, u.last_activity_at,"
-                + " u.pause_kind, u.paused_at, v.file_size FROM uploads u JOIN videos v ON v.id = u.video_id"
+                + " u.pause_kind, u.paused_at, v.file_size, u.thumbnail_ext FROM uploads u"
+                + " JOIN videos v ON v.id = u.video_id"
                 + " WHERE u.id = ?", (rs, n) -> new UploadRow(rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4),
                         rs.getString(5).strip(), rs.getTimestamp(6).toInstant(), rs.getString(7),
-                        rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant(), rs.getLong(9)),
+                        rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant(), rs.getLong(9),
+                        rs.getString(10)),
                 uploadId).stream().findFirst();
     }
 
@@ -87,6 +89,31 @@ public class UploadStore {
     public boolean touchActivity(UUID uploadId) {
         return sql.update("UPDATE uploads SET last_activity_at = now(), version = version + 1 WHERE id = ?",
                 uploadId) == 1;
+    }
+
+    /** A video moved to PREPARING: its new version (for the events) and its title. */
+    public record Prepared(long version, String title) {
+    }
+
+    /**
+     * Complete's transaction, step 1 (VID-04): UPLOADING → PREPARING, only from UPLOADING, so a sweeper or a cancel that
+     * ended the upload first wins (nothing changes, empty).
+     */
+    public Optional<Prepared> markPreparing(UUID videoId) {
+        return sql.query("UPDATE videos SET status = 'PREPARING', version = version + 1 WHERE id = ?"
+                + " AND status = 'UPLOADING' RETURNING version, title",
+                (rs, n) -> new Prepared(rs.getLong(1), rs.getString(2)), videoId).stream().findFirst();
+    }
+
+    /** The upload's row goes (it exists only while uploading); false when it was already gone. */
+    public boolean deleteUpload(UUID uploadId) {
+        return sql.update("DELETE FROM uploads WHERE id = ?", uploadId) == 1;
+    }
+
+    /** A processing attempt, QUEUED (attempt 1 at complete; VID-07 adds the retries). */
+    public void insertJob(UUID jobId, UUID videoId, int attempt) {
+        sql.update("INSERT INTO processing_jobs (id, video_id, attempt, status) VALUES (?, ?, ?, 'QUEUED')", jobId,
+                videoId, attempt);
     }
 
     /** The video's declared file size, or nothing when there is no such video. */
@@ -122,7 +149,8 @@ public class UploadStore {
     /** The upload, its activity now; false when the vendor already has one (nothing written). */
     public boolean insertUpload(NewUpload upload) {
         return sql.update("INSERT INTO uploads (id, video_id, vendor_id, s3_upload_id, credential_hash,"
-                + " last_activity_at) VALUES (?, ?, ?, ?, ?, now()) ON CONFLICT DO NOTHING", upload.uploadId(),
-                upload.videoId(), upload.vendorId(), upload.s3UploadId(), upload.credentialHash()) == 1;
+                + " thumbnail_ext, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, now()) ON CONFLICT DO NOTHING",
+                upload.uploadId(), upload.videoId(), upload.vendorId(), upload.s3UploadId(), upload.credentialHash(),
+                upload.checked().thumbnailExtension()) == 1;
     }
 }

@@ -51,7 +51,8 @@ class UploadApiTest extends UploadApiSupport {
                 .containsEntry("duration_s", 3540);
         Map<String, Object> upload = sql.queryForMap("SELECT * FROM uploads WHERE id = ?", uploadId);
         assertThat(upload).containsEntry("video_id", videoId).containsEntry("vendor_id", vendor)
-                .containsEntry("credential_hash", UploadCredentials.hash(credential));
+                .containsEntry("credential_hash", UploadCredentials.hash(credential))
+                .containsEntry("thumbnail_ext", "jpg");
         assertThat(openUploads()).contains((String) upload.get("s3_upload_id"));
         assertThat(redis.opsForHash().get(UploadCredentials.key(UploadCredentials.hash(credential)), "uploadId"))
                 .isEqualTo(uploadId.toString());

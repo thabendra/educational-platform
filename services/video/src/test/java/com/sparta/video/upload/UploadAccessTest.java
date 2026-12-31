@@ -65,8 +65,8 @@ class UploadAccessTest {
         sql.update("INSERT INTO videos (id, vendor_id, status, title, description, title_key, description_key,"
                 + " file_size, width, height) VALUES (?, ?, 'UPLOADING', ?, 'd', ?, ?, 123456789, 1280, 720)",
                 videoId, vendorId, "t" + videoId, "t" + videoId, "d" + videoId);
-        sql.update("INSERT INTO uploads (id, video_id, vendor_id, s3_upload_id, credential_hash, last_activity_at)"
-                + " VALUES (?, ?, ?, 's3-id', ?, now())", uploadId, videoId, vendorId, issued.hash());
+        sql.update("INSERT INTO uploads (id, video_id, vendor_id, s3_upload_id, credential_hash, thumbnail_ext,"
+                + " last_activity_at) VALUES (?, ?, ?, 's3-id', ?, 'png', now())", uploadId, videoId, vendorId, issued.hash());
         return new Running(videoId, uploadId, vendorId, issued.credential(), issued.hash());
     }
 

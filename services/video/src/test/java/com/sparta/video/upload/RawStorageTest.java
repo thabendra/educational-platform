@@ -35,7 +35,7 @@ class RawStorageTest {
     @Container
     static LocalStackContainer aws = TestAws.create();
 
-    static final RawS3.Settings SETTINGS = new RawS3.Settings(TestAws.RAW_BUCKET, 2_000, 2);
+    static final RawS3.Settings SETTINGS = new RawS3.Settings(TestAws.RAW_BUCKET, 2_000, 2, 10_000);
 
     static S3Client s3;
     static S3Presigner presigner;
@@ -100,6 +100,34 @@ class RawStorageTest {
     }
 
     @Test
+    void completeJoinsThePartsIntoSourceMp4_andSourceSizeFindsIt() {
+        UUID videoId = UUID.randomUUID();
+        String uploadId = storage.start(videoId);
+        byte[] first = new byte[5 * 1024 * 1024];
+        byte[] last = new byte[1000];
+        String e1 = s3.uploadPart(r -> r.bucket(TestAws.RAW_BUCKET).key(RawStorage.sourceKey(videoId))
+                .uploadId(uploadId).partNumber(1), software.amazon.awssdk.core.sync.RequestBody.fromBytes(first))
+                .eTag();
+        String e2 = s3.uploadPart(r -> r.bucket(TestAws.RAW_BUCKET).key(RawStorage.sourceKey(videoId))
+                .uploadId(uploadId).partNumber(2), software.amazon.awssdk.core.sync.RequestBody.fromBytes(last))
+                .eTag();
+        var stored = storage.storedParts(videoId, uploadId);
+        assertThat(stored).extracting(RawStorage.StoredPart::partNumber).containsExactly(1, 2);
+        assertThat(stored).extracting(RawStorage.StoredPart::etag).containsExactly(e1, e2);
+        assertThat(storage.sourceSize(videoId)).as("not joined yet").isEqualTo(-1);
+
+        storage.complete(videoId, uploadId, stored);
+        assertThat(storage.sourceSize(videoId)).isEqualTo(first.length + last.length);
+        assertThat(open(videoId, uploadId)).isFalse();
+        assertThatThrownBy(() -> storage.complete(videoId, uploadId, stored))
+                .isInstanceOfSatisfying(SpartaException.class,
+                        e -> assertThat(e.code()).isEqualTo(ErrorCode.UPLOAD_NOT_FOUND));
+        assertThatThrownBy(() -> storage.storedParts(videoId, uploadId))
+                .isInstanceOfSatisfying(SpartaException.class,
+                        e -> assertThat(e.code()).isEqualTo(ErrorCode.UPLOAD_NOT_FOUND));
+    }
+
+    @Test
     void s3DownIsServiceUnavailableWithinTheLimits() {
         // A port nobody listens on: each attempt fails at once; 2 attempts, then 503.
         try (S3Client down = RawS3.limit(S3Client.builder().endpointOverride(URI.create("http://127.0.0.1:1"))
@@ -116,7 +144,7 @@ class RawStorageTest {
 
     @Test
     void theCallLimitsAreOnTheClient() {
-        var config = RawS3.limit(S3Client.builder(), new RawS3.Settings(" sparta-raw ", 1_500, 3))
+        var config = RawS3.limit(S3Client.builder(), new RawS3.Settings(" sparta-raw ", 1_500, 3, 10_000))
                 .overrideConfiguration();
         assertThat(config.apiCallAttemptTimeout()).contains(Duration.ofMillis(1_500));
         assertThat(config.retryStrategy()).hasValueSatisfying(r -> assertThat(r.maxAttempts()).isEqualTo(3));
@@ -124,10 +152,16 @@ class RawStorageTest {
 
     @Test
     void theS3SettingsAreChecked() {
-        assertThat(new RawS3.Settings(" sparta-raw ", 1, 1).rawBucket()).isEqualTo("sparta-raw");
-        assertThatThrownBy(() -> new RawS3.Settings(" ", 2_000, 2)).hasMessageContaining("raw-bucket must be set");
-        assertThatThrownBy(() -> new RawS3.Settings("b", 0, 2)).hasMessageContaining("timeout-ms must be at least 1");
-        assertThatThrownBy(() -> new RawS3.Settings("b", 2_000, 0)).hasMessageContaining("max-attempts must be from");
-        assertThatThrownBy(() -> new RawS3.Settings("b", 2_000, null)).hasMessageContaining("max-attempts");
+        assertThat(new RawS3.Settings(" sparta-raw ", 1, 1, 10_000).rawBucket()).isEqualTo("sparta-raw");
+        assertThatThrownBy(() -> new RawS3.Settings(" ", 2_000, 2, 10_000))
+                .hasMessageContaining("raw-bucket must be set");
+        assertThatThrownBy(() -> new RawS3.Settings("b", 0, 2, 10_000))
+                .hasMessageContaining("timeout-ms must be at least 1");
+        assertThatThrownBy(() -> new RawS3.Settings("b", 2_000, 0, 10_000))
+                .hasMessageContaining("max-attempts must be from");
+        assertThatThrownBy(() -> new RawS3.Settings("b", 2_000, null, 10_000)).hasMessageContaining("max-attempts");
+        assertThatThrownBy(() -> new RawS3.Settings("b", 2_000, 2, 1_999))
+                .hasMessageContaining("complete-timeout-ms must be at least timeout-ms (2000)");
+        assertThat(new RawS3.Settings("b", 2_000, 2, 10_000).completeAttemptTimeout()).hasSeconds(10);
     }
 }

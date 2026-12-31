@@ -16,6 +16,8 @@ import com.sparta.platform.core.error.SpartaException;
 
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.CompletedPart;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.NoSuchUploadException;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
@@ -59,12 +61,14 @@ public class RawStorage {
     private final S3Presigner presigner;
     private final String bucket;
     private final Duration urlTtl;
+    private final Duration completeTimeout;
 
     RawStorage(S3Client s3, S3Presigner presigner, RawS3.Settings s3Settings, UploadProperties settings) {
         this.s3 = s3;
         this.presigner = presigner;
         this.bucket = s3Settings.rawBucket();
         this.urlTtl = settings.partUrlTtl();
+        this.completeTimeout = s3Settings.completeAttemptTimeout();
     }
 
     public static String sourceKey(UUID videoId) {
@@ -130,6 +134,45 @@ public class RawStorage {
                     .sorted(Comparator.comparingInt(StoredPart::partNumber)).toList();
         } catch (NoSuchUploadException e) {
             throw new SpartaException(ErrorCode.UPLOAD_NOT_FOUND, null, null, e);
+        } catch (SdkException e) {
+            throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
+        }
+    }
+
+    /**
+     * CompleteMultipartUpload of these parts (VID-04): S3 joins them into source.mp4. Each attempt may take
+     * video.s3.complete-timeout-ms (10 s: many parts take long); the SDK tries again once, and S3 accepts a repeat of
+     * the same parts. An upload S3 doesn't know is UPLOAD_NOT_FOUND (already completed, or aborted).
+     */
+    public void complete(UUID videoId, String s3UploadId, List<StoredPart> parts) {
+        List<CompletedPart> completed = parts.stream()
+                .map(p -> CompletedPart.builder().partNumber(p.partNumber()).eTag(p.etag()).build()).toList();
+        try {
+            s3.completeMultipartUpload(r -> r.bucket(bucket).key(sourceKey(videoId)).uploadId(s3UploadId)
+                    .multipartUpload(m -> m.parts(completed))
+                    .overrideConfiguration(o -> o.apiCallAttemptTimeout(completeTimeout)));
+        } catch (NoSuchUploadException e) {
+            throw new SpartaException(ErrorCode.UPLOAD_NOT_FOUND, null, null, e);
+        } catch (SdkException e) {
+            throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
+        }
+    }
+
+    /**
+     * The size of source.mp4 when S3 has it as one object, else -1 (decision D135 a): a complete repeated after S3
+     * completed but the transaction failed finds no multipart upload any more, only the joined file.
+     */
+    public long sourceSize(UUID videoId) {
+        try {
+            Long size = s3.headObject(r -> r.bucket(bucket).key(sourceKey(videoId))).contentLength();
+            return size == null ? -1 : size;
+        } catch (NoSuchKeyException e) {
+            return -1;
+        } catch (software.amazon.awssdk.services.s3.model.S3Exception e) {
+            if (e.statusCode() == 404) {
+                return -1;   // HEAD has no body, so a missing key comes as a plain 404
+            }
+            throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
         } catch (SdkException e) {
             throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, null, e);
         }

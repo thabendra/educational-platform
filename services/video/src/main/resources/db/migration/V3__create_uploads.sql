@@ -6,6 +6,7 @@ CREATE TABLE uploads (
     vendor_id        uuid          NOT NULL,
     s3_upload_id     varchar(1024) NOT NULL,
     credential_hash  char(64)      NOT NULL,   -- so cancel and the sweeper can end or delete upcred:{hash}
+    thumbnail_ext    varchar(3)    NOT NULL,   -- jpg | png: the raw thumbnail's key, for process.video (VID-04)
     last_activity_at timestamptz   NOT NULL,   -- the heartbeat of the 10-minute rule (FR-UP-12)
     pause_kind       varchar(8),               -- MANUAL; a network pause makes no call
     paused_at        timestamptz,
@@ -16,7 +17,8 @@ CREATE TABLE uploads (
     CONSTRAINT uploads_vendor_uk UNIQUE (vendor_id),   -- one upload at a time per vendor (FR-UP-21)
     CONSTRAINT uploads_video_uk UNIQUE (video_id),
     CONSTRAINT uploads_video_id_fk FOREIGN KEY (video_id) REFERENCES videos (id),
-    CONSTRAINT uploads_pause_ck CHECK (pause_kind IS NULL OR pause_kind = 'MANUAL')
+    CONSTRAINT uploads_pause_ck CHECK (pause_kind IS NULL OR pause_kind = 'MANUAL'),
+    CONSTRAINT uploads_thumbnail_ext_ck CHECK (thumbnail_ext IN ('jpg', 'png'))
 );
 
 -- The sweeper (VID-06).
