@@ -37,7 +37,7 @@ class MigrateOnlyTest {
             appBeans.addAll(List.of(built.getBeanNamesForType(ResyncJob.class)));
             for (String name : List.of("vendorCopyListener", "uploadRules", "uploadStore", "rawStorage",
                     "uploadCredentials", "uploadService", "uploadController", "videoLookupGrpcService",
-                    "uploadGauge")) {
+                    "uploadGauge", "uploadAccess")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

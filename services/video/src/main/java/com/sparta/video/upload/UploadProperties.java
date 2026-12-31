@@ -9,9 +9,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * The upload settings of contracts/config/config-catalogue.yaml that starting an upload uses (video.upload.*, VID-02,
- * BR-UP-01, CR-14, CR-02, A-12). No value is written here: defaults come from the catalogue, environment variables
- * override them. A missing or wrong value stops start-up with a message naming the setting. The later upload specs add
- * theirs (parallel parts VID-03, ended credentials, pause and silence limits VID-05 and VID-06).
+ * BR-UP-01, CR-14, CR-02, A-12) and handing out part URLs (VID-03, CR-24). No value is written here: defaults come from
+ * the catalogue, environment variables override them. A missing or wrong value stops start-up with a message naming
+ * the setting.
  *
  * <ul>
  *   <li>title-max-length, description-max-length: at least 1 and at most the column (100, 5,000, V2), so a setting can
@@ -21,6 +21,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *       {@value #MAX_PARTS} parts of part-max-bytes: S3's limits for a multipart upload.</li>
  *   <li>part-url-ttl-sec at most 7 days (a presigned URL's longest life); credential-idle-sec at most the credential's
  *       whole life (credential-max-hours).</li>
+ *   <li>max-parallel-parts from 1 to the contract's {@value #CONTRACT_MAX_PARALLEL} (PartUrlsRequest maxItems).</li>
+ *   <li>ended-credential-ttl-sec at least 1 s and at most a day; the two auto-delete rules at least 1 minute and at most
+ *       a day.</li>
  * </ul>
  *
  * @param maxFileBytes         the largest video file (4 GB)
@@ -34,14 +37,23 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param partUrlTtlSec        a presigned URL's life (part and thumbnail)
  * @param credentialIdleSec    the credential's life after its last use
  * @param credentialMaxHours   the credential's longest life after it was issued
+ * @param maxParallelParts     the most part URLs one request may ask for (VID-03)
+ * @param endedCredentialTtlSec an ended credential's life: it can only hear the result again (CR-24)
+ * @param manualPauseDeleteMin  a manual pause's life before the sweeper ends the upload (FR-UP-11)
+ * @param networkSilentDeleteMin the silence (no part-URL request) before the sweeper ends the upload (FR-UP-12)
  */
 @ConfigurationProperties("sparta.video.upload")
 public record UploadProperties(Long maxFileBytes, Integer titleMaxLength, Integer descriptionMaxLength,
         Long thumbnailMaxBytes, List<String> thumbnailTypes, List<Integer> acceptedHeights, Long partMinBytes,
-        Long partMaxBytes, Integer partUrlTtlSec, Integer credentialIdleSec, Integer credentialMaxHours) {
+        Long partMaxBytes, Integer partUrlTtlSec, Integer credentialIdleSec, Integer credentialMaxHours,
+        Integer maxParallelParts, Integer endedCredentialTtlSec, Integer manualPauseDeleteMin,
+        Integer networkSilentDeleteMin) {
 
     /** S3's most parts in one multipart upload. */
     public static final int MAX_PARTS = 10_000;
+
+    /** PartUrlsRequest's maxItems (video-api.yaml). */
+    static final int CONTRACT_MAX_PARALLEL = 4;
 
     /** The columns' lengths (V2). */
     static final int TITLE_COLUMN = 100;
@@ -54,6 +66,8 @@ public record UploadProperties(Long maxFileBytes, Integer titleMaxLength, Intege
     private static final long S3_PART_MIN = 5 * MIB;
     private static final long S3_PART_MAX = 5 * 1024 * MIB;
     private static final int PRESIGN_MAX_SEC = 7 * 24 * 3600;
+    private static final int DAY_SEC = 24 * 3600;
+    private static final int DAY_MIN = 24 * 60;
 
     public UploadProperties {
         between("title-max-length", titleMaxLength, 1, TITLE_COLUMN);
@@ -67,6 +81,10 @@ public record UploadProperties(Long maxFileBytes, Integer titleMaxLength, Intege
         between("part-url-ttl-sec", partUrlTtlSec, 1, PRESIGN_MAX_SEC);
         between("credential-max-hours", credentialMaxHours, 1, Integer.MAX_VALUE / 3600);
         between("credential-idle-sec", credentialIdleSec, 1, credentialMaxHours * 3600L);
+        between("max-parallel-parts", maxParallelParts, 1, CONTRACT_MAX_PARALLEL);
+        between("ended-credential-ttl-sec", endedCredentialTtlSec, 1, DAY_SEC);
+        between("manual-pause-delete-min", manualPauseDeleteMin, 1, DAY_MIN);
+        between("network-silent-delete-min", networkSilentDeleteMin, 1, DAY_MIN);
     }
 
     public Duration partUrlTtl() {
@@ -79,6 +97,18 @@ public record UploadProperties(Long maxFileBytes, Integer titleMaxLength, Intege
 
     public Duration credentialMaxAge() {
         return Duration.ofHours(credentialMaxHours);
+    }
+
+    public Duration endedCredentialTtl() {
+        return Duration.ofSeconds(endedCredentialTtlSec);
+    }
+
+    public Duration manualPauseLife() {
+        return Duration.ofMinutes(manualPauseDeleteMin);
+    }
+
+    public Duration networkSilence() {
+        return Duration.ofMinutes(networkSilentDeleteMin);
     }
 
     private static void between(String key, Number value, long min, long max) {

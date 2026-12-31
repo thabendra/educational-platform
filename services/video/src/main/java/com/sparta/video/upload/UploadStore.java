@@ -1,5 +1,6 @@
 package com.sparta.video.upload;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,6 +36,15 @@ public class UploadStore {
             CheckedUpload checked) {
     }
 
+    /** A running upload with its video's declared size (VID-03). pauseKind MANUAL or null. */
+    public record UploadRow(UUID uploadId, UUID videoId, UUID vendorId, String s3UploadId, String credentialHash,
+            Instant lastActivityAt, String pauseKind, Instant pausedAt, long fileSize) {
+
+        public boolean pausedManually() {
+            return "MANUAL".equals(pauseKind);
+        }
+    }
+
     private final JdbcTemplate sql;
 
     public UploadStore(JdbcTemplate sql) {
@@ -57,6 +67,22 @@ public class UploadStore {
     public Optional<UUID> activeUpload(UUID vendorId) {
         return sql.queryForList("SELECT id FROM uploads WHERE vendor_id = ?", UUID.class, vendorId).stream()
                 .findFirst();
+    }
+
+    /** The running upload of this id, joined with its video. */
+    public Optional<UploadRow> upload(UUID uploadId) {
+        return sql.query("SELECT u.id, u.video_id, u.vendor_id, u.s3_upload_id, u.credential_hash, u.last_activity_at,"
+                + " u.pause_kind, u.paused_at, v.file_size FROM uploads u JOIN videos v ON v.id = u.video_id"
+                + " WHERE u.id = ?", (rs, n) -> new UploadRow(rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4),
+                        rs.getString(5).strip(), rs.getTimestamp(6).toInstant(), rs.getString(7),
+                        rs.getTimestamp(8) == null ? null : rs.getTimestamp(8).toInstant(), rs.getLong(9)),
+                uploadId).stream().findFirst();
+    }
+
+    /** The video's status, or nothing when there is no such video. */
+    public Optional<String> videoStatus(UUID videoId) {
+        return sql.queryForList("SELECT status FROM videos WHERE id = ?", String.class, videoId).stream().findFirst();
     }
 
     /**

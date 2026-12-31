@@ -16,6 +16,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
+import com.sparta.platform.core.error.ErrorCode;
+import com.sparta.platform.core.error.SpartaException;
+
 /**
  * The upload credential (VID-02, A-12, NFR-SE-15): the upload's own key, so its calls (part URLs, complete, pause,
  * resume, cancel) don't need the JWT and the upload survives a logout or a password reset (FR-FP-15).
@@ -27,7 +30,8 @@ import org.springframework.stereotype.Component;
  * </pre>
  *
  * Only the hash is stored, in Redis and in uploads.credential_hash, so neither can be used as a credential. The
- * credential itself is never logged. Part-URL requests extend it (VID-03); complete, cancel and the sweeper end it.
+ * credential itself is never logged. Part-URL requests extend it ({@link #touch}, VID-03); complete, cancel and the
+ * sweeper end it ({@link #end}, CR-24): for ended-credential-ttl-sec (600 s) it can only hear the result again.
  */
 @Component
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -42,10 +46,34 @@ public class UploadCredentials {
         }
     }
 
+    /** How an upload ended (CR-24), as an ended credential remembers it. */
+    public enum EndState {
+        COMPLETED, CANCELLED, ENDED
+    }
+
+    /** What a credential says about a call. */
+    public sealed interface Touched {
+    }
+
+    /** Valid for the call's upload (and extended, when asked). */
+    public record Valid(UUID videoId, UUID vendorId) implements Touched {
+    }
+
+    /** The upload ended; the credential can only hear the result again. */
+    public record Ended(UUID videoId, UUID vendorId, EndState state) implements Touched {
+    }
+
     static final int BYTES = 32;
+    /** A credential's length (43 base64url characters); a header of another length is never one. */
+    static final int LENGTH = 43;
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final RedisScript<Long> ISSUE = RedisScript.of(new ClassPathResource("redis/credential_issue.lua"),
+            Long.class);
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> TOUCH = RedisScript.of(new ClassPathResource("redis/credential_touch.lua"),
+            List.class);
+    private static final RedisScript<Long> END = RedisScript.of(new ClassPathResource("redis/credential_end.lua"),
             Long.class);
 
     private final StringRedisTemplate redis;
@@ -80,6 +108,44 @@ public class UploadCredentials {
         redis.execute(ISSUE, List.of(key(hash)), videoId.toString(), uploadId.toString(), vendorId.toString(),
                 Long.toString(createdAt.toEpochMilli()), Long.toString(settings.credentialIdle().toMillis()));
         return new Issued(credential, hash);
+    }
+
+    /**
+     * Checks X-Upload-Token for this upload, in one Redis call (NFR-SE-14), and extends it when asked (a part-URL
+     * request, resume): missing, malformed, another upload's or past its longest life → UPLOAD_CREDENTIAL_INVALID.
+     */
+    public Touched touch(String credential, UUID uploadId, boolean extend, Instant now) {
+        if (credential == null || credential.length() != LENGTH) {
+            throw invalid();
+        }
+        List<?> reply = redis.execute(TOUCH, List.of(key(hash(credential))), uploadId.toString(),
+                Long.toString(now.toEpochMilli()), Long.toString(settings.credentialMaxAge().toMillis()),
+                Long.toString(settings.credentialIdle().toMillis()), extend ? "1" : "0");
+        String result = reply == null || reply.isEmpty() ? "INVALID" : String.valueOf(reply.getFirst());
+        return switch (result) {
+            case "OK" -> new Valid(uuid(reply.get(1)), uuid(reply.get(2)));
+            case "ENDED" -> new Ended(uuid(reply.get(1)), uuid(reply.get(2)),
+                    EndState.valueOf(String.valueOf(reply.get(3))));
+            default -> throw invalid();
+        };
+    }
+
+    /**
+     * The upload ended: the credential keeps only the state, for ended-credential-ttl-sec, never extended. False when
+     * it is gone or already ended (the first end stays).
+     */
+    public boolean end(String hash, EndState state) {
+        Long ended = redis.execute(END, List.of(key(hash)), state.name(),
+                Long.toString(settings.endedCredentialTtl().toMillis()));
+        return ended != null && ended == 1;
+    }
+
+    private static UUID uuid(Object value) {
+        return UUID.fromString(String.valueOf(value));
+    }
+
+    private static SpartaException invalid() {
+        return new SpartaException(ErrorCode.UPLOAD_CREDENTIAL_INVALID);
     }
 
     /** Removes a credential at once (a start that failed after it was issued). */
