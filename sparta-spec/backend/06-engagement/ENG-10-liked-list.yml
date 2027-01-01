@@ -44,7 +44,7 @@ traceability:
   use_cases: []
   stories: [ST-21]
   journeys: []
-  decisions: ["§8.9 partial index (user_id, liked_at DESC) WHERE unliked_at IS NULL; trigram on video_copy"]
+  decisions: ["§8.9 partial index (user_id, liked_at DESC) WHERE unliked_at IS NULL; trigram on video_copy", "Built 2027-01-01: ListPaging.page takes the list's default, so first 0 is engagement.liked.page-size (12) and the most stays engagement.list.max-page-size (D239 a); the search has ListPaging's rules and matches lower(title) OR lower(channel_name) on the AVAILABLE join, the trigram indexes' own expressions, the plan left to PostgreSQL; a test checks my page is read on likes_user_liked_idx (D240 a); the page rules are the other lists': first above 50 is FIELD_INVALID first, the cursor made for (\"liked\", search) (D241 a)"]
 behaviour:
   main_flow:
     - "1. Validate search, first and cursor."

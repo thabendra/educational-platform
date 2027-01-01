@@ -27,6 +27,8 @@ import com.sparta.contracts.engagement.v1.FriendRequestsRequest;
 import com.sparta.contracts.engagement.v1.LikeState;
 import com.sparta.contracts.engagement.v1.LikeStatesResponse;
 import com.sparta.contracts.engagement.v1.RequestDirection;
+import com.sparta.contracts.engagement.v1.LikedEntry;
+import com.sparta.contracts.engagement.v1.LikedPage;
 import com.sparta.contracts.engagement.v1.SearchPageRequest;
 import com.sparta.contracts.engagement.v1.SubscriptionEntry;
 import com.sparta.contracts.engagement.v1.SubscriptionPage;
@@ -44,6 +46,7 @@ import com.sparta.engagement.friends.FriendRequests;
 import com.sparta.engagement.friends.FriendRequests.Sent;
 import com.sparta.engagement.friends.FriendStore.Person;
 import com.sparta.engagement.likes.LikeStore;
+import com.sparta.engagement.likes.LikedVideos;
 import com.sparta.engagement.likes.Likes;
 import com.sparta.engagement.people.PeopleSearch;
 import com.sparta.engagement.subscriptions.MySubscriptions;
@@ -87,6 +90,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  * action and result: changed, repeat, undo or unavailable (VIDEO_UNAVAILABLE). GetLikeStates (any logged-in role): the
  * same rules as GetSubscriptionStates (D238 a).
  *
+ * <p>ENG-10, ListLiked (CUSTOMER only): the rules of {@link LikedVideos}, my liked video ids and dates, newest like
+ * first; GraphQL adds the cards.
+ *
  * <p>The friends' calls (send, the answers and the remove), the subscription changes and the likes count a PostgreSQL deadlock (SQLSTATE 40P01) in
  * engagement_db_deadlocks_total, expected to stay 0, and answer SERVICE_UNAVAILABLE: try again (D215 a).
  */
@@ -110,10 +116,12 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     private final Subscriptions subscriptions;
     private final MySubscriptions mySubscriptions;
     private final Likes likes;
+    private final LikedVideos likedVideos;
     private final MeterRegistry meters;
 
     public EngagementGrpcService(FriendRequests friends, FriendAnswers answers, FriendLists lists, PeopleSearch people,
-            Subscriptions subscriptions, MySubscriptions mySubscriptions, Likes likes, MeterRegistry meters) {
+            Subscriptions subscriptions, MySubscriptions mySubscriptions, Likes likes, LikedVideos likedVideos,
+            MeterRegistry meters) {
         this.friends = friends;
         this.answers = answers;
         this.lists = lists;
@@ -121,6 +129,7 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
         this.subscriptions = subscriptions;
         this.mySubscriptions = mySubscriptions;
         this.likes = likes;
+        this.likedVideos = likedVideos;
         this.meters = meters;
     }
 
@@ -193,6 +202,19 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
                 .setEndCursor(found.endCursor()).setHasNextPage(found.hasNextPage()));
         found.items().forEach(entry -> answer.addItems(SubscriptionEntry.newBuilder()
                 .setChannelId(entry.channelId().toString()).setSubscribedAt(timestamp(entry.subscribedAt()))));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listLiked(SearchPageRequest request, StreamObserver<LikedPage> reply) {
+        UUID me = Callers.customerId();
+        PageRequest page = request.getPage();
+        LikedVideos.Page found = likedVideos.list(me, request.getSearch(), page.getFirst(), page.getAfter());
+        LikedPage.Builder answer = LikedPage.newBuilder().setPageInfo(PageInfo.newBuilder()
+                .setEndCursor(found.endCursor()).setHasNextPage(found.hasNextPage()));
+        found.items().forEach(entry -> answer.addItems(LikedEntry.newBuilder()
+                .setVideoId(entry.videoId().toString()).setLikedAt(timestamp(entry.likedAt()))));
         reply.onNext(answer.build());
         reply.onCompleted();
     }

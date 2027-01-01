@@ -29,7 +29,8 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
   Notification (below).
 - `sparta-spec/backend/06-engagement/ENG-09-like-unlike.yml`: likes and video_counters; gRPC Like, Unlike and
   GetLikeStates, and the hourly purge of unliked rows (below).
-- ENG-10 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-10-liked-list.yml`: gRPC ListLiked, the Liked videos list (below).
+- ENG-11 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -142,6 +143,22 @@ Unlike {id}  UPDATE likes SET unliked_at = now() … WHERE unliked_at IS NULL: c
   `engagement.likes.unliked-purge-interval-min` (60; it must divide 60), it deletes likes unliked more than
   `undo-sec` ago, in batches of `shared.purge.batch-size` on `likes_unliked_idx`, by the platform's PurgeRunner.
 
+## Liked videos (ENG-10)
+
+```
+ListLiked {search, page}   CUSTOMER only, my likes only
+  likes l (me, unliked_at IS NULL)  ⋈  video_copy v (AVAILABLE)             likes_user_liked_idx
+  [lower(v.title) LIKE %t% OR lower(v.channel_name) LIKE %t%]               video_copy's trigram indexes
+  (liked_at, video_id) < cursor  ORDER BY liked_at DESC, video_id DESC  LIMIT first + 1
+  ──▶ [{videoId, likedAt}], pageInfo       GraphQL adds the cards (Video's GetVideoCards)
+```
+
+- A deleted video never shows; a suspended vendor's stays (still AVAILABLE); likes never expire. An Undo keeps its
+  place, a fresh like goes to the top (ENG-09).
+- The lists' rules (`ListPaging`): the search trimmed, 1–50, wildcards as themselves, never logged; first 0 is
+  `engagement.liked.page-size` (12), more than `engagement.list.max-page-size` (50) is FIELD_INVALID first; the
+  cursor is made for this list and its search (D239–D241 a).
+
 ## Subscription lookups for Video and Notification (ENG-08)
 
 ```
@@ -242,6 +259,7 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | `engagement.subscribers.max-page-size` | `SPARTA_ENGAGEMENT_SUBSCRIBERS_MAX_PAGE_SIZE` | 500 | the default and largest ListSubscribers page (ENG-08) |
 | `engagement.likes.undo-sec` | `SPARTA_ENGAGEMENT_LIKES_UNDO_SEC` | 10 | a like this soon after the unlike is an Undo (ENG-09) |
 | `engagement.likes.unliked-purge-interval-min` | `SPARTA_ENGAGEMENT_LIKES_UNLIKED_PURGE_INTERVAL_MIN` | 60 | minutes between purges of unliked rows; divides 60 (ENG-09) |
+| `engagement.liked.page-size` | `SPARTA_ENGAGEMENT_LIKED_PAGE_SIZE` | 12 | the Liked list's page when none is asked (ENG-10) |
 | `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
 | `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
@@ -261,7 +279,7 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
   `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06);
   `Subscribe`, `Unsubscribe`, `GetSubscriptionStates`, `ListMySubscriptions` (ENG-07);
   `SubscriptionLookupService/GetSubscribedChannels` for video, `ListSubscribers` for notification (ENG-08);
-  `Like`, `Unlike`, `GetLikeStates` (ENG-09).
+  `Like`, `Unlike`, `GetLikeStates` (ENG-09); `ListLiked` (ENG-10).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
   (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).

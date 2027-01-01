@@ -17,7 +17,8 @@ import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 
 /**
- * The rules Engagement's lists share (ENG-05 Friends page, ENG-07 My subscriptions), newest first by (time, id):
+ * The rules Engagement's lists share (ENG-05 Friends page, ENG-07 My subscriptions, ENG-10 Liked), newest first by
+ * (time, id):
  *
  * <ul>
  *   <li>The search: trimmed, one space between words, 1 to 50 characters as a person sees them, empty means none
@@ -67,13 +68,21 @@ public class ListPaging {
         return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
-    /** The page asked for; {@code first} 0 is the default, {@code after} "" the start. */
+    /** The page asked for; {@code first} 0 is engagement.list.page-size, {@code after} "" the start. */
     public PageArgs.CursorPage page(int first, String after) {
+        return page(first, after, settings.pageSize());
+    }
+
+    /**
+     * The page asked for, with a list's own default page ({@code first} 0), such as the Liked list's 12 (ENG-10,
+     * D239 a); the most is engagement.list.max-page-size for every list.
+     */
+    public PageArgs.CursorPage page(int first, String after, int defaultSize) {
         if (first > settings.maxPageSize()) {
             throw new SpartaException(ErrorCode.FIELD_INVALID, "first");   // not capped (D218 a)
         }
         return PageArgs.cursor(first == 0 ? null : first, after == null || after.isEmpty() ? null : after,
-                settings.pageSize(), settings.maxPageSize());
+                defaultSize, settings.maxPageSize());
     }
 
     /** Where the page after {@code cursor} starts, for this list's filter. */
