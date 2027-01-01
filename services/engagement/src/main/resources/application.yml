@@ -5,6 +5,10 @@
 spring:
   application:
     name: engagement
+  config:
+    # The cursor key (CON-04, ENG-05, D219 a): the Secret engagement-cursor-key mounted as a folder whose file
+    # sparta.cursor.current-key becomes that setting. Optional: tests and migrate-only runs have no such folder.
+    import: optional:configtree:/var/run/secrets/sparta/cursor-key/
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/engagement}
     username: ${SPRING_DATASOURCE_USERNAME:engagement_app}

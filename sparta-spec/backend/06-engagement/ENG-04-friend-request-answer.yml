@@ -50,7 +50,7 @@ traceability:
   use_cases: []
   stories: [ST-16, ST-18]
   journeys: []
-  decisions: ["§5.14 Flow 14 (fixed lock order, PENDING → FRIENDS WHERE PENDING, crossed requests, decline keeps the row)", "CR-07"]
+  decisions: ["§5.14 Flow 14 (fixed lock order, PENDING → FRIENDS WHERE PENDING, crossed requests, decline keeps the row)", "CR-07", "Built 2027-01-01: the reply's card is the other person's from user_copy at any status, the id only when it has no row (D214 a); a PostgreSQL deadlock (40P01) in the friends' calls is counted in engagement_db_deadlocks_total and answered SERVICE_UNAVAILABLE (D215 a); friend_request_cancelled is at the deleted row's version plus 1 (D216 a); AC-4 runs 100 times and AC-7 1,000 times as written (D217 a). Also: the accept steps make the two counters rows smaller id first, as they lock them (a triangle of accepts making new rows deadlocked otherwise), and the pair's and the counters' order is PostgreSQL's unsigned uuid order, not Java's signed UUID.compareTo"]
 behaviour:
   main_flow:
     - "Accept: find the pair FOR UPDATE; check PENDING and requester = person; accept steps; return FRIENDS."

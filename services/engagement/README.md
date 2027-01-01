@@ -15,7 +15,15 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 
 - `sparta-spec/backend/06-engagement/ENG-01-copy-listeners.yml`: the service from the template (decision D198 a: its
   own `engagement` database, no Redis yet), and `user_copy` and `video_copy` with their listeners and resyncs (below).
-- ENG-02 to ENG-13: later.
+- `sparta-spec/backend/06-engagement/ENG-02-find-people.yml`: gRPC FindPeople (below).
+- `sparta-spec/backend/06-engagement/ENG-03-friend-request-send.yml`: `friend_pairs` and `user_counters`, and gRPC
+  SendFriendRequest (below).
+- `sparta-spec/backend/06-engagement/ENG-04-friend-request-answer.yml`: gRPC Accept, Decline and CancelFriendRequest
+  (below).
+- `sparta-spec/backend/06-engagement/ENG-05-friends-list-remove.yml`: gRPC ListFriends, ListFriendRequests and
+  RemoveFriend (below).
+- `sparta-spec/backend/06-engagement/ENG-06-grpc-are-friends.yml`: gRPC FriendService/AreFriends for Chat (below).
+- ENG-07 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -37,6 +45,106 @@ resync (start-up if empty, weekly, POST /actuator/resync/<table>): ListAccountsF
 - video.published's channelNameVersion is already Account's + 1 (Video's `name_version`), so it is taken as it is
   (D200 a); version 0 means Video had no name yet: none is set. video.updated changes the title of a copied video only.
 - Public data only, never email. Metric: `sparta_copy_lag_seconds{copy}` (PLT-06).
+
+## Find people (ENG-02)
+
+```
+"joh" ─▶ EngagementService/FindPeople (CUSTOMER only)
+  user_copy (the trigram indexes of ENG-01) LEFT JOIN friend_pairs ─▶ at most 20 {card, relation}
+```
+
+- The text is trimmed, its runs of spaces made one (D213 a), then 3 to 50 characters counted as a person sees them
+  (code points, D210 a), else FIELD_INVALID text. %, _ and \ are escaped: they match themselves.
+- Part of the username or of the full name, capital letters ignored; only ACTIVE customers, never the searcher. The
+  WHERE repeats the partial indexes' expressions and condition, so they are used (a test checks the plan).
+- Order: the exact username, usernames starting with the text, the better similarity of username and full name
+  (D211 a), username A–Z. At most 20, no paging.
+- The relation in the same statement (D212 a): no row or DECLINED NONE, PENDING REQUEST_SENT or REQUEST_RECEIVED by
+  who asked, FRIENDS FRIENDS.
+- The text is never logged (it can be a name). Metric: `engagement_find_people_seconds`.
+
+## Friend requests (ENG-03)
+
+```
+GraphQL sendFriendRequest ─▶ EngagementService/SendFriendRequest (CUSTOMER only)
+  one transaction: friend_pairs row (lo, hi) FOR UPDATE ─▶ user_counters ─▶ outbox engagement.friend_requested
+                                                                        └▶ sparta-engagement-events ─▶ Notification
+```
+
+| The pair's row | Reply | What changes |
+|---|---|---|
+| none | REQUEST_SENT | a PENDING row, my pending_sent + 1, friend_requested |
+| PENDING, mine | REQUEST_SENT | nothing (a double click, two devices) |
+| PENDING, theirs | FRIENDS | crossed: the accept steps (below), friend_accepted (D206 a) |
+| FRIENDS | FRIENDS | nothing |
+| DECLINED, mine, within 7 days | DECLINED_RECENTLY | nothing |
+| DECLINED after 7 days, or I declined | REQUEST_SENT | the same row, my new request, friend_requested |
+
+- One row per pair, keyed by (smaller id, larger id): A→B and B→A share it; `requester_id` says who asked (§5.14).
+- The recipient must be an ACTIVE CUSTOMER in `user_copy` and not me, else NOT_FOUND (the same answer for every case).
+- Limits: 500 friends (a sender at 500 is FRIEND_LIMIT at once), 50 waiting (the conditional UPDATE ... WHERE
+  pending_sent < 50, so parallel sends never pass it: PENDING_LIMIT). A limit rolls the whole send back.
+- The 7 days are the database's clock, read in the locking query (D207 a).
+- The accept steps (`FriendAccept`, ENG-04 reuses them): both counters locked smaller id first, friends + 1 for both
+  below 500 (else FRIEND_LIMIT, the request stays PENDING), the requester's pending_sent − 1, FRIENDS with
+  friends_since, friend_accepted {from = requester, to = me, toUsername}.
+- The reply: the recipient's card from `user_copy` (D208 a); a name it lacks is "". A bad id is FIELD_INVALID.
+- Metric: `engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}`.
+
+## The friend check for Chat (ENG-06)
+
+```
+Chat ── FriendService/AreFriends {user_a, user_b} ──▶ lo, hi = sorted (PostgreSQL's uuid order)
+        (1 s, 2 attempts, FAIL CLOSED)                SELECT EXISTS (… friend_pairs WHERE user_lo, user_hi, FRIENDS)
+                                                 ◀── {friends}
+```
+
+- true only for a FRIENDS row; PENDING, DECLINED, no row, the same id twice and unknown ids are false. Read from the
+  primary each time, in a read-only transaction with `statement_timeout` 500 ms (D225 a): slower is UNAVAILABLE.
+- Only chat: the mesh's GRPCRoute for this one method lists chat alone, and Engagement's other methods don't list chat
+  (`deploy/platform/allowed-calls.yaml`, D223 a). A call for a user (x-user-id) is PERMISSION_DENIED (D224 a).
+
+## The Friends page (ENG-05)
+
+```
+ListFriends {search, page}           FRIENDS pairs, both sides (UNION ALL of the lo and hi indexes) ⋈ user_copy
+                                     friends_since DESC, id; search on username or full name (1–50, empty = none)
+ListFriendRequests {direction, page} PENDING pairs, RECEIVED (they asked) or SENT (I asked); requested_at DESC, id
+RemoveFriend {id}                    FRIENDS row deleted, both friends − 1 (smaller id first); no event → NONE
+```
+
+- Paging: first 0 is 20, more than 50 FIELD_INVALID first (D218 a); a signed cursor of (time, pair id) made for the
+  list and its filter: edited, or another search's or direction's, INVALID_CURSOR.
+- The search: trimmed, one space between words, code points, wildcards escaped, capitals ignored (D220 a). At most
+  500 friends, so no index of its own. Never logged.
+- Someone user_copy lacks is listed with the id only and never matches a search (D221 a); a suspended friend or
+  requester stays (CR-07). direction unset is FIELD_INVALID (D222 a).
+- Remove: not friends NONE without error (safe to repeat, from either side); someone user_copy lacks NOT_FOUND. The
+  other person isn't told; groups are untouched (Chat checks AreFriends only on new invites, FR-GR-13).
+- The cursor key: the Secret `engagement-cursor-key` (`sparta/engagement/cursor-key` on AWS), mounted as the file
+  `sparta.cursor.current-key` in `/var/run/secrets/sparta/cursor-key/`, which `application.yml` imports (D219 a).
+
+## Answering a request (ENG-04)
+
+| Action | The pair's row | Reply | What changes |
+|---|---|---|---|
+| Accept | PENDING, theirs | FRIENDS | the accept steps, friend_accepted |
+| | FRIENDS | FRIENDS | nothing (a second click or device) |
+| Decline | PENDING, theirs | NONE | DECLINED with declined_at, their pending_sent − 1, friend_request_declined |
+| | DECLINED by me | NONE | nothing |
+| Cancel | PENDING, mine | NONE | the row deleted, my pending_sent − 1, friend_request_cancelled |
+| any | anything else | ALREADY_HANDLED | nothing ("Already handled" in the notice, FR-NT-05) |
+
+- The row is locked FOR UPDATE, so of an accept, a cancel and a second device at once the first wins.
+- friend_request_declined only finishes my notice (Notification): the sender is never told (CR-23).
+- friend_request_cancelled is at the row's version + 1, a change after the request (D216 a).
+- The requester's status is never looked at: a suspended customer's request can be accepted (CR-07). The reply's
+  card is the other person's at any status, the id only when the copy has no row (D214 a).
+- Counters are made and locked smaller id first, in PostgreSQL's uuid order (unsigned): a triangle of accepts
+  (A–B, B–C, C–A) that makes new rows cannot wait in a circle.
+- Metrics: `engagement_friend_answers_total{action=accept|decline|cancel, result=ok|already_handled|limit}`;
+  `engagement_db_deadlocks_total` (expected 0): a deadlock in the friends' calls is counted and answered
+  SERVICE_UNAVAILABLE (D215 a).
 
 ## How to run it locally
 
@@ -63,12 +171,25 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | Setting | Environment variable | Default | Used for |
 |---------|----------------------|---------|----------|
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
+| `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
+| `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
+| `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
+| `engagement.find-people.max-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_CHARS` | 50 | the longest search text (ENG-02) |
+| `engagement.find-people.max-results` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_RESULTS` | 20 | the people one search gives (ENG-02) |
+| `engagement.friends.max` | `SPARTA_ENGAGEMENT_FRIENDS_MAX` | 500 | the most friends one customer has (ENG-03) |
+| `engagement.friends.pending-sent-max` | `SPARTA_ENGAGEMENT_FRIENDS_PENDING_SENT_MAX` | 50 | the most requests waiting (ENG-03) |
+| `engagement.friends.declined-wait-days` | `SPARTA_ENGAGEMENT_FRIENDS_DECLINED_WAIT_DAYS` | 7 | the wait after a decline (ENG-03) |
 
-Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`.
+Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`. The
+cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
 
 ## Contracts it serves and calls
 
-- Serves: `grpc.health.v1` Health/Check; add the REST, gRPC and event contracts from `contracts/`.
+- Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
+  `CancelFriendRequest` (ENG-04),
+  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06).
+- Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
+  (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
 - Calls: `AccountSyncService/ListAccountsForSync` and `VideoSyncService/ListVideosForSync` (the resyncs, ENG-01).
 

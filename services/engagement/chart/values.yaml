@@ -27,6 +27,16 @@ env: {}
 # External Secrets on AWS). Other secrets: list their names here; values never go in a file.
 secretKeys: []
 
+# The cursor key of the friends lists (CON-04, ENG-05): the file's name is the setting it fills (application.yml
+# imports the folder). Locally up.sh makes the Secret; on AWS External Secrets copies sparta/engagement/cursor-key.
+# Read at start only; the rotation (previous key) comes later.
+secretFiles:
+  - secret: engagement-cursor-key
+    file: sparta.cursor.current-key
+    mountPath: /var/run/secrets/sparta/cursor-key
+    remoteKey: sparta/engagement/cursor-key
+    refreshInterval: 1h
+
 secrets:
   mode: local         # local (kind) or aws
 

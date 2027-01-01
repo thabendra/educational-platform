@@ -11,8 +11,9 @@ Per environment (the keys of outside: local, aws), into namespace sparta:
                  4143, the inbound proxy port mesh-to-mesh connections arrive on
   Linkerd        a Server per row (accessPolicy deny), an AuthorizationPolicy with the callers' MeshTLSAuthentication
                  (their service accounts) and, for outside, the NetworkAuthentication outside. A row with routes gets
-                 an HTTPRoute per path plus a catch-all, each with its own AuthorizationPolicy: once a Server has
-                 routes, a request that matches none is refused.
+                 a route per path plus a catch-all, each with its own AuthorizationPolicy: once a Server has routes, a
+                 request that matches none is refused. HTTP/1 rows get Linkerd HTTPRoutes (an exact path); gRPC rows
+                 get Gateway API GRPCRoutes, a path /<package.Service>/<Method> matching that one method (ENG-06).
 Rows marked external (outside the cluster) are checked but generate nothing.
 """
 import argparse
@@ -36,6 +37,8 @@ PORTS = {"http", "grpc"}                       # the chart's container port name
 PROTOCOLS = {"HTTP/1", "gRPC"}
 OUTSIDE = "outside"
 LINKERD = "policy.linkerd.io"
+GATEWAY = "gateway.networking.k8s.io"          # GRPCRoute: Linkerd's inbound gRPC routes are the Gateway API's
+GRPC_PATH = re.compile(r"^/([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)/([A-Za-z_][A-Za-z0-9_]*)$")
 PROXY_INBOUND_PORT = 4143                      # Linkerd's inbound proxy port: where mesh-to-mesh connections arrive
 DNS_NAME = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 
@@ -89,8 +92,9 @@ def check(table):
                 problems.append(f"{where}: port is one of {sorted(PORTS)}")
             if row.get("protocol") not in PROTOCOLS:
                 problems.append(f"{where}: protocol is one of {sorted(PROTOCOLS)}")
-            if row.get("routes") and row.get("protocol") != "HTTP/1":
-                problems.append(f"{where}: routes need protocol HTTP/1")
+            for r in row.get("routes") or []:
+                if row.get("protocol") == "gRPC" and not GRPC_PATH.match(r.get("path") or ""):
+                    problems.append(f"{where}: gRPC route path {r.get('path')!r} is /<package.Service>/<Method>")
         # A service calling itself is a slip in the table, unless the row says so (self: true) and why (its note):
         # the sample hello calls its own gRPC method through the mesh (CON-02).
         own = row.get("self", False)
@@ -154,12 +158,12 @@ def network_peers(callers, outside_env):
     return peers
 
 
-def authorization(name, target_kind, target_name, callers, note):
-    """The MeshTLSAuthentication and AuthorizationPolicies that let callers through to a Server or HTTPRoute.
+def authorization(name, target_kind, target_name, callers, note, target_group=LINKERD):
+    """The MeshTLSAuthentication and AuthorizationPolicies that let callers through to a Server or a route.
     requiredAuthenticationRefs are ANDed, so mesh callers and outside each get their own policy."""
     docs = []
     mesh = sorted(c for c in callers if c != OUTSIDE)
-    target = {"group": LINKERD, "kind": target_kind, "name": target_name}
+    target = {"group": target_group, "kind": target_kind, "name": target_name}
     if mesh:
         docs.append({"apiVersion": f"{LINKERD}/v1alpha1", "kind": "MeshTLSAuthentication", "metadata": meta(name, note),
                      "spec": {"identityRefs": [{"kind": "ServiceAccount", "name": c} for c in mesh]}})
@@ -209,14 +213,24 @@ def generate(table, env):
         if not r.get("routes"):
             docs.extend(authorization(base, "Server", base, r["callers"], note))
             continue
-        routes = [(route_name(base, rt["path"]), {"type": "Exact", "value": rt["path"]}, rt["callers"],
+        routes = [(route_name(base, rt["path"]), rt["path"], rt["callers"],
                    f"{r['target']} {rt['path']}" + (f", {rt['note']}" if rt.get("note") else ""))
                   for rt in r["routes"]]
-        routes.append((f"{base}-default", {"type": "PathPrefix", "value": "/"}, r["callers"], f"{note}, every other path"))
-        for name, match, callers, route_note in routes:
+        grpc = r["protocol"] == "gRPC"
+        routes.append((f"{base}-default", None, r["callers"], f"{note}, every other {'method' if grpc else 'path'}"))
+        parent = [{"group": LINKERD, "kind": "Server", "name": base}]
+        for name, path, callers, route_note in routes:
+            if grpc:
+                # A rule without matches takes every request; a method's exact match outranks it (Gateway API).
+                service, method = GRPC_PATH.match(path).groups() if path else (None, None)
+                rule = {"matches": [{"method": {"type": "Exact", "service": service, "method": method}}]} if path else {}
+                docs.append({"apiVersion": f"{GATEWAY}/v1", "kind": "GRPCRoute", "metadata": meta(name, route_note),
+                             "spec": {"parentRefs": parent, "rules": [rule]}})
+                docs.extend(authorization(name, "GRPCRoute", name, callers, route_note, GATEWAY))
+                continue
+            match = {"type": "Exact", "value": path} if path else {"type": "PathPrefix", "value": "/"}
             docs.append({"apiVersion": f"{LINKERD}/v1beta3", "kind": "HTTPRoute", "metadata": meta(name, route_note),
-                         "spec": {"parentRefs": [{"group": LINKERD, "kind": "Server", "name": base}],
-                                  "rules": [{"matches": [{"path": match}]}]}})
+                         "spec": {"parentRefs": parent, "rules": [{"matches": [{"path": match}]}]}})
             docs.extend(authorization(name, "HTTPRoute", name, callers, route_note))
     return docs
 

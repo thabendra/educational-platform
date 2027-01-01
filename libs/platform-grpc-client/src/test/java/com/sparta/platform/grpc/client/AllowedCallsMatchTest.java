@@ -20,7 +20,8 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 /**
  * CON-02 AC-8: the call policies and the mesh's allowed calls (PLT-11, deploy/platform/allowed-calls.yaml) agree.
  * A policy without an allowed call is a client the mesh refuses; an allowed gRPC call without a policy is a door
- * nothing uses or limits. GraphQL calls every method with its own limits, so its rows are left out.
+ * nothing uses or limits. GraphQL calls every method with its own limits, so its rows are left out. A method with its
+ * own route on a gRPC row (ENG-06: FriendService/AreFriends for chat alone) is allowed only to that route's callers.
  */
 class AllowedCallsMatchTest {
 
@@ -47,11 +48,24 @@ class AllowedCallsMatchTest {
     void aPolicyTheMeshWouldRefuseIsFound() throws IOException {
         AllowedCalls allowed = AllowedCalls.read();
         List<ClientPolicy> policies = new ArrayList<>(ClientPolicies.load().serviceToService());
-        ClientPolicy friends = ClientPolicies.load().get("chat", "sparta.engagement.v1.FriendService/AreFriends");
-        policies.add(new ClientPolicy("worker", friends.method(), friends.limits(), friends.onFailure()));
+        ClientPolicy channels = ClientPolicies.load().get("video",
+                "sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels");
+        policies.add(new ClientPolicy("worker", channels.method(), channels.limits(), channels.onFailure()));
 
         assertThat(mismatches(policies, allowed)).containsExactly("worker calls engagement "
-                + "(sparta.engagement.v1.FriendService/AreFriends) but allowed-calls.yaml has no gRPC row for it");
+                + "(sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels) but allowed-calls.yaml has"
+                + " no gRPC row for it");
+    }
+
+    @Test
+    void aCallerOfTheRowButNotOfTheMethodsRouteIsFound() throws IOException {
+        AllowedCalls allowed = AllowedCalls.read();
+        List<ClientPolicy> policies = new ArrayList<>(ClientPolicies.load().serviceToService());
+        ClientPolicy friends = ClientPolicies.load().get("chat", "sparta.engagement.v1.FriendService/AreFriends");
+        policies.add(new ClientPolicy("video", friends.method(), friends.limits(), friends.onFailure()));
+
+        assertThat(mismatches(policies, allowed)).containsExactly("video calls engagement "
+                + "(sparta.engagement.v1.FriendService/AreFriends) but its route in allowed-calls.yaml lets only [chat]");
     }
 
     @Test
@@ -62,7 +76,8 @@ class AllowedCallsMatchTest {
         chatCallers.add("video");
         grpc.put("chat", chatCallers);
 
-        assertThat(mismatches(ClientPolicies.load().serviceToService(), new AllowedCalls(read.services(), grpc)))
+        assertThat(mismatches(ClientPolicies.load().serviceToService(),
+                new AllowedCalls(read.services(), grpc, read.methodCallers())))
                 .containsExactly("allowed-calls.yaml lets video call chat over gRPC, but no policy says how");
     }
 
@@ -73,7 +88,13 @@ class AllowedCallsMatchTest {
         for (ClientPolicy policy : policies) {
             String target = target(policy.method());
             used.add(policy.caller() + " " + target);
-            if (!allowed.grpcCallers().getOrDefault(target, Set.of()).contains(policy.caller())) {
+            Set<String> routed = allowed.methodCallers().get(policy.method());
+            if (routed != null) {
+                if (!routed.contains(policy.caller())) {
+                    problems.add(policy.caller() + " calls " + target + " (" + policy.method()
+                            + ") but its route in allowed-calls.yaml lets only " + routed);
+                }
+            } else if (!allowed.grpcCallers().getOrDefault(target, Set.of()).contains(policy.caller())) {
                 problems.add(policy.caller() + " calls " + target + " (" + policy.method()
                         + ") but allowed-calls.yaml has no gRPC row for it");
             }
@@ -91,8 +112,12 @@ class AllowedCallsMatchTest {
         return method.split("\\.")[1];
     }
 
-    /** The services and, per target service, the callers of its gRPC port. */
-    private record AllowedCalls(Set<String> services, Map<String, Set<String>> grpcCallers) {
+    /**
+     * The services; per target service, every caller of its gRPC port (the row's and its routes'); per method with its
+     * own route (package.Service/Method), that route's callers.
+     */
+    private record AllowedCalls(Set<String> services, Map<String, Set<String>> grpcCallers,
+            Map<String, Set<String>> methodCallers) {
 
         static AllowedCalls read() throws IOException {
             Path file = Path.of(System.getProperty("sparta.allowed-calls"));
@@ -103,6 +128,7 @@ class AllowedCallsMatchTest {
                 services.add(String.valueOf(service));
             }
             Map<String, Set<String>> grpc = new TreeMap<>();
+            Map<String, Set<String>> methods = new TreeMap<>();
             for (Object row : (List<?>) root.get("calls")) {
                 Map<?, ?> call = (Map<?, ?>) row;
                 if ("gRPC".equals(call.get("protocol"))) {
@@ -111,10 +137,20 @@ class AllowedCallsMatchTest {
                     for (Object caller : (List<?>) call.get("callers")) {
                         callers.add(String.valueOf(caller));
                     }
+                    Object routes = call.get("routes");
+                    for (Object r : routes == null ? List.of() : (List<?>) routes) {
+                        Map<?, ?> route = (Map<?, ?>) r;
+                        Set<String> routeCallers = methods.computeIfAbsent(
+                                String.valueOf(route.get("path")).substring(1), m -> new TreeSet<>());
+                        for (Object caller : (List<?>) route.get("callers")) {
+                            routeCallers.add(String.valueOf(caller));
+                            callers.add(String.valueOf(caller));
+                        }
+                    }
                 }
             }
             assertThat(grpc).as("gRPC rows in " + file).isNotEmpty();
-            return new AllowedCalls(services, grpc);
+            return new AllowedCalls(services, grpc, methods);
         }
     }
 }
