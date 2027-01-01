@@ -37,6 +37,9 @@ public class FriendStore {
     private static final String ACTIVE_CUSTOMER = "SELECT user_id, username, first_name, last_name FROM user_copy"
             + " WHERE user_id = ? AND role = 'CUSTOMER' AND status = 'ACTIVE'";
     private static final String USERNAME = "SELECT username FROM user_copy WHERE user_id = ?";
+    /** Anyone in user_copy, whatever their role or status: the card of a reply (ENG-04, D214 a). */
+    private static final String PERSON = "SELECT user_id, username, first_name, last_name FROM user_copy"
+            + " WHERE user_id = ?";
     private static final String LOCK_PAIR = "SELECT id, requester_id, status,"
             + " (status = 'DECLINED' AND declined_at > now() - make_interval(days => ?)) AS declined_recently, version"
             + " FROM friend_pairs WHERE user_lo = ? AND user_hi = ? FOR UPDATE";
@@ -47,6 +50,10 @@ public class FriendStore {
             + " declined_at = NULL, requested_at = now(), version = version + 1 WHERE id = ? RETURNING version";
     private static final String TO_FRIENDS = "UPDATE friend_pairs SET status = 'FRIENDS', friends_since = now(),"
             + " version = version + 1 WHERE id = ? AND status = 'PENDING' RETURNING version";
+    private static final String TO_DECLINED = "UPDATE friend_pairs SET status = 'DECLINED', declined_at = now(),"
+            + " version = version + 1 WHERE id = ? AND status = 'PENDING' RETURNING version";
+    private static final String DELETE_PENDING = "DELETE FROM friend_pairs WHERE id = ? AND status = 'PENDING'"
+            + " RETURNING version";
     private static final String ADD_COUNTERS = "INSERT INTO user_counters (user_id) VALUES (?)"
             + " ON CONFLICT (user_id) DO NOTHING";
     /** Both people's counters locked smaller id first, so two accepts from opposite sides wait, never deadlock. */
@@ -66,11 +73,27 @@ public class FriendStore {
         this.sql = sql;
     }
 
+    /**
+     * Whether {@code a} sorts before {@code b} as PostgreSQL sorts uuid (unsigned bytes), the order of user_lo <
+     * user_hi and of the counters' locks. UUID.compareTo compares signed numbers and differs when a first bit is 1.
+     */
+    public static boolean before(UUID a, UUID b) {
+        int high = Long.compareUnsigned(a.getMostSignificantBits(), b.getMostSignificantBits());
+        return high != 0 ? high < 0 : Long.compareUnsigned(a.getLeastSignificantBits(), b.getLeastSignificantBits()) < 0;
+    }
+
     /** The customer, if they are an ACTIVE CUSTOMER in user_copy. */
     public Optional<Person> activeCustomer(UUID userId) {
         return sql.query(ACTIVE_CUSTOMER, (rs, n) -> new Person(rs.getObject("user_id", UUID.class),
                 rs.getString("username"), rs.getString("first_name"), rs.getString("last_name")), userId)
                 .stream().findFirst();
+    }
+
+    /** The person's card from user_copy at any status; the id only when the copy has no row (D214 a). */
+    public Person person(UUID userId) {
+        return sql.query(PERSON, (rs, n) -> new Person(rs.getObject("user_id", UUID.class),
+                rs.getString("username"), rs.getString("first_name"), rs.getString("last_name")), userId)
+                .stream().findFirst().orElse(new Person(userId, null, null, null));
     }
 
     /** The username the events carry; "" when the copy has none yet (it comes with account.created). */
@@ -102,7 +125,17 @@ public class FriendStore {
         return sql.query(TO_FRIENDS, (rs, n) -> rs.getLong("version"), pairId).stream().findFirst();
     }
 
-    /** The counters rows, made at 0 where missing (first use). */
+    /** PENDING → DECLINED with declined_at; its new version, empty when the row was no longer PENDING. */
+    public Optional<Long> toDeclined(UUID pairId) {
+        return sql.query(TO_DECLINED, (rs, n) -> rs.getLong("version"), pairId).stream().findFirst();
+    }
+
+    /** A PENDING row deleted (a cancel); the version it had, empty when it was no longer PENDING. */
+    public Optional<Long> deletePending(UUID pairId) {
+        return sql.query(DELETE_PENDING, (rs, n) -> rs.getLong("version"), pairId).stream().findFirst();
+    }
+
+    /** The counters rows, made at 0 where missing (first use), in the order given. */
     public void addCounters(UUID... userIds) {
         for (UUID userId : userIds) {
             sql.update(ADD_COUNTERS, userId);

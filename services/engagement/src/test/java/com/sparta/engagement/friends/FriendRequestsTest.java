@@ -95,8 +95,8 @@ class FriendRequestsTest {
         assertThat(sent.outcome()).isEqualTo(Outcome.SENT);
         assertThat(sent.person()).isEqualTo(new FriendStore.Person(b, "ben", "Ben", "Doe"));
         Map<String, Object> row = sql.queryForMap("SELECT * FROM friend_pairs");
-        assertThat(row.get("user_lo")).isEqualTo(a.compareTo(b) < 0 ? a : b);
-        assertThat(row.get("user_hi")).isEqualTo(a.compareTo(b) < 0 ? b : a);
+        assertThat(row.get("user_lo")).isEqualTo(FriendStore.before(a, b) ? a : b);
+        assertThat(row.get("user_hi")).isEqualTo(FriendStore.before(a, b) ? b : a);
         assertThat(row).containsEntry("requester_id", a).containsEntry("status", "PENDING")
                 .containsEntry("declined_at", null).containsEntry("friends_since", null);
         assertThat(pendingSent(a)).isEqualTo(1);
@@ -255,6 +255,23 @@ class FriendRequestsTest {
         assertThat(events("engagement.friend_accepted")).hasSize(1);
     }
 
+    @Test
+    void idsWithTheFirstBitSetSortAsPostgreSqlDoes() {
+        // Signed, f… sorts before 0…; PostgreSQL's uuid order (unsigned) puts it last: user_lo < user_hi must hold.
+        UUID high = UUID.fromString("f0000000-0000-4000-8000-000000000001");
+        sql.update("INSERT INTO user_copy (user_id, role, username, first_name, last_name, version, status,"
+                + " status_version) VALUES (?, 'CUSTOMER', 'high', 'High', 'Bit', 1, 'ACTIVE', 1)", high);
+
+        requests.send(a, high);
+        requests.send(high, a);
+
+        assertThat(sql.queryForMap("SELECT user_lo, user_hi, status FROM friend_pairs"))
+                .containsEntry("user_hi", high).containsEntry("status", "FRIENDS");
+        assertThat(FriendStore.before(a, high)).isTrue();
+        assertThat(FriendStore.before(high, a)).isFalse();
+        assertThat(FriendStore.before(a, a)).isFalse();
+    }
+
     // ── AC-7 ────────────────────────────────────────────────────────────────────────────────────────
 
     @Test
@@ -291,11 +308,11 @@ class FriendRequestsTest {
     }
 
     UUID lo() {
-        return a.compareTo(b) < 0 ? a : b;
+        return FriendStore.before(a, b) ? a : b;
     }
 
     UUID hi() {
-        return a.compareTo(b) < 0 ? b : a;
+        return FriendStore.before(a, b) ? b : a;
     }
 
     int pendingSent(UUID user) {

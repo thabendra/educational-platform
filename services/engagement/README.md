@@ -18,7 +18,9 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 - `sparta-spec/backend/06-engagement/ENG-02-find-people.yml`: gRPC FindPeople (below).
 - `sparta-spec/backend/06-engagement/ENG-03-friend-request-send.yml`: `friend_pairs` and `user_counters`, and gRPC
   SendFriendRequest (below).
-- ENG-04 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-04-friend-request-answer.yml`: gRPC Accept, Decline and CancelFriendRequest
+  (below).
+- ENG-05 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -86,6 +88,28 @@ GraphQL sendFriendRequest ─▶ EngagementService/SendFriendRequest (CUSTOMER o
 - The reply: the recipient's card from `user_copy` (D208 a); a name it lacks is "". A bad id is FIELD_INVALID.
 - Metric: `engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}`.
 
+## Answering a request (ENG-04)
+
+| Action | The pair's row | Reply | What changes |
+|---|---|---|---|
+| Accept | PENDING, theirs | FRIENDS | the accept steps, friend_accepted |
+| | FRIENDS | FRIENDS | nothing (a second click or device) |
+| Decline | PENDING, theirs | NONE | DECLINED with declined_at, their pending_sent − 1, friend_request_declined |
+| | DECLINED by me | NONE | nothing |
+| Cancel | PENDING, mine | NONE | the row deleted, my pending_sent − 1, friend_request_cancelled |
+| any | anything else | ALREADY_HANDLED | nothing ("Already handled" in the notice, FR-NT-05) |
+
+- The row is locked FOR UPDATE, so of an accept, a cancel and a second device at once the first wins.
+- friend_request_declined only finishes my notice (Notification): the sender is never told (CR-23).
+- friend_request_cancelled is at the row's version + 1, a change after the request (D216 a).
+- The requester's status is never looked at: a suspended customer's request can be accepted (CR-07). The reply's
+  card is the other person's at any status, the id only when the copy has no row (D214 a).
+- Counters are made and locked smaller id first, in PostgreSQL's uuid order (unsigned): a triangle of accepts
+  (A–B, B–C, C–A) that makes new rows cannot wait in a circle.
+- Metrics: `engagement_friend_answers_total{action=accept|decline|cancel, result=ok|already_handled|limit}`;
+  `engagement_db_deadlocks_total` (expected 0): a deadlock in the friends' calls is counted and answered
+  SERVICE_UNAVAILABLE (D215 a).
+
 ## How to run it locally
 
 ```bash
@@ -122,8 +146,10 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 
 ## Contracts it serves and calls
 
-- Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03).
-- Sends: engagement.friend_requested, engagement.friend_accepted (ENG-03, through the outbox).
+- Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
+  `CancelFriendRequest` (ENG-04).
+- Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
+  (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
 - Calls: `AccountSyncService/ListAccountsForSync` and `VideoSyncService/ListVideosForSync` (the resyncs, ENG-01).
 

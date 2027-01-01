@@ -1,7 +1,11 @@
 package com.sparta.engagement.grpc;
 
+import java.sql.SQLException;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -14,6 +18,9 @@ import com.sparta.contracts.engagement.v1.PersonResult;
 import com.sparta.contracts.engagement.v1.EngagementServiceGrpc;
 import com.sparta.contracts.engagement.v1.Relation;
 import com.sparta.contracts.engagement.v1.RelationState;
+import com.sparta.engagement.friends.FriendAnswers;
+import com.sparta.engagement.friends.FriendAnswers.Action;
+import com.sparta.engagement.friends.FriendAnswers.Answer;
 import com.sparta.engagement.friends.FriendRequests;
 import com.sparta.engagement.friends.FriendRequests.Sent;
 import com.sparta.engagement.friends.FriendStore.Person;
@@ -35,6 +42,13 @@ import io.micrometer.core.instrument.MeterRegistry;
  *
  * <p>ENG-02, FindPeople (CUSTOMER only): the rules of {@link PeopleSearch}; each result's card and my relation to them.
  * Timed in engagement_find_people_seconds. The text is never logged.
+ *
+ * <p>ENG-04, AcceptFriendRequest, DeclineFriendRequest and CancelFriendRequest (CUSTOMER only): the rules of
+ * {@link FriendAnswers}; the other person's card and the relation after it (FRIENDS or NONE). Counted in
+ * engagement_friend_answers_total by action and result: ok, already_handled or limit.
+ *
+ * <p>The friends' calls (send and the answers) count a PostgreSQL deadlock (SQLSTATE 40P01) in
+ * engagement_db_deadlocks_total, expected to stay 0, and answer SERVICE_UNAVAILABLE: try again (D215 a).
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -42,15 +56,80 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
 
     static final String REQUESTS_METRIC = "engagement.friend.requests";
     static final String FIND_PEOPLE_METRIC = "engagement.find.people";
+    static final String ANSWERS_METRIC = "engagement.friend.answers";
+    static final String DEADLOCKS_METRIC = "engagement.db.deadlocks";
+    private static final String DEADLOCK = "40P01";
 
     private final FriendRequests friends;
+    private final FriendAnswers answers;
     private final PeopleSearch people;
     private final MeterRegistry meters;
 
-    public EngagementGrpcService(FriendRequests friends, PeopleSearch people, MeterRegistry meters) {
+    public EngagementGrpcService(FriendRequests friends, FriendAnswers answers, PeopleSearch people,
+            MeterRegistry meters) {
         this.friends = friends;
+        this.answers = answers;
         this.people = people;
         this.meters = meters;
+    }
+
+    @Override
+    public void acceptFriendRequest(IdRequest request, StreamObserver<RelationState> reply) {
+        answer(Action.ACCEPT, request, reply);
+    }
+
+    @Override
+    public void declineFriendRequest(IdRequest request, StreamObserver<RelationState> reply) {
+        answer(Action.DECLINE, request, reply);
+    }
+
+    @Override
+    public void cancelFriendRequest(IdRequest request, StreamObserver<RelationState> reply) {
+        answer(Action.CANCEL, request, reply);
+    }
+
+    private void answer(Action action, IdRequest request, StreamObserver<RelationState> reply) {
+        UUID me = Callers.customerId();
+        UUID person = id(request.getId());
+        String name = action.name().toLowerCase(Locale.ROOT);
+        Answer answer;
+        try {
+            answer = noDeadlock(() -> answers.answer(action, me, person));
+        } catch (SpartaException e) {
+            if (e.code() == ErrorCode.ALREADY_HANDLED) {
+                meters.counter(ANSWERS_METRIC, "action", name, "result", "already_handled").increment();
+            } else if (e.code() == ErrorCode.FRIEND_LIMIT) {
+                meters.counter(ANSWERS_METRIC, "action", name, "result", "limit").increment();
+            }
+            throw e;
+        }
+        meters.counter(ANSWERS_METRIC, "action", name, "result", "ok").increment();
+        reply.onNext(RelationState.newBuilder().setPerson(card(answer.person())).setRelation(answer.relation())
+                .build());
+        reply.onCompleted();
+    }
+
+    /** The call, with a deadlock counted and answered SERVICE_UNAVAILABLE (D215 a). */
+    private <T> T noDeadlock(Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (RuntimeException e) {
+            if (deadlock(e)) {
+                meters.counter(DEADLOCKS_METRIC).increment();
+                throw new SpartaException(ErrorCode.SERVICE_UNAVAILABLE, null, Map.of(), e);
+            }
+            throw e;
+        }
+    }
+
+    /** Whether PostgreSQL chose this transaction as a deadlock's victim (SQLSTATE 40P01), at any depth. */
+    static boolean deadlock(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SQLException sql && DEADLOCK.equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -71,7 +150,7 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
         UUID person = id(request.getId());
         Sent sent;
         try {
-            sent = friends.send(me, person);
+            sent = noDeadlock(() -> friends.send(me, person));
         } catch (SpartaException e) {
             if (e.code() == ErrorCode.PENDING_LIMIT || e.code() == ErrorCode.FRIEND_LIMIT) {
                 count("limit");

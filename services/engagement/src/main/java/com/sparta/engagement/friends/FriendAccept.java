@@ -19,8 +19,8 @@ import com.sparta.platform.outbox.Outbox;
  *
  * <ol>
  *   <li>The caller has locked the PENDING pair row FOR UPDATE.</li>
- *   <li>Both people's counters are locked in a fixed order, the smaller id first, so two accepts touching the same
- *       people from opposite sides wait instead of deadlocking.</li>
+ *   <li>Both people's counters are made where missing and locked in a fixed order, the smaller id first, so two
+ *       accepts touching the same people from opposite sides wait instead of deadlocking (ENG-04).</li>
  *   <li>friends + 1 for both, each only below engagement.friends.max (500): either at the limit is FRIEND_LIMIT, and
  *       the exception rolls the whole transaction back (the request stays PENDING).</li>
  *   <li>The requester's pending_sent − 1, then the row FRIENDS with friends_since.</li>
@@ -46,8 +46,10 @@ public class FriendAccept {
     /** The PENDING request of {@code requesterId} to {@code recipientId}, whose row the caller holds, accepted. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void accept(UUID pairId, UUID requesterId, UUID recipientId) {
-        store.addCounters(requesterId, recipientId);
-        store.lockCounters(requesterId, recipientId);
+        UUID lo = FriendStore.before(requesterId, recipientId) ? requesterId : recipientId;
+        UUID hi = lo.equals(requesterId) ? recipientId : requesterId;
+        store.addCounters(lo, hi);   // smaller id first here too: two new rows inserted in opposite orders deadlock
+        store.lockCounters(lo, hi);
         if (!store.addFriend(requesterId, settings.max()) || !store.addFriend(recipientId, settings.max())) {
             throw new SpartaException(ErrorCode.FRIEND_LIMIT);
         }

@@ -71,7 +71,7 @@ public class FriendRequests {
     public Sent send(UUID me, UUID personId) {
         Person person = (personId == null || personId.equals(me) ? Optional.<Person>empty()
                 : store.activeCustomer(personId)).orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));
-        UUID lo = me.compareTo(personId) < 0 ? me : personId;
+        UUID lo = FriendStore.before(me, personId) ? me : personId;   // PostgreSQL's uuid order
         UUID hi = lo.equals(me) ? personId : me;
         for (int tries = 0; tries < TRIES; tries++) {
             Optional<Pair> row = store.lockPair(lo, hi, settings.declinedWaitDays());
