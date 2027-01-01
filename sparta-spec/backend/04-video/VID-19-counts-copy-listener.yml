@@ -44,7 +44,7 @@ traceability:
   use_cases: [UC-16, UC-44]
   stories: []
   journeys: []
-  decisions: ["§5.13 Flow 15 (totals, versions)", "§8.8 like_count + likes_version, vendor_copy subscribers"]
+  decisions: ["§5.13 Flow 15 (totals, versions)", "§8.8 like_count + likes_version, vendor_copy subscribers", "Built 2027-01-01: likes_version and subs_version hold Engagement's aggregateVersion plus 1, as every copy does, so a counter still at version 0 writes too (copies refuse 0) (D180 a); the likes are one conditional UPDATE of our own (videos is no copy table, and only a DELETED video is skipped), counted in copy_apply_total{table=videos, group=likes} like the copy library counts vendor_copy (D181 a); a negative total is refused, so the message ends in the DLQ after 5 tries; an item type added after the code was built (the generated UNKNOWN) is skipped (D182 a)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

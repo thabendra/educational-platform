@@ -299,6 +299,20 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## Like and subscriber counts (VID-19)
+
+```
+Engagement ─ engagement.counts {itemType, itemId, likes, subscribers} (totals, every 5 s per item)
+  ─▶ SNS sparta-engagement-events ─▶ SQS sparta-video--engagement-events (DLQ after 5) ─▶ CountsListener
+  VIDEO   → videos.like_count, likes_version   (only a newer version; a DELETED or unknown video: nothing)
+  CHANNEL → vendor_copy subscribers group       (a vendor not copied yet: a row with only subscribers, status NULL)
+```
+
+- Versions are Engagement's plus 1, as for every copy (a counter never changed is at 0). No dedupe table: a late or
+  repeated total is older or equal and changes nothing.
+- A negative total is refused (the message ends in the DLQ); an item type added later is skipped.
+- Metric: `copy_apply_total{table=videos|vendor_copy, group=likes|subscribers, result=applied|stale}`.
+
 ## A removed vendor's videos (VID-18)
 
 ```

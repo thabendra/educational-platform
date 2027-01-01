@@ -23,6 +23,8 @@ import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
 public final class TestAws {
 
     public static final String ACCOUNT_EVENTS = "sparta-video--account-events";
+    /** Engagement's totals (VID-19). */
+    public static final String ENGAGEMENT_EVENTS = "sparta-video--engagement-events";
     public static final String RAW_BUCKET = "sparta-raw";
     public static final String MEDIA_BUCKET = "sparta-media";
     /** A cursor key made per test run (32 random bytes, base64): no key is kept in git. */
@@ -66,6 +68,8 @@ public final class TestAws {
             try (SqsClient sqs = sqs(aws)) {
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS + "-dlq"));
                 sqs.createQueue(q -> q.queueName(ACCOUNT_EVENTS));
+                sqs.createQueue(q -> q.queueName(ENGAGEMENT_EVENTS + "-dlq"));
+                sqs.createQueue(q -> q.queueName(ENGAGEMENT_EVENTS));
                 sqs.createQueue(q -> q.queueName(JOBS));
                 sqs.createQueue(q -> q.queueName(RESULTS + "-dlq"));
                 sqs.createQueue(q -> q.queueName(RESULTS));
