@@ -34,4 +34,16 @@ public final class Callers {
         }
         return UUID.fromString(caller.userId());   // CallerContext keeps only a well-formed UUID
     }
+
+    /**
+     * For a read any logged-in role may make (ENG-07 GetSubscriptionStates): the customer's id, or null for another
+     * role, whose own state is always empty. No user, or no role: UNAUTHENTICATED.
+     */
+    public static UUID customerOrNull() {
+        CallerContext caller = CallerContext.current();
+        if (!caller.hasUser() || caller.role() == null) {
+            throw new SpartaException(ErrorCode.UNAUTHENTICATED);
+        }
+        return CUSTOMER.equals(caller.role()) ? UUID.fromString(caller.userId()) : null;
+    }
 }

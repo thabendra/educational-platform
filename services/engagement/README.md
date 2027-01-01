@@ -23,7 +23,9 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 - `sparta-spec/backend/06-engagement/ENG-05-friends-list-remove.yml`: gRPC ListFriends, ListFriendRequests and
   RemoveFriend (below).
 - `sparta-spec/backend/06-engagement/ENG-06-grpc-are-friends.yml`: gRPC FriendService/AreFriends for Chat (below).
-- ENG-07 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-07-subscribe.yml`: subscriptions, channel_counters and count_dirty; gRPC
+  Subscribe, Unsubscribe and GetSubscriptionStates (below); ListMySubscriptions next.
+- ENG-08 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -90,6 +92,24 @@ GraphQL sendFriendRequest ─▶ EngagementService/SendFriendRequest (CUSTOMER o
   friends_since, friend_accepted {from = requester, to = me, toUsername}.
 - The reply: the recipient's card from `user_copy` (D208 a); a name it lacks is "". A bad id is FIELD_INVALID.
 - Metric: `engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}`.
+
+## Subscriptions (ENG-07)
+
+```
+Subscribe {id}    channel = VENDOR in user_copy, ACTIVE|SUSPENDED (else NOT_FOUND)
+                  INSERT subscriptions ON CONFLICT DO NOTHING ── 0 rows: a repeat, the state, nothing else
+                  user_counters.subscriptions + 1 WHERE < 1,000 ── 0 rows: roll back, SUBSCRIPTION_LIMIT
+                  channel_counters + 1, version + 1; count_dirty (CHANNEL, id)
+Unsubscribe {id}  DELETE … RETURNING ── gone: both counters − 1 (never below 0), version + 1, count_dirty
+```
+
+- One transaction each, always locking the row, then my counters, then the channel's: no lock cycle. A deadlock
+  would still be counted and answered SERVICE_UNAVAILABLE.
+- Unsubscribe has no channel check, so a removed vendor's row can always go (D226 a).
+- count_dirty keeps the first change's `since` (ON CONFLICT DO NOTHING, D229 a); ENG-11 sends and deletes it.
+- GetSubscriptionStates (any logged-in role): at most 100 ids, each a UUID (else FIELD_INVALID ids); one state per
+  id in its order, unknown channels false and 0; subscribedByMe only for a CUSTOMER (D227 a).
+- Metric `engagement_subscriptions_total{action=subscribe|unsubscribe, result=changed|repeat|limit}`.
 
 ## The friend check for Chat (ENG-06)
 
@@ -171,6 +191,7 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | Setting | Environment variable | Default | Used for |
 |---------|----------------------|---------|----------|
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
+| `engagement.subscriptions.max` | `SPARTA_ENGAGEMENT_SUBSCRIPTIONS_MAX` | 1000 | the most channels one customer follows (ENG-07) |
 | `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
 | `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
@@ -187,7 +208,8 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
 
 - Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
   `CancelFriendRequest` (ENG-04),
-  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06).
+  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06);
+  `Subscribe`, `Unsubscribe`, `GetSubscriptionStates` (ENG-07).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
   (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
