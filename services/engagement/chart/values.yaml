@@ -1,0 +1,42 @@
+# This service on Kubernetes. Everything not set here takes the PLT-01 defaults of deploy/helm/sparta-service.
+name: engagement
+
+image:
+  repository: sparta/engagement
+  digest: ""          # set at deploy time: --set image.digest=sha256:...
+
+replicas: 2           # only without an autoscaler (locally: deploy/helm/values/local.yaml turns them off)
+
+# §9.2 (PLT-11). By default a HorizontalPodAutoscaler: 2 to 4 pods at 70 % CPU. Change max here, or scale on a
+# metric with KEDA instead (examples: deploy/helm/sparta-service/examples/).
+#   scaling:
+#     hpa: {min: 2, max: 6, cpu: 70}
+#     keda: {enabled: true, min: 2, max: 6, triggers: [{type: aws-cloudwatch, metadata: {...}}]}
+# sparta-critical (gateway, account), sparta-standard (default) or sparta-batch (worker).
+priorityClassName: sparta-standard
+
+resources:
+  requests: {cpu: 250m, memory: 512Mi}
+  limits: {cpu: "1", memory: 768Mi}
+
+# Settings (environment variables). Defaults come from contracts/config/config-catalogue.yaml;
+# only values that differ from the catalogue go here.
+env: {}
+
+# The database user and password come from the Secret <name>-db (PLT-02 creates it on kind,
+# External Secrets on AWS). Other secrets: list their names here; values never go in a file.
+secretKeys: []
+
+secrets:
+  mode: local         # local (kind) or aws
+
+# Own database (the Flyway Job runs before each deploy) and own Redis, if any.
+database:
+  name: engagement
+  host: postgres
+
+redis:
+  enabled: false
+
+otel:
+  endpoint: ""        # the collector address comes with PLT-08

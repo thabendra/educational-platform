@@ -299,6 +299,45 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## Retention jobs (VID-24)
+
+```
+daily at shared.purge.daily-cron (02:00 UTC), one pod each, batches of shared.purge.batch-size (1,000)
+  video.purge-history          watch_history    last_watched_at > video.history.retention-days (90)        DELETE
+  video.clear-old-positions    watch_history    last_watched_at > video.watch.resume-retention-days (7)    position NULL, played 0
+  video.purge-views            views            last_counted_at > video.views.window-hours (24)            DELETE
+  video.purge-processing-jobs  processing_jobs  created_at > video.retention.processing-jobs-days (30)     DELETE
+```
+
+- The three DELETEs are `PurgeJob` registrations (`retention/VideoJobs`); the positions job walks V10's partial
+  index `watch_history_position_idx`, so cleared rows are never read again (D196 a).
+- Kept: videos rows (tombstones) and vendor_copy. Metric: `job_rows_deleted_total{job}`; alert job-overdue.
+- Run one now: `POST /actuator/jobs/video.purge-history/run` on the management port.
+
+## Reported delete reasons (VID-23)
+
+```
+GraphQL reportedDeleteReasons (SUPER_ADMIN) ── VideoService/ListReportedDeleteReasons {page, page_size} ──▶ Video
+  one read-only REPEATABLE READ transaction: the page and the total
+  videos WHERE delete_reported (any status: DELETING, DELETE_FAILED, DELETED) ⟕ vendor_copy for the channel name
+  newest deleted_at first (videos_reported_idx), id breaking ties
+```
+
+- Unreported reasons are never shown. A removed vendor keeps its name (the DELETED copy row); no copy gives "".
+- Setting: `video.admin-list.page-size` (20, 1 to 100). Bad paging FIELD_INVALID. Reasons are never logged.
+
+## The vendor's dashboard (VID-09)
+
+```
+GraphQL vendorDashboard (VENDOR) ── VideoService/GetVendorDashboard ──▶ Video, own data, no cache
+  one read-only REPEATABLE READ transaction:
+    totals: subscribers (copy) · AVAILABLE · PREPARING · DELETE_FAILED · views and likes of AVAILABLE only
+    top:    the 5 most-viewed AVAILABLE videos (videos_top_views_idx), ties by id, as full MyVideo items
+```
+
+- A new vendor gets zeros and an empty list. Deleted videos never count.
+- Setting: `video.dashboard.top-videos` (5, 1 to 20). Other roles FORBIDDEN, no user UNAUTHENTICATED.
+
 ## Raw file clean-up (VID-22)
 
 ```

@@ -16,7 +16,7 @@ class QueueContractTest {
     void aConsumerQueueHasItsTypesItsDlqLimitAndItsConsumerSettings() {
         var queue = contract.queue("sparta-chat--account-events");
         assertThat(queue.types()).containsExactlyInAnyOrder("account.created", "account.renamed", "account.suspended",
-                "account.reactivated");
+                "account.reactivated", "account.removed");
         assertThat(queue.maxReceiveCount()).isEqualTo(5);
         assertThat(queue.batchSize()).isEqualTo(10);
         assertThat(queue.concurrency()).isEqualTo(5);
