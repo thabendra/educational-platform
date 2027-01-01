@@ -26,6 +26,7 @@
       "filter_types": [
         "account.created",
         "account.reactivated",
+        "account.removed",
         "account.renamed",
         "account.suspended"
       ],

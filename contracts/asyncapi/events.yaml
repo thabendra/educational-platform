@@ -140,6 +140,8 @@ channels:
         $ref: '#/components/messages/account_suspended'
       account_reactivated:
         $ref: '#/components/messages/account_reactivated'
+      account_removed:
+        $ref: '#/components/messages/account_removed'
     bindings:
       sqs:
         queue:
@@ -165,6 +167,7 @@ channels:
         - account.renamed
         - account.suspended
         - account.reactivated
+        - account.removed
     x-consumer:
       service: chat
       batchSize: 10
@@ -664,7 +667,7 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/chat_account_queue'
-    summary: 'Chat handles: account.created, account.renamed, account.suspended, account.reactivated'
+    summary: 'Chat handles: account.created, account.renamed, account.suspended, account.reactivated, account.removed'
   consume_engagement_account:
     action: receive
     channel:
@@ -942,8 +945,8 @@ components:
     account_removed:
       name: account.removed
       title: account.removed
-      summary: 'A vendor removed for good: delete their videos and subscriptions, clean up notices. Sender: Account. Listeners: video, engagement,
-        notification.'
+      summary: 'A vendor removed for good: delete their videos and subscriptions, clean up notices, mark them gone in Chat (CHT-01).
+        Sender: Account. Listeners: video, engagement, notification, chat.'
       headers:
         type: object
         properties:

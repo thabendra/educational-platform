@@ -43,7 +43,7 @@ traceability:
   use_cases: []
   stories: [ST-07, ST-08]
   journeys: []
-  decisions: ["§8.10 copies (title and thumbnail once per video)", "§5.10 marked-gone record", "§5.12 Chat's video copy"]
+  decisions: ["§8.10 copies (title and thumbnail once per video)", "§5.10 marked-gone record", "§5.12 Chat's video copy", "Built 2027-01-01: Chat made from the PLT-01 template first, its own chat database, no Redis yet (D202 a); user_copy has a profile and a status group (a new status_version), each Account's version plus 1, the channel name at video.published's channelNameVersion as it is, INVITED is ACTIVE, REMOVED is DELETED (D203 a); video_copy's video group is split: video (vendor_id, status; version) and details (title, thumb_key; a new details_version), so video.updated writes only the details, one before its publish is kept and a late one never undoes a delete (D204 a); account.removed added to sparta-chat--account-events in events.yaml and topology.json, which lacked it (D205 a)"]
 behaviour:
   main_flow:
     - "Account listener (sparta-chat--account-events) → user_copy upsert; a vendor rename also updates video_copy.channel_name."

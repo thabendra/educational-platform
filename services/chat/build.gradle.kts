@@ -8,6 +8,10 @@ description = "SPARTA chat service"
 dependencies {
     implementation(project(":libs:platform-starter"))
     implementation(project(":libs:platform-web"))       // the API conventions (CON-04)
+    implementation(project(":libs:platform-listener"))  // Account's and Video's events (CHT-01, PLT-05)
+    implementation(project(":libs:platform-copy"))      // user_copy, video_copy and their resyncs (CHT-01, PLT-06)
+    implementation(project(":libs:contracts-grpc"))     // the sync calls' messages (CHT-01)
+    implementation(project(":libs:platform-grpc-client")) // the calls it makes, with their policies: the two syncs
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
     implementation(libs.flyway.postgresql)
@@ -19,4 +23,7 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.rest.assured)
     testImplementation(testFixtures(project(":libs:platform-starter")))
+    testImplementation(libs.testcontainers.localstack)  // SQS: the account and video events queues
+    testImplementation(libs.spring.cloud.aws.starter.sqs) // the tests make the queues and send to them
+    testImplementation(project(":libs:contracts-test"))  // EventExamples, GrpcStub (stand-in Account and Video)
 }
