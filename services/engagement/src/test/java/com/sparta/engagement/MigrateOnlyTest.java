@@ -28,13 +28,14 @@ class MigrateOnlyTest {
     static PostgreSQLContainer db = new PostgreSQLContainer("postgres:17-alpine");
 
     @Test
-    void theFlywayJobMigratesAndExits_withoutTheCopiesParts() {
+    void theFlywayJobMigratesAndExits_withoutTheCopiesOrFriendsParts() {
         List<String> appBeans = new ArrayList<>();
         SpringApplication app = new SpringApplication(EngagementApplication.class);
         app.addListeners((ApplicationStartedEvent started) -> {   // before the migrate-only runner closes the context
             var built = started.getApplicationContext();
             appBeans.addAll(List.of(built.getBeanNamesForType(ResyncJob.class)));
-            for (String name : List.of("accountCopyListener", "videoCopyListener", "copySync")) {
+            for (String name : List.of("accountCopyListener", "videoCopyListener", "copySync",
+                    "friendStore", "friendAccept", "friendRequests")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

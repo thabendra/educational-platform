@@ -7,17 +7,20 @@ import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.sns.SnsClient;
 import software.amazon.awssdk.services.sqs.SqsClient;
 
 /**
  * LocalStack for Engagement's Spring tests: SQS with the two queues Engagement listens on, as PLT-12 makes them (their
  * DLQs too), and the settings that point Engagement at it. Every whole-Engagement test needs it: the listener refuses
- * to start without sparta.aws.account-id or its queues (ENG-01).
+ * to start without sparta.aws.account-id or its queues (ENG-01). Plus Engagement's topic, where the outbox relay
+ * sends engagement.* (ENG-03).
  */
 public final class TestAws {
 
     public static final String ACCOUNT_EVENTS = "sparta-engagement--account-events";
     public static final String VIDEO_EVENTS = "sparta-engagement--video-events";
+    public static final String ENGAGEMENT_EVENTS = "sparta-engagement-events";
 
     private TestAws() {
     }
@@ -38,6 +41,11 @@ public final class TestAws {
                     sqs.createQueue(q -> q.queueName(queue + "-dlq"));
                     sqs.createQueue(q -> q.queueName(queue));
                 }
+            }
+            try (SnsClient sns = SnsClient.builder().endpointOverride(aws.getEndpoint())
+                    .region(Region.of(aws.getRegion())).credentialsProvider(StaticCredentialsProvider.create(
+                            AwsBasicCredentials.create(aws.getAccessKey(), aws.getSecretKey()))).build()) {
+                sns.createTopic(t -> t.name(ENGAGEMENT_EVENTS));
             }
             return "000000000000";
         });
