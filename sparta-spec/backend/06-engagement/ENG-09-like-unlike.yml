@@ -50,7 +50,7 @@ traceability:
   use_cases: []
   stories: [ST-05, ST-21]
   journeys: []
-  decisions: ["§5.13 Flow 15 (set-state, soft delete with Undo, marked-gone record, totals)", "§8.9 likes and video_counters"]
+  decisions: ["§5.13 Flow 15 (set-state, soft delete with Undo, marked-gone record, totals)", "§8.9 likes and video_counters", "Built 2027-01-01: the Undo window is the database's clock, in the upsert (D234 a); RETURNING liked_at = now() tells a fresh like from an Undo for the metric (D235 a); AC-6 tests ENG-09's half now, likes racing a stand-in delete that marks the copy DELETED with Copies.markDeleted's row-locking upsert and deletes the video's likes in the same transaction, 100 runs (it fails at once without FOR SHARE); ENG-13 repeats it with the real handler (D236 a); the purge is a @SpartaJob at 0 0/<interval> * * * *, the interval 1 to 60 and dividing 60, running PurgeRunner on a PurgeRegistration that is not a bean (D237 a); GetLikeStates has GetSubscriptionStates' rules (D238 a)"]
 behaviour:
   main_flow:
     - "Like: SELECT status FROM video_copy WHERE video_id = ? FOR SHARE (AVAILABLE?); INSERT INTO likes (user_id, video_id, liked_at) VALUES (?, ?, now()) ON CONFLICT (user_id, video_id) DO UPDATE SET liked_at = CASE WHEN likes.unliked_at > now() - make_interval(secs => :undoSec) THEN likes.liked_at ELSE now() END, unliked_at = NULL WHERE likes.unliked_at IS NOT NULL; (:undoSec = engagement.likes.undo-sec); 1 row changed → counter + 1, version + 1, count_dirty upsert; return the state."

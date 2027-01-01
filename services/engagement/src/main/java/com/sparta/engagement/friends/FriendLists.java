@@ -4,10 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.NoSuchElementException;
 import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -17,8 +14,6 @@ import org.springframework.stereotype.Repository;
 import com.sparta.engagement.friends.FriendStore.Person;
 import com.sparta.platform.conventions.CursorCodec;
 import com.sparta.platform.conventions.PageArgs;
-import com.sparta.platform.core.error.ErrorCode;
-import com.sparta.platform.core.error.SpartaException;
 
 /**
  * The Friends page's lists (ENG-05, FR-FR-01, FR-FR-06, CR-07): my friends, newest friendship first, searchable; and
@@ -28,20 +23,14 @@ import com.sparta.platform.core.error.SpartaException;
  *   <li>Both sides of the pair: a UNION ALL of the (user_lo, status) and (user_hi, status) indexes, then the other
  *       person's card from user_copy. A LEFT JOIN: someone the copy lacks is listed with the id only and never
  *       matches a search (D221 a). A suspended friend or requester stays listed (CR-07).</li>
- *   <li>The search (friends only): trimmed, one space between words, 1 to 50 characters as a person sees them, empty
- *       means none (D220 a); partial on the username or the full name, capital letters ignored, wildcards escaped.
- *       At most 500 friends, so it filters the joined rows without an index of its own. Never logged.</li>
- *   <li>Paging: first 0 is engagement.list.page-size (20), more than engagement.list.max-page-size (50) is
- *       FIELD_INVALID first (D218 a); a signed cursor of (time, pair id) made for the list and its filter, so an
- *       edited one or another filter's is INVALID_CURSOR (CON-04).</li>
+ *   <li>The search (friends only), by {@link ListPaging}'s rules: partial on the username or the full name, capital
+ *       letters ignored. At most 500 friends, so it filters the joined rows without an index of its own.</li>
+ *   <li>Paging by {@link ListPaging}: a signed cursor of (time, pair id) made for the list and its filter.</li>
  * </ul>
  */
 @Repository
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class FriendLists {
-
-    /** The longest search text (FR-FR-06). */
-    static final int SEARCH_MAX_CHARS = 50;
 
     /** One row of a list: the other person, the time it is sorted by, and the pair it comes from. */
     public record Item(Person person, Instant at, UUID pairId) {
@@ -75,22 +64,20 @@ public class FriendLists {
             + AFTER + PAGE;
 
     private final JdbcTemplate sql;
-    private final CursorCodec cursors;
-    private final ListSettings settings;
+    private final ListPaging paging;
 
-    public FriendLists(JdbcTemplate sql, CursorCodec cursors, ListSettings settings) {
+    public FriendLists(JdbcTemplate sql, ListPaging paging) {
         this.sql = sql;
-        this.cursors = cursors;
-        this.settings = settings;
+        this.paging = paging;
     }
 
     /** My friends, newest friendship first; {@code first} 0 is the default, {@code after} "" the start. */
     public Page friends(UUID me, String search, int first, String after) {
-        String text = search(search);
-        PageArgs.CursorPage page = page(first, after);
+        String text = ListPaging.search(search);
+        PageArgs.CursorPage page = paging.page(first, after);
         String filter = CursorCodec.filterHash("friends", text);
-        Position from = position(page.after(), filter);
-        String pattern = text == null ? null : "%" + escape(text) + "%";
+        ListPaging.Position from = paging.position(page.after(), filter);
+        String pattern = ListPaging.pattern(text);
         List<Item> rows = sql.query(FRIENDS, FriendLists::item, me, me, pattern, pattern, pattern, from.at(),
                 from.at(), from.id(), page.fetchSize());
         return page(rows, page.first(), filter);
@@ -98,62 +85,19 @@ public class FriendLists {
 
     /** My requests of one direction, newest first. */
     public Page requests(UUID me, boolean received, int first, String after) {
-        PageArgs.CursorPage page = page(first, after);
+        PageArgs.CursorPage page = paging.page(first, after);
         String filter = CursorCodec.filterHash("requests", received);
-        Position from = position(page.after(), filter);
+        ListPaging.Position from = paging.position(page.after(), filter);
         List<Item> rows = sql.query(REQUESTS, FriendLists::item, me, me, me, received, from.at(), from.at(),
                 from.id(), page.fetchSize());
         return page(rows, page.first(), filter);
     }
 
-    /** The search as filtered: trimmed, one space between words, 1–50 characters; null when there is none. */
-    static String search(String search) {
-        String text = search == null ? "" : search.strip().replaceAll("\\s+", " ");
-        if (text.isEmpty()) {
-            return null;
-        }
-        if (text.codePointCount(0, text.length()) > SEARCH_MAX_CHARS) {
-            throw new SpartaException(ErrorCode.FIELD_INVALID, "search");
-        }
-        return text;
-    }
-
-    /** %, _ and the escape \ itself matched as themselves in LIKE … ESCAPE '\' (the same rule as Find people). */
-    static String escape(String text) {
-        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-    }
-
-    private PageArgs.CursorPage page(int first, String after) {
-        if (first > settings.maxPageSize()) {
-            throw new SpartaException(ErrorCode.FIELD_INVALID, "first");   // not capped (D218 a)
-        }
-        return PageArgs.cursor(first == 0 ? null : first, after == null || after.isEmpty() ? null : after,
-                settings.pageSize(), settings.maxPageSize());
-    }
-
     private Page page(List<Item> rows, int first, String filter) {
         boolean more = rows.size() > first;
         List<Item> shown = more ? rows.subList(0, first) : rows;
-        String end = more ? cursors.encode(List.of(shown.getLast().at().toString()),
-                shown.getLast().pairId().toString(), filter) : "";
+        String end = more ? paging.cursor(shown.getLast().at(), shown.getLast().pairId(), filter) : "";
         return new Page(List.copyOf(shown), end, more);
-    }
-
-    /** Where a page starts: nulls for the first page. */
-    private record Position(OffsetDateTime at, UUID id) {
-    }
-
-    private Position position(String cursor, String filter) {
-        if (cursor == null) {
-            return new Position(null, null);
-        }
-        CursorCodec.Position position = cursors.decode(cursor, filter);
-        try {
-            return new Position(Instant.parse(position.sortValues().getFirst()).atOffset(ZoneOffset.UTC),
-                    UUID.fromString(position.lastId()));
-        } catch (DateTimeParseException | IllegalArgumentException | NoSuchElementException e) {
-            throw new SpartaException(ErrorCode.INVALID_CURSOR, "after");   // signed, but not one of these lists
-        }
     }
 
     private static Item item(ResultSet rs, int n) throws SQLException {

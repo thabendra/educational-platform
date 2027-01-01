@@ -18,6 +18,7 @@ Rows marked external (outside the cluster) are checked but generate nothing.
 """
 import argparse
 import difflib
+import hashlib
 import os
 import re
 import sys
@@ -130,8 +131,13 @@ def check(table):
 
 
 def route_name(base, path):
+    """A Kubernetes name (at most 63) for a route. One that would be cut ends in a hash of its path instead, so two long
+    paths with the same start (SubscriptionLookupService/GetSubscribedChannels, …/ListSubscribers) never share one."""
     slug = re.sub(r"[^a-z0-9]+", "-", path.lower()).strip("-")
-    return f"{base}-{slug}"[:63].rstrip("-")
+    name = f"{base}-{slug}"
+    if len(name) <= 63:
+        return name
+    return f"{name[:54].rstrip('-')}-{hashlib.sha256(path.encode()).hexdigest()[:8]}"
 
 
 # ── The manifests of one environment ────────────────────────────────────────────────────────────────────────────
@@ -236,7 +242,12 @@ def generate(table, env):
 
 
 def render(table, env):
-    body = yaml.safe_dump_all(generate(table, env), sort_keys=False, default_flow_style=False, width=120,
+    docs = generate(table, env)
+    names = [(d["kind"], d["metadata"]["name"]) for d in docs]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:   # a second object of one kind and name would replace the first when applied
+        raise TableError(f"{env}: the same object twice: {twice}")
+    body = yaml.safe_dump_all(docs, sort_keys=False, default_flow_style=False, width=120,
                               explicit_start=True)
     return HEADER.format(env=env) + body
 
@@ -257,7 +268,11 @@ def main(argv=None):
     stale = 0
     for env in table["outside"]:
         path = args.out.format(env=env)
-        want = render(table, env)
+        try:
+            want = render(table, env)
+        except TableError as e:
+            print(f"allowed-calls.yaml has problems:\n{e}", file=sys.stderr)
+            return 1
         have = ""
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:

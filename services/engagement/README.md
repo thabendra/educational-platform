@@ -23,7 +23,16 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 - `sparta-spec/backend/06-engagement/ENG-05-friends-list-remove.yml`: gRPC ListFriends, ListFriendRequests and
   RemoveFriend (below).
 - `sparta-spec/backend/06-engagement/ENG-06-grpc-are-friends.yml`: gRPC FriendService/AreFriends for Chat (below).
-- ENG-07 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-07-subscribe.yml`: subscriptions, channel_counters and count_dirty; gRPC
+  Subscribe, Unsubscribe, GetSubscriptionStates and ListMySubscriptions (below).
+- `sparta-spec/backend/06-engagement/ENG-08-grpc-subscriptions.yml`: gRPC SubscriptionLookupService for Video and
+  Notification (below).
+- `sparta-spec/backend/06-engagement/ENG-09-like-unlike.yml`: likes and video_counters; gRPC Like, Unlike and
+  GetLikeStates, and the hourly purge of unliked rows (below).
+- `sparta-spec/backend/06-engagement/ENG-10-liked-list.yml`: gRPC ListLiked, the Liked videos list (below).
+- `sparta-spec/backend/06-engagement/ENG-12-share-video.yml`: shares; gRPC ShareVideo and engagement.video_shared
+  (below).
+- ENG-11, ENG-13 and ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -90,6 +99,104 @@ GraphQL sendFriendRequest ─▶ EngagementService/SendFriendRequest (CUSTOMER o
   friends_since, friend_accepted {from = requester, to = me, toUsername}.
 - The reply: the recipient's card from `user_copy` (D208 a); a name it lacks is "". A bad id is FIELD_INVALID.
 - Metric: `engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}`.
+
+## Subscriptions (ENG-07)
+
+```
+Subscribe {id}    channel = VENDOR in user_copy, ACTIVE|SUSPENDED (else NOT_FOUND)
+                  INSERT subscriptions ON CONFLICT DO NOTHING ── 0 rows: a repeat, the state, nothing else
+                  user_counters.subscriptions + 1 WHERE < 1,000 ── 0 rows: roll back, SUBSCRIPTION_LIMIT
+                  channel_counters + 1, version + 1; count_dirty (CHANNEL, id)
+Unsubscribe {id}  DELETE … RETURNING ── gone: both counters − 1 (never below 0), version + 1, count_dirty
+```
+
+- One transaction each, always locking the row, then my counters, then the channel's: no lock cycle. A deadlock
+  would still be counted and answered SERVICE_UNAVAILABLE.
+- Unsubscribe has no channel check, so a removed vendor's row can always go (D226 a).
+- count_dirty keeps the first change's `since` (ON CONFLICT DO NOTHING, D229 a); ENG-11 sends and deletes it.
+- GetSubscriptionStates (any logged-in role): at most 100 ids, each a UUID (else FIELD_INVALID ids); one state per
+  id in its order, unknown channels false and 0; subscribedByMe only for a CUSTOMER (D227 a).
+- Metric `engagement_subscriptions_total{action=subscribe|unsubscribe, result=changed|repeat|limit}`.
+- ListMySubscriptions (CUSTOMER): channel ids and dates, newest first (created_at, channel id); the search by channel
+  name (`user_copy.vendor_name`); DELETED channels left out, a channel the copy lacks listed by id (D228 a).
+  GraphQL adds the cards, counts and videos. Its search and paging are `ListPaging`'s, shared with the Friends page:
+  trimmed, one space between words, 1–50 characters, wildcards escaped, first 0 → 20, above 50 FIELD_INVALID, a
+  signed cursor per list and filter.
+
+## Likes (ENG-09)
+
+```
+Like {id}    video_copy row FOR SHARE: AVAILABLE? (else VIDEO_UNAVAILABLE, nothing written)
+             INSERT likes ON CONFLICT DO UPDATE … WHERE unliked_at IS NOT NULL
+               unliked ≤ undo-sec (10) ago: liked_at kept (Undo: same place in Liked)   else liked_at = now()
+               already liked: 0 rows, a repeat
+             video_counters + 1, version + 1; count_dirty (VIDEO, id)
+Unlike {id}  UPDATE likes SET unliked_at = now() … WHERE unliked_at IS NULL: counter − 1 (never below 0), count_dirty
+```
+
+- The copy row's FOR SHARE is what keeps a like from outliving its video: marking the copy DELETED needs a row lock,
+  so it waits for a like in flight (and ENG-13's clean-up in that transaction removes it), and a like after it reads
+  DELETED (NFR-DI-08).
+- The Undo window is the database's clock (D234 a); `RETURNING liked_at = now()` tells a fresh like from an Undo
+  (D235 a). Unlike works for any id and never says VIDEO_UNAVAILABLE.
+- GetLikeStates (any logged-in role): the rules of GetSubscriptionStates (D238 a). Who liked what is never returned.
+- Metric `engagement_likes_total{action=like|unlike, result=changed|repeat|undo|unavailable}`.
+- The job `engagement.purge-unliked` (one pod, PLT-07): at minute `0/N` of every hour, N =
+  `engagement.likes.unliked-purge-interval-min` (60; it must divide 60), it deletes likes unliked more than
+  `undo-sec` ago, in batches of `shared.purge.batch-size` on `likes_unliked_idx`, by the platform's PurgeRunner.
+
+## Liked videos (ENG-10)
+
+```
+ListLiked {search, page}   CUSTOMER only, my likes only
+  likes l (me, unliked_at IS NULL)  ⋈  video_copy v (AVAILABLE)             likes_user_liked_idx
+  [lower(v.title) LIKE %t% OR lower(v.channel_name) LIKE %t%]               video_copy's trigram indexes
+  (liked_at, video_id) < cursor  ORDER BY liked_at DESC, video_id DESC  LIMIT first + 1
+  ──▶ [{videoId, likedAt}], pageInfo       GraphQL adds the cards (Video's GetVideoCards)
+```
+
+- A deleted video never shows; a suspended vendor's stays (still AVAILABLE); likes never expire. An Undo keeps its
+  place, a fresh like goes to the top (ENG-09).
+- The lists' rules (`ListPaging`): the search trimmed, 1–50, wildcards as themselves, never logged; first 0 is
+  `engagement.liked.page-size` (12), more than `engagement.list.max-page-size` (50) is FIELD_INVALID first; the
+  cursor is made for this list and its search (D239–D241 a).
+
+## Sharing a video (ENG-12)
+
+```
+ShareVideo {idempotencyKey, videoId, friendIds}      CUSTOMER only
+  friendIds: 1–20 UUIDs, none twice, not me                 else FIELD_INVALID friendIds (before any read)
+  one transaction:
+    rows for (me, key)? → that count, nothing else          a retry gets the first answer (D242 a)
+    video_copy FOR SHARE: AVAILABLE?                        else VIDEO_UNAVAILABLE
+    my FRIENDS pairs with them, FOR SHARE (id order)        any missing: NOT_FRIENDS, nothing shared (D243 a)
+    INSERT shares … ON CONFLICT (from_user, client_request_id, to_user) DO NOTHING RETURNING
+    one engagement.video_shared per new row (the row its aggregate, version 1; D244 a)
+  ──▶ sharedWithCount = the click's rows
+```
+
+- The key decides: a reused key returns the first click's count whatever the rest asks. Two same clicks at once: the
+  second waits on `shares_request_uk` and inserts nothing. A new click to the same friends is a new notice.
+- The pairs' FOR SHARE makes a removal in flight hold the share back, which then sees it: a notice never reaches
+  someone who was not a friend when it was sent. A suspended friend is still one (CR-07).
+- Metric `engagement_shares_total{result=shared|repeat|not_friends|unavailable}`.
+- Kept 90 days (ENG-14, `shares_created_idx`) and deleted with the video (ENG-13, `shares_video_idx`): later specs.
+
+## Subscription lookups for Video and Notification (ENG-08)
+
+```
+Video        ── GetSubscribedChannels {user_id} ──▶ my channel ids, newest first, ≤ 1,000, no DELETED channel
+Notification ── ListSubscribers {channel_id, after, page_size} ──▶ user ids in user_id order + next_cursor
+```
+
+- ListSubscribers pages by `user_id > after` on `subscriptions_channel_idx`: a resumed fan-out never doubles anyone
+  (someone who subscribes meanwhile with a smaller id misses that notice, accepted). page_size 0 is 500
+  (`engagement.subscribers.max-page-size`), below 0 or above it FIELD_INVALID; suspended customers are included.
+- A channel user_copy lacks stays in GetSubscribedChannels, as in My subscriptions (D231 a).
+- Each read is on the primary, read-only, `statement_timeout` 500 ms: slower is UNAVAILABLE (D233 a). A call for a
+  user (x-user-id) is PERMISSION_DENIED.
+- Only the right caller, in the mesh (D230 a): each method has its own GRPCRoute, AreFriends for chat,
+  GetSubscribedChannels for video, ListSubscribers for notification; the rest of Engagement for graphql only.
 
 ## The friend check for Chat (ENG-06)
 
@@ -171,6 +278,12 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | Setting | Environment variable | Default | Used for |
 |---------|----------------------|---------|----------|
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
+| `engagement.subscriptions.max` | `SPARTA_ENGAGEMENT_SUBSCRIPTIONS_MAX` | 1000 | the most channels one customer follows (ENG-07) |
+| `engagement.subscribers.max-page-size` | `SPARTA_ENGAGEMENT_SUBSCRIBERS_MAX_PAGE_SIZE` | 500 | the default and largest ListSubscribers page (ENG-08) |
+| `engagement.likes.undo-sec` | `SPARTA_ENGAGEMENT_LIKES_UNDO_SEC` | 10 | a like this soon after the unlike is an Undo (ENG-09) |
+| `engagement.likes.unliked-purge-interval-min` | `SPARTA_ENGAGEMENT_LIKES_UNLIKED_PURGE_INTERVAL_MIN` | 60 | minutes between purges of unliked rows; divides 60 (ENG-09) |
+| `engagement.liked.page-size` | `SPARTA_ENGAGEMENT_LIKED_PAGE_SIZE` | 12 | the Liked list's page when none is asked (ENG-10) |
+| `engagement.share.max-friends` | `SPARTA_ENGAGEMENT_SHARE_MAX_FRIENDS` | 20 | the most friends one share names (ENG-12) |
 | `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
 | `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
@@ -187,9 +300,12 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
 
 - Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
   `CancelFriendRequest` (ENG-04),
-  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06).
+  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06);
+  `Subscribe`, `Unsubscribe`, `GetSubscriptionStates`, `ListMySubscriptions` (ENG-07);
+  `SubscriptionLookupService/GetSubscribedChannels` for video, `ListSubscribers` for notification (ENG-08);
+  `Like`, `Unlike`, `GetLikeStates` (ENG-09); `ListLiked` (ENG-10); `ShareVideo` (ENG-12).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
-  (ENG-04), all through the outbox.
+  (ENG-04), video_shared (ENG-12), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
 - Calls: `AccountSyncService/ListAccountsForSync` and `VideoSyncService/ListVideosForSync` (the resyncs, ENG-01).
 

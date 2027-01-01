@@ -159,13 +159,6 @@ class SendFriendRequestApiTest {
         assertThat(sql.queryForObject("SELECT count(*) FROM friend_pairs", Integer.class)).isZero();
     }
 
-    @Test
-    void theMethodsOfLaterSpecsAreUnimplemented() {
-        StatusRuntimeException e = catchThrowableOfType(StatusRuntimeException.class, () -> stub(anna, "CUSTOMER")
-                .like(IdRequest.newBuilder().setId(ben.toString()).build()));   // ENG-09
-        assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
-    }
-
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────
 
     UUID customer(String username, String first) {

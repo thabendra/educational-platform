@@ -88,7 +88,9 @@ turns it into both layers, per environment, in `manifests/<env>/allowed-calls.ge
   identities, their service accounts. Anyone else gets 403 (HTTP) or PERMISSION_DENIED (gRPC). A row with `routes`
   gets a route per path plus a catch-all, each with its own policy: an HTTPRoute (exact path) on an HTTP/1 row, a
   Gateway API GRPCRoute on a gRPC row, whose path `/<package.Service>/<Method>` is one method (ENG-06: only chat may
-  call `FriendService/AreFriends`). The GRPCRoute CRD comes with linkerd-crds (`installGatewayAPI: true`).
+  call `FriendService/AreFriends`). The GRPCRoute CRD comes with linkerd-crds (`installGatewayAPI: true`). A route's
+  name is the row's and its path's; one longer than 63 characters ends in a hash of the path instead, and the
+  generator refuses two objects of one kind and name (ENG-08's two SubscriptionLookupService methods).
 - **NetworkPolicy**: default deny ingress in sparta, then the same callers by pod label, on the target's port and,
   for meshed callers, on 4143: mesh-to-mesh connections arrive on the target's inbound proxy port, with the real port
   in Linkerd's transport header.
