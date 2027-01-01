@@ -86,7 +86,9 @@ turns it into both layers, per environment, in `manifests/<env>/allowed-calls.ge
 
 - **Linkerd**: a Server per target port (`accessPolicy: deny`) and an AuthorizationPolicy naming the callers' mesh
   identities, their service accounts. Anyone else gets 403 (HTTP) or PERMISSION_DENIED (gRPC). A row with `routes`
-  gets an HTTPRoute per path plus a catch-all, each with its own policy.
+  gets a route per path plus a catch-all, each with its own policy: an HTTPRoute (exact path) on an HTTP/1 row, a
+  Gateway API GRPCRoute on a gRPC row, whose path `/<package.Service>/<Method>` is one method (ENG-06: only chat may
+  call `FriendService/AreFriends`). The GRPCRoute CRD comes with linkerd-crds (`installGatewayAPI: true`).
 - **NetworkPolicy**: default deny ingress in sparta, then the same callers by pod label, on the target's port and,
   for meshed callers, on 4143: mesh-to-mesh connections arrive on the target's inbound proxy port, with the real port
   in Linkerd's transport header.

@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The SQL of the friends (ENG-03, ENG-04, §5.14 Flow 14, §8.9): the pair row, read FOR UPDATE so two calls on one pair
@@ -37,6 +38,12 @@ public class FriendStore {
     private static final String ACTIVE_CUSTOMER = "SELECT user_id, username, first_name, last_name FROM user_copy"
             + " WHERE user_id = ? AND role = 'CUSTOMER' AND status = 'ACTIVE'";
     private static final String USERNAME = "SELECT username FROM user_copy WHERE user_id = ?";
+    /** AreFriends' bound in the database (ENG-06, D225 a): slower is a QueryTimeoutException, answered UNAVAILABLE. */
+    static final String ARE_FRIENDS_TIMEOUT = "500ms";
+    private static final String SET_ARE_FRIENDS_TIMEOUT = "SET LOCAL statement_timeout = '" + ARE_FRIENDS_TIMEOUT + "'";
+    /** One lookup on friend_pairs_pair_uk (ENG-06). */
+    private static final String ARE_FRIENDS = "SELECT EXISTS (SELECT 1 FROM friend_pairs"
+            + " WHERE user_lo = ? AND user_hi = ? AND status = 'FRIENDS')";
     /** Anyone in user_copy, whatever their role or status: the card of a reply (ENG-04, D214 a). */
     private static final String PERSON = "SELECT user_id, username, first_name, last_name FROM user_copy"
             + " WHERE user_id = ?";
@@ -83,6 +90,21 @@ public class FriendStore {
     public static boolean before(UUID a, UUID b) {
         int high = Long.compareUnsigned(a.getMostSignificantBits(), b.getMostSignificantBits());
         return high != 0 ? high < 0 : Long.compareUnsigned(a.getLeastSignificantBits(), b.getLeastSignificantBits()) < 0;
+    }
+
+    /**
+     * Whether a and b are friends now (ENG-06): a FRIENDS row of their pair, read from the primary in its own read-only
+     * transaction with no cache, so one removed a moment ago is already false. The same id twice is false.
+     */
+    @Transactional(readOnly = true)
+    public boolean areFriends(UUID a, UUID b) {
+        if (a.equals(b)) {
+            return false;
+        }
+        sql.execute(SET_ARE_FRIENDS_TIMEOUT);
+        UUID lo = before(a, b) ? a : b;
+        UUID hi = lo.equals(a) ? b : a;
+        return Boolean.TRUE.equals(sql.queryForObject(ARE_FRIENDS, Boolean.class, lo, hi));
     }
 
     /** The customer, if they are an ACTIVE CUSTOMER in user_copy. */

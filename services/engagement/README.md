@@ -22,7 +22,8 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
   (below).
 - `sparta-spec/backend/06-engagement/ENG-05-friends-list-remove.yml`: gRPC ListFriends, ListFriendRequests and
   RemoveFriend (below).
-- ENG-06 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-06-grpc-are-friends.yml`: gRPC FriendService/AreFriends for Chat (below).
+- ENG-07 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -89,6 +90,19 @@ GraphQL sendFriendRequest ─▶ EngagementService/SendFriendRequest (CUSTOMER o
   friends_since, friend_accepted {from = requester, to = me, toUsername}.
 - The reply: the recipient's card from `user_copy` (D208 a); a name it lacks is "". A bad id is FIELD_INVALID.
 - Metric: `engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}`.
+
+## The friend check for Chat (ENG-06)
+
+```
+Chat ── FriendService/AreFriends {user_a, user_b} ──▶ lo, hi = sorted (PostgreSQL's uuid order)
+        (1 s, 2 attempts, FAIL CLOSED)                SELECT EXISTS (… friend_pairs WHERE user_lo, user_hi, FRIENDS)
+                                                 ◀── {friends}
+```
+
+- true only for a FRIENDS row; PENDING, DECLINED, no row, the same id twice and unknown ids are false. Read from the
+  primary each time, in a read-only transaction with `statement_timeout` 500 ms (D225 a): slower is UNAVAILABLE.
+- Only chat: the mesh's GRPCRoute for this one method lists chat alone, and Engagement's other methods don't list chat
+  (`deploy/platform/allowed-calls.yaml`, D223 a). A call for a user (x-user-id) is PERMISSION_DENIED (D224 a).
 
 ## The Friends page (ENG-05)
 
@@ -173,7 +187,7 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
 
 - Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
   `CancelFriendRequest` (ENG-04),
-  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05).
+  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
   (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).

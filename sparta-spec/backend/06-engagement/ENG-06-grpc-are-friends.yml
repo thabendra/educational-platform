@@ -39,7 +39,7 @@ traceability:
   use_cases: []
   stories: [ST-08]
   journeys: []
-  decisions: ["§5.9 Flow 9 (friend check on invite and accept)", "client-policies.yaml chat → AreFriends FAIL_CLOSED"]
+  decisions: ["§5.9 Flow 9 (friend check on invite and accept)", "client-policies.yaml chat → AreFriends FAIL_CLOSED", "Built 2027-01-01: only chat is enforced by the mesh per method: allowed-calls.yaml gives Engagement's gRPC row a route /sparta.engagement.v1.FriendService/AreFriends for chat alone and every other method for graphql, video and notification; generate-policies.py makes gRPC routes Gateway API GRPCRoutes (v1, from linkerd-crds), which Linkerd's AuthorizationPolicy targets (D223 a); a call for a user (x-user-id) is PERMISSION_DENIED FORBIDDEN (D224 a); the lookup runs in a read-only transaction with statement_timeout 500 ms, slower is UNAVAILABLE (D225 a)"]
 behaviour:
   main_flow:
     - "1. Validate both ids; (lo, hi) = sorted."

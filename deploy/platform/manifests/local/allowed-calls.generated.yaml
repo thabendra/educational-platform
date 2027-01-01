@@ -922,20 +922,93 @@ spec:
   proxyProtocol: gRPC
   accessPolicy: deny
 ---
-apiVersion: policy.linkerd.io/v1alpha1
-kind: MeshTLSAuthentication
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
 metadata:
-  name: engagement-grpc
+  name: engagement-grpc-sparta-engagement-v1-friendservice-arefriends
   namespace: sparta
   labels:
     app.kubernetes.io/part-of: sparta
     app.kubernetes.io/managed-by: allowed-calls
   annotations:
-    sparta.io/allowed-call: engagement :grpc (gRPC)
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.FriendService/AreFriends, friends-only groups, fail closed (ENG-06)
+spec:
+  parentRefs:
+  - group: policy.linkerd.io
+    kind: Server
+    name: engagement-grpc
+  rules:
+  - matches:
+    - method:
+        type: Exact
+        service: sparta.engagement.v1.FriendService
+        method: AreFriends
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: engagement-grpc-sparta-engagement-v1-friendservice-arefriends
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.FriendService/AreFriends, friends-only groups, fail closed (ENG-06)
 spec:
   identityRefs:
   - kind: ServiceAccount
     name: chat
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: engagement-grpc-sparta-engagement-v1-friendservice-arefriends
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.FriendService/AreFriends, friends-only groups, fail closed (ENG-06)
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: GRPCRoute
+    name: engagement-grpc-sparta-engagement-v1-friendservice-arefriends
+  requiredAuthenticationRefs:
+  - group: policy.linkerd.io
+    kind: MeshTLSAuthentication
+    name: engagement-grpc-sparta-engagement-v1-friendservice-arefriends
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: engagement-grpc-default
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement :grpc (gRPC), every other method
+spec:
+  parentRefs:
+  - group: policy.linkerd.io
+    kind: Server
+    name: engagement-grpc
+  rules:
+  - {}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: engagement-grpc-default
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement :grpc (gRPC), every other method
+spec:
+  identityRefs:
   - kind: ServiceAccount
     name: graphql
   - kind: ServiceAccount
@@ -946,22 +1019,22 @@ spec:
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
 metadata:
-  name: engagement-grpc
+  name: engagement-grpc-default
   namespace: sparta
   labels:
     app.kubernetes.io/part-of: sparta
     app.kubernetes.io/managed-by: allowed-calls
   annotations:
-    sparta.io/allowed-call: engagement :grpc (gRPC)
+    sparta.io/allowed-call: engagement :grpc (gRPC), every other method
 spec:
   targetRef:
-    group: policy.linkerd.io
-    kind: Server
-    name: engagement-grpc
+    group: gateway.networking.k8s.io
+    kind: GRPCRoute
+    name: engagement-grpc-default
   requiredAuthenticationRefs:
   - group: policy.linkerd.io
     kind: MeshTLSAuthentication
-    name: engagement-grpc
+    name: engagement-grpc-default
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

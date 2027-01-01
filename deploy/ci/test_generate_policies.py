@@ -64,9 +64,11 @@ class TableCheckTest(unittest.TestCase):
     def test_duplicate_row(self):
         self.assertIn("a second row", self.problems(lambda t: t["calls"].append(dict(t["calls"][0]))))
 
-    def test_routes_only_on_http(self):
-        self.assertIn("routes need protocol HTTP/1",
-                      self.problems(lambda t: t["calls"][2].update(routes=[{"path": "/x", "callers": ["gateway"]}])))
+    def test_a_grpc_route_is_one_method(self):
+        for path in ["/x", "/Friends/AreFriends", "/sparta.v1.Friends", "/sparta.v1.Friends/Are-Friends", "/"]:
+            self.assertIn("is /<package.Service>/<Method>",
+                          self.problems(lambda t: t["calls"][2].update(routes=[{"path": path, "callers": ["chat"]}])),
+                          path)
 
     def test_route_path_slash_is_the_catch_all(self):
         self.assertIn("route path '/'", self.problems(lambda t: t["calls"][1]["routes"][0].update(path="/")))
@@ -152,6 +154,43 @@ class GenerateTest(unittest.TestCase):
         np = by(docs, "NetworkPolicy", "allow-account-http")
         self.assertEqual(np["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"],
                          ["chat", "gateway"])
+
+    def test_a_grpc_method_route_is_a_grpcroute_and_the_rest_a_catch_all(self):
+        t = copy.deepcopy(TABLE)
+        t["calls"][2].update(callers=["graphql"],
+                             routes=[{"path": "/sparta.account.v1.Lookup/Find", "callers": ["chat"]}])
+        docs = gp.generate(gp.check(t), "local")
+        name = "account-grpc-sparta-account-v1-lookup-find"
+        route = by(docs, "GRPCRoute", name)
+        self.assertEqual(route["apiVersion"], "gateway.networking.k8s.io/v1")
+        self.assertEqual(route["spec"]["parentRefs"], [{"group": "policy.linkerd.io", "kind": "Server",
+                                                        "name": "account-grpc"}])
+        self.assertEqual(route["spec"]["rules"], [{"matches": [{"method": {
+            "type": "Exact", "service": "sparta.account.v1.Lookup", "method": "Find"}}]}])
+        self.assertEqual(by(docs, "AuthorizationPolicy", name)["spec"]["targetRef"],
+                         {"group": "gateway.networking.k8s.io", "kind": "GRPCRoute", "name": name})
+        self.assertEqual([i["name"] for i in by(docs, "MeshTLSAuthentication", name)["spec"]["identityRefs"]],
+                         ["chat"])
+        default = by(docs, "GRPCRoute", "account-grpc-default")
+        self.assertEqual(default["spec"]["rules"], [{}], "a rule without matches takes every other method")
+        self.assertEqual([i["name"] for i in by(docs, "MeshTLSAuthentication", "account-grpc-default")["spec"]["identityRefs"]],
+                         ["graphql"], "the method's caller is not a caller of the rest")
+        self.assertIsNone(by(docs, "AuthorizationPolicy", "account-grpc"), "a Server with routes is authorized per route")
+        self.assertEqual([d for d in docs if d["kind"] == "HTTPRoute" and "grpc" in d["metadata"]["name"]], [])
+        np = by(docs, "NetworkPolicy", "allow-account-grpc")
+        self.assertEqual(np["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"],
+                         ["chat", "graphql"])
+
+    def test_only_chat_may_ask_are_friends(self):
+        """ENG-06 AC-4 in the real table: Video (or GraphQL, Notification) reaches Engagement, but not AreFriends."""
+        with open(gp.TABLE, encoding="utf-8") as f:
+            docs = gp.generate(gp.check(gp.yaml.safe_load(f)), "aws")
+        name = "engagement-grpc-sparta-engagement-v1-friendservice-arefriends"
+        self.assertEqual(by(docs, "GRPCRoute", name)["spec"]["rules"][0]["matches"][0]["method"]["method"], "AreFriends")
+        self.assertEqual([i["name"] for i in by(docs, "MeshTLSAuthentication", name)["spec"]["identityRefs"]], ["chat"])
+        rest = [i["name"] for i in by(docs, "MeshTLSAuthentication", "engagement-grpc-default")["spec"]["identityRefs"]]
+        self.assertNotIn("chat", rest)
+        self.assertIn("video", rest)
 
     def test_outside_locally_is_the_ingress_pods(self):
         docs = self.docs("local")
