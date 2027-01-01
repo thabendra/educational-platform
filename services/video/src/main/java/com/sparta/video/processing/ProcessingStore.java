@@ -38,6 +38,13 @@ public class ProcessingStore {
     /** GetVideoSummary's limit on the database (VID-20 resilience, D185 a): well inside Chat's 1 s deadline. */
     static final String SUMMARY_TIMEOUT = "500ms";
 
+    /** The raw purge's walk (VID-22): the first batch, then each after the last one seen. */
+    private static final String RAW_DUE = "SELECT id, published_at FROM videos WHERE status = 'AVAILABLE'"
+            + " AND raw_deleted_at IS NULL AND published_at < now() - make_interval(secs => ?)";
+    private static final String RAW_ORDER = " ORDER BY published_at, id LIMIT ?";
+    private static final String RAW_DUE_FIRST = RAW_DUE + RAW_ORDER;
+    private static final String RAW_DUE_AFTER = RAW_DUE + " AND (published_at, id) > (?, ?)" + RAW_ORDER;
+
     private static final String RETURNING = " RETURNING vendor_id, title, description, version, published_at";
 
     private final JdbcTemplate sql;
@@ -67,15 +74,12 @@ public class ProcessingStore {
      * oldest first, after {@code after} (null: from the start), on videos_raw_purge_idx (V9).
      */
     public List<RawDue> rawPurgeBatch(java.time.Duration retention, RawDue after, int limit) {
-        String due = "SELECT id, published_at FROM videos WHERE status = 'AVAILABLE' AND raw_deleted_at IS NULL"
-                + " AND published_at < now() - make_interval(secs => ?)";
-        String order = " ORDER BY published_at, id LIMIT ?";
         org.springframework.jdbc.core.RowMapper<RawDue> row = (rs, n) -> new RawDue(rs.getObject(1, UUID.class),
                 rs.getTimestamp(2).toInstant());
         if (after == null) {
-            return sql.query(due + order, row, retention.toSeconds(), limit);
+            return sql.query(RAW_DUE_FIRST, row, retention.toSeconds(), limit);
         }
-        return sql.query(due + " AND (published_at, id) > (?, ?)" + order, row, retention.toSeconds(),
+        return sql.query(RAW_DUE_AFTER, row, retention.toSeconds(),
                 java.sql.Timestamp.from(after.publishedAt()), after.id(), limit);
     }
 
