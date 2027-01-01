@@ -299,6 +299,18 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## A removed vendor's videos (VID-18)
+
+```
+account.removed → the copy DELETED → VendorSignals.Removed (before commit, the same transaction)
+  every AVAILABLE | PREPARING | REJECTED | DELETE_FAILED video → DELETING, reason "Channel removed", not reported
+  + a delete_jobs row and a video.deleted each;  VID-06 ends the uploads on the same signal
+  after the commit: the cached Latest page dropped;  then VID-16's job (10 a run: 200 videos in about 3–4 min)
+```
+
+- A repeated account.removed sends no signal (the copy didn't change) and would find nothing to change.
+- Metric: `video_vendor_removed_videos_total`. Log: `vendor.videos_removed` (INFO: vendorId, count).
+
 ## Delete again (VID-17)
 
 ```

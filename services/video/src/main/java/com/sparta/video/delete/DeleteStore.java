@@ -1,5 +1,6 @@
 package com.sparta.video.delete;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -39,6 +40,31 @@ public class DeleteStore {
                 (rs, n) -> new Hidden(rs.getObject("id", UUID.class), rs.getObject("vendor_id", UUID.class),
                         rs.getString("title"), rs.getLong("version")),
                 reason, reported, videoId, vendorId).stream().findFirst();
+    }
+
+    /**
+     * A removed vendor's videos (VID-18, FR-VM-07, D178 a): every AVAILABLE, PREPARING, REJECTED or DELETE_FAILED one
+     * DELETING with the reason {@code reason}, not reported, in one statement that locks them; the ones it changed.
+     */
+    public List<Hidden> hideAllOf(UUID vendorId, String reason) {
+        return sql.query("UPDATE videos SET status = 'DELETING', deleted_at = now(), delete_reason = ?,"
+                + " delete_reported = false, version = version + 1 WHERE vendor_id = ?"
+                + " AND status IN ('AVAILABLE', 'PREPARING', 'REJECTED', 'DELETE_FAILED')"
+                + " RETURNING id, vendor_id, title, version",
+                (rs, n) -> new Hidden(rs.getObject("id", UUID.class), rs.getObject("vendor_id", UUID.class),
+                        rs.getString("title"), rs.getLong("version")),
+                reason, vendorId);
+    }
+
+    /** A fresh clean-up of each video, due now, in one statement; a row still there starts again (as delete again). */
+    public void addJobs(List<UUID> videoIds) {
+        if (videoIds.isEmpty()) {
+            return;
+        }
+        sql.update("INSERT INTO delete_jobs (video_id, attempts, next_try_at) SELECT id, 0, now()"
+                + " FROM unnest(?::uuid[]) AS ids (id) ON CONFLICT (video_id)"
+                + " DO UPDATE SET attempts = 0, next_try_at = now(), last_error = NULL",
+                videoIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(",", "{", "}")));
     }
 
     /** The status of the vendor's own video; empty for another vendor's or an unknown one. */

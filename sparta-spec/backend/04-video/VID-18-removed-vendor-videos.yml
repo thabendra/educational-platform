@@ -44,7 +44,7 @@ traceability:
   use_cases: [UC-41]
   stories: [ST-14]
   journeys: []
-  decisions: ["§5.7 remove vendor", "§8.12 vendor removed"]
+  decisions: ["§5.7 remove vendor", "§8.12 vendor removed", "Built 2027-01-01: DELETE_FAILED videos are hidden like the others, with the reason 'Channel removed', not reported, a new video.deleted each and the job row upserted, as this spec says (a participant may get a second notice for such a video; rare) (D177 a); one UPDATE … RETURNING hides and locks the videos, one INSERT … SELECT unnest … ON CONFLICT DO UPDATE adds the job rows, then one outbox row per video (D178 a); the cached Latest page is dropped by an AFTER_COMMIT listener on the same signal (D179 a)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:
