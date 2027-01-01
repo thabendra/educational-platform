@@ -6,7 +6,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * The vendor list's settings (VID-08), defaults in contracts/config/config-catalogue.yaml.
  *
  * @param myVideos rows per page when the call asks for none (video.my-videos.page-size, 20, CR-14)
- * @param search   titles a suggestion list holds (video.search.suggestions-max, 10, FR-VL-06)
+ * @param search   titles a suggestion list holds (video.search.suggestions-max, 10, FR-VL-06, FR-HF-04) and the
+ *                 channels a search shows first (video.search.channels-max, 3, VID-15)
  * @param media    the unsigned address of sparta-media (video.media.base-url, D148 a)
  */
 @ConfigurationProperties("sparta.video")
@@ -29,10 +30,13 @@ public record ListSettings(MyVideos myVideos, Search search, Media media) {
         }
     }
 
-    public record Search(Integer suggestionsMax) {
+    public record Search(Integer suggestionsMax, Integer channelsMax) {
         public Search {
             if (suggestionsMax == null || suggestionsMax < 1) {
                 throw new IllegalArgumentException("sparta.video.search.suggestions-max must be at least 1");
+            }
+            if (channelsMax == null || channelsMax < 1) {
+                throw new IllegalArgumentException("sparta.video.search.channels-max must be at least 1");
             }
         }
     }

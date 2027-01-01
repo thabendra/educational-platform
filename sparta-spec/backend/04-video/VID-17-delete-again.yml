@@ -37,7 +37,7 @@ traceability:
   use_cases: [UC-13]
   stories: [ST-04]
   journeys: []
-  decisions: ["§5.7 Flow 7 diagram 2"]
+  decisions: ["§5.7 Flow 7 diagram 2", "Built 2026-12-31: no Idempotency-Key, as the contract has none; the conditional update lets one press pass and a second gets INVALID_STATE (D175 a); the job row is upserted with attempts 0, next_try_at now and last_error cleared, so a row still there (VID-16 removes it at DELETE_FAILED) starts clean (D176 a); the first delete's reason and deleted_at stay; no cache to drop, as the video was hidden all along; another vendor's, unknown or no-UUID video NOT_FOUND"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

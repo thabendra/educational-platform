@@ -46,7 +46,11 @@ class MigrateOnlyTest {
                     "streamKey", "streamSigner",
                     "watchStore", "watchAccess", "streamViewers", "streamAccessController",
                     "historyStore", "availableVideos", "historyService",
-                    "viewStore", "viewService")) {
+                    "viewStore", "viewService",
+                    "feedStore", "feedRedis", "feedCache", "homeService",
+                    "subscriptionFeed", "channelStore",
+                    "deleteStore", "deleteService", "deleteController", "deleteJob",
+                    "cdnInvalidation", "deleteGauge")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

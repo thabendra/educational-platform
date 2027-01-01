@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 import com.google.protobuf.Timestamp;
 import com.sparta.contracts.common.v1.Empty;
 import com.sparta.contracts.common.v1.IdRequest;
+import com.sparta.contracts.common.v1.IdsRequest;
+import com.sparta.contracts.common.v1.PageRequest;
 import com.sparta.contracts.common.v1.OffsetPageInfo;
 import com.sparta.contracts.common.v1.OffsetPageRequest;
 import com.sparta.contracts.common.v1.PageInfo;
@@ -21,7 +23,17 @@ import com.sparta.contracts.video.v1.HistoryRequest;
 import com.sparta.contracts.video.v1.MyVideo;
 import com.sparta.contracts.video.v1.MyVideoPage;
 import com.sparta.contracts.video.v1.MyVideosRequest;
+import com.sparta.contracts.video.v1.ChannelVideosRequest;
+import com.sparta.contracts.video.v1.ChannelsResponse;
+import com.sparta.contracts.video.v1.HomeFeed;
+import com.sparta.contracts.video.v1.HomeFeedRequest;
 import com.sparta.contracts.video.v1.RecordViewRequest;
+import com.sparta.contracts.video.v1.SearchRequest;
+import com.sparta.contracts.video.v1.SearchResponse;
+import com.sparta.contracts.video.v1.SuggestionsResponse;
+import com.sparta.contracts.video.v1.TextRequest;
+import com.sparta.contracts.video.v1.VideoCardPage;
+import com.sparta.contracts.video.v1.VideoCardsResponse;
 import com.sparta.contracts.video.v1.RecordViewResponse;
 import com.sparta.contracts.video.v1.RemovedCount;
 import com.sparta.contracts.video.v1.SavePositionRequest;
@@ -35,6 +47,10 @@ import com.sparta.platform.core.grpc.CallerContext;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 import com.sparta.video.history.HistoryService;
+import com.sparta.video.home.ChannelStore.ChannelRow;
+import com.sparta.video.home.FeedStore.Card;
+import com.sparta.video.home.HomeService;
+import com.sparta.video.home.LatestPage;
 import com.sparta.video.history.HistoryStore.Entry;
 import com.sparta.video.history.HistoryStore.Resume;
 import com.sparta.video.myvideos.ListSettings;
@@ -70,6 +86,10 @@ import io.grpc.stub.StreamObserver;
  * none and 0).
  *
  * <p>VID-12, RecordView (CUSTOMER only): {@code counted} true when the report is the window's view.
+ *
+ * <p>VID-13, home (CUSTOMER only): ListLatest (12 a page, the first one cached) and GetVideoCards (the Liked list's
+ * cards, in the order asked). VID-14: GetHomeFeed (From your subscriptions, empty when hidden, and Latest) and
+ * ListSubscriptionFeed (See all). VID-15: SearchSuggestions, Search, GetChannel, ListChannelVideos and GetChannels.
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -82,14 +102,123 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
     private final WatchAccess watch;
     private final HistoryService history;
     private final ViewService views;
+    private final HomeService home;
 
     public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch, HistoryService history,
-            ViewService views) {
+            ViewService views, HomeService home) {
         this.myVideos = myVideos;
         this.settings = settings;
         this.watch = watch;
         this.history = history;
         this.views = views;
+        this.home = home;
+    }
+
+    @Override
+    public void listLatest(PageRequest request, StreamObserver<VideoCardPage> reply) {
+        Callers.customerId();
+        reply.onNext(page(home.latest(request.getFirst(), request.getAfter()), settings.media()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getHomeFeed(HomeFeedRequest request, StreamObserver<HomeFeed> reply) {
+        HomeService.Home feed = home.home(Callers.customerId(), request.getFirst());
+        HomeFeed.Builder answer = HomeFeed.newBuilder()
+                .setHasMoreSubscriptions(feed.subscriptions().hasMore())
+                .setLatest(page(feed.latest(), settings.media()));
+        feed.subscriptions().cards().forEach(card -> answer.addSubscriptions(card(card, settings.media())));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listSubscriptionFeed(PageRequest request, StreamObserver<VideoCardPage> reply) {
+        UUID customer = Callers.customerId();
+        reply.onNext(page(home.subscriptionPage(customer, request.getFirst(), request.getAfter()), settings.media()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void searchSuggestions(TextRequest request, StreamObserver<SuggestionsResponse> reply) {
+        Callers.customerId();
+        reply.onNext(SuggestionsResponse.newBuilder().addAllTitles(home.suggestions(request.getText())).build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void search(SearchRequest request, StreamObserver<SearchResponse> reply) {
+        Callers.customerId();
+        HomeService.Results results = home.search(request.getText(), request.getPage().getFirst(),
+                request.getPage().getAfter());
+        SearchResponse.Builder answer = SearchResponse.newBuilder().setVideos(page(results.videos(), settings.media()));
+        results.channels().forEach(channel -> answer.addChannels(channel(channel, false)));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getChannel(IdRequest request, StreamObserver<Channel> reply) {
+        Callers.customerId();
+        reply.onNext(channel(home.channel(request.getId()), false));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listChannelVideos(ChannelVideosRequest request, StreamObserver<VideoCardPage> reply) {
+        Callers.customerId();
+        reply.onNext(page(home.channelVideos(request.getChannelId(), request.getPage().getFirst(),
+                request.getPage().getAfter()), settings.media()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getChannels(IdsRequest request, StreamObserver<ChannelsResponse> reply) {
+        Callers.customerId();
+        ChannelsResponse.Builder answer = ChannelsResponse.newBuilder();
+        home.channels(request.getIdsList()).forEach(channel -> answer.addItems(channel(channel, true)));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    static Channel channel(ChannelRow row, boolean counted) {
+        Channel.Builder answer = Channel.newBuilder().setId(row.id().toString()).setName(row.name())
+                .setSubscriberCount(row.subscribers());
+        if (counted) {
+            answer.setAvailableVideoCount(row.availableVideos());
+        }
+        return answer.build();
+    }
+
+    static VideoCardPage page(LatestPage page, ListSettings.Media media) {
+        VideoCardPage.Builder answer = VideoCardPage.newBuilder().setPageInfo(PageInfo.newBuilder()
+                .setEndCursor(page.endCursor()).setHasNextPage(page.hasNextPage()));
+        page.items().forEach(card -> answer.addItems(card(card, media)));
+        return answer.build();
+    }
+
+    @Override
+    public void getVideoCards(IdsRequest request, StreamObserver<VideoCardsResponse> reply) {
+        Callers.customerId();
+        VideoCardsResponse.Builder answer = VideoCardsResponse.newBuilder();
+        home.cards(request.getIdsList()).forEach(card -> answer.addItems(card(card, settings.media())));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    static VideoCard card(Card card, ListSettings.Media media) {
+        VideoCard.Builder answer = VideoCard.newBuilder()
+                .setId(card.id().toString())
+                .setTitle(card.title())
+                .setThumbnailUrl(media.url(card.thumbnailKey()))
+                .setChannelId(card.vendorId().toString())
+                .setChannelName(card.channelName())
+                .setDurationSec(card.durationSec())
+                .setViewCount(card.viewCount());
+        if (card.publishedAt() != null) {
+            answer.setPublishedAt(timestamp(card.publishedAt()));
+        }
+        return answer.build();
     }
 
     @Override

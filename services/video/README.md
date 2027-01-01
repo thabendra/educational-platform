@@ -21,7 +21,10 @@ Made from the PLT-01 template (`deploy/scripts/new-service.sh video`).
 - `VID-10-watch-stream-access.yml`: the watch page's data and the stream cookies (below).
 - `VID-11-resume-history.yml`: resume points and the History list (below).
 - `VID-12-views.yml`: view counting (below).
-- VID-13 to VID-20: later.
+- `VID-13-home-latest-cache.yml`: Latest videos with its cache (below).
+- `VID-14-subscriptions-feed.yml`: From your subscriptions and See all (below).
+- `VID-15-search-channel-page.yml`: search and the channel page (below).
+- VID-16 to VID-20: later.
 
 ## How to run it locally
 
@@ -252,6 +255,90 @@ Redis: stream_start:{user}:{video} (SET NX, life 2 × duration, at least 1 h) ·
 - Settings: `video.stream.cookie-ttl-sec` (60), `video.stream.renew-after-sec` (40), `video.stream.cookie-domain`.
 - Metrics: `video_stream_access_total{result}`, `video_active_viewers`. Logs: `stream.key_loaded`,
   `stream.key_refused`, `stream.start_not_recorded`. The key and the signature are never logged.
+
+## Home: Latest videos (VID-13)
+
+```
+gRPC ListLatest (CUSTOMER) {first 0 = 12, 1–24; after}
+  page 1, 12 cards ── L1 Caffeine 5 s (per pod, one load at a time)
+                        └─ feed_get (Lua, Video Redis, ≤ 50 ms, breaker)
+                             HIT < 10 s · STALE ≤ 60 s · REFRESH (stale + lock: rebuild in background)
+                             BUILD (lock lock:feed:latest:p1, 3 s) → DB → feed_put (frees only its own lock)
+                             WAIT → poll 50 ms up to 500 ms → DB
+                        Redis down → DB (one query per pod per 5 s)
+  later pages ── signed cursor (publishedAt, id) → DB "< (p, id)"
+gRPC GetVideoCards {ids ≤ 100} → AVAILABLE cards in the order asked
+Evictions: publish (VID-07), rename (after the copy's commit), delete (VID-16, VID-18)
+```
+
+- Settings: `video.home.page-size` (12), `video.feed.*` (l1-cache-sec 5, redis-fresh-sec 10, redis-keep-sec 60,
+  lock-ttl-ms 3000, wait-poll-ms 50, wait-max-ms 500).
+- Metric: `video_feed_cache_total{layer=l1|redis|db, result=hit|stale|build|wait|fallback}`.
+- Logs: `feed.warm_failed`, `feed.evict_failed`, `feed.redis_write_failed`, `feed.refresh_failed`,
+  `feed.build_failed`, `feed.value_unreadable` (all WARN).
+
+## Deleting a video (VID-16)
+
+```
+POST /v1/videos/{videoId}/delete {reason?, reportToSuperAdmin}   VENDOR, own video, Idempotency-Key → 202 DELETING
+  one transaction: AVAILABLE | PREPARING | REJECTED → DELETING (reason, reported) + delete_jobs row + video.deleted
+  after the commit: the cached Latest page dropped
+job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE SKIP LOCKED in its own transaction)
+  raw/{id}/ files → streams/{id}/ + thumbnails/{id}/ (batches of 1,000) → CloudFront /streams/{id}/* /thumbnails/{id}/*
+  ok:   watch_history + views rows deleted, DELETED (tombstone), row removed
+  fail: attempts + 1, next try after 60 s, then 300 s; the 3rd → DELETE_FAILED (still hidden; delete-again, VID-17)
+```
+
+- Errors: another vendor's, unknown or no-UUID video NOT_FOUND; DELETING, DELETED, DELETE_FAILED, UPLOADING,
+  UPLOAD_ENDED INVALID_STATE; reported without a reason, a reason over 500, or no `reportToSuperAdmin` FIELD_INVALID.
+  A double click: one passes, the other gets INVALID_STATE; the same Idempotency-Key gets the same 202.
+- Settings: `video.delete.max-attempts` (3), `video.delete.job-interval-sec` (10, must divide 60),
+  `video.delete.retry-backoff-sec` ([60, 300]), `video.cdn.media-distribution-id` (empty = no CDN, as on kind; on
+  AWS the media distribution: still to wire into the chart with the other AWS values).
+- Metrics: `video_delete_jobs_pending` (rows in delete_jobs, counted every 60 s),
+  `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
+  The reason is never logged.
+
+## Delete again (VID-17)
+
+```
+POST /v1/videos/{videoId}/delete-again   VENDOR, own video, no body → 202 DELETING
+  one transaction: DELETE_FAILED → DELETING + delete_jobs row (attempts 0, due now; a row still there is reset)
+  then the job of VID-16; no second video.deleted (the listeners ran when it was first hidden)
+```
+
+- Errors: another vendor's, unknown or no-UUID video NOT_FOUND; any state but DELETE_FAILED INVALID_STATE (so a
+  second press too: the contract has no Idempotency-Key). Log: `video.delete_again` (INFO, videoId).
+
+## Search and channels (VID-15)
+
+```
+gRPC (CUSTOMER), only vendors whose copy is ACTIVE or SUSPENDED
+  SearchSuggestions {text}  → ≤ 10 distinct titles, closest first (pg_trgm); empty text → none
+  Search {text 1–100, page} → page 1: ≤ 3 channels by name; videos: title UNION channel name, newest first, cursor
+  GetChannel {id}           → name, subscribers; unknown / removed / invited / no id → NOT_FOUND
+  ListChannelVideos         → the channel's AVAILABLE videos, 12 a page, cursor tied to the channel
+  GetChannels {ids ≤ 100}   → name, subscribers, available_video_count, in the order asked
+```
+
+- Settings: `video.search.suggestions-max` (10), `video.search.channels-max` (3), `video.home.page-size` (12).
+- Metric: `video_search_total{kind=suggestions|search}`. The search text is never logged.
+
+## Home: From your subscriptions (VID-14)
+
+```
+gRPC GetHomeFeed {first} (CUSTOMER)
+  ├─ Latest's first page (VID-13)
+  └─ (virtual thread, the call's context) Engagement GetSubscribedChannels → ≤ 1,000 channels
+       → AVAILABLE videos of those channels, newest first, up to video.home.subscriptions-max (12) + 1
+  any failure there, or nothing in 1.5 s → subscriptions [] (hidden); home has no error
+gRPC ListSubscriptionFeed {first, after} (See all): the same videos by signed cursor; Engagement down → SERVICE_UNAVAILABLE
+```
+
+- Engagement call: `client-policies.yaml`, caller `video` (1 s, no retry, breaker, FAIL_OPEN). The tests' stand-in
+  is `TestAccount.ENGAGEMENT`.
+- Setting: `video.home.subscriptions-max` (12). Metric: `video_home_subscriptions_total{result=shown|empty|hidden_error}`.
+  Log: `home.subscriptions_unavailable` (WARN, at most once a minute per pod; never the channel ids).
 
 ## View counting (VID-12)
 

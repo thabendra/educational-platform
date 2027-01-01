@@ -19,6 +19,7 @@ dependencies {
     implementation(libs.spring.cloud.aws.starter.s3)    // sparta-raw: multipart uploads and presigned URLs (VID-02)
     implementation(libs.aws.cloudfront)                 // CloudFrontUtilities: the signed stream cookies (VID-10, D152)
     implementation(libs.caffeine)                       // the 5 s AVAILABLE cache of the position saves (VID-11, D158)
+    implementation(libs.resilience4j.circuitbreaker)    // the feed cache's Redis breaker (VID-13, D163)
     implementation(libs.flyway.postgresql)
     runtimeOnly(libs.postgresql)
 

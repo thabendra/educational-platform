@@ -45,7 +45,7 @@ traceability:
   use_cases: [UC-07, UC-48]
   stories: [ST-19]
   journeys: [J-1]
-  decisions: ["§8.8 trigram indexes on title and channel name"]
+  decisions: ["§8.8 trigram indexes on title and channel name", "Built 2026-12-31: the video results are two indexed parts joined by UNION (titles by videos_title_trgm_idx, the videos of matching channels by vendor_copy_channel_name_trgm_idx), then newest first with the cursor, so no OR across the join scans every video (D169 a); every list of VID-15 (channel matches, video results, suggestions, the channel page, GetChannels) shows only vendors whose copy is ACTIVE or SUSPENDED, so a removed vendor is gone before VID-18 marks the videos DELETING, and a vendor not yet copied or INVITED never shows (D170 a); the text is trimmed and compared in lower case; Search needs 1 to 100 characters (else FIELD_INVALID text), SearchSuggestions gives an empty list for an empty text as the contract says and FIELD_INVALID over 100; suggestions are distinct titles ordered by their best pg_trgm similarity, then the title; channels by similarity, then the id; first 0 is video.home.page-size, 1 to 24 kept, else FIELD_INVALID; a search cursor is tied to its lower-case text, a channel cursor to its channel (INVALID_CURSOR otherwise); a channel that is unknown, removed, not yet active or no UUID is NOT_FOUND; GetChannels takes at most 100 ids (else FIELD_INVALID ids), keeps the order asked and leaves out the others; %, _ and the backslash match only themselves; video_search_total{kind=suggestions|search}"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:
