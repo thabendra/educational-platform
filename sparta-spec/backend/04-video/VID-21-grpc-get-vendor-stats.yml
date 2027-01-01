@@ -38,7 +38,7 @@ traceability:
   use_cases: [UC-41]
   stories: [ST-14]
   journeys: []
-  decisions: ["§5.15 Flow 18", "CR-08"]
+  decisions: ["§5.15 Flow 18", "CR-08", "Built 2027-01-01: one item per asked id in the order asked, duplicates kept, an unknown id or one that is no UUID with 0 and 0 and the id as sent, so the DataLoader matches every key; more than 100 ids FIELD_INVALID ids (D186 a); one query (unnest of the ids, the copy's subscribers, a GROUP BY of AVAILABLE + PREPARING videos) for every vendor, removed ones too, in a read-only transaction with SET LOCAL statement_timeout 500ms (D187 a); Callers.superAdmin() checks the role (D188 a)"]
 behaviour:
   main_flow:
     - "SELECT vendor_id, count(*) FILTER (WHERE status IN ('AVAILABLE','PREPARING')) FROM videos WHERE vendor_id = ANY(:ids) GROUP BY vendor_id; join vendor_copy subscribers; fill zeros for missing ids; same order as asked."

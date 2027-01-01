@@ -24,6 +24,7 @@ public final class Callers {
     }
 
     public static final String CUSTOMER = "CUSTOMER";
+    public static final String SUPER_ADMIN = "SUPER_ADMIN";
 
     /** The vendor the call is for (their own videos only, FR-VL-02). */
     public static UUID vendorId() {
@@ -33,6 +34,11 @@ public final class Callers {
     /** The customer the call is for (their own history only, VID-11). */
     public static UUID customerId() {
         return user(CUSTOMER);
+    }
+
+    /** The Super Admin the call is for (the Vendors page's counts, VID-21, D188 a). */
+    public static UUID superAdmin() {
+        return user(SUPER_ADMIN);
     }
 
     private static UUID user(String role) {

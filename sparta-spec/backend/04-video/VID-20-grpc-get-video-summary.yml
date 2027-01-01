@@ -37,7 +37,7 @@ traceability:
   use_cases: [UC-35]
   stories: [ST-08]
   journeys: [J-4]
-  decisions: ["§5.10 Flow 11", "§4.3 call 2"]
+  decisions: ["§5.10 Flow 11", "§4.3 call 2", "Built 2027-01-01: an UPLOAD_ENDED upload is NOT_FOUND (it never became a video, and the proto has no such status) (D183 a); an id that is no UUID is NOT_FOUND, the only error the proto lists for the call (D184 a); the query runs in a read-only transaction with SET LOCAL statement_timeout 500ms, so a slow database answers UNAVAILABLE well inside Chat's 1 s deadline (D185 a); thumbnailUrl is video.media.base-url + the key, empty while there is no card image"]
 behaviour:
   main_flow: ["SELECT id, vendor_id, status, title, thumbnail_key, version FROM videos WHERE id = ?."]
   alternative_flows: []

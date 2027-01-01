@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The SQL of a processing result (VID-07, §5.2): videos (status and the processing fields), processing_jobs and
@@ -30,12 +31,62 @@ public class ProcessingStore {
     public record Processed(List<String> ladder, int durationSec, int width, int height, String thumbnailKey) {
     }
 
+    /** One video as VideoLookupService/GetVideoSummary answers it (VID-20). */
+    public record Summary(UUID id, UUID vendorId, String status, String title, String thumbnailKey, long version) {
+    }
+
+    /** GetVideoSummary's limit on the database (VID-20 resilience, D185 a): well inside Chat's 1 s deadline. */
+    static final String SUMMARY_TIMEOUT = "500ms";
+
+    /** The raw purge's walk (VID-22): the first batch, then each after the last one seen. */
+    private static final String RAW_DUE = "SELECT id, published_at FROM videos WHERE status = 'AVAILABLE'"
+            + " AND raw_deleted_at IS NULL AND published_at < now() - make_interval(secs => ?)";
+    private static final String RAW_ORDER = " ORDER BY published_at, id LIMIT ?";
+    private static final String RAW_DUE_FIRST = RAW_DUE + RAW_ORDER;
+    private static final String RAW_DUE_AFTER = RAW_DUE + " AND (published_at, id) > (?, ?)" + RAW_ORDER;
+
     private static final String RETURNING = " RETURNING vendor_id, title, description, version, published_at";
 
     private final JdbcTemplate sql;
 
     public ProcessingStore(JdbcTemplate sql) {
         this.sql = sql;
+    }
+
+    /**
+     * One video, read now (no cache: one deleted a moment ago is DELETING, never AVAILABLE); empty when unknown. At most
+     * {@value #SUMMARY_TIMEOUT} in the database: slower is a QueryTimeoutException, answered UNAVAILABLE.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Summary> summary(UUID videoId) {
+        sql.execute("SET LOCAL statement_timeout = '" + SUMMARY_TIMEOUT + "'");
+        return sql.query("SELECT id, vendor_id, status, title, thumbnail_key, version FROM videos WHERE id = ?",
+                (rs, n) -> new Summary(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
+                        rs.getString(4), rs.getString(5), rs.getLong(6)), videoId).stream().findFirst();
+    }
+
+    /** A video whose raw upload may go (VID-22): the walk's position is its (publishedAt, id). */
+    public record RawDue(UUID id, Instant publishedAt) {
+    }
+
+    /**
+     * Up to {@code limit} AVAILABLE videos published more than {@code retention} ago whose raw upload is still kept,
+     * oldest first, after {@code after} (null: from the start), on videos_raw_purge_idx (V9).
+     */
+    public List<RawDue> rawPurgeBatch(java.time.Duration retention, RawDue after, int limit) {
+        org.springframework.jdbc.core.RowMapper<RawDue> row = (rs, n) -> new RawDue(rs.getObject(1, UUID.class),
+                rs.getTimestamp(2).toInstant());
+        if (after == null) {
+            return sql.query(RAW_DUE_FIRST, row, retention.toSeconds(), limit);
+        }
+        return sql.query(RAW_DUE_AFTER, row, retention.toSeconds(),
+                java.sql.Timestamp.from(after.publishedAt()), after.id(), limit);
+    }
+
+    /** The raw upload is gone (§8.11); false when the video was deleted or marked meanwhile. */
+    public boolean rawDeleted(UUID videoId) {
+        return sql.update("UPDATE videos SET raw_deleted_at = now(), version = version + 1 WHERE id = ?"
+                + " AND status = 'AVAILABLE' AND raw_deleted_at IS NULL", videoId) == 1;
     }
 
     /** DONE: PREPARING → AVAILABLE with published_at now (VG-14) and the processing fields. */

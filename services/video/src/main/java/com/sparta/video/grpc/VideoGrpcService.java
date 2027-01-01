@@ -41,13 +41,17 @@ import com.sparta.contracts.video.v1.SavePositionResponse;
 import com.sparta.contracts.video.v1.SuggestionsResponse;
 import com.sparta.contracts.video.v1.TextRequest;
 import com.sparta.contracts.video.v1.VideoServiceGrpc;
+import com.sparta.contracts.video.v1.VendorStats;
+import com.sparta.contracts.video.v1.VendorStatsResponse;
 import com.sparta.contracts.video.v1.VideoStatus;
 import com.sparta.contracts.video.v1.WatchVideo;
 import com.sparta.platform.core.grpc.CallerContext;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 import com.sparta.video.history.HistoryService;
+import com.sparta.video.home.ChannelStore;
 import com.sparta.video.home.ChannelStore.ChannelRow;
+import com.sparta.video.home.ChannelStore.Stats;
 import com.sparta.video.home.FeedStore.Card;
 import com.sparta.video.home.HomeService;
 import com.sparta.video.home.LatestPage;
@@ -103,15 +107,54 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
     private final HistoryService history;
     private final ViewService views;
     private final HomeService home;
+    private final ChannelStore channels;
 
     public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch, HistoryService history,
-            ViewService views, HomeService home) {
+            ViewService views, HomeService home, ChannelStore channels) {
         this.myVideos = myVideos;
         this.settings = settings;
         this.watch = watch;
         this.history = history;
         this.views = views;
         this.home = home;
+        this.channels = channels;
+    }
+
+    /** The most vendor ids GetVendorStats takes: a Vendors page is 20. */
+    static final int STATS_IDS_MAX = 100;
+
+    /**
+     * GetVendorStats (VID-21, CR-08, FR-VM-01): the Super Admin's Vendors page, through GraphQL's DataLoader. One item
+     * per asked id, in the order asked, duplicates kept; an unknown id or one that is no UUID gets 0 and 0, with the id
+     * as sent (D186 a). More than 100 ids: FIELD_INVALID ids. An empty list: an empty reply, no query.
+     */
+    @Override
+    public void getVendorStats(IdsRequest request, StreamObserver<VendorStatsResponse> reply) {
+        Callers.superAdmin();
+        List<String> ids = request.getIdsList();
+        if (ids.size() > STATS_IDS_MAX) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "ids");
+        }
+        List<UUID> known = ids.stream().map(VideoGrpcService::uuidOrNull).filter(java.util.Objects::nonNull)
+                .distinct().toList();
+        java.util.Map<UUID, Stats> stats = channels.stats(known);
+        VendorStatsResponse.Builder answer = VendorStatsResponse.newBuilder();
+        for (String id : ids) {
+            UUID vendor = uuidOrNull(id);
+            Stats counts = vendor == null ? Stats.NONE : stats.getOrDefault(vendor, Stats.NONE);
+            answer.addItems(VendorStats.newBuilder().setVendorId(id).setVideoCount(Math.toIntExact(counts.videos()))
+                    .setSubscriberCount(counts.subscribers()));
+        }
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    private static UUID uuidOrNull(String id) {
+        try {
+            return UUID.fromString(id.strip());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     @Override
