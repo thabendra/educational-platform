@@ -15,7 +15,9 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 
 - `sparta-spec/backend/06-engagement/ENG-01-copy-listeners.yml`: the service from the template (decision D198 a: its
   own `engagement` database, no Redis yet), and `user_copy` and `video_copy` with their listeners and resyncs (below).
-- ENG-02 to ENG-13: later.
+- `sparta-spec/backend/06-engagement/ENG-03-friend-request-send.yml`: `friend_pairs` and `user_counters`, and gRPC
+  SendFriendRequest (below).
+- ENG-02, ENG-04 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -37,6 +39,34 @@ resync (start-up if empty, weekly, POST /actuator/resync/<table>): ListAccountsF
 - video.published's channelNameVersion is already Account's + 1 (Video's `name_version`), so it is taken as it is
   (D200 a); version 0 means Video had no name yet: none is set. video.updated changes the title of a copied video only.
 - Public data only, never email. Metric: `sparta_copy_lag_seconds{copy}` (PLT-06).
+
+## Friend requests (ENG-03)
+
+```
+GraphQL sendFriendRequest ─▶ EngagementService/SendFriendRequest (CUSTOMER only)
+  one transaction: friend_pairs row (lo, hi) FOR UPDATE ─▶ user_counters ─▶ outbox engagement.friend_requested
+                                                                        └▶ sparta-engagement-events ─▶ Notification
+```
+
+| The pair's row | Reply | What changes |
+|---|---|---|
+| none | REQUEST_SENT | a PENDING row, my pending_sent + 1, friend_requested |
+| PENDING, mine | REQUEST_SENT | nothing (a double click, two devices) |
+| PENDING, theirs | FRIENDS | crossed: the accept steps (below), friend_accepted (D206 a) |
+| FRIENDS | FRIENDS | nothing |
+| DECLINED, mine, within 7 days | DECLINED_RECENTLY | nothing |
+| DECLINED after 7 days, or I declined | REQUEST_SENT | the same row, my new request, friend_requested |
+
+- One row per pair, keyed by (smaller id, larger id): A→B and B→A share it; `requester_id` says who asked (§5.14).
+- The recipient must be an ACTIVE CUSTOMER in `user_copy` and not me, else NOT_FOUND (the same answer for every case).
+- Limits: 500 friends (a sender at 500 is FRIEND_LIMIT at once), 50 waiting (the conditional UPDATE ... WHERE
+  pending_sent < 50, so parallel sends never pass it: PENDING_LIMIT). A limit rolls the whole send back.
+- The 7 days are the database's clock, read in the locking query (D207 a).
+- The accept steps (`FriendAccept`, ENG-04 reuses them): both counters locked smaller id first, friends + 1 for both
+  below 500 (else FRIEND_LIMIT, the request stays PENDING), the requester's pending_sent − 1, FRIENDS with
+  friends_since, friend_accepted {from = requester, to = me, toUsername}.
+- The reply: the recipient's card from `user_copy` (D208 a); a name it lacks is "". A bad id is FIELD_INVALID.
+- Metric: `engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}`.
 
 ## How to run it locally
 
@@ -63,12 +93,16 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | Setting | Environment variable | Default | Used for |
 |---------|----------------------|---------|----------|
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
+| `engagement.friends.max` | `SPARTA_ENGAGEMENT_FRIENDS_MAX` | 500 | the most friends one customer has (ENG-03) |
+| `engagement.friends.pending-sent-max` | `SPARTA_ENGAGEMENT_FRIENDS_PENDING_SENT_MAX` | 50 | the most requests waiting (ENG-03) |
+| `engagement.friends.declined-wait-days` | `SPARTA_ENGAGEMENT_FRIENDS_DECLINED_WAIT_DAYS` | 7 | the wait after a decline (ENG-03) |
 
 Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`.
 
 ## Contracts it serves and calls
 
-- Serves: `grpc.health.v1` Health/Check; add the REST, gRPC and event contracts from `contracts/`.
+- Serves: `grpc.health.v1` Health/Check; `EngagementService/SendFriendRequest` (ENG-03).
+- Sends: engagement.friend_requested, engagement.friend_accepted (ENG-03, through the outbox).
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
 - Calls: `AccountSyncService/ListAccountsForSync` and `VideoSyncService/ListVideosForSync` (the resyncs, ENG-01).
 

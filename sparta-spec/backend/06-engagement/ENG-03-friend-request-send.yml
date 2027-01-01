@@ -51,7 +51,7 @@ traceability:
   use_cases: []
   stories: [ST-16]
   journeys: []
-  decisions: ["§5.14 Flow 14 (one row per pair, limits, 7-day rule)", "§8.9 friend_pairs and user_counters", "§8.4 statuses"]
+  decisions: ["§5.14 Flow 14 (one row per pair, limits, 7-day rule)", "§8.9 friend_pairs and user_counters", "§8.4 statuses", "Built 2027-01-01: the crossed request runs the accept steps written now in their own class FriendAccept (both counters locked smaller id first, friends + 1 for both, the requester's pending_sent − 1, FRIENDS, friend_accepted), which ENG-04 reuses (D206 a); the 7-day rule on the database's clock, in the locking query (D207 a); the reply's person is the recipient's card from user_copy (D208 a); built in two steps, the store and rules first, then gRPC, the metric and the contract test (D209 a)"]
 behaviour:
   main_flow:
     - "1. Check the recipient in user_copy; (lo, hi) = sorted (me, them)."

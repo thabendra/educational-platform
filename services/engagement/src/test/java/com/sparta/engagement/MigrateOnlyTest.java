@@ -35,7 +35,7 @@ class MigrateOnlyTest {
             var built = started.getApplicationContext();
             appBeans.addAll(List.of(built.getBeanNamesForType(ResyncJob.class)));
             for (String name : List.of("accountCopyListener", "videoCopyListener", "copySync",
-                    "friendStore", "friendAccept", "friendRequests")) {
+                    "friendStore", "friendAccept", "friendRequests", "engagementGrpcService")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }
