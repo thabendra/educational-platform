@@ -9,13 +9,34 @@ tests use the management port (`smoke/smoke.sh`).
 ## What the service does
 
 It answers Find people, friend requests and lists, likes, shares and subscriptions, and sends the counts that Video
-and others copy (`engagement.counts`). Until ENG-02 it serves only the platform's endpoints.
+and others copy (`engagement.counts`). Until ENG-02 it serves only the platform's endpoints and keeps its copies current.
 
 ## Its specs
 
-- `sparta-spec/backend/06-engagement/ENG-01-copy-listeners.yml`: the service from the template (step 1, decision
-  D198 a: its own `engagement` database, no Redis yet); the copies come in step 2.
+- `sparta-spec/backend/06-engagement/ENG-01-copy-listeners.yml`: the service from the template (decision D198 a: its
+  own `engagement` database, no Redis yet), and `user_copy` and `video_copy` with their listeners and resyncs (below).
 - ENG-02 to ENG-13: later.
+
+## The copies (ENG-01)
+
+```
+Account ── account.created/renamed/suspended/reactivated/removed ─▶ sparta-engagement--account-events ─▶ user_copy
+Video   ── video.published/updated/deleted ───────────────────────▶ sparta-engagement--video-events ───▶ video_copy
+resync (start-up if empty, weekly, POST /actuator/resync/<table>): ListAccountsForSync, ListVideosForSync
+```
+
+| Table | Group (version column) | Written by | Version |
+|---|---|---|---|
+| `user_copy` | profile: role, username, first_name, last_name, vendor_name (`version`) | created, renamed | Account's + 1 |
+| | status: ACTIVE, SUSPENDED, DELETED (`status_version`) | created, suspended, reactivated, removed | Account's + 1 |
+| `video_copy` | video: vendor_id, status AVAILABLE or DELETED, title (`version`) | published, updated, deleted | Video's + 1 |
+| | channel: channel_name, every row of the vendor (`channel_name_version`) | published, a vendor's rename | Account's + 1 |
+
+- Every role is copied; an invited vendor is ACTIVE here. DELETED rows stay (they block late events and likes).
+- One group per thing an event carries (D199 a): a late suspension is never undone by a newer rename.
+- video.published's channelNameVersion is already Account's + 1 (Video's `name_version`), so it is taken as it is
+  (D200 a); version 0 means Video had no name yet: none is set. video.updated changes the title of a copied video only.
+- Public data only, never email. Metric: `sparta_copy_lag_seconds{copy}` (PLT-06).
 
 ## How to run it locally
 
@@ -41,14 +62,15 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 
 | Setting | Environment variable | Default | Used for |
 |---------|----------------------|---------|----------|
-| —       | —                    | —       | —        |
+| `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
 
 Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`.
 
 ## Contracts it serves and calls
 
 - Serves: `grpc.health.v1` Health/Check; add the REST, gRPC and event contracts from `contracts/`.
-- Calls: none yet.
+- Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
+- Calls: `AccountSyncService/ListAccountsForSync` and `VideoSyncService/ListVideosForSync` (the resyncs, ENG-01).
 
 ## Owner
 
