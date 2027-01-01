@@ -30,7 +30,9 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 - `sparta-spec/backend/06-engagement/ENG-09-like-unlike.yml`: likes and video_counters; gRPC Like, Unlike and
   GetLikeStates, and the hourly purge of unliked rows (below).
 - `sparta-spec/backend/06-engagement/ENG-10-liked-list.yml`: gRPC ListLiked, the Liked videos list (below).
-- ENG-11 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-12-share-video.yml`: shares; gRPC ShareVideo and engagement.video_shared
+  (below).
+- ENG-11, ENG-13 and ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -159,6 +161,27 @@ ListLiked {search, page}   CUSTOMER only, my likes only
   `engagement.liked.page-size` (12), more than `engagement.list.max-page-size` (50) is FIELD_INVALID first; the
   cursor is made for this list and its search (D239–D241 a).
 
+## Sharing a video (ENG-12)
+
+```
+ShareVideo {idempotencyKey, videoId, friendIds}      CUSTOMER only
+  friendIds: 1–20 UUIDs, none twice, not me                 else FIELD_INVALID friendIds (before any read)
+  one transaction:
+    rows for (me, key)? → that count, nothing else          a retry gets the first answer (D242 a)
+    video_copy FOR SHARE: AVAILABLE?                        else VIDEO_UNAVAILABLE
+    my FRIENDS pairs with them, FOR SHARE (id order)        any missing: NOT_FRIENDS, nothing shared (D243 a)
+    INSERT shares … ON CONFLICT (from_user, client_request_id, to_user) DO NOTHING RETURNING
+    one engagement.video_shared per new row (the row its aggregate, version 1; D244 a)
+  ──▶ sharedWithCount = the click's rows
+```
+
+- The key decides: a reused key returns the first click's count whatever the rest asks. Two same clicks at once: the
+  second waits on `shares_request_uk` and inserts nothing. A new click to the same friends is a new notice.
+- The pairs' FOR SHARE makes a removal in flight hold the share back, which then sees it: a notice never reaches
+  someone who was not a friend when it was sent. A suspended friend is still one (CR-07).
+- Metric `engagement_shares_total{result=shared|repeat|not_friends|unavailable}`.
+- Kept 90 days (ENG-14, `shares_created_idx`) and deleted with the video (ENG-13, `shares_video_idx`): later specs.
+
 ## Subscription lookups for Video and Notification (ENG-08)
 
 ```
@@ -260,6 +283,7 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | `engagement.likes.undo-sec` | `SPARTA_ENGAGEMENT_LIKES_UNDO_SEC` | 10 | a like this soon after the unlike is an Undo (ENG-09) |
 | `engagement.likes.unliked-purge-interval-min` | `SPARTA_ENGAGEMENT_LIKES_UNLIKED_PURGE_INTERVAL_MIN` | 60 | minutes between purges of unliked rows; divides 60 (ENG-09) |
 | `engagement.liked.page-size` | `SPARTA_ENGAGEMENT_LIKED_PAGE_SIZE` | 12 | the Liked list's page when none is asked (ENG-10) |
+| `engagement.share.max-friends` | `SPARTA_ENGAGEMENT_SHARE_MAX_FRIENDS` | 20 | the most friends one share names (ENG-12) |
 | `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
 | `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
@@ -279,9 +303,9 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
   `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06);
   `Subscribe`, `Unsubscribe`, `GetSubscriptionStates`, `ListMySubscriptions` (ENG-07);
   `SubscriptionLookupService/GetSubscribedChannels` for video, `ListSubscribers` for notification (ENG-08);
-  `Like`, `Unlike`, `GetLikeStates` (ENG-09); `ListLiked` (ENG-10).
+  `Like`, `Unlike`, `GetLikeStates` (ENG-09); `ListLiked` (ENG-10); `ShareVideo` (ENG-12).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
-  (ENG-04), all through the outbox.
+  (ENG-04), video_shared (ENG-12), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
 - Calls: `AccountSyncService/ListAccountsForSync` and `VideoSyncService/ListVideosForSync` (the resyncs, ENG-01).
 

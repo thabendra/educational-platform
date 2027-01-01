@@ -23,7 +23,6 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import com.sparta.contracts.common.v1.IdRequest;
 import com.sparta.contracts.common.v1.PersonCard;
 import com.sparta.contracts.engagement.v1.EngagementServiceGrpc;
-import com.sparta.contracts.engagement.v1.ShareVideoRequest;
 import com.sparta.contracts.engagement.v1.Relation;
 import com.sparta.contracts.engagement.v1.RelationState;
 import com.sparta.contracts.test.EventContract;
@@ -158,13 +157,6 @@ class SendFriendRequestApiTest {
         assertThat(refused(anna, "SUPER_ADMIN", ben.toString())).isEqualTo(Status.Code.PERMISSION_DENIED);
         assertThat(refused(null, null, ben.toString())).isEqualTo(Status.Code.UNAUTHENTICATED);
         assertThat(sql.queryForObject("SELECT count(*) FROM friend_pairs", Integer.class)).isZero();
-    }
-
-    @Test
-    void theMethodsOfLaterSpecsAreUnimplemented() {
-        StatusRuntimeException e = catchThrowableOfType(StatusRuntimeException.class, () -> stub(anna, "CUSTOMER")
-                .shareVideo(ShareVideoRequest.getDefaultInstance()));   // ENG-12
-        assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────

@@ -30,6 +30,8 @@ import com.sparta.contracts.engagement.v1.RequestDirection;
 import com.sparta.contracts.engagement.v1.LikedEntry;
 import com.sparta.contracts.engagement.v1.LikedPage;
 import com.sparta.contracts.engagement.v1.SearchPageRequest;
+import com.sparta.contracts.engagement.v1.ShareVideoRequest;
+import com.sparta.contracts.engagement.v1.ShareVideoResponse;
 import com.sparta.contracts.engagement.v1.SubscriptionEntry;
 import com.sparta.contracts.engagement.v1.SubscriptionPage;
 import com.sparta.contracts.engagement.v1.SubscriptionState;
@@ -49,6 +51,7 @@ import com.sparta.engagement.likes.LikeStore;
 import com.sparta.engagement.likes.LikedVideos;
 import com.sparta.engagement.likes.Likes;
 import com.sparta.engagement.people.PeopleSearch;
+import com.sparta.engagement.shares.Shares;
 import com.sparta.engagement.subscriptions.MySubscriptions;
 import com.sparta.engagement.subscriptions.SubscriptionStore.State;
 import com.sparta.engagement.subscriptions.Subscriptions;
@@ -93,6 +96,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  * <p>ENG-10, ListLiked (CUSTOMER only): the rules of {@link LikedVideos}, my liked video ids and dates, newest like
  * first; GraphQL adds the cards.
  *
+ * <p>ENG-12, ShareVideo (CUSTOMER only): idempotencyKey and videoId UUIDs (FIELD_INVALID with that field), then the
+ * rules of {@link Shares}; counted in engagement_shares_total by result: shared, repeat, not_friends or unavailable.
+ *
  * <p>The friends' calls (send, the answers and the remove), the subscription changes and the likes count a PostgreSQL deadlock (SQLSTATE 40P01) in
  * engagement_db_deadlocks_total, expected to stay 0, and answer SERVICE_UNAVAILABLE: try again (D215 a).
  */
@@ -106,6 +112,7 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     static final String DEADLOCKS_METRIC = "engagement.db.deadlocks";
     static final String SUBSCRIPTIONS_METRIC = "engagement.subscriptions";
     static final String LIKES_METRIC = "engagement.likes";
+    static final String SHARES_METRIC = "engagement.shares";
     static final int MAX_STATE_IDS = 100;   // common.proto IdsRequest, the DataLoader's batch (§6.4)
     private static final String DEADLOCK = "40P01";
 
@@ -117,11 +124,12 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     private final MySubscriptions mySubscriptions;
     private final Likes likes;
     private final LikedVideos likedVideos;
+    private final Shares shares;
     private final MeterRegistry meters;
 
     public EngagementGrpcService(FriendRequests friends, FriendAnswers answers, FriendLists lists, PeopleSearch people,
             Subscriptions subscriptions, MySubscriptions mySubscriptions, Likes likes, LikedVideos likedVideos,
-            MeterRegistry meters) {
+            Shares shares, MeterRegistry meters) {
         this.friends = friends;
         this.answers = answers;
         this.lists = lists;
@@ -130,6 +138,7 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
         this.mySubscriptions = mySubscriptions;
         this.likes = likes;
         this.likedVideos = likedVideos;
+        this.shares = shares;
         this.meters = meters;
     }
 
@@ -203,6 +212,26 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
         found.items().forEach(entry -> answer.addItems(SubscriptionEntry.newBuilder()
                 .setChannelId(entry.channelId().toString()).setSubscribedAt(timestamp(entry.subscribedAt()))));
         reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void shareVideo(ShareVideoRequest request, StreamObserver<ShareVideoResponse> reply) {
+        UUID me = Callers.customerId();
+        UUID key = id(request.getIdempotencyKey(), "idempotencyKey");
+        UUID video = id(request.getVideoId(), "videoId");
+        Shares.Result result;
+        try {
+            result = noDeadlock(() -> shares.share(me, key, video, request.getFriendIdsList()));
+        } catch (SpartaException e) {
+            if (e.code() == ErrorCode.VIDEO_UNAVAILABLE || e.code() == ErrorCode.NOT_FRIENDS) {
+                meters.counter(SHARES_METRIC, "result",
+                        e.code() == ErrorCode.NOT_FRIENDS ? "not_friends" : "unavailable").increment();
+            }
+            throw e;
+        }
+        meters.counter(SHARES_METRIC, "result", result.outcome().name().toLowerCase(Locale.ROOT)).increment();
+        reply.onNext(ShareVideoResponse.newBuilder().setSharedWithCount((int) result.sharedWithCount()).build());
         reply.onCompleted();
     }
 
@@ -424,10 +453,14 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     }
 
     private static UUID id(String id) {
+        return id(id, "id");
+    }
+
+    private static UUID id(String id, String field) {
         try {
             return UUID.fromString(id.strip());
         } catch (IllegalArgumentException e) {
-            throw new SpartaException(ErrorCode.FIELD_INVALID, "id");
+            throw new SpartaException(ErrorCode.FIELD_INVALID, field);
         }
     }
 }

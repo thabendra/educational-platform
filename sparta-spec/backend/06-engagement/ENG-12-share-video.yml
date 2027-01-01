@@ -43,7 +43,7 @@ traceability:
   use_cases: []
   stories: []
   journeys: []
-  decisions: ["§8.9 shares with client_request_id", "§8.12 shares 90 days"]
+  decisions: ["§8.9 shares with client_request_id", "§8.12 shares 90 days", "Built 2027-01-01: the key is looked up first, so a retry gets the first click's count even after a removal or a delete, and a reused key shares nothing new; two same clicks at once meet on shares_request_uk (D242 a); the friends query reads the pairs FOR SHARE in id order, so a removal in flight holds the share back and is seen (tested with an open delete; it fails without the lock) (D243 a); each event's aggregate is its share row at version 1, fromUsername from user_copy (\"\" if not there yet), videoTitle from the locked copy row (D244 a); FIELD_INVALID idempotencyKey, videoId, friendIds before any read, a repeated id refused, then the repeat, VIDEO_UNAVAILABLE, NOT_FRIENDS; engagement_shares_total by result (D245 a)"]
 behaviour:
   main_flow:
     - "1. Validate the list; lock the video_copy row FOR SHARE (AVAILABLE?)."
