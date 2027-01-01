@@ -15,9 +15,10 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 
 - `sparta-spec/backend/06-engagement/ENG-01-copy-listeners.yml`: the service from the template (decision D198 a: its
   own `engagement` database, no Redis yet), and `user_copy` and `video_copy` with their listeners and resyncs (below).
+- `sparta-spec/backend/06-engagement/ENG-02-find-people.yml`: gRPC FindPeople (below).
 - `sparta-spec/backend/06-engagement/ENG-03-friend-request-send.yml`: `friend_pairs` and `user_counters`, and gRPC
   SendFriendRequest (below).
-- ENG-02, ENG-04 to ENG-14: later.
+- ENG-04 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -39,6 +40,23 @@ resync (start-up if empty, weekly, POST /actuator/resync/<table>): ListAccountsF
 - video.published's channelNameVersion is already Account's + 1 (Video's `name_version`), so it is taken as it is
   (D200 a); version 0 means Video had no name yet: none is set. video.updated changes the title of a copied video only.
 - Public data only, never email. Metric: `sparta_copy_lag_seconds{copy}` (PLT-06).
+
+## Find people (ENG-02)
+
+```
+"joh" ─▶ EngagementService/FindPeople (CUSTOMER only)
+  user_copy (the trigram indexes of ENG-01) LEFT JOIN friend_pairs ─▶ at most 20 {card, relation}
+```
+
+- The text is trimmed, its runs of spaces made one (D213 a), then 3 to 50 characters counted as a person sees them
+  (code points, D210 a), else FIELD_INVALID text. %, _ and \ are escaped: they match themselves.
+- Part of the username or of the full name, capital letters ignored; only ACTIVE customers, never the searcher. The
+  WHERE repeats the partial indexes' expressions and condition, so they are used (a test checks the plan).
+- Order: the exact username, usernames starting with the text, the better similarity of username and full name
+  (D211 a), username A–Z. At most 20, no paging.
+- The relation in the same statement (D212 a): no row or DECLINED NONE, PENDING REQUEST_SENT or REQUEST_RECEIVED by
+  who asked, FRIENDS FRIENDS.
+- The text is never logged (it can be a name). Metric: `engagement_find_people_seconds`.
 
 ## Friend requests (ENG-03)
 
@@ -93,6 +111,9 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | Setting | Environment variable | Default | Used for |
 |---------|----------------------|---------|----------|
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
+| `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
+| `engagement.find-people.max-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_CHARS` | 50 | the longest search text (ENG-02) |
+| `engagement.find-people.max-results` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_RESULTS` | 20 | the people one search gives (ENG-02) |
 | `engagement.friends.max` | `SPARTA_ENGAGEMENT_FRIENDS_MAX` | 500 | the most friends one customer has (ENG-03) |
 | `engagement.friends.pending-sent-max` | `SPARTA_ENGAGEMENT_FRIENDS_PENDING_SENT_MAX` | 50 | the most requests waiting (ENG-03) |
 | `engagement.friends.declined-wait-days` | `SPARTA_ENGAGEMENT_FRIENDS_DECLINED_WAIT_DAYS` | 7 | the wait after a decline (ENG-03) |
@@ -101,7 +122,7 @@ Secrets (environment variables from the Kubernetes Secret, never in files): `SPR
 
 ## Contracts it serves and calls
 
-- Serves: `grpc.health.v1` Health/Check; `EngagementService/SendFriendRequest` (ENG-03).
+- Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03).
 - Sends: engagement.friend_requested, engagement.friend_accepted (ENG-03, through the outbox).
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).
 - Calls: `AccountSyncService/ListAccountsForSync` and `VideoSyncService/ListVideosForSync` (the resyncs, ENG-01).

@@ -40,7 +40,7 @@ traceability:
   use_cases: []
   stories: [ST-16]
   journeys: []
-  decisions: ["§8.9 trigram indexes with a partial WHERE"]
+  decisions: ["§8.9 trigram indexes with a partial WHERE", "Built 2027-01-01: the 3 to 50 characters are counted as code points, so an emoji is one (D210 a); the similarity in the order is the better of the username's and the full name's (D211 a); the relation comes from friend_pairs joined in the same statement on (least, greatest) of the two ids, its unique key (D212 a); runs of spaces in the text become one after the trim, as the full name has one (D213 a)"]
 behaviour:
   main_flow:
     - "1. Validate the text; escape wildcards; t = lower(text)."
