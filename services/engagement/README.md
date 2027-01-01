@@ -24,7 +24,7 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
   RemoveFriend (below).
 - `sparta-spec/backend/06-engagement/ENG-06-grpc-are-friends.yml`: gRPC FriendService/AreFriends for Chat (below).
 - `sparta-spec/backend/06-engagement/ENG-07-subscribe.yml`: subscriptions, channel_counters and count_dirty; gRPC
-  Subscribe, Unsubscribe and GetSubscriptionStates (below); ListMySubscriptions next.
+  Subscribe, Unsubscribe, GetSubscriptionStates and ListMySubscriptions (below).
 - ENG-08 to ENG-14: later.
 
 ## The copies (ENG-01)
@@ -110,6 +110,11 @@ Unsubscribe {id}  DELETE … RETURNING ── gone: both counters − 1 (never b
 - GetSubscriptionStates (any logged-in role): at most 100 ids, each a UUID (else FIELD_INVALID ids); one state per
   id in its order, unknown channels false and 0; subscribedByMe only for a CUSTOMER (D227 a).
 - Metric `engagement_subscriptions_total{action=subscribe|unsubscribe, result=changed|repeat|limit}`.
+- ListMySubscriptions (CUSTOMER): channel ids and dates, newest first (created_at, channel id); the search by channel
+  name (`user_copy.vendor_name`); DELETED channels left out, a channel the copy lacks listed by id (D228 a).
+  GraphQL adds the cards, counts and videos. Its search and paging are `ListPaging`'s, shared with the Friends page:
+  trimmed, one space between words, 1–50 characters, wildcards escaped, first 0 → 20, above 50 FIELD_INVALID, a
+  signed cursor per list and filter.
 
 ## The friend check for Chat (ENG-06)
 
@@ -209,7 +214,7 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
 - Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
   `CancelFriendRequest` (ENG-04),
   `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06);
-  `Subscribe`, `Unsubscribe`, `GetSubscriptionStates` (ENG-07).
+  `Subscribe`, `Unsubscribe`, `GetSubscriptionStates`, `ListMySubscriptions` (ENG-07).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
   (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).

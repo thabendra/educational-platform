@@ -26,6 +26,8 @@ import com.sparta.contracts.engagement.v1.FriendRequestPage;
 import com.sparta.contracts.engagement.v1.FriendRequestsRequest;
 import com.sparta.contracts.engagement.v1.RequestDirection;
 import com.sparta.contracts.engagement.v1.SearchPageRequest;
+import com.sparta.contracts.engagement.v1.SubscriptionEntry;
+import com.sparta.contracts.engagement.v1.SubscriptionPage;
 import com.sparta.contracts.engagement.v1.SubscriptionState;
 import com.sparta.contracts.engagement.v1.SubscriptionStatesResponse;
 import com.sparta.contracts.engagement.v1.PersonResult;
@@ -40,6 +42,7 @@ import com.sparta.engagement.friends.FriendRequests;
 import com.sparta.engagement.friends.FriendRequests.Sent;
 import com.sparta.engagement.friends.FriendStore.Person;
 import com.sparta.engagement.people.PeopleSearch;
+import com.sparta.engagement.subscriptions.MySubscriptions;
 import com.sparta.engagement.subscriptions.SubscriptionStore.State;
 import com.sparta.engagement.subscriptions.Subscriptions;
 import com.sparta.platform.core.error.ErrorCode;
@@ -73,7 +76,8 @@ import io.micrometer.core.instrument.MeterRegistry;
  * <p>ENG-07: Subscribe and Unsubscribe (CUSTOMER only) by the rules of {@link Subscriptions}, counted in
  * engagement_subscriptions_total by action and result: changed, repeat or limit. GetSubscriptionStates (any logged-in
  * role; subscribedByMe false for other roles than CUSTOMER): at most 100 ids, each a UUID, else FIELD_INVALID ids; one
- * state per id in its order, an unknown channel false and 0 (D227 a).
+ * state per id in its order, an unknown channel false and 0 (D227 a). ListMySubscriptions (CUSTOMER only): the rules
+ * of {@link MySubscriptions}, channel ids and dates newest first.
  *
  * <p>The friends' calls (send, the answers and the remove) and the subscription changes count a PostgreSQL deadlock (SQLSTATE 40P01) in
  * engagement_db_deadlocks_total, expected to stay 0, and answer SERVICE_UNAVAILABLE: try again (D215 a).
@@ -95,16 +99,31 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     private final FriendLists lists;
     private final PeopleSearch people;
     private final Subscriptions subscriptions;
+    private final MySubscriptions mySubscriptions;
     private final MeterRegistry meters;
 
     public EngagementGrpcService(FriendRequests friends, FriendAnswers answers, FriendLists lists, PeopleSearch people,
-            Subscriptions subscriptions, MeterRegistry meters) {
+            Subscriptions subscriptions, MySubscriptions mySubscriptions, MeterRegistry meters) {
         this.friends = friends;
         this.answers = answers;
         this.lists = lists;
         this.people = people;
         this.subscriptions = subscriptions;
+        this.mySubscriptions = mySubscriptions;
         this.meters = meters;
+    }
+
+    @Override
+    public void listMySubscriptions(SearchPageRequest request, StreamObserver<SubscriptionPage> reply) {
+        UUID me = Callers.customerId();
+        PageRequest page = request.getPage();
+        MySubscriptions.Page found = mySubscriptions.list(me, request.getSearch(), page.getFirst(), page.getAfter());
+        SubscriptionPage.Builder answer = SubscriptionPage.newBuilder().setPageInfo(PageInfo.newBuilder()
+                .setEndCursor(found.endCursor()).setHasNextPage(found.hasNextPage()));
+        found.items().forEach(entry -> answer.addItems(SubscriptionEntry.newBuilder()
+                .setChannelId(entry.channelId().toString()).setSubscribedAt(timestamp(entry.subscribedAt()))));
+        reply.onNext(answer.build());
+        reply.onCompleted();
     }
 
     @Override

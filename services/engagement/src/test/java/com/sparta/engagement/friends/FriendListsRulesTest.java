@@ -8,22 +8,22 @@ import org.junit.jupiter.api.Test;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
 
-/** The Friends page's rules without a database (ENG-05): the search text, the escaping and the page settings. */
+/** The lists' rules without a database (ENG-05, ENG-07): the search text, the escaping and the page settings. */
 class FriendListsRulesTest {
 
     @Test
     void anEmptySearchIsNoFilter() {
-        assertThat(FriendLists.search(null)).isNull();
-        assertThat(FriendLists.search("")).isNull();
-        assertThat(FriendLists.search("   ")).isNull();
+        assertThat(ListPaging.search(null)).isNull();
+        assertThat(ListPaging.search("")).isNull();
+        assertThat(ListPaging.search("   ")).isNull();
     }
 
     @Test
     void theSearchIsTrimmedWithOneSpaceAndOneToFiftyCharacters() {
-        assertThat(FriendLists.search(" m ")).isEqualTo("m");
-        assertThat(FriendLists.search("  mary   jones ")).isEqualTo("mary jones");
-        assertThat(FriendLists.search("😀".repeat(50))).isNotNull();   // code points (D220 a)
-        assertThatThrownBy(() -> FriendLists.search("x".repeat(51))).isInstanceOfSatisfying(SpartaException.class,
+        assertThat(ListPaging.search(" m ")).isEqualTo("m");
+        assertThat(ListPaging.search("  mary   jones ")).isEqualTo("mary jones");
+        assertThat(ListPaging.search("😀".repeat(50))).isNotNull();   // code points (D220 a)
+        assertThatThrownBy(() -> ListPaging.search("x".repeat(51))).isInstanceOfSatisfying(SpartaException.class,
                 e -> {
                     assertThat(e.code()).isEqualTo(ErrorCode.FIELD_INVALID);
                     assertThat(e.field()).isEqualTo("search");
@@ -32,7 +32,9 @@ class FriendListsRulesTest {
 
     @Test
     void wildcardsMatchThemselves() {
-        assertThat(FriendLists.escape("m%r_y\\")).isEqualTo("m\\%r\\_y\\\\");
+        assertThat(ListPaging.escape("m%r_y\\")).isEqualTo("m\\%r\\_y\\\\");
+        assertThat(ListPaging.pattern("a_b")).isEqualTo("%a\\_b%");
+        assertThat(ListPaging.pattern(null)).isNull();
     }
 
     @Test
