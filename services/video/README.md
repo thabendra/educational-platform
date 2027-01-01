@@ -299,6 +299,17 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## GetVendorStats for the Vendors page (VID-21)
+
+```
+GraphQL DataLoader ── VideoService/GetVendorStats {ids ≤ 100} (SUPER_ADMIN) ──▶ Video
+  one query: unnest(ids) ⟕ vendor_copy.subscribers ⟕ count(videos AVAILABLE + PREPARING), at most 500 ms
+  ◀── one item per asked id, in the order asked; 0 and 0 for an unknown id or one that is no UUID
+```
+
+- Every vendor counts, removed ones too. More than 100 ids: FIELD_INVALID `ids`; an empty list: an empty reply.
+- Other roles FORBIDDEN, no user UNAUTHENTICATED; a database slower than 500 ms UNAVAILABLE (GraphQL shows "–").
+
 ## GetVideoSummary for Chat (VID-20)
 
 ```

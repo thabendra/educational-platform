@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Channels as Video's copy has them (VID-15, FR-HF-04, FR-HF-05, FR-SB-01): only shown vendors (ACTIVE or SUSPENDED;
@@ -21,6 +22,14 @@ import org.springframework.stereotype.Repository;
 @Repository
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class ChannelStore {
+
+    /** A vendor's counts for the Super Admin's Vendors page (VID-21). */
+    public record Stats(long videos, long subscribers) {
+        public static final Stats NONE = new Stats(0, 0);
+    }
+
+    /** The Vendors page's limit on the database (VID-21 resilience, as VID-20's D185 a). */
+    static final String STATS_TIMEOUT = "500ms";
 
     /** A channel; {@code availableVideos} is only counted for {@link #byIds}. */
     public record ChannelRow(UUID id, String name, long subscribers, int availableVideos) {
@@ -47,6 +56,31 @@ public class ChannelStore {
         return sql.query("SELECT vendor_id, coalesce(channel_name, '') AS name, subscribers, 0 AS videos"
                 + " FROM vendor_copy WHERE vendor_id = ? AND status IN " + SHOWN, ChannelStore::row, id).stream()
                 .findFirst();
+    }
+
+    /**
+     * The counts of {@code ids} in one query (VID-21, CR-08, D187 a): AVAILABLE + PREPARING videos, and the copy's
+     * subscribers (VID-19). Every vendor, removed ones too; one that Video doesn't know is left out (the caller fills
+     * in zeros). At most {@value #STATS_TIMEOUT} in the database: slower is answered UNAVAILABLE.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, Stats> stats(List<UUID> ids) {
+        Map<UUID, Stats> found = new HashMap<>();
+        if (ids.isEmpty()) {
+            return found;
+        }
+        String array = ids.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}"));
+        sql.execute("SET LOCAL statement_timeout = '" + STATS_TIMEOUT + "'");
+        sql.query("SELECT ids.id, coalesce(v.n, 0) AS videos, coalesce(c.subscribers, 0) AS subscribers"
+                + " FROM unnest(?::uuid[]) AS ids (id) LEFT JOIN vendor_copy c ON c.vendor_id = ids.id"
+                + " LEFT JOIN (SELECT vendor_id, count(*) AS n FROM videos WHERE vendor_id = ANY (?::uuid[])"
+                + " AND status IN ('AVAILABLE', 'PREPARING') GROUP BY vendor_id) v ON v.vendor_id = ids.id"
+                + " WHERE c.vendor_id IS NOT NULL OR v.vendor_id IS NOT NULL",
+                (ResultSet rs) -> {
+                    found.put(rs.getObject("id", UUID.class), new Stats(rs.getLong("videos"),
+                            rs.getLong("subscribers")));
+                }, array, array);
+        return found;
     }
 
     /** The shown channels of {@code ids} with their AVAILABLE videos counted (one GROUP BY), in the order asked. */
