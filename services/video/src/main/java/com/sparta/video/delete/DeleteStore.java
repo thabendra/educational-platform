@@ -1,5 +1,6 @@
 package com.sparta.video.delete;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -7,6 +8,8 @@ import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The SQL of a delete (VID-16, §5.7 Flow 7, §8.8): the request hides the video by one conditional update, so of two
@@ -17,6 +20,20 @@ import org.springframework.stereotype.Repository;
 @Repository
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
 public class DeleteStore {
+
+    /** One reported delete as the Super Admin's page shows it (VID-23); the channel name "" when not copied. */
+    public record Reported(String vendorName, String title, String reason, Instant deletedAt) {
+    }
+
+    /** A page of reported deletes with the total, read at one moment. */
+    public record ReportedPage(List<Reported> items, int total) {
+    }
+
+    /** Reported deletes, newest first (videos_reported_idx); a removed vendor's name from its DELETED copy row. */
+    private static final String REPORTED = "SELECT coalesce(c.channel_name, '') AS vendor_name, v.title,"
+            + " v.delete_reason, v.deleted_at FROM videos v LEFT JOIN vendor_copy c ON c.vendor_id = v.vendor_id"
+            + " WHERE v.delete_reported ORDER BY v.deleted_at DESC, v.id DESC LIMIT ? OFFSET ?";
+    private static final String REPORTED_COUNT = "SELECT count(*) FROM videos WHERE delete_reported";
 
     /** A due clean-up: its video and the tries it has had. */
     public record Job(UUID videoId, int attempts) {
@@ -86,6 +103,20 @@ public class DeleteStore {
     public void addJobAgain(UUID videoId) {
         sql.update("INSERT INTO delete_jobs (video_id, attempts, next_try_at) VALUES (?, 0, now())"
                 + " ON CONFLICT (video_id) DO UPDATE SET attempts = 0, next_try_at = now(), last_error = NULL", videoId);
+    }
+
+    /**
+     * The Super Admin's page of reasons vendors chose to report (VID-23, FR-VM-09, D195 a): every video with
+     * delete_reported, whatever its status (DELETING, DELETE_FAILED, DELETED), and the total, in one read-only
+     * REPEATABLE READ transaction so the total matches the page. Unreported reasons are never read here.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReportedPage reported(int size, long offset) {
+        List<Reported> items = sql.query(REPORTED, (rs, n) -> new Reported(rs.getString("vendor_name"),
+                rs.getString("title"), rs.getString("delete_reason"), rs.getTimestamp("deleted_at").toInstant()),
+                size, offset);
+        Integer total = sql.queryForObject(REPORTED_COUNT, Integer.class);
+        return new ReportedPage(items, total == null ? 0 : total);
     }
 
     /** The clean-up to do, due now. */

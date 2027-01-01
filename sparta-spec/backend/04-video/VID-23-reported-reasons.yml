@@ -37,7 +37,7 @@ traceability:
   use_cases: [UC-50]
   stories: [ST-14]
   journeys: []
-  decisions: ["§8.8 index videos_reported_idx"]
+  decisions: ["§8.8 index videos_reported_idx", "Built 2027-01-01: the default page size is a new catalogue setting, video.admin-list.page-size (20, 1 to 100), an AdminList part of ListSettings, not the vendor list's (D194 a); every video with delete_reported is listed whatever its status (DELETING, DELETE_FAILED, DELETED), the page and the total in one read-only REPEATABLE READ transaction; a missing channel name is empty (D195 a)"]
 behaviour:
   main_flow: ["SELECT v.id, v.title, v.delete_reason, v.deleted_at, c.channel_name FROM videos v LEFT JOIN vendor_copy c ON c.vendor_id = v.vendor_id WHERE v.delete_reported ORDER BY v.deleted_at DESC, v.id DESC LIMIT/OFFSET; count."]
   alternative_flows: []

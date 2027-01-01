@@ -299,6 +299,18 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## Reported delete reasons (VID-23)
+
+```
+GraphQL reportedDeleteReasons (SUPER_ADMIN) ── VideoService/ListReportedDeleteReasons {page, page_size} ──▶ Video
+  one read-only REPEATABLE READ transaction: the page and the total
+  videos WHERE delete_reported (any status: DELETING, DELETE_FAILED, DELETED) ⟕ vendor_copy for the channel name
+  newest deleted_at first (videos_reported_idx), id breaking ties
+```
+
+- Unreported reasons are never shown. A removed vendor keeps its name (the DELETED copy row); no copy gives "".
+- Setting: `video.admin-list.page-size` (20, 1 to 100). Bad paging FIELD_INVALID. Reasons are never logged.
+
 ## The vendor's dashboard (VID-09)
 
 ```

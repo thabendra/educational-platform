@@ -877,6 +877,11 @@ settings:
       unit: rows
       env: SPARTA_VIDEO_MY_VIDEOS_PAGE_SIZE
       source: FR-VL-08, CR-14
+    admin-list.page-size:
+      default: 20
+      unit: rows
+      env: SPARTA_VIDEO_ADMIN_LIST_PAGE_SIZE
+      source: '§5.15 (Super Admin lists in Video: reported delete reasons, VID-23 D194 a)'
     media.base-url:
       default: http://localhost:4566/sparta-media
       unit: url

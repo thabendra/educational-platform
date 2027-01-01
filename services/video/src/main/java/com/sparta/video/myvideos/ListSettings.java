@@ -10,9 +10,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *                 channels a search shows first (video.search.channels-max, 3, VID-15)
  * @param media    the unsigned address of sparta-media (video.media.base-url, D148 a)
  * @param dashboard the most-viewed videos the vendor's dashboard shows (video.dashboard.top-videos, 5, FR-VD-03)
+ * @param adminList rows per page of the Super Admin's lists when the call asks for none (video.admin-list.page-size,
+ *                  20, §5.15, VID-23)
  */
 @ConfigurationProperties("sparta.video")
-public record ListSettings(MyVideos myVideos, Search search, Media media, Dashboard dashboard) {
+public record ListSettings(MyVideos myVideos, Search search, Media media, Dashboard dashboard,
+        AdminList adminList) {
 
     /** The most rows a page may ask for (OffsetPageRequest, common.proto). */
     public static final int MAX_PAGE_SIZE = 100;
@@ -20,8 +23,9 @@ public record ListSettings(MyVideos myVideos, Search search, Media media, Dashbo
     public static final int MAX_TOP_VIDEOS = 20;
 
     public ListSettings {
-        if (myVideos == null || search == null || media == null || dashboard == null) {
-            throw new IllegalArgumentException("sparta.video.my-videos, search, media and dashboard must be set");
+        if (myVideos == null || search == null || media == null || dashboard == null || adminList == null) {
+            throw new IllegalArgumentException(
+                    "sparta.video.my-videos, search, media, dashboard and admin-list must be set");
         }
     }
 
@@ -40,6 +44,14 @@ public record ListSettings(MyVideos myVideos, Search search, Media media, Dashbo
             }
             if (channelsMax == null || channelsMax < 1) {
                 throw new IllegalArgumentException("sparta.video.search.channels-max must be at least 1");
+            }
+        }
+    }
+
+    public record AdminList(Integer pageSize) {
+        public AdminList {
+            if (pageSize == null || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+                throw new IllegalArgumentException("sparta.video.admin-list.page-size must be 1 to " + MAX_PAGE_SIZE);
             }
         }
     }

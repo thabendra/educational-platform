@@ -41,6 +41,8 @@ import com.sparta.contracts.video.v1.SavePositionResponse;
 import com.sparta.contracts.video.v1.SuggestionsResponse;
 import com.sparta.contracts.video.v1.TextRequest;
 import com.sparta.contracts.video.v1.VideoServiceGrpc;
+import com.sparta.contracts.video.v1.ReportedDeleteReason;
+import com.sparta.contracts.video.v1.ReportedDeleteReasonPage;
 import com.sparta.contracts.video.v1.VendorDashboard;
 import com.sparta.contracts.video.v1.VendorStats;
 import com.sparta.contracts.video.v1.VendorStatsResponse;
@@ -109,9 +111,10 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
     private final ViewService views;
     private final HomeService home;
     private final ChannelStore channels;
+    private final com.sparta.video.delete.DeleteStore deletes;
 
     public VideoGrpcService(MyVideosStore myVideos, ListSettings settings, WatchAccess watch, HistoryService history,
-            ViewService views, HomeService home, ChannelStore channels) {
+            ViewService views, HomeService home, ChannelStore channels, com.sparta.video.delete.DeleteStore deletes) {
         this.myVideos = myVideos;
         this.settings = settings;
         this.watch = watch;
@@ -119,6 +122,29 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
         this.views = views;
         this.home = home;
         this.channels = channels;
+        this.deletes = deletes;
+    }
+
+    /**
+     * ListReportedDeleteReasons (VID-23, FR-VM-09, FR-DL-03): SUPER_ADMIN only; the reasons vendors chose to report,
+     * newest first. Page 0 (unset) is 1 and page_size 0 is video.admin-list.page-size (20, D194 a); a negative value
+     * or more than 100 rows is FIELD_INVALID. A page past the end has no items. The reasons are never logged.
+     */
+    @Override
+    public void listReportedDeleteReasons(OffsetPageRequest request, StreamObserver<ReportedDeleteReasonPage> reply) {
+        Callers.superAdmin();
+        int page = page(request.getPage());
+        int size = pageSize(request.getPageSize(), settings.adminList().pageSize());
+        com.sparta.video.delete.DeleteStore.ReportedPage found = deletes.reported(size, (long) (page - 1) * size);
+        ReportedDeleteReasonPage.Builder answer = ReportedDeleteReasonPage.newBuilder().setPageInfo(OffsetPageInfo
+                .newBuilder().setPage(page).setPageSize(size).setTotalItems(found.total())
+                .setTotalPages((found.total() + size - 1) / size));
+        found.items().forEach(item -> answer.addItems(ReportedDeleteReason.newBuilder().setVendorName(
+                item.vendorName()).setVideoTitle(item.title()).setReason(item.reason())
+                .setDeletedAt(Timestamp.newBuilder().setSeconds(item.deletedAt().getEpochSecond())
+                        .setNanos(item.deletedAt().getNano()))));
+        reply.onNext(answer.build());
+        reply.onCompleted();
     }
 
     /** The most vendor ids GetVendorStats takes: a Vendors page is 20. */
