@@ -41,6 +41,7 @@ import com.sparta.contracts.video.v1.SavePositionResponse;
 import com.sparta.contracts.video.v1.SuggestionsResponse;
 import com.sparta.contracts.video.v1.TextRequest;
 import com.sparta.contracts.video.v1.VideoServiceGrpc;
+import com.sparta.contracts.video.v1.VendorDashboard;
 import com.sparta.contracts.video.v1.VendorStats;
 import com.sparta.contracts.video.v1.VendorStatsResponse;
 import com.sparta.contracts.video.v1.VideoStatus;
@@ -372,6 +373,23 @@ public class VideoGrpcService extends VideoServiceGrpc.VideoServiceImplBase {
         MyVideoPage.Builder answer = MyVideoPage.newBuilder().setPageInfo(OffsetPageInfo.newBuilder().setPage(page)
                 .setPageSize(size).setTotalItems(total).setTotalPages((total + size - 1) / size));
         rows.forEach(row -> answer.addItems(item(row, settings.media())));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    /**
+     * GetVendorDashboard (VID-09, FR-VD-01, FR-VD-03, FR-VD-05): VENDOR, their own numbers, current when asked (no
+     * cache; the copied counts up to about 5 s old). The top videos are full MyVideo items, as the list shows them.
+     */
+    @Override
+    public void getVendorDashboard(Empty request, StreamObserver<VendorDashboard> reply) {
+        UUID vendor = Callers.vendorId();
+        MyVideosStore.Dashboard dashboard = myVideos.dashboard(vendor, settings.dashboard().topVideos());
+        VendorDashboard.Builder answer = VendorDashboard.newBuilder().setSubscriberCount(dashboard.subscribers())
+                .setAvailableCount(dashboard.available()).setPreparingCount(dashboard.preparing())
+                .setDeleteFailedCount(dashboard.deleteFailed()).setTotalViews(dashboard.views())
+                .setTotalLikes(dashboard.likes());
+        dashboard.top().forEach(row -> answer.addTopVideos(item(row, settings.media())));
         reply.onNext(answer.build());
         reply.onCompleted();
     }

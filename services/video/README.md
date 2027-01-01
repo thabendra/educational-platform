@@ -299,6 +299,18 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## The vendor's dashboard (VID-09)
+
+```
+GraphQL vendorDashboard (VENDOR) ── VideoService/GetVendorDashboard ──▶ Video, own data, no cache
+  one read-only REPEATABLE READ transaction:
+    totals: subscribers (copy) · AVAILABLE · PREPARING · DELETE_FAILED · views and likes of AVAILABLE only
+    top:    the 5 most-viewed AVAILABLE videos (videos_top_views_idx), ties by id, as full MyVideo items
+```
+
+- A new vendor gets zeros and an empty list. Deleted videos never count.
+- Setting: `video.dashboard.top-videos` (5, 1 to 20). Other roles FORBIDDEN, no user UNAUTHENTICATED.
+
 ## Raw file clean-up (VID-22)
 
 ```

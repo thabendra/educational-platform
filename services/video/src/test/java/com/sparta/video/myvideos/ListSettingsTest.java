@@ -10,7 +10,7 @@ class ListSettingsTest {
 
     static ListSettings defaults() {
         return new ListSettings(new ListSettings.MyVideos(20), new ListSettings.Search(10, 3),
-                new ListSettings.Media("https://media.sparta.example"));
+                new ListSettings.Media("https://media.sparta.example"), new ListSettings.Dashboard(5));
     }
 
     @Test
@@ -31,8 +31,12 @@ class ListSettingsTest {
         assertThatThrownBy(() -> new ListSettings.MyVideos(null)).hasMessageContaining("page-size");
         assertThatThrownBy(() -> new ListSettings.Search(0, 3)).hasMessageContaining("suggestions-max");
         assertThatThrownBy(() -> new ListSettings.Search(10, 0)).hasMessageContaining("channels-max");
-        assertThatThrownBy(() -> new ListSettings(null, new ListSettings.Search(1, 3), null))
+        assertThatThrownBy(() -> new ListSettings(null, new ListSettings.Search(1, 3), null, null))
                 .hasMessageContaining("must be set");
         assertThat(defaults().myVideos().pageSize()).isEqualTo(20);
+        assertThat(defaults().dashboard().topVideos()).isEqualTo(5);
+        assertThatThrownBy(() -> new ListSettings.Dashboard(0)).hasMessageContaining("top-videos must be 1 to 20");
+        assertThatThrownBy(() -> new ListSettings.Dashboard(21)).hasMessageContaining("top-videos");
+        assertThatThrownBy(() -> new ListSettings.Dashboard(null)).hasMessageContaining("top-videos");
     }
 }

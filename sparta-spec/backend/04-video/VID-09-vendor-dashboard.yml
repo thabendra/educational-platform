@@ -42,7 +42,7 @@ traceability:
   use_cases: [UC-49]
   stories: [ST-15]
   journeys: []
-  decisions: ["§8.8 indexes", "§5.13 counts copied from Engagement"]
+  decisions: ["§8.8 indexes", "§5.13 counts copied from Engagement", "Built 2027-01-01: two queries in one read-only REPEATABLE READ transaction, the totals (with the copy's subscribers as a sub-select, 0 when not copied) and the top list ordered by view_count DESC, id, so the list never disagrees with the totals (D192 a); video.dashboard.top-videos is a Dashboard part of ListSettings, 1 to 20 (D193 a)"]
 
 # ── 3. Behaviour ─────────────────────────────────────────────────────────────
 behaviour:

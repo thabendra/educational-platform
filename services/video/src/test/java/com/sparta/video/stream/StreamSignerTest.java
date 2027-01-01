@@ -30,7 +30,7 @@ class StreamSignerTest {
         MovingClock clock = new MovingClock(NOW);
         StreamSettings settings = StreamTestSupport.settings(TestStreamKey.file(), domain);
         ListSettings list = new ListSettings(new ListSettings.MyVideos(20), new ListSettings.Search(10, 3),
-                new ListSettings.Media(baseUrl));
+                new ListSettings.Media(baseUrl), new ListSettings.Dashboard(5));
         return new StreamSigner(new StreamKey(settings, StreamTestSupport.provider(clock)), settings, list,
                 StreamTestSupport.provider(clock));
     }
