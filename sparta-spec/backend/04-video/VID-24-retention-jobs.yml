@@ -41,7 +41,7 @@ traceability:
   use_cases: []
   stories: []
   journeys: []
-  decisions: ["§8.12 retention", "PLT-07"]
+  decisions: ["§8.12 retention", "PLT-07", "Built 2027-01-01: video.clear-old-positions walks a new partial index, V10 watch_history_position_idx on last_watched_at WHERE position_s IS NOT NULL OR played_s > 0, in ctid batches of shared.purge.batch-size until a short batch or the lease asks to stop, so cleared rows are never read again (D196 a); the settings are read as they are, the views window and the resume days through the same settings records the counter and the saves use, and processing jobs go at 30 days whatever their status, since SQS keeps a message at most 14 days (D197 a)"]
 behaviour:
   main_flow:
     - "PurgeJob.register(\"video.purge-history\", watch_history, last_watched_at, 90 days, \"\")"

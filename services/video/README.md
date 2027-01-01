@@ -299,6 +299,21 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## Retention jobs (VID-24)
+
+```
+daily at shared.purge.daily-cron (02:00 UTC), one pod each, batches of shared.purge.batch-size (1,000)
+  video.purge-history          watch_history    last_watched_at > video.history.retention-days (90)        DELETE
+  video.clear-old-positions    watch_history    last_watched_at > video.watch.resume-retention-days (7)    position NULL, played 0
+  video.purge-views            views            last_counted_at > video.views.window-hours (24)            DELETE
+  video.purge-processing-jobs  processing_jobs  created_at > video.retention.processing-jobs-days (30)     DELETE
+```
+
+- The three DELETEs are `PurgeJob` registrations (`retention/VideoJobs`); the positions job walks V10's partial
+  index `watch_history_position_idx`, so cleared rows are never read again (D196 a).
+- Kept: videos rows (tombstones) and vendor_copy. Metric: `job_rows_deleted_total{job}`; alert job-overdue.
+- Run one now: `POST /actuator/jobs/video.purge-history/run` on the management port.
+
 ## Reported delete reasons (VID-23)
 
 ```
