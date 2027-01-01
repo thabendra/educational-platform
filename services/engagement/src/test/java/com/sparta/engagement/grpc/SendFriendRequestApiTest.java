@@ -162,7 +162,7 @@ class SendFriendRequestApiTest {
     @Test
     void theMethodsOfLaterSpecsAreUnimplemented() {
         StatusRuntimeException e = catchThrowableOfType(StatusRuntimeException.class, () -> stub(anna, "CUSTOMER")
-                .removeFriend(IdRequest.newBuilder().setId(ben.toString()).build()));   // ENG-05
+                .like(IdRequest.newBuilder().setId(ben.toString()).build()));   // ENG-09
         assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
     }
 

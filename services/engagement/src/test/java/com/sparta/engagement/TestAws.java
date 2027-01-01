@@ -21,6 +21,9 @@ public final class TestAws {
     public static final String ACCOUNT_EVENTS = "sparta-engagement--account-events";
     public static final String VIDEO_EVENTS = "sparta-engagement--video-events";
     public static final String ENGAGEMENT_EVENTS = "sparta-engagement-events";
+    /** A cursor key for the friends lists (CON-04, ENG-05): 32 random bytes in base64, new each run. */
+    public static final String CURSOR_KEY = java.util.Base64.getEncoder().encodeToString(
+            new java.security.SecureRandom().generateSeed(32));
 
     private TestAws() {
     }
@@ -35,6 +38,7 @@ public final class TestAws {
         registry.add("spring.cloud.aws.region.static", aws::getRegion);
         registry.add("spring.cloud.aws.credentials.access-key", aws::getAccessKey);
         registry.add("spring.cloud.aws.credentials.secret-key", aws::getSecretKey);
+        registry.add("sparta.cursor.current-key", () -> CURSOR_KEY);   // ENG-05: the friends lists' cursors
         registry.add("sparta.aws.account-id", () -> {
             try (SqsClient sqs = sqs(aws)) {
                 for (String queue : new String[] {ACCOUNT_EVENTS, VIDEO_EVENTS}) {

@@ -20,7 +20,9 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
   SendFriendRequest (below).
 - `sparta-spec/backend/06-engagement/ENG-04-friend-request-answer.yml`: gRPC Accept, Decline and CancelFriendRequest
   (below).
-- ENG-05 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-05-friends-list-remove.yml`: gRPC ListFriends, ListFriendRequests and
+  RemoveFriend (below).
+- ENG-06 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -88,6 +90,26 @@ GraphQL sendFriendRequest ─▶ EngagementService/SendFriendRequest (CUSTOMER o
 - The reply: the recipient's card from `user_copy` (D208 a); a name it lacks is "". A bad id is FIELD_INVALID.
 - Metric: `engagement_friend_requests_total{result=sent|repeat|crossed|limit|declined_recently}`.
 
+## The Friends page (ENG-05)
+
+```
+ListFriends {search, page}           FRIENDS pairs, both sides (UNION ALL of the lo and hi indexes) ⋈ user_copy
+                                     friends_since DESC, id; search on username or full name (1–50, empty = none)
+ListFriendRequests {direction, page} PENDING pairs, RECEIVED (they asked) or SENT (I asked); requested_at DESC, id
+RemoveFriend {id}                    FRIENDS row deleted, both friends − 1 (smaller id first); no event → NONE
+```
+
+- Paging: first 0 is 20, more than 50 FIELD_INVALID first (D218 a); a signed cursor of (time, pair id) made for the
+  list and its filter: edited, or another search's or direction's, INVALID_CURSOR.
+- The search: trimmed, one space between words, code points, wildcards escaped, capitals ignored (D220 a). At most
+  500 friends, so no index of its own. Never logged.
+- Someone user_copy lacks is listed with the id only and never matches a search (D221 a); a suspended friend or
+  requester stays (CR-07). direction unset is FIELD_INVALID (D222 a).
+- Remove: not friends NONE without error (safe to repeat, from either side); someone user_copy lacks NOT_FOUND. The
+  other person isn't told; groups are untouched (Chat checks AreFriends only on new invites, FR-GR-13).
+- The cursor key: the Secret `engagement-cursor-key` (`sparta/engagement/cursor-key` on AWS), mounted as the file
+  `sparta.cursor.current-key` in `/var/run/secrets/sparta/cursor-key/`, which `application.yml` imports (D219 a).
+
 ## Answering a request (ENG-04)
 
 | Action | The pair's row | Reply | What changes |
@@ -135,6 +157,8 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | Setting | Environment variable | Default | Used for |
 |---------|----------------------|---------|----------|
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
+| `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
+| `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
 | `engagement.find-people.max-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_CHARS` | 50 | the longest search text (ENG-02) |
 | `engagement.find-people.max-results` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MAX_RESULTS` | 20 | the people one search gives (ENG-02) |
@@ -142,12 +166,14 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | `engagement.friends.pending-sent-max` | `SPARTA_ENGAGEMENT_FRIENDS_PENDING_SENT_MAX` | 50 | the most requests waiting (ENG-03) |
 | `engagement.friends.declined-wait-days` | `SPARTA_ENGAGEMENT_FRIENDS_DECLINED_WAIT_DAYS` | 7 | the wait after a decline (ENG-03) |
 
-Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`.
+Secrets (environment variables from the Kubernetes Secret, never in files): `SPRING_DATASOURCE_PASSWORD`. The
+cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
 
 ## Contracts it serves and calls
 
 - Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
-  `CancelFriendRequest` (ENG-04).
+  `CancelFriendRequest` (ENG-04),
+  `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
   (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).

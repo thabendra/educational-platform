@@ -32,6 +32,8 @@ import com.sparta.platform.outbox.Outbox;
  * </ul>
  *
  * <p>The reply is the other person's card at any status (D214 a) and the relation after the answer.
+ *
+ * <p>ENG-05, removing a friend (FR-FR-07, FR-GR-13): see {@link #remove}.
  */
 @Service
 @ConditionalOnProperty(name = "sparta.migrate-only", havingValue = "false", matchIfMissing = true)
@@ -87,6 +89,32 @@ public class FriendAnswers {
             case ALREADY_HANDLED -> throw new SpartaException(ErrorCode.ALREADY_HANDLED);
         };
         return new Answer(store.person(personId), relation);
+    }
+
+    /**
+     * {@code me} removes the friend {@code personId} (FR-FR-07): the FRIENDS row deleted, so a later request starts
+     * fresh, and both friends counters − 1, made and locked smaller id first as the accept steps do. No event: the
+     * other person is not told, and groups are untouched (Chat checks AreFriends only on new invites, FR-GR-13).
+     * Not friends (never, or already removed from either side) is NONE without an error; someone user_copy lacks is
+     * NOT_FOUND.
+     */
+    @Transactional
+    public Answer remove(UUID me, UUID personId) {
+        Person person = (personId == null ? Optional.<Person>empty() : store.copied(personId))
+                .orElseThrow(() -> new SpartaException(ErrorCode.NOT_FOUND));
+        if (!personId.equals(me)) {
+            UUID lo = FriendStore.before(me, personId) ? me : personId;
+            UUID hi = lo.equals(me) ? personId : me;
+            Optional<Pair> pair = store.lockPair(lo, hi, settings.declinedWaitDays());
+            if (pair.isPresent() && FriendStore.FRIENDS.equals(pair.get().status())) {
+                store.addCounters(lo, hi);
+                store.lockCounters(lo, hi);
+                store.dropFriend(lo);
+                store.dropFriend(hi);
+                store.deleteFriends(pair.get().id());
+            }
+        }
+        return new Answer(person, Relation.NONE);
     }
 
     /**

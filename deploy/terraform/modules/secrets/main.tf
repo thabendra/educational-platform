@@ -104,6 +104,24 @@ resource "aws_secretsmanager_secret_version" "video_cursor_key" {
   secret_string = random_bytes.video_cursor_key.base64
 }
 
+# Engagement's cursor key (CON-04, ENG-05): its own, so one service's key never reads another's cursors. The same form
+# as Video's: 32 random bytes in base64, mounted as the file sparta.cursor.current-key.
+resource "random_bytes" "engagement_cursor_key" {
+  length = 32
+}
+
+resource "aws_secretsmanager_secret" "engagement_cursor_key" {
+  name                    = "sparta/engagement/cursor-key"
+  description             = "engagement: the HMAC key of its list cursors (CON-04)"
+  kms_key_id              = var.data_key_arn
+  recovery_window_in_days = var.recovery_window_days
+}
+
+resource "aws_secretsmanager_secret_version" "engagement_cursor_key" {
+  secret_id     = aws_secretsmanager_secret.engagement_cursor_key.id
+  secret_string = random_bytes.engagement_cursor_key.base64
+}
+
 # The header that proves a request to the ALB came through the web distribution (CR-27); the web Ingress checks it
 # (W00-08).
 resource "aws_secretsmanager_secret" "web_origin_header" {

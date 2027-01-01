@@ -46,7 +46,7 @@ traceability:
   use_cases: []
   stories: [ST-16]
   journeys: []
-  decisions: ["§8.9 indexes (user_lo, status) and (user_hi, status)"]
+  decisions: ["§8.9 indexes (user_lo, status) and (user_hi, status)", "Built 2027-01-01: first above engagement.list.max-page-size is FIELD_INVALID first, not capped (D218 a); Engagement has its own cursor key, as Video: sparta/engagement/cursor-key in Terraform, engagement-cursor-key from up.sh, the chart's secretFiles and application.yml's configtree import (D219 a); the search follows Find people's rules (trim, one space between words, code points) at 1 to 50, empty meaning no filter (D220 a); a friend or requester user_copy lacks is listed with the id only, never matching a search (D221 a); ListFriendRequests without a direction is FIELD_INVALID direction (D222 a)"]
 behaviour:
   main_flow:
     - "ListFriends: SELECT the pairs from both indexes (UNION ALL), join user_copy, filter by search, order, page."

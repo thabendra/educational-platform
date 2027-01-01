@@ -52,6 +52,9 @@ public class FriendStore {
             + " version = version + 1 WHERE id = ? AND status = 'PENDING' RETURNING version";
     private static final String TO_DECLINED = "UPDATE friend_pairs SET status = 'DECLINED', declined_at = now(),"
             + " version = version + 1 WHERE id = ? AND status = 'PENDING' RETURNING version";
+    private static final String DELETE_FRIENDS = "DELETE FROM friend_pairs WHERE id = ? AND status = 'FRIENDS'";
+    private static final String DROP_FRIEND = "UPDATE user_counters SET friends = friends - 1"
+            + " WHERE user_id = ? AND friends > 0";
     private static final String DELETE_PENDING = "DELETE FROM friend_pairs WHERE id = ? AND status = 'PENDING'"
             + " RETURNING version";
     private static final String ADD_COUNTERS = "INSERT INTO user_counters (user_id) VALUES (?)"
@@ -91,9 +94,14 @@ public class FriendStore {
 
     /** The person's card from user_copy at any status; the id only when the copy has no row (D214 a). */
     public Person person(UUID userId) {
+        return copied(userId).orElse(new Person(userId, null, null, null));
+    }
+
+    /** The person's card, if user_copy has them (any role or status). */
+    public Optional<Person> copied(UUID userId) {
         return sql.query(PERSON, (rs, n) -> new Person(rs.getObject("user_id", UUID.class),
                 rs.getString("username"), rs.getString("first_name"), rs.getString("last_name")), userId)
-                .stream().findFirst().orElse(new Person(userId, null, null, null));
+                .stream().findFirst();
     }
 
     /** The username the events carry; "" when the copy has none yet (it comes with account.created). */
@@ -133,6 +141,16 @@ public class FriendStore {
     /** A PENDING row deleted (a cancel); the version it had, empty when it was no longer PENDING. */
     public Optional<Long> deletePending(UUID pairId) {
         return sql.query(DELETE_PENDING, (rs, n) -> rs.getLong("version"), pairId).stream().findFirst();
+    }
+
+    /** A FRIENDS row deleted (a removed friend, ENG-05); false when it was no longer FRIENDS. */
+    public boolean deleteFriends(UUID pairId) {
+        return sql.update(DELETE_FRIENDS, pairId) == 1;
+    }
+
+    /** One friend fewer, never below 0. */
+    public void dropFriend(UUID userId) {
+        sql.update(DROP_FRIEND, userId);
     }
 
     /** The counters rows, made at 0 where missing (first use), in the order given. */

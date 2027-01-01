@@ -1,6 +1,7 @@
 package com.sparta.engagement.grpc;
 
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -11,9 +12,18 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import com.sparta.contracts.common.v1.IdRequest;
+import com.sparta.contracts.common.v1.PageInfo;
+import com.sparta.contracts.common.v1.PageRequest;
 import com.sparta.contracts.common.v1.PersonCard;
 import com.sparta.contracts.engagement.v1.FindPeopleRequest;
 import com.sparta.contracts.engagement.v1.FindPeopleResponse;
+import com.sparta.contracts.engagement.v1.FriendEntry;
+import com.sparta.contracts.engagement.v1.FriendPage;
+import com.sparta.contracts.engagement.v1.FriendRequest;
+import com.sparta.contracts.engagement.v1.FriendRequestPage;
+import com.sparta.contracts.engagement.v1.FriendRequestsRequest;
+import com.sparta.contracts.engagement.v1.RequestDirection;
+import com.sparta.contracts.engagement.v1.SearchPageRequest;
 import com.sparta.contracts.engagement.v1.PersonResult;
 import com.sparta.contracts.engagement.v1.EngagementServiceGrpc;
 import com.sparta.contracts.engagement.v1.Relation;
@@ -21,12 +31,15 @@ import com.sparta.contracts.engagement.v1.RelationState;
 import com.sparta.engagement.friends.FriendAnswers;
 import com.sparta.engagement.friends.FriendAnswers.Action;
 import com.sparta.engagement.friends.FriendAnswers.Answer;
+import com.sparta.engagement.friends.FriendLists;
 import com.sparta.engagement.friends.FriendRequests;
 import com.sparta.engagement.friends.FriendRequests.Sent;
 import com.sparta.engagement.friends.FriendStore.Person;
 import com.sparta.engagement.people.PeopleSearch;
 import com.sparta.platform.core.error.ErrorCode;
 import com.sparta.platform.core.error.SpartaException;
+
+import com.google.protobuf.Timestamp;
 
 import io.grpc.stub.StreamObserver;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -47,7 +60,11 @@ import io.micrometer.core.instrument.MeterRegistry;
  * {@link FriendAnswers}; the other person's card and the relation after it (FRIENDS or NONE). Counted in
  * engagement_friend_answers_total by action and result: ok, already_handled or limit.
  *
- * <p>The friends' calls (send and the answers) count a PostgreSQL deadlock (SQLSTATE 40P01) in
+ * <p>ENG-05 (CUSTOMER only), the Friends page: ListFriends (newest friendship first, searchable) and
+ * ListFriendRequests (RECEIVED or SENT, newest first; unset is FIELD_INVALID direction, D222 a), by the rules of
+ * {@link FriendLists}; RemoveFriend (NONE, also when not friends; someone user_copy lacks NOT_FOUND).
+ *
+ * <p>The friends' calls (send, the answers and the remove) count a PostgreSQL deadlock (SQLSTATE 40P01) in
  * engagement_db_deadlocks_total, expected to stay 0, and answer SERVICE_UNAVAILABLE: try again (D215 a).
  */
 @Service
@@ -62,15 +79,64 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
 
     private final FriendRequests friends;
     private final FriendAnswers answers;
+    private final FriendLists lists;
     private final PeopleSearch people;
     private final MeterRegistry meters;
 
-    public EngagementGrpcService(FriendRequests friends, FriendAnswers answers, PeopleSearch people,
+    public EngagementGrpcService(FriendRequests friends, FriendAnswers answers, FriendLists lists, PeopleSearch people,
             MeterRegistry meters) {
         this.friends = friends;
         this.answers = answers;
+        this.lists = lists;
         this.people = people;
         this.meters = meters;
+    }
+
+    @Override
+    public void listFriends(SearchPageRequest request, StreamObserver<FriendPage> reply) {
+        UUID me = Callers.customerId();
+        PageRequest page = request.getPage();
+        FriendLists.Page found = lists.friends(me, request.getSearch(), page.getFirst(), page.getAfter());
+        FriendPage.Builder answer = FriendPage.newBuilder().setPageInfo(info(found));
+        found.items().forEach(item -> answer.addItems(FriendEntry.newBuilder().setPerson(card(item.person()))
+                .setFriendsSince(timestamp(item.at()))));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void listFriendRequests(FriendRequestsRequest request, StreamObserver<FriendRequestPage> reply) {
+        UUID me = Callers.customerId();
+        RequestDirection direction = request.getDirection();
+        if (direction != RequestDirection.RECEIVED && direction != RequestDirection.SENT) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "direction");
+        }
+        PageRequest page = request.getPage();
+        FriendLists.Page found = lists.requests(me, direction == RequestDirection.RECEIVED, page.getFirst(),
+                page.getAfter());
+        FriendRequestPage.Builder answer = FriendRequestPage.newBuilder().setPageInfo(info(found));
+        found.items().forEach(item -> answer.addItems(FriendRequest.newBuilder().setPerson(card(item.person()))
+                .setDirection(direction).setCreatedAt(timestamp(item.at()))));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    @Override
+    public void removeFriend(IdRequest request, StreamObserver<RelationState> reply) {
+        UUID me = Callers.customerId();
+        UUID person = id(request.getId());
+        Answer answer = noDeadlock(() -> answers.remove(me, person));
+        reply.onNext(RelationState.newBuilder().setPerson(card(answer.person())).setRelation(answer.relation())
+                .build());
+        reply.onCompleted();
+    }
+
+    private static PageInfo info(FriendLists.Page page) {
+        return PageInfo.newBuilder().setEndCursor(page.endCursor()).setHasNextPage(page.hasNextPage()).build();
+    }
+
+    private static Timestamp timestamp(Instant at) {
+        return Timestamp.newBuilder().setSeconds(at.getEpochSecond()).setNanos(at.getNano()).build();
     }
 
     @Override
