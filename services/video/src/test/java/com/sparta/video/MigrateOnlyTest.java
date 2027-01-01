@@ -51,7 +51,7 @@ class MigrateOnlyTest {
                     "subscriptionFeed", "channelStore",
                     "deleteStore", "deleteService", "deleteController", "deleteJob",
                     "cdnInvalidation", "deleteGauge", "removedVendorVideos", "countsStore",
-                    "countsListener")) {
+                    "countsListener", "rawPurge")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

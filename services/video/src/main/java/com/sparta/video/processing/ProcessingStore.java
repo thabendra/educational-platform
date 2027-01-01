@@ -58,6 +58,33 @@ public class ProcessingStore {
                         rs.getString(4), rs.getString(5), rs.getLong(6)), videoId).stream().findFirst();
     }
 
+    /** A video whose raw upload may go (VID-22): the walk's position is its (publishedAt, id). */
+    public record RawDue(UUID id, Instant publishedAt) {
+    }
+
+    /**
+     * Up to {@code limit} AVAILABLE videos published more than {@code retention} ago whose raw upload is still kept,
+     * oldest first, after {@code after} (null: from the start), on videos_raw_purge_idx (V9).
+     */
+    public List<RawDue> rawPurgeBatch(java.time.Duration retention, RawDue after, int limit) {
+        String due = "SELECT id, published_at FROM videos WHERE status = 'AVAILABLE' AND raw_deleted_at IS NULL"
+                + " AND published_at < now() - make_interval(secs => ?)";
+        String order = " ORDER BY published_at, id LIMIT ?";
+        org.springframework.jdbc.core.RowMapper<RawDue> row = (rs, n) -> new RawDue(rs.getObject(1, UUID.class),
+                rs.getTimestamp(2).toInstant());
+        if (after == null) {
+            return sql.query(due + order, row, retention.toSeconds(), limit);
+        }
+        return sql.query(due + " AND (published_at, id) > (?, ?)" + order, row, retention.toSeconds(),
+                java.sql.Timestamp.from(after.publishedAt()), after.id(), limit);
+    }
+
+    /** The raw upload is gone (§8.11); false when the video was deleted or marked meanwhile. */
+    public boolean rawDeleted(UUID videoId) {
+        return sql.update("UPDATE videos SET raw_deleted_at = now(), version = version + 1 WHERE id = ?"
+                + " AND status = 'AVAILABLE' AND raw_deleted_at IS NULL", videoId) == 1;
+    }
+
     /** DONE: PREPARING → AVAILABLE with published_at now (VG-14) and the processing fields. */
     public Optional<Changed> publish(UUID videoId, Processed done) {
         return one("UPDATE videos SET status = 'AVAILABLE', published_at = now(), ladder = ?::varchar(8)[],"

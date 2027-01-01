@@ -299,6 +299,18 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## Raw file clean-up (VID-22)
+
+```
+job video.purge-raw (daily at shared.purge.daily-cron, 02:00 UTC, one pod)
+  AVAILABLE, raw_deleted_at NULL, published more than 7 days ago (videos_raw_purge_idx, V9), 100 a batch, oldest first
+  raw/{id}/source.mp4 + raw/{id}/thumbnail.(jpg|png) deleted (missing = deleted) → raw_deleted_at = now()
+  a failed delete is passed over; the next day tries again
+```
+
+- REJECTED videos keep their raw file (CR-09); deleted ones lose it in VID-16's job.
+- Setting: `video.raw.retention-days-after-available` (7). Metric: `job_rows_deleted_total{job=video.purge-raw}`.
+
 ## GetVendorStats for the Vendors page (VID-21)
 
 ```

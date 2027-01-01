@@ -35,7 +35,7 @@ traceability:
   use_cases: []
   stories: []
   journeys: []
-  decisions: ["§8.11 raw kept 7 days", "§8.13 sizing"]
+  decisions: ["§8.11 raw kept 7 days", "§8.13 sizing", "Built 2027-01-01: the run walks the due videos by (published_at, id), each batch of 100 after the last one seen, so a video whose delete fails is passed over and tried again the next day, neither blocking the others nor looping the run; V9's index is on (published_at, id) for that walk (D189 a); the files go by RawStorage.deleteRaw (source and both thumbnail keys, 3 attempts, a missing key counts as deleted), then raw_deleted_at is set only while the video is still AVAILABLE (D190 a); video.raw.retention-days-after-available is read by a settings record, at least 1 (D191 a)"]
 behaviour:
   main_flow:
     - "@SpartaJob(name = video.purge-raw, cron = shared.purge.daily-cron): SELECT id FROM videos WHERE status = 'AVAILABLE' AND raw_deleted_at IS NULL AND published_at < now() - 7 days LIMIT 100; for each delete the objects; UPDATE raw_deleted_at, version + 1; repeat until none or shouldStop()."
