@@ -28,7 +28,7 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 - `sparta-spec/backend/06-engagement/ENG-08-grpc-subscriptions.yml`: gRPC SubscriptionLookupService for Video and
   Notification (below).
 - `sparta-spec/backend/06-engagement/ENG-09-like-unlike.yml`: likes and video_counters; gRPC Like, Unlike and
-  GetLikeStates (below); the hourly purge of unliked rows next.
+  GetLikeStates, and the hourly purge of unliked rows (below).
 - ENG-10 to ENG-14: later.
 
 ## The copies (ENG-01)
@@ -138,6 +138,9 @@ Unlike {id}  UPDATE likes SET unliked_at = now() … WHERE unliked_at IS NULL: c
   (D235 a). Unlike works for any id and never says VIDEO_UNAVAILABLE.
 - GetLikeStates (any logged-in role): the rules of GetSubscriptionStates (D238 a). Who liked what is never returned.
 - Metric `engagement_likes_total{action=like|unlike, result=changed|repeat|undo|unavailable}`.
+- The job `engagement.purge-unliked` (one pod, PLT-07): at minute `0/N` of every hour, N =
+  `engagement.likes.unliked-purge-interval-min` (60; it must divide 60), it deletes likes unliked more than
+  `undo-sec` ago, in batches of `shared.purge.batch-size` on `likes_unliked_idx`, by the platform's PurgeRunner.
 
 ## Subscription lookups for Video and Notification (ENG-08)
 
@@ -238,6 +241,7 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | `engagement.subscriptions.max` | `SPARTA_ENGAGEMENT_SUBSCRIPTIONS_MAX` | 1000 | the most channels one customer follows (ENG-07) |
 | `engagement.subscribers.max-page-size` | `SPARTA_ENGAGEMENT_SUBSCRIBERS_MAX_PAGE_SIZE` | 500 | the default and largest ListSubscribers page (ENG-08) |
 | `engagement.likes.undo-sec` | `SPARTA_ENGAGEMENT_LIKES_UNDO_SEC` | 10 | a like this soon after the unlike is an Undo (ENG-09) |
+| `engagement.likes.unliked-purge-interval-min` | `SPARTA_ENGAGEMENT_LIKES_UNLIKED_PURGE_INTERVAL_MIN` | 60 | minutes between purges of unliked rows; divides 60 (ENG-09) |
 | `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
 | `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
