@@ -23,6 +23,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import com.sparta.contracts.common.v1.IdRequest;
 import com.sparta.contracts.common.v1.PersonCard;
 import com.sparta.contracts.engagement.v1.EngagementServiceGrpc;
+import com.sparta.contracts.engagement.v1.ShareVideoRequest;
 import com.sparta.contracts.engagement.v1.Relation;
 import com.sparta.contracts.engagement.v1.RelationState;
 import com.sparta.contracts.test.EventContract;
@@ -162,7 +163,7 @@ class SendFriendRequestApiTest {
     @Test
     void theMethodsOfLaterSpecsAreUnimplemented() {
         StatusRuntimeException e = catchThrowableOfType(StatusRuntimeException.class, () -> stub(anna, "CUSTOMER")
-                .like(IdRequest.newBuilder().setId(ben.toString()).build()));   // ENG-09
+                .shareVideo(ShareVideoRequest.getDefaultInstance()));   // ENG-12
         assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.UNIMPLEMENTED);
     }
 

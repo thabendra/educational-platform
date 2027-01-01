@@ -27,7 +27,9 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
   Subscribe, Unsubscribe, GetSubscriptionStates and ListMySubscriptions (below).
 - `sparta-spec/backend/06-engagement/ENG-08-grpc-subscriptions.yml`: gRPC SubscriptionLookupService for Video and
   Notification (below).
-- ENG-09 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-09-like-unlike.yml`: likes and video_counters; gRPC Like, Unlike and
+  GetLikeStates (below); the hourly purge of unliked rows next.
+- ENG-10 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -117,6 +119,25 @@ Unsubscribe {id}  DELETE … RETURNING ── gone: both counters − 1 (never b
   GraphQL adds the cards, counts and videos. Its search and paging are `ListPaging`'s, shared with the Friends page:
   trimmed, one space between words, 1–50 characters, wildcards escaped, first 0 → 20, above 50 FIELD_INVALID, a
   signed cursor per list and filter.
+
+## Likes (ENG-09)
+
+```
+Like {id}    video_copy row FOR SHARE: AVAILABLE? (else VIDEO_UNAVAILABLE, nothing written)
+             INSERT likes ON CONFLICT DO UPDATE … WHERE unliked_at IS NOT NULL
+               unliked ≤ undo-sec (10) ago: liked_at kept (Undo: same place in Liked)   else liked_at = now()
+               already liked: 0 rows, a repeat
+             video_counters + 1, version + 1; count_dirty (VIDEO, id)
+Unlike {id}  UPDATE likes SET unliked_at = now() … WHERE unliked_at IS NULL: counter − 1 (never below 0), count_dirty
+```
+
+- The copy row's FOR SHARE is what keeps a like from outliving its video: marking the copy DELETED needs a row lock,
+  so it waits for a like in flight (and ENG-13's clean-up in that transaction removes it), and a like after it reads
+  DELETED (NFR-DI-08).
+- The Undo window is the database's clock (D234 a); `RETURNING liked_at = now()` tells a fresh like from an Undo
+  (D235 a). Unlike works for any id and never says VIDEO_UNAVAILABLE.
+- GetLikeStates (any logged-in role): the rules of GetSubscriptionStates (D238 a). Who liked what is never returned.
+- Metric `engagement_likes_total{action=like|unlike, result=changed|repeat|undo|unavailable}`.
 
 ## Subscription lookups for Video and Notification (ENG-08)
 
@@ -216,6 +237,7 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
 | `engagement.subscriptions.max` | `SPARTA_ENGAGEMENT_SUBSCRIPTIONS_MAX` | 1000 | the most channels one customer follows (ENG-07) |
 | `engagement.subscribers.max-page-size` | `SPARTA_ENGAGEMENT_SUBSCRIBERS_MAX_PAGE_SIZE` | 500 | the default and largest ListSubscribers page (ENG-08) |
+| `engagement.likes.undo-sec` | `SPARTA_ENGAGEMENT_LIKES_UNDO_SEC` | 10 | a like this soon after the unlike is an Undo (ENG-09) |
 | `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
 | `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
@@ -234,7 +256,8 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
   `CancelFriendRequest` (ENG-04),
   `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06);
   `Subscribe`, `Unsubscribe`, `GetSubscriptionStates`, `ListMySubscriptions` (ENG-07);
-  `SubscriptionLookupService/GetSubscribedChannels` for video, `ListSubscribers` for notification (ENG-08).
+  `SubscriptionLookupService/GetSubscribedChannels` for video, `ListSubscribers` for notification (ENG-08);
+  `Like`, `Unlike`, `GetLikeStates` (ENG-09).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
   (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).

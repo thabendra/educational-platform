@@ -38,7 +38,8 @@ class MigrateOnlyTest {
                     "friendStore", "friendAccept", "friendRequests", "engagementGrpcService", "peopleSearch",
                     "friendAnswers", "friendLists", "friendGrpcService",
                     "subscriptionStore", "subscriptions", "listPaging", "mySubscriptions",
-                    "subscriptionLookups", "subscriptionLookupGrpcService")) {
+                    "subscriptionLookups", "subscriptionLookupGrpcService",
+                    "likeStore", "likes")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

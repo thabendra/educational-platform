@@ -24,6 +24,8 @@ import com.sparta.contracts.engagement.v1.FriendPage;
 import com.sparta.contracts.engagement.v1.FriendRequest;
 import com.sparta.contracts.engagement.v1.FriendRequestPage;
 import com.sparta.contracts.engagement.v1.FriendRequestsRequest;
+import com.sparta.contracts.engagement.v1.LikeState;
+import com.sparta.contracts.engagement.v1.LikeStatesResponse;
 import com.sparta.contracts.engagement.v1.RequestDirection;
 import com.sparta.contracts.engagement.v1.SearchPageRequest;
 import com.sparta.contracts.engagement.v1.SubscriptionEntry;
@@ -41,6 +43,8 @@ import com.sparta.engagement.friends.FriendLists;
 import com.sparta.engagement.friends.FriendRequests;
 import com.sparta.engagement.friends.FriendRequests.Sent;
 import com.sparta.engagement.friends.FriendStore.Person;
+import com.sparta.engagement.likes.LikeStore;
+import com.sparta.engagement.likes.Likes;
 import com.sparta.engagement.people.PeopleSearch;
 import com.sparta.engagement.subscriptions.MySubscriptions;
 import com.sparta.engagement.subscriptions.SubscriptionStore.State;
@@ -79,7 +83,11 @@ import io.micrometer.core.instrument.MeterRegistry;
  * state per id in its order, an unknown channel false and 0 (D227 a). ListMySubscriptions (CUSTOMER only): the rules
  * of {@link MySubscriptions}, channel ids and dates newest first.
  *
- * <p>The friends' calls (send, the answers and the remove) and the subscription changes count a PostgreSQL deadlock (SQLSTATE 40P01) in
+ * <p>ENG-09: Like and Unlike (CUSTOMER only) by the rules of {@link Likes}, counted in engagement_likes_total by
+ * action and result: changed, repeat, undo or unavailable (VIDEO_UNAVAILABLE). GetLikeStates (any logged-in role): the
+ * same rules as GetSubscriptionStates (D238 a).
+ *
+ * <p>The friends' calls (send, the answers and the remove), the subscription changes and the likes count a PostgreSQL deadlock (SQLSTATE 40P01) in
  * engagement_db_deadlocks_total, expected to stay 0, and answer SERVICE_UNAVAILABLE: try again (D215 a).
  */
 @Service
@@ -91,6 +99,7 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     static final String ANSWERS_METRIC = "engagement.friend.answers";
     static final String DEADLOCKS_METRIC = "engagement.db.deadlocks";
     static final String SUBSCRIPTIONS_METRIC = "engagement.subscriptions";
+    static final String LIKES_METRIC = "engagement.likes";
     static final int MAX_STATE_IDS = 100;   // common.proto IdsRequest, the DataLoader's batch (§6.4)
     private static final String DEADLOCK = "40P01";
 
@@ -100,17 +109,79 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     private final PeopleSearch people;
     private final Subscriptions subscriptions;
     private final MySubscriptions mySubscriptions;
+    private final Likes likes;
     private final MeterRegistry meters;
 
     public EngagementGrpcService(FriendRequests friends, FriendAnswers answers, FriendLists lists, PeopleSearch people,
-            Subscriptions subscriptions, MySubscriptions mySubscriptions, MeterRegistry meters) {
+            Subscriptions subscriptions, MySubscriptions mySubscriptions, Likes likes, MeterRegistry meters) {
         this.friends = friends;
         this.answers = answers;
         this.lists = lists;
         this.people = people;
         this.subscriptions = subscriptions;
         this.mySubscriptions = mySubscriptions;
+        this.likes = likes;
         this.meters = meters;
+    }
+
+    @Override
+    public void like(IdRequest request, StreamObserver<LikeState> reply) {
+        UUID me = Callers.customerId();
+        UUID video = id(request.getId());
+        Likes.Result result;
+        try {
+            result = noDeadlock(() -> likes.like(me, video));
+        } catch (SpartaException e) {
+            if (e.code() == ErrorCode.VIDEO_UNAVAILABLE) {
+                meters.counter(LIKES_METRIC, "action", "like", "result", "unavailable").increment();
+            }
+            throw e;
+        }
+        likeReply("like", result, reply);
+    }
+
+    @Override
+    public void unlike(IdRequest request, StreamObserver<LikeState> reply) {
+        UUID me = Callers.customerId();
+        UUID video = id(request.getId());
+        likeReply("unlike", noDeadlock(() -> likes.unlike(me, video)), reply);
+    }
+
+    private void likeReply(String action, Likes.Result result, StreamObserver<LikeState> reply) {
+        meters.counter(LIKES_METRIC, "action", action, "result", result.outcome().name().toLowerCase(Locale.ROOT))
+                .increment();
+        reply.onNext(likeState(result.state()));
+        reply.onCompleted();
+    }
+
+    @Override
+    public void getLikeStates(IdsRequest request, StreamObserver<LikeStatesResponse> reply) {
+        UUID viewer = Callers.customerOrNull();
+        LikeStatesResponse.Builder answer = LikeStatesResponse.newBuilder();
+        likes.states(viewer, ids(request)).forEach(state -> answer.addItems(likeState(state)));
+        reply.onNext(answer.build());
+        reply.onCompleted();
+    }
+
+    private static LikeState likeState(LikeStore.State state) {
+        return LikeState.newBuilder().setVideoId(state.videoId().toString()).setLikedByMe(state.likedByMe())
+                .setLikeCount(state.likes()).build();
+    }
+
+    /** The ids of a states call (D227 a, D238 a): at most 100, each a UUID, else FIELD_INVALID ids. */
+    private static List<UUID> ids(IdsRequest request) {
+        if (request.getIdsCount() > MAX_STATE_IDS) {
+            throw new SpartaException(ErrorCode.FIELD_INVALID, "ids");
+        }
+        List<UUID> ids = new ArrayList<>(request.getIdsCount());
+        for (String id : request.getIdsList()) {
+            try {
+                ids.add(UUID.fromString(id.strip()));
+            } catch (IllegalArgumentException e) {
+                throw new SpartaException(ErrorCode.FIELD_INVALID, "ids");
+            }
+        }
+        return ids;
     }
 
     @Override
@@ -159,19 +230,8 @@ public class EngagementGrpcService extends EngagementServiceGrpc.EngagementServi
     @Override
     public void getSubscriptionStates(IdsRequest request, StreamObserver<SubscriptionStatesResponse> reply) {
         UUID viewer = Callers.customerOrNull();
-        if (request.getIdsCount() > MAX_STATE_IDS) {
-            throw new SpartaException(ErrorCode.FIELD_INVALID, "ids");
-        }
-        List<UUID> ids = new ArrayList<>(request.getIdsCount());
-        for (String id : request.getIdsList()) {
-            try {
-                ids.add(UUID.fromString(id.strip()));
-            } catch (IllegalArgumentException e) {
-                throw new SpartaException(ErrorCode.FIELD_INVALID, "ids");
-            }
-        }
         SubscriptionStatesResponse.Builder answer = SubscriptionStatesResponse.newBuilder();
-        subscriptions.states(viewer, ids).forEach(state -> answer.addItems(state(state)));
+        subscriptions.states(viewer, ids(request)).forEach(state -> answer.addItems(state(state)));
         reply.onNext(answer.build());
         reply.onCompleted();
     }
