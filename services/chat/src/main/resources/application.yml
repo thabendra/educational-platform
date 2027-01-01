@@ -1,28 +1,11 @@
-# Local defaults (PLT-01, PLT-02). Environment variables override every value.
-# Secrets are never written here: the database password comes only from SPRING_DATASOURCE_PASSWORD.
+# Settings of this service (PLT-01 template).
+# Platform defaults (ports, timeouts, probes, JPA rules) come from libs/platform-starter and
+# contracts/config/config-catalogue.yaml; environment variables override every value.
+# Secrets are never written here: the password comes only from SPRING_DATASOURCE_PASSWORD.
 spring:
   application:
-    name: chat-service
-  threads:
-    virtual:
-      enabled: true
+    name: chat
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/chat}
     username: ${SPRING_DATASOURCE_USERNAME:chat_app}
     password: ${SPRING_DATASOURCE_PASSWORD}
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate.default_batch_fetch_size: 50
-  flyway:
-    # Migrations run in a separate job with the migrator user, never inside the app (PLT-01).
-    enabled: false
-  data:
-    redis:
-      host: ${SPRING_DATA_REDIS_HOST:localhost}
-      port: ${SPRING_DATA_REDIS_PORT:6382}
-
-server:
-  port: ${SPARTA_SERVICE_HTTP_PORT:8080}
