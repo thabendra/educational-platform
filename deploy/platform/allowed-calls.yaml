@@ -48,10 +48,13 @@ calls:
   - target: engagement
     port: grpc
     protocol: gRPC
-    callers: [graphql, video, notification]
+    callers: [graphql]
+    note: "EngagementService, the user-facing API, for GraphQL only; the other services each reach their one method"
     routes:
       # contracts/proto/sparta/engagement/v1/engagement.proto
       - {path: /sparta.engagement.v1.FriendService/AreFriends, callers: [chat], note: "friends-only groups, fail closed (ENG-06)"}
+      - {path: /sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels, callers: [video], note: "home feed, fail open (ENG-08)"}
+      - {path: /sparta.engagement.v1.SubscriptionLookupService/ListSubscribers, callers: [notification], note: "new-video fan-out (ENG-08)"}
   - {target: chat, port: grpc, protocol: gRPC, callers: [graphql]}
   - {target: notification, port: grpc, protocol: gRPC, callers: [graphql]}
   - {target: hello, port: http, protocol: HTTP/1, callers: [outside], note: "the sample service; /hello through ingress-nginx locally"}

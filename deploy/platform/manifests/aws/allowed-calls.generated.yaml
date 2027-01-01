@@ -868,7 +868,8 @@ metadata:
     app.kubernetes.io/part-of: sparta
     app.kubernetes.io/managed-by: allowed-calls
   annotations:
-    sparta.io/allowed-call: engagement :grpc (gRPC)
+    sparta.io/allowed-call: engagement :grpc (gRPC), EngagementService, the user-facing API, for GraphQL only; the other services
+      each reach their one method
 spec:
   podSelector:
     matchLabels:
@@ -912,7 +913,8 @@ metadata:
     app.kubernetes.io/part-of: sparta
     app.kubernetes.io/managed-by: allowed-calls
   annotations:
-    sparta.io/allowed-call: engagement :grpc (gRPC)
+    sparta.io/allowed-call: engagement :grpc (gRPC), EngagementService, the user-facing API, for GraphQL only; the other services
+      each reach their one method
 spec:
   podSelector:
     matchLabels:
@@ -981,13 +983,134 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: GRPCRoute
 metadata:
+  name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-cebbbb58
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels, home feed, fail
+      open (ENG-08)
+spec:
+  parentRefs:
+  - group: policy.linkerd.io
+    kind: Server
+    name: engagement-grpc
+  rules:
+  - matches:
+    - method:
+        type: Exact
+        service: sparta.engagement.v1.SubscriptionLookupService
+        method: GetSubscribedChannels
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-cebbbb58
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels, home feed, fail
+      open (ENG-08)
+spec:
+  identityRefs:
+  - kind: ServiceAccount
+    name: video
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-cebbbb58
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels, home feed, fail
+      open (ENG-08)
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: GRPCRoute
+    name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-cebbbb58
+  requiredAuthenticationRefs:
+  - group: policy.linkerd.io
+    kind: MeshTLSAuthentication
+    name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-cebbbb58
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-bf111c61
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.SubscriptionLookupService/ListSubscribers, new-video fan-out
+      (ENG-08)
+spec:
+  parentRefs:
+  - group: policy.linkerd.io
+    kind: Server
+    name: engagement-grpc
+  rules:
+  - matches:
+    - method:
+        type: Exact
+        service: sparta.engagement.v1.SubscriptionLookupService
+        method: ListSubscribers
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-bf111c61
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.SubscriptionLookupService/ListSubscribers, new-video fan-out
+      (ENG-08)
+spec:
+  identityRefs:
+  - kind: ServiceAccount
+    name: notification
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-bf111c61
+  namespace: sparta
+  labels:
+    app.kubernetes.io/part-of: sparta
+    app.kubernetes.io/managed-by: allowed-calls
+  annotations:
+    sparta.io/allowed-call: engagement /sparta.engagement.v1.SubscriptionLookupService/ListSubscribers, new-video fan-out
+      (ENG-08)
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: GRPCRoute
+    name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-bf111c61
+  requiredAuthenticationRefs:
+  - group: policy.linkerd.io
+    kind: MeshTLSAuthentication
+    name: engagement-grpc-sparta-engagement-v1-subscriptionlooku-bf111c61
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
   name: engagement-grpc-default
   namespace: sparta
   labels:
     app.kubernetes.io/part-of: sparta
     app.kubernetes.io/managed-by: allowed-calls
   annotations:
-    sparta.io/allowed-call: engagement :grpc (gRPC), every other method
+    sparta.io/allowed-call: engagement :grpc (gRPC), EngagementService, the user-facing API, for GraphQL only; the other services
+      each reach their one method, every other method
 spec:
   parentRefs:
   - group: policy.linkerd.io
@@ -1005,15 +1128,12 @@ metadata:
     app.kubernetes.io/part-of: sparta
     app.kubernetes.io/managed-by: allowed-calls
   annotations:
-    sparta.io/allowed-call: engagement :grpc (gRPC), every other method
+    sparta.io/allowed-call: engagement :grpc (gRPC), EngagementService, the user-facing API, for GraphQL only; the other services
+      each reach their one method, every other method
 spec:
   identityRefs:
   - kind: ServiceAccount
     name: graphql
-  - kind: ServiceAccount
-    name: notification
-  - kind: ServiceAccount
-    name: video
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -1024,7 +1144,8 @@ metadata:
     app.kubernetes.io/part-of: sparta
     app.kubernetes.io/managed-by: allowed-calls
   annotations:
-    sparta.io/allowed-call: engagement :grpc (gRPC), every other method
+    sparta.io/allowed-call: engagement :grpc (gRPC), EngagementService, the user-facing API, for GraphQL only; the other services
+      each reach their one method, every other method
 spec:
   targetRef:
     group: gateway.networking.k8s.io

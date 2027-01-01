@@ -25,7 +25,9 @@ and others copy (`engagement.counts`). Until ENG-02 it serves only the platform'
 - `sparta-spec/backend/06-engagement/ENG-06-grpc-are-friends.yml`: gRPC FriendService/AreFriends for Chat (below).
 - `sparta-spec/backend/06-engagement/ENG-07-subscribe.yml`: subscriptions, channel_counters and count_dirty; gRPC
   Subscribe, Unsubscribe, GetSubscriptionStates and ListMySubscriptions (below).
-- ENG-08 to ENG-14: later.
+- `sparta-spec/backend/06-engagement/ENG-08-grpc-subscriptions.yml`: gRPC SubscriptionLookupService for Video and
+  Notification (below).
+- ENG-09 to ENG-14: later.
 
 ## The copies (ENG-01)
 
@@ -116,6 +118,22 @@ Unsubscribe {id}  DELETE … RETURNING ── gone: both counters − 1 (never b
   trimmed, one space between words, 1–50 characters, wildcards escaped, first 0 → 20, above 50 FIELD_INVALID, a
   signed cursor per list and filter.
 
+## Subscription lookups for Video and Notification (ENG-08)
+
+```
+Video        ── GetSubscribedChannels {user_id} ──▶ my channel ids, newest first, ≤ 1,000, no DELETED channel
+Notification ── ListSubscribers {channel_id, after, page_size} ──▶ user ids in user_id order + next_cursor
+```
+
+- ListSubscribers pages by `user_id > after` on `subscriptions_channel_idx`: a resumed fan-out never doubles anyone
+  (someone who subscribes meanwhile with a smaller id misses that notice, accepted). page_size 0 is 500
+  (`engagement.subscribers.max-page-size`), below 0 or above it FIELD_INVALID; suspended customers are included.
+- A channel user_copy lacks stays in GetSubscribedChannels, as in My subscriptions (D231 a).
+- Each read is on the primary, read-only, `statement_timeout` 500 ms: slower is UNAVAILABLE (D233 a). A call for a
+  user (x-user-id) is PERMISSION_DENIED.
+- Only the right caller, in the mesh (D230 a): each method has its own GRPCRoute, AreFriends for chat,
+  GetSubscribedChannels for video, ListSubscribers for notification; the rest of Engagement for graphql only.
+
 ## The friend check for Chat (ENG-06)
 
 ```
@@ -197,6 +215,7 @@ same catalogue and are read with `@ConfigurationProperties("sparta.engagement")`
 |---------|----------------------|---------|----------|
 | `shared.copy.resync-weekly-cron` | `SPARTA_COPY_RESYNC_WEEKLY_CRON` | catalogue | the copies' weekly resync (PLT-06) |
 | `engagement.subscriptions.max` | `SPARTA_ENGAGEMENT_SUBSCRIPTIONS_MAX` | 1000 | the most channels one customer follows (ENG-07) |
+| `engagement.subscribers.max-page-size` | `SPARTA_ENGAGEMENT_SUBSCRIBERS_MAX_PAGE_SIZE` | 500 | the default and largest ListSubscribers page (ENG-08) |
 | `engagement.list.page-size` | `SPARTA_ENGAGEMENT_LIST_PAGE_SIZE` | 20 | a list's page when none is asked (ENG-05) |
 | `engagement.list.max-page-size` | `SPARTA_ENGAGEMENT_LIST_MAX_PAGE_SIZE` | 50 | the most a page may ask for (ENG-05) |
 | `engagement.find-people.min-chars` | `SPARTA_ENGAGEMENT_FIND_PEOPLE_MIN_CHARS` | 3 | the shortest search text (ENG-02) |
@@ -214,7 +233,8 @@ cursor key `sparta.cursor.current-key` comes as a mounted file (ENG-05).
 - Serves: `grpc.health.v1` Health/Check; `EngagementService/FindPeople` (ENG-02), `SendFriendRequest` (ENG-03), `AcceptFriendRequest`, `DeclineFriendRequest`,
   `CancelFriendRequest` (ENG-04),
   `ListFriends`, `ListFriendRequests`, `RemoveFriend` (ENG-05); `FriendService/AreFriends` for chat (ENG-06);
-  `Subscribe`, `Unsubscribe`, `GetSubscriptionStates`, `ListMySubscriptions` (ENG-07).
+  `Subscribe`, `Unsubscribe`, `GetSubscriptionStates`, `ListMySubscriptions` (ENG-07);
+  `SubscriptionLookupService/GetSubscribedChannels` for video, `ListSubscribers` for notification (ENG-08).
 - Sends: engagement.friend_requested, friend_accepted (ENG-03), friend_request_declined, friend_request_cancelled
   (ENG-04), all through the outbox.
 - Consumes: account.created, renamed, suspended, reactivated, removed; video.published, updated, deleted (ENG-01).

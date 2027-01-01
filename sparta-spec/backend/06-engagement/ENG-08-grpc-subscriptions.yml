@@ -41,7 +41,7 @@ traceability:
   use_cases: []
   stories: [ST-19]
   journeys: []
-  decisions: ["§5.11 Flow 12 (GetSubscribedChannels with a breaker)", "§8.7 fan-out in pages of 500", "client-policies.yaml"]
+  decisions: ["§5.11 Flow 12 (GetSubscribedChannels with a breaker)", "§8.7 fan-out in pages of 500", "client-policies.yaml", "Built 2027-01-01: each method has its own mesh route, GetSubscribedChannels for video and ListSubscribers for notification (like AreFriends for chat), and the rest of Engagement is for graphql only (D230 a; generate-policies.py now hashes a route name longer than 63 and refuses duplicates); GetSubscribedChannels keeps a channel user_copy lacks (LEFT JOIN, status IS DISTINCT FROM DELETED), as My subscriptions, not the inner JOIN of main_flow (D231 a); engagement.proto's ListSubscribers comment now says user_id order (D232 a); a call for a user is PERMISSION_DENIED FORBIDDEN, and each read runs read-only with statement_timeout 500 ms, slower UNAVAILABLE (D233 a)"]
 behaviour:
   main_flow:
     - "GetSubscribedChannels: SELECT s.channel_id FROM subscriptions s JOIN user_copy u ON u.user_id = s.channel_id WHERE s.user_id = ? AND u.status <> 'DELETED' ORDER BY s.created_at DESC LIMIT 1000."

@@ -48,13 +48,11 @@ class AllowedCallsMatchTest {
     void aPolicyTheMeshWouldRefuseIsFound() throws IOException {
         AllowedCalls allowed = AllowedCalls.read();
         List<ClientPolicy> policies = new ArrayList<>(ClientPolicies.load().serviceToService());
-        ClientPolicy channels = ClientPolicies.load().get("video",
-                "sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels");
-        policies.add(new ClientPolicy("worker", channels.method(), channels.limits(), channels.onFailure()));
+        ClientPolicy upload = ClientPolicies.load().get("account", "sparta.video.v1.VideoLookupService/HasActiveUpload");
+        policies.add(new ClientPolicy("worker", upload.method(), upload.limits(), upload.onFailure()));
 
-        assertThat(mismatches(policies, allowed)).containsExactly("worker calls engagement "
-                + "(sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels) but allowed-calls.yaml has"
-                + " no gRPC row for it");
+        assertThat(mismatches(policies, allowed)).containsExactly("worker calls video "
+                + "(sparta.video.v1.VideoLookupService/HasActiveUpload) but allowed-calls.yaml has no gRPC row for it");
     }
 
     @Test

@@ -37,7 +37,8 @@ class MigrateOnlyTest {
             for (String name : List.of("accountCopyListener", "videoCopyListener", "copySync",
                     "friendStore", "friendAccept", "friendRequests", "engagementGrpcService", "peopleSearch",
                     "friendAnswers", "friendLists", "friendGrpcService",
-                    "subscriptionStore", "subscriptions", "listPaging", "mySubscriptions")) {
+                    "subscriptionStore", "subscriptions", "listPaging", "mySubscriptions",
+                    "subscriptionLookups", "subscriptionLookupGrpcService")) {
                 if (built.containsBean(name)) {
                     appBeans.add(name);
                 }

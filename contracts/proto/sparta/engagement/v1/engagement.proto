@@ -50,7 +50,8 @@ service FriendService {
 // Called by Video (home feed, §5.11; fail open) and Notification (new-video fan-out, §8.7; retried from the queue).
 service SubscriptionLookupService {
   rpc GetSubscribedChannels(UserRequest) returns (SubscribedChannelsResponse);
-  // Pages of 500 subscriber ids, oldest subscription first.
+  // Pages of 500 subscriber ids in user_id order (ENG-08): after = the last user id of the page before, so a resumed
+  // fan-out never doubles anyone.
   rpc ListSubscribers(ListSubscribersRequest) returns (ListSubscribersResponse);
 }
 
@@ -186,7 +187,7 @@ message SubscribedChannelsResponse {
 
 message ListSubscribersRequest {
   string channel_id = 1;
-  string after = 2;                 // cursor; empty = start
+  string after = 2;                 // the last user id of the page before; empty = start
   int32 page_size = 3;              // default and maximum 500
 }
 

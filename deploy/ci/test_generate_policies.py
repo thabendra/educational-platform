@@ -181,16 +181,44 @@ class GenerateTest(unittest.TestCase):
         self.assertEqual(np["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"],
                          ["chat", "graphql"])
 
-    def test_only_chat_may_ask_are_friends(self):
-        """ENG-06 AC-4 in the real table: Video (or GraphQL, Notification) reaches Engagement, but not AreFriends."""
+    def test_each_engagement_lookup_has_its_one_caller(self):
+        """ENG-06 AC-4 and ENG-08 AC-4 in the real table: each service-to-service method lets in only its caller, and
+        the rest of Engagement (the user-facing EngagementService) only graphql."""
         with open(gp.TABLE, encoding="utf-8") as f:
             docs = gp.generate(gp.check(gp.yaml.safe_load(f)), "aws")
-        name = "engagement-grpc-sparta-engagement-v1-friendservice-arefriends"
-        self.assertEqual(by(docs, "GRPCRoute", name)["spec"]["rules"][0]["matches"][0]["method"]["method"], "AreFriends")
-        self.assertEqual([i["name"] for i in by(docs, "MeshTLSAuthentication", name)["spec"]["identityRefs"]], ["chat"])
+        for method, caller in [("sparta.engagement.v1.FriendService/AreFriends", "chat"),
+                               ("sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels", "video"),
+                               ("sparta.engagement.v1.SubscriptionLookupService/ListSubscribers", "notification")]:
+            name = gp.route_name("engagement-grpc", "/" + method)
+            service, name_of_method = method.split("/")
+            self.assertEqual(by(docs, "GRPCRoute", name)["spec"]["rules"][0]["matches"][0]["method"],
+                             {"type": "Exact", "service": service, "method": name_of_method})
+            self.assertEqual([i["name"] for i in by(docs, "MeshTLSAuthentication", name)["spec"]["identityRefs"]],
+                             [caller], method)
         rest = [i["name"] for i in by(docs, "MeshTLSAuthentication", "engagement-grpc-default")["spec"]["identityRefs"]]
-        self.assertNotIn("chat", rest)
-        self.assertIn("video", rest)
+        self.assertEqual(rest, ["graphql"])
+
+    def test_long_route_names_stay_apart(self):
+        a = gp.route_name("engagement-grpc", "/sparta.engagement.v1.SubscriptionLookupService/GetSubscribedChannels")
+        b = gp.route_name("engagement-grpc", "/sparta.engagement.v1.SubscriptionLookupService/ListSubscribers")
+        self.assertNotEqual(a, b)
+        for name in (a, b):
+            self.assertLessEqual(len(name), 63)
+            self.assertRegex(name, r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+        self.assertEqual(gp.route_name("account-http", "/.well-known/jwks.json"), "account-http-well-known-jwks-json",
+                         "a short name is unchanged")
+
+    def test_the_same_object_twice_is_refused(self):
+        t = copy.deepcopy(TABLE)
+        docs = gp.generate(gp.check(t), "local")
+        real = gp.generate
+        try:
+            gp.generate = lambda table, env: docs + [copy.deepcopy(docs[-1])]
+            with self.assertRaises(gp.TableError) as e:
+                gp.render(t, "local")
+        finally:
+            gp.generate = real
+        self.assertIn("the same object twice", str(e.exception))
 
     def test_outside_locally_is_the_ingress_pods(self):
         docs = self.docs("local")
