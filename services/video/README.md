@@ -299,6 +299,18 @@ job video.delete-jobs (every 10 s, one pod; ≤ 10 rows a run, each FOR UPDATE S
   `video_delete_total{result=done|retry|failed}`. Log: `video.delete_failed` (WARN: videoId, attempts, error).
   The reason is never logged.
 
+## GetVideoSummary for Chat (VID-20)
+
+```
+Chat ── VideoLookupService/GetVideoSummary {id} (mesh, deadline 1 s, fails closed) ──▶ Video
+  ◀── {id, vendorId, status, title, thumbnailUrl, version}   read from the database each time, at most 500 ms
+```
+
+- Chat adds only AVAILABLE videos to rooms; every other status is answered as it is (a video deleted a moment ago
+  is DELETING). thumbnailUrl is "" while there is no card image.
+- NOT_FOUND: an unknown id, an id that is no UUID, and an UPLOAD_ENDED upload (never a video; not in the proto's
+  statuses). A database slower than 500 ms: UNAVAILABLE.
+
 ## Like and subscriber counts (VID-19)
 
 ```

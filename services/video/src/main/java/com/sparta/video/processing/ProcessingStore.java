@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The SQL of a processing result (VID-07, §5.2): videos (status and the processing fields), processing_jobs and
@@ -30,12 +31,31 @@ public class ProcessingStore {
     public record Processed(List<String> ladder, int durationSec, int width, int height, String thumbnailKey) {
     }
 
+    /** One video as VideoLookupService/GetVideoSummary answers it (VID-20). */
+    public record Summary(UUID id, UUID vendorId, String status, String title, String thumbnailKey, long version) {
+    }
+
+    /** GetVideoSummary's limit on the database (VID-20 resilience, D185 a): well inside Chat's 1 s deadline. */
+    static final String SUMMARY_TIMEOUT = "500ms";
+
     private static final String RETURNING = " RETURNING vendor_id, title, description, version, published_at";
 
     private final JdbcTemplate sql;
 
     public ProcessingStore(JdbcTemplate sql) {
         this.sql = sql;
+    }
+
+    /**
+     * One video, read now (no cache: one deleted a moment ago is DELETING, never AVAILABLE); empty when unknown. At most
+     * {@value #SUMMARY_TIMEOUT} in the database: slower is a QueryTimeoutException, answered UNAVAILABLE.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Summary> summary(UUID videoId) {
+        sql.execute("SET LOCAL statement_timeout = '" + SUMMARY_TIMEOUT + "'");
+        return sql.query("SELECT id, vendor_id, status, title, thumbnail_key, version FROM videos WHERE id = ?",
+                (rs, n) -> new Summary(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
+                        rs.getString(4), rs.getString(5), rs.getLong(6)), videoId).stream().findFirst();
     }
 
     /** DONE: PREPARING → AVAILABLE with published_at now (VG-14) and the processing fields. */
